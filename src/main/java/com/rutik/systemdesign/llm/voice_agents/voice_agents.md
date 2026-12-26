@@ -400,7 +400,7 @@ async def respond(text: str):
 async def respond(text: str, cancel_event: asyncio.Event):
     for chunk in tts.synthesize_streaming(text):
         if cancel_event.is_set():
-            return  # Stop immediately
+            return  # Stops after the chunk in play, so keep chunks at 20-40 ms
         await play_chunk(chunk)
 
 # Run alongside VAD; if user speech detected, set cancel_event
@@ -501,8 +501,8 @@ For phone-based voice agents (IVR replacement, sales callbots), integrate with P
 Server-side: support cancellation in your streaming generation API. When user barge-in detected, send abort signal to the LLM call. Most modern APIs (OpenAI streaming, Anthropic streaming) support mid-stream cancellation. Client-side: also drain TTS playback buffer to stop audio immediately.
 
 **Q: What's the right strategy for tool calls in voice agents?**
-**Short:** Voice agent tool calls should finish under a second, and longer calls need filler audio like "let me check that" so the synchronous voice channel doesn't feel frozen.
-Tool calls should be fast (<1s) since user is on a synchronous voice channel. For longer tool calls (>2s): (1) play "filler" audio like "Let me check that..." or "One moment...", (2) optionally play hold music for >5s waits, (3) inform user of progress for very long calls. End-to-end models can stream "ums" and acknowledgments natively.
+**Short:** A tool call should finish in under a second. When the answer is not there after about 300 ms, play a filler such as "One moment" so the line does not feel dead.
+Tool calls should be fast (<1s) since user is on a synchronous voice channel. When the answer is not there after about 300 ms: (1) play "filler" audio like "Let me check that..." or "One moment...", (2) optionally play hold music for >5s waits, (3) inform user of progress for very long calls. End-to-end models can stream "ums" and acknowledgments natively.
 
 **Q: How do you debug voice agent issues in production?**
 **Short:** Debugging voice agents requires recording audio, transcripts, LLM text, and tool calls all keyed to one timeline, since aggressive VAD and TTS lag are the top issues.
@@ -527,7 +527,7 @@ VAD models are trained for varied noise; modern VAD handles typical environments
 1. Choose architecture by latency budget: end-to-end for <500ms targets; hybrid pipeline for cost-sensitive 500-900ms.
 2. Implement barge-in from day 1 — non-negotiable for production.
 3. Use server VAD with 700-1000ms silence threshold + prosody for natural turn-taking.
-4. Play filler audio ("Let me check...") for tool calls >1s.
+4. Play filler audio ("Let me check...") when a tool call has no answer after about 300 ms.
 5. Record everything with timestamps for debugging — voice issues are nearly impossible to debug without playback.
 6. Cap session duration (10-15 min typical) — long sessions accumulate context cost.
 7. For phone integration, use established providers (Twilio, LiveKit) — don't roll your own SIP.
@@ -540,7 +540,7 @@ VAD models are trained for varied noise; modern VAD handles typical environments
 
 ## 14. Case Study
 
-**Scenario:** A regional insurance company (500k policyholders) operates a call center handling 3,000 calls/day for claims status, billing questions, and policy changes. Current state: 120-second average handle time, $4.80/call fully loaded labor cost, 42% first-call resolution. Goal: automate 65%+ of call volume, keep p99 first-audio-byte latency under 500ms, maintain 4.0+/5.0 customer satisfaction, monthly infrastructure cost under $15,000.
+**Scenario:** A regional insurance company (500k policyholders) operates a call center handling 3,000 calls/day for claims status, billing questions, and policy changes. Current state: 260-second (4 min 20 sec) average handle time, $4.80/call fully loaded labor cost, 42% first-call resolution. Goal: automate 65%+ of call volume, keep first-audio-byte latency (counted after turn detection) under 500ms at p50 and under 1 second at p99, maintain 4.0+/5.0 customer satisfaction, monthly infrastructure cost under $15,000.
 
 **Architecture:**
 
@@ -573,14 +573,15 @@ flowchart TD
 Pipecat fans the call out to streaming STT while the LLM's text chunks flow back into streaming TTS — this crossing STT → LLM → TTS path is what holds p50 first-audio-byte at 425 ms against the sub-500 ms target, with barge-in interruption handled at the orchestration layer.
 
 ```
-Latency Budget (pipeline, target p50 < 450ms):
+Latency Budget (pipeline, target p50 < 500ms, p99 < 1000ms,
+counted from the moment turn detection ends the turn, after the 900 ms of silence):
   STT streaming (Deepgram partial ready): 50ms
   LLM first token (Sonnet 4.6 streaming): 180ms
   TTS first chunk (ElevenLabs Flash):      75ms
   Audio buffering + Pipecat overhead:      80ms
   Twilio audio delivery:                   40ms
   Total p50:                              425ms
-  Total p99 (with tool call):             900ms (with filler phrase)
+  Planned p99 (with tool call):           900ms (measured: 880ms)
 ```
 
 **In plain terms.** "First-audio-byte latency is a plain sum, not a max — every stage in the chain
@@ -702,11 +703,6 @@ class VoiceAgentPipeline:
         """
         self._conversation.append({"role": "user", "content": transcript})
 
-        # Start filler phrase immediately if tool call is likely
-        filler_needed = self._likely_needs_tool(transcript)
-        if filler_needed:
-            yield await self._synthesize_filler("One moment while I look that up.")
-
         llm_text = ""
         tool_results: list[str] = []
 
@@ -730,16 +726,17 @@ class VoiceAgentPipeline:
                             self._speaking = True
                             yield tts_chunk
                     elif event.type == "tool_use":
-                        result = await self._execute_tool(event.name, event.input)
-                        tool_results.append(result)
+                        # Play a filler only when the lookup needs more than 300 ms
+                        lookup = asyncio.create_task(self._execute_tool(event.name, event.input))
+                        done, _ = await asyncio.wait({lookup}, timeout=0.3)
+                        if not done:
+                            self._speaking = True
+                            yield await self._synthesize_filler("One moment while I look that up.")
+                        tool_results.append(await lookup)
 
         if llm_text:
             yield await self._tts_chunk(llm_text)
         self._speaking = False
-
-    def _likely_needs_tool(self, text: str) -> bool:
-        keywords = ["claim", "payment", "status", "bill", "policy", "balance"]
-        return any(k in text.lower() for k in keywords)
 
     async def _synthesize_filler(self, text: str) -> bytes:
         return await self._tts.synthesize(text)
@@ -925,26 +922,33 @@ FIXED_SILENCE_MS = 900   # with semantic completeness gate
 **Pitfall 2 — Filler phrase mismatch breaks conversation flow:**
 
 ```python
+import asyncio
+from typing import Any, AsyncIterator
+
+
 # BROKEN: Generic filler "Let me check that for you" used for every tool call,
 # even when the LLM already has the answer cached and responds in 100ms.
 # User hears filler, then immediate answer — sounds broken.
-async def broken_filler(pipeline: Any) -> None:
+async def broken_filler(pipeline: Any) -> AsyncIterator[bytes]:
+    answer = asyncio.create_task(pipeline.llm_response())
     yield await pipeline.tts("Let me check that for you.")   # always played
-    yield await pipeline.llm_response()
+    yield await answer
 
-# FIX: Only play filler when tool call latency will be >300ms.
-# Measure tool call p50 from monitoring; apply filler only when likely slow.
-async def fixed_filler(pipeline: Any, query: str) -> None:
-    needs_tool = pipeline.predict_tool_needed(query)
-    if needs_tool:
-        # Start filler immediately; LLM runs in parallel
-        filler_task = asyncio.create_task(pipeline.tts("One moment..."))
-        llm_task = asyncio.create_task(pipeline.llm_response())
-        await filler_task   # play filler
-        yield await llm_task
-    else:
-        yield await pipeline.llm_response()   # fast path, no filler
+# FIX: Give the answer 300 ms. Play filler only when it is not there by then.
+async def fixed_filler(pipeline: Any, filler_after_s: float = 0.3) -> AsyncIterator[bytes]:
+    answer = asyncio.create_task(pipeline.llm_response())
+    done, _ = await asyncio.wait({answer}, timeout=filler_after_s)
+    if not done:
+        yield await pipeline.tts("One moment...")   # the lookup goes on meanwhile
+    yield await answer
 ```
+
+Example times: a filler phrase takes 1,000 ms to play. A cached answer is ready after 100 ms.
+With a filler each time, the caller hears that answer after 1,000 ms. With the 300 ms rule the caller
+hears it after 100 ms. A slow lookup takes 1,500 ms: the filler starts at 300 ms and ends at 1,300 ms, so
+the caller waits in silence for 500 ms in total and not for 1,500 ms.
+
+<!-- clip filler-gets-out-of-the-fast-answers-way -->
 
 **Pitfall 3 — Recording consent and PII in logs:**
 
@@ -959,9 +963,9 @@ def broken_log(transcript: str) -> None:
 import re
 def fixed_log_redacted(transcript: str) -> None:
     import logging
-    redacted = re.sub(r'\b\d{9}\b', '[SSN]', transcript)          # SSN
-    redacted = re.sub(r'\b\d{16}\b', '[CARD]', redacted)          # card number
-    redacted = re.sub(r'\b\d{3}-\d{2}-\d{4}\b', '[SSN]', redacted)
+    # 13 to 19 digits, with or without spaces and hyphens. Run it before the SSN rule.
+    redacted = re.sub(r'\b\d(?:[ -]?\d){12,18}\b', '[CARD]', transcript)
+    redacted = re.sub(r'\b\d{3}[ -]?\d{2}[ -]?\d{4}\b', '[SSN]', redacted)
     logging.info(f"Call transcript: {redacted}")
 ```
 
@@ -973,22 +977,22 @@ def fixed_log_redacted(transcript: str) -> None:
 | Automation rate | 0% | 68% fully automated |
 | Avg handle time | 4 min 20 sec | 1 min 55 sec (automated) |
 | First-call resolution | 42% | 71% |
-| p50 first-audio-byte | N/A (human) | 425 ms |
-| p99 first-audio-byte | N/A | 880 ms (with tool call) |
+| p50 first-audio-byte (after turn detection) | N/A (human) | 425 ms |
+| p99 first-audio-byte (after turn detection) | N/A | 880 ms (with tool call) |
 | DTMF payment flow rate | 30% | 100% (compliance) |
 | Customer satisfaction | 3.9/5 | 4.2/5 |
 | Cost per call (automated) | $4.80 (labor) | $0.27 (STT+LLM+TTS) |
-| Monthly infra cost | $576,000 (labor) | $14,200 |
+| Monthly cost (26 working days) | $374,400 (labor) | $14,200 infra + $119,808 labor for the other 32% |
 | STT API cost reduction | — | 63% (VAD gating) |
 
-**Put simply.** "Voice-agent cost is billed per *minute of conversation*, not per request — so the
-unit economics are handle time multiplied by a per-minute rate, and shortening the call is
-mathematically identical to negotiating a discount."
+**Put simply.** "Voice-agent cost follows the *minutes of conversation* more than the number of
+requests. So estimate it as handle time multiplied by a blended rate per minute. A call that is 10%
+shorter saves about as much as a rate that is 10% lower."
 
-This is the one place voice diverges sharply from text agents. A text agent's cost tracks tokens; a
-voice agent's cost tracks wall-clock duration, including the silence. Every second the user spends
-listening to a filler phrase or waiting out a turn-detection timer is a second you are billed for at
-all three stages at once.
+This is the one place voice diverges sharply from text agents. A text agent's cost tracks tokens; most of
+a voice agent's cost tracks the duration of the call. The parts differ in detail. VAD gating keeps
+silence away from STT, so silence costs less than speech, but the phone line and any session with a price
+per minute (§4.5) run on. Backend model tokens and tool calls are billed apart from the time.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1003,7 +1007,7 @@ all three stages at once.
   handle time = 1 min 55 s = 115 s = 115 / 60 = 1.9167 min
 
   cost at the hybrid band's low end:  1.9167 x $0.10 = $0.192
-  cost at the hybrid band's midpoint: 1.9167 x $0.14 = $0.268  -> the $0.27 in the table
+  cost at the rate of this stack:     1.9167 x $0.14 = $0.268  -> the $0.27 in the table
   cost at the hybrid band's high end: 1.9167 x $0.20 = $0.383
 
   savings per automated call = $4.80 - $0.27       = $4.53
@@ -1011,9 +1015,13 @@ all three stages at once.
 
   automated calls per day    = 3,000 x 68%         = 2,040
   savings per day            = 2,040 x $4.53       = $9,241
-  savings per year           = 2,040 x 365 x $4.53 = $3,373,038
+  savings per month          = 26 x $9,241         = $240,266   (26 working days)
 
-  monthly labor -> monthly infra: $576,000 -> $14,200 = $561,800 saved, a 97.5% cut
+  labor before               = 3,000 x 26 x $4.80  = $374,400 per month
+  infra after                = 2,040 x 26 x $0.268 = $14,215, the $14,200 in the table
+  labor after                = 960 x 26 x $4.80    = $119,808 per month
+  saved                      = 374,400 - 14,200 - 119,808 = $240,392, a 64% cut
+                               ($240,266 above is the same saving with $0.27 in place of $0.268)
 ```
 
 Notice how sensitive the whole model is to that single 115-second figure. The same call at 3 minutes
@@ -1036,7 +1044,7 @@ Sensitive data must never enter the LLM context, STT transcript, or application 
 End-to-end models achieve 200-500ms latency vs 800-1500ms for pipelines, and handle prosody, emotion, and laughter natively. Pipelines offer: model swap flexibility (best STT + best LLM + custom TTS voice), cost control (can use cheaper models for parts of the pipeline), multilingual support, and voice cloning (ElevenLabs custom voice). Choose end-to-end when latency is the primary concern and you are on a single-vendor stack; choose pipeline when you need custom voice brand, multilingual support, or the cheapest cost-per-call.
 
 **Q: How do you handle the latency spike caused by tool calls mid-conversation?**
-Tool calls (database lookups, API calls) add 100-500ms to response latency, which users hear as unnatural silence. Two mitigation strategies: (1) Filler phrases — when the agent predicts a tool call is needed based on the query, immediately synthesize and stream a short filler phrase ("One moment while I pull that up") while the tool call executes in parallel; the filler buys 1-2 seconds of natural audio. (2) Pre-fetch — for common queries (claim status, billing), pre-warm a cache with the customer's data at call start using their authenticated caller ID, so the tool call response is already cached by the time the user asks.
+Tool calls (database lookups, API calls) add 100-500ms to response latency, which users hear as unnatural silence. Two mitigation strategies: (1) Filler phrases — start the tool call, and when the answer is not there after about 300 ms, stream a short filler phrase ("One moment while I pull that up") while the tool call goes on; the filler buys 1-2 seconds of natural audio. (2) Pre-fetch — for common queries (claim status, billing), pre-warm a cache with the customer's data at call start using their authenticated caller ID, so the tool call response is already cached by the time the user asks.
 
 **Q: What are the key differences between Twilio Streams and LiveKit for building voice agents?**
 Twilio Streams provides the PSTN/SIP termination (phone number → WebSocket audio) but is not a full media server; you handle all audio processing in your application. LiveKit is a full media server (WebRTC) with SDKs for browser, mobile, and telephony; it handles the complex audio routing, echo cancellation, and multi-party mixing. For call center agents (inbound telephone), Twilio Streams + Pipecat is the standard stack. For web-based voice chat (no phone), LiveKit + Pipecat is preferred. LiveKit supports SIP trunk integration for telephony as well, enabling a unified stack.

@@ -369,6 +369,10 @@ tenant's `tier`/`cell_id` — provisioning, promotion, migration — deletes the
 the registry update commits, and deletes it again after a short delay, before it reports success.
 Valkey is not part of the database transaction, and a gateway that read the old row can write it
 back after the first delete.
+A gateway that stalls for longer than the delay can still write the old
+row after the second delete. In that case the 60-second TTL ends the stale route.
+
+<!-- clip old-route-slips-between-two-deletes -->
 
 ### 4.3 BROKEN -> FIXED: The Shared Cache Key That Leaks Across Tenants
 
@@ -539,21 +543,22 @@ flowchart LR
 distinct shard assignments is `C(10,2) = 45`. Two tenants land on the **exact same pair**
 (full overlap — worst case, both partitions saturated together) with probability `1/45 ≈
 2.2%`. They share **at least one** partition (partial contention) with probability
-`1 - C(8,2)/C(10,2) = 1 - 28/45 = 17/45 ≈ 37.8%`. Applied to a standard cell of 479 tenants:
+`1 - C(8,2)/C(10,2) = 1 - 28/45 = 17/45 ≈ 37.8%`. A standard cell has 479 tenants, so a
+saturating tenant has 478 co-tenants. These are the expected numbers of affected co-tenants:
 
 ```
 Without shuffle sharding (one shared pool):
-  a saturating tenant affects up to               479 co-tenants   (100%)
+  a saturating tenant affects up to               478 co-tenants   (100%)
 
 With shuffle sharding (N=10, K=2):
-  full-overlap exposure:      479 x (1/45)   ≈     11 co-tenants   (2.2%)
-  partial-overlap exposure:   479 x (17/45)  ≈    181 co-tenants   (37.8%)
+  full-overlap exposure:      478 x (1/45)   ≈     11 co-tenants   (2.2%)
+  partial-overlap exposure:   478 x (17/45)  ≈    181 co-tenants   (37.8%)
 ```
 
 Shuffle sharding does not eliminate the noisy-neighbor problem — 181 tenants still share
 *some* capacity with a saturating tenant, and that is worth stating plainly rather than
-overselling the technique. What it buys is a **~44x reduction in worst-case full contention**
-(479 down to 11) using nothing but a hash function and a partitioned pool, no additional
+overselling the technique. What it buys is a **45x reduction in expected full contention**
+(478 co-tenants down to about 11) using nothing but a hash function and a partitioned pool, no additional
 infrastructure. AWS's Builders' Library describes exactly this trade under "workload isolation
 using shuffle-sharding" — the same statistical-isolation argument, generalized past its DNS
 origin.
@@ -568,12 +573,11 @@ public class ShuffleShardAssignment {
     /** Deterministic: the same tenant always resolves to the same 2 partitions,
      * so a retry or a second request from the same tenant lands predictably. */
     public Set<Integer> partitionsFor(String tenantId) {
-        long h = Hashing.murmur3_128().hashString(tenantId, UTF_8).asLong();
+        // java.util.Random: its algorithm is part of its specification, so each JVM gives the same picks
+        Random picks = new Random(Hashing.murmur3_128().hashString(tenantId, UTF_8).asLong());
         Set<Integer> shards = new LinkedHashSet<>();
-        long seed = h;
         while (shards.size() < SHARDS_PER_TENANT) {
-            shards.add((int) (Math.floorMod(seed, PARTITIONS)));
-            seed = seed * 6364136223846793005L + 1442695040888963407L;   // LCG step
+            shards.add(picks.nextInt(PARTITIONS));
         }
         return shards;
     }
@@ -909,7 +913,7 @@ surfaced only when a Globex employee reported seeing an unfamiliar task title. A
 inspector plus a failing-by-default test) rather than a monitoring rule, because a monitoring
 rule can only alert on a leak it already anticipates the shape of.
 
-**2. A single per-tenant Micrometer label multiplied Prometheus's series count 45x in three
+**2. A single per-tenant Micrometer label multiplied Prometheus's series count 46x in three
 days.** A histogram intended to give per-tenant latency visibility was labeled
 `{tenant_id, endpoint, status}` with the *raw* `tenant_id` — 20,000 distinct values — across
 roughly 40 endpoints and 5 status buckets, a theoretical ceiling near 4 million series from one
@@ -1025,11 +1029,11 @@ explicit invalidation, is the mistake — it turns every ordinary tier change in
 window of stale routing instead of an exceptional one.
 
 **Q: What does shuffle sharding actually buy you, and what does it not fix?**
-**Short:** It cuts worst-case full-overlap blast radius ~44x; partial contention still remains.
+**Short:** It cuts the expected number of tenants that share all partitions with a loud one by 45x; partial contention remains.
 
 With `N=10` partitions and `K=2` assigned per tenant, two tenants share both partitions with
-probability `1/45`, versus 100% co-exposure in a single shared pool — a roughly 44x reduction in
-the worst case (479 down to about 11 tenants at full overlap, in this design's standard cell).
+probability `1/45`, versus 100% co-exposure in a single shared pool. In this design's standard cell
+the expected number of fully exposed co-tenants falls 45x, from 478 to about 11.
 It does not eliminate contention: about 38% of a cell's tenants still share *at least one*
 partition with any given tenant, so a saturating workload still degrades a meaningful subset,
 just a much smaller and randomized one instead of the whole cell. It is a statistical isolation

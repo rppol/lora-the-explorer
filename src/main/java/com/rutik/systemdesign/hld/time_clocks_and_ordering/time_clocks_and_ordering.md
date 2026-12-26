@@ -152,8 +152,8 @@ Lamport time so that a "leave" received before its "join" can be ordered correct
 
 ### 4.4 Vector Clocks and Version Vectors
 
-One counter per participant. Comparing two vectors tells you exactly one of three things:
-A before B, B before A, or **concurrent**. That third answer is what Lamport clocks cannot
+One counter per participant. Comparing two vectors tells you exactly one of four things:
+equal, A before B, B before A, or **concurrent**. That last answer is what Lamport clocks cannot
 give, and it is what lets a store keep both conflicting writes ("siblings") instead of
 silently dropping one. The 2007 Dynamo paper (SOSP) used vector clocks for this, and the
 application merged the siblings, the canonical example being a shopping-cart union. The
@@ -425,9 +425,9 @@ class HLC:
         return (self.l, self.c)
 ```
 
-Two properties matter for design. First, `l` never runs behind the local wall clock and
-stays within the real clock skew of it, so HLC timestamps can be used for "read as of
-10:00:00". Second, a receiver's timestamp is always larger than the sender's, so causality
+Two properties matter for design. First, `l` never runs behind the local wall clock. It
+runs ahead of it by at most the clock skew between the nodes plus any backward step of a clock, so
+HLC timestamps can be used for "read as of 10:00:00". Second, a receiver's timestamp is always larger than the sender's, so causality
 is preserved even when the receiver's clock is slow. A production implementation also
 **rejects** a received `ml` that is further ahead of its own wall clock than the
 configured maximum offset, so that one node with a wildly wrong clock cannot drag the
@@ -483,7 +483,7 @@ WHERE order_id = :id AND updated_at < :host_now;
 ```
 
 Two problems. A host whose clock is 300 ms fast makes its update "win" against any update
-issued in the following 300 ms. A host whose clock is slow cannot overwrite a value written
+that a host with a correct clock issues in the following 300 ms. A host whose clock is slow cannot overwrite a value written
 by a fast host until its own clock catches up, so updates are dropped silently and the
 statement reports zero rows as if nothing was wrong.
 
@@ -688,6 +688,8 @@ forward and drops every real event as late. *Fix:* clamp device time to a window
 ingest time (for example, accept it only within 24 hours behind and 5 minutes ahead of
 receipt, else use ingest time), and record which source the event time came from.
 
+<!-- clip one-future-event-closes-the-windows -->
+
 **Assuming cross-partition order.** An order-created event goes to partition 3 and its
 order-cancelled event, keyed by a different field, goes to partition 7. A consumer
 processes the cancel first, finds no order, drops it, then creates the order. *Fix:* key
@@ -778,8 +780,8 @@ enough for tiebreaks and replicated state machines but not for detecting conflic
 **Q: When do you need vector clocks instead of Lamport clocks?**
 **Short:** When you must detect that two updates were concurrent, so you can keep and merge both instead of silently picking one.
 
-A vector clock has one counter per writer, and comparing two vectors returns before, after
-or concurrent. That third answer lets a multi-master store keep both versions as siblings
+A vector clock has one counter per writer, and comparing two vectors returns equal, before,
+after or concurrent. That last answer lets a multi-master store keep both versions as siblings
 and hand them to the application to merge, as the Dynamo paper did for shopping carts. The
 cost is metadata that grows with the number of writers and extra client work on every read
 that returns siblings. If a deterministic winner is acceptable, a Lamport or HLC timestamp
@@ -1048,9 +1050,13 @@ status_rank)` and applies an event only if its version is higher. A CANCELLED th
 arrives before CREATED is stored as a tombstone with its rank, so the later CREATED is
 absorbed rather than starting a pick.
 
-**5. A final check at the point of truth.** Before a picker starts, the pick gate re-reads
-the order's version from the home Region. This is the same lesson as fencing: the last
-check happens at the resource that would otherwise be corrupted.
+**5. A final check at the point of truth.** Before a picker starts, the pick gate writes
+PICKING in the home Region: `UPDATE orders SET status = 'PICKING', status_rank = 50, version =
+version + 1 WHERE order_id = :id AND version = :seen_version AND status_rank < 50`. Zero rows mean
+that the order has changed, so nobody picks it until the gate has read it again. The check and
+the write are one statement, so no cancel can commit between them. A later cancel triggers the
+pick-stop. This is the same lesson as fencing: the last check happens at the resource that would
+otherwise be corrupted.
 
 ### Design Decisions and Tradeoffs
 
@@ -1059,7 +1065,7 @@ check happens at the resource that would otherwise be corrupted.
 | Home-Region writes instead of multi-master LWW | Removes cross-Region conflicts for order state | Cross-Region cancels pay one extra round trip |
 | Status rank instead of timestamps | Order of arrival stops mattering for status | Every new status needs a rank, reviewed as a schema change |
 | Partition by `order_id` for all events | Per-order order from the log | None in practice; one order is never a hot key |
-| Pick gate re-check | Closes the race between cancel and pick start | One extra in-Region read per pick |
+| Pick gate writes PICKING under a version check | Closes the race between cancel and pick start | One extra write in the home Region per pick |
 | Keep `updated_at` | Humans, audit and reporting need wall time | None; it simply no longer decides anything |
 
 ### Metrics and Results (Illustrative)

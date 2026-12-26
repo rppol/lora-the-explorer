@@ -17,7 +17,7 @@ This file is the decoding-algorithm half of the picture. For the serving-engine 
 
 > **One-line analogy**: Speculative decoding is like a junior associate drafting an entire memo while the partner reads it once and either signs off on whole paragraphs or strikes out at the first sentence that's wrong — the partner never writes word-by-word, but every word in the final memo is one the partner approved.
 
-**Mental model**: The target model's real bottleneck during decode is *loading 140GB of weights from HBM to compute one token*. That weight-load cost is paid once per forward pass, almost independent of how many tokens are in that pass (up to a point — see the roofline discussion in the parent [README §6](inference_and_decoding.md)). So if a forward pass can verify 5 tokens at once instead of producing 1, you get up to 5 tokens of output for the price of 1 weight-load. The draft mechanism's only job is to propose tokens the target is *likely to agree with* — the better the agreement (acceptance rate α), the closer you get to that 5×.
+**Mental model**: The target model's real bottleneck during decode is *loading 140GB of weights from HBM to compute one token*. That weight-load cost is paid once per forward pass, almost independent of how many tokens are in that pass (up to a point — see the roofline discussion in the parent [README §6](inference_and_decoding.md)). So if a forward pass can verify 5 tokens at once instead of producing 1, you get up to 6 tokens of output for the price of 1 weight-load: the 5 guesses and the bonus token of Section 6.2. The draft mechanism's only job is to propose tokens the target is *likely to agree with* — the better the agreement (acceptance rate α), the closer you get to that 6×.
 
 **Why it matters**: This is one of the highest-frequency "explain a real speedup technique end-to-end" questions in senior LLM infra interviews, because it touches sampling theory (why is it exact?), systems (why is verification cheap?), and production judgment (when does it backfire?) in one topic. Interviewers also increasingly probe the *newer* draft mechanisms (EAGLE, Medusa, MTP) because they're what production systems actually run in 2025-26 — vanilla "small LLM as draft" is now the textbook baseline, not the deployed system.
 
@@ -28,7 +28,7 @@ This file is the decoding-algorithm half of the picture. For the serving-engine 
 ## 3. Core Principles
 
 1. **Exactness via rejection sampling.** The accept/reject rule reproduces the target's exact marginal distribution — speculative decoding never trades quality for speed (Section 6.1). Any implementation that "approximates" this (e.g., always accepting the draft's argmax) is a *different, lossy* algorithm, not speculative decoding.
-2. **Verification is parallel; drafting is sequential.** The draft step(s) are still autoregressive and pay their own (smaller) sequential cost. The target's verification of K tokens is one parallel pass. Total speedup = (expected accepted tokens) / (1 + draft overhead), not just "K×".
+2. **Verification is parallel; drafting is sequential.** The draft step(s) are still autoregressive and pay their own (smaller) sequential cost. The target's verification of K tokens is one parallel pass. Total speedup = (expected tokens per round) / (1 + draft overhead), not just "K×".
 3. **Tokenizer identity is non-negotiable.** Draft and target must share a tokenizer — token IDs are compared directly during verification. This rules out cross-vocabulary "small model as draft" pairings without retokenization, which is why same-family models (Llama 3 8B → Llama 3 70B) dominate.
 4. **Acceptance rate α is the single most important production metric.** Expected speedup is a monotonic function of α (Section 6.2); below a break-even α (≈0.45 for K=4), speculation is a net slowdown. Production systems track a rolling α and adapt K or disable speculation entirely.
 5. **The draft mechanism doesn't have to be a model.** Extra heads on the target (Medusa, MTP), early-exit subsets of the target's own layers (self-speculative), or a hash lookup into the prompt (prompt-lookup) are all valid "draft" sources — the only requirement is producing candidate tokens cheaply.
@@ -113,7 +113,7 @@ The ratio `p/q` is the whole rule. If the target likes the token at least as muc
 
 | Symbol | What it is |
 |--------|------------|
-| `x_i` | The i'th token the draft proposed, at position i of the K-token chain |
+| `x_i` | The draft token at position i of the K-token chain, counted from 0, so i draft tokens stand before it |
 | `q(x_i)` | How likely the *draft* thought that token was. The proposal probability |
 | `p(x_i)` | How likely the *target* thinks it is, scored in the single verify pass |
 | `p / q` | "Overconfidence factor." `>= 1` = draft undersold it; `< 1` = draft oversold it |
@@ -367,7 +367,7 @@ Every dense-looking piece of `(1 - α^(K+1)) / (1 - α)` is just the closed form
 | `α` | Per-token acceptance probability. Share of proposed tokens the target keeps |
 | `K` | How many tokens the draft proposes per round (`num_speculative_tokens`) |
 | `α^i` | Probability the run survives all the way to depth `i`. Compounds, so it decays fast |
-| `1 + α + α² + ... + α^K` | Expected accepted length. The sum the closed form collapses |
+| `1 + α + α² + ... + α^K` | Expected tokens per round: the accepted guesses plus the 1 token the target always adds. The accepted guesses alone are `α + ... + α^K` |
 | `α^(K+1)` | The tail you never get to collect, because you only drafted `K` tokens |
 | `(1 - α^(K+1)) / (1 - α)` | Closed form of that geometric sum — one division instead of `K` additions |
 | `E[accepted]` | Tokens emitted per target forward pass. This is the raw speedup, before draft cost |
@@ -504,7 +504,9 @@ There is **no extra model and no extra forward pass for drafting at all** — it
 
 Self-speculative decoding uses the **target model itself** as the draft, by running only a subset of its layers — typically the first `k` of `L` total layers, exiting early. Meta's LayerSkip (2024) trains the model with **layer dropout** (randomly skipping later layers during training, with dropout probability increasing by depth) plus an **early-exit loss** (every layer's hidden state is trained to be usable by the final LM head), so that an early-exit forward pass at layer `k` produces a *reasonable* (not just noise) token distribution.
 
-At inference: the draft pass runs layers `1..k` and exits early to produce K draft tokens; the verify pass runs the *full* `1..L` layers. Because the draft pass is literally a prefix of the verify pass's computation, **the KV cache and activations for layers `1..k` can be shared/reused between the two passes** — no duplicated weights, no separate deployment, and tokenizer matching is automatic since it's the same model and vocabulary.
+At inference: the draft pass runs layers `1..k` and exits early to produce K draft tokens; the verify pass covers the *full* `1..L` stack, but computes only layers `k+1..L` for the drafted positions. Because the draft pass is literally a prefix of the verify pass's computation, **the KV cache and activations for layers `1..k` can be shared/reused between the two passes** — no duplicated weights, no separate deployment, and tokenizer matching is automatic since it's the same model and vocabulary.
+
+<!-- clip draft-work-continues-through-later-layers -->
 
 The tradeoff: this requires the target model to have been *trained or fine-tuned* with layer dropout + early-exit losses (you can't bolt this onto an arbitrary off-the-shelf checkpoint and expect a good early-exit distribution). Reported α ≈ 0.6–0.8 depending on exit depth `k`.
 
@@ -571,7 +573,7 @@ class SpeculativeDecodingMonitor:
         return self._current_k
 ```
 
-**Three conditions that should disable speculation for a request**, all stemming from the same root cause (the draft and target operate on different effective distributions, breaking the rejection-sampling independence assumption):
+**Three conditions that should disable speculation for a request.** A gap between draft and target is not a fault by itself: the proof in Section 6.1 holds for any `q`, and a poor `q` costs only speed. The first and the third condition lose time. The second makes the output wrong, because `p` itself is scored on the wrong history:
 
 ```python
 from __future__ import annotations
@@ -595,21 +597,21 @@ def fixed_temperature_match() -> dict:
 
 
 # BROKEN: speculative decoding + repetition/presence/frequency penalty
-# or logit_bias. These processors modify logits based on the GENERATION
-# HISTORY SO FAR. After the first rejection, the draft's history and the
-# target's history diverge — the two models are no longer scoring the
-# SAME logit-modification state, silently corrupting the target
-# distribution the rejection-sampling proof assumed.
+# or logit_bias. The penalties depend on the tokens before each position.
+# The verify pass must apply them for the prefix of each position; one
+# shared history gives a wrong target distribution. logit_bias is the same
+# at each position, but the verify pass must add it too.
 def broken_with_logit_processors(sampling_params: dict) -> dict:
     return {**sampling_params, "speculative_decoding": True}
 
 
-# FIX: disable speculative decoding for any request using stateful
+# FIX: disable speculative decoding for any request using these
 # logit processors. This is the most common SD-disabled-in-prod reason.
 def fixed_route_around_logit_processors(sampling_params: dict) -> dict:
     has_logit_processors = (
         sampling_params.get("repetition_penalty", 1.0) != 1.0
         or sampling_params.get("presence_penalty", 0.0) != 0.0
+        or sampling_params.get("frequency_penalty", 0.0) != 0.0
         or sampling_params.get("logit_bias") is not None
     )
     return {**sampling_params, "use_speculative_decoding": not has_logit_processors}
@@ -707,7 +709,7 @@ Compare that 37.5% to the ~1.4% FLOPs-ratio estimate a capacity plan would have 
 
 **Do NOT use (or auto-disable) when:**
 - Open-ended creative generation at high temperature — α often <0.5, near the break-even point.
-- Requests use stateful logit processors (repetition/presence/frequency penalties, logit_bias) without grammar-aware/processor-aware integration (Section 6.9).
+- Requests use logit processors (repetition/presence/frequency penalties, logit_bias) and the engine has no processor-aware verification (Section 6.9).
 - Very short expected outputs (<50 tokens) — draft overhead dominates.
 - Batch size is already large (32-64+) and the system is throughput-bound rather than latency-bound — the draft model's own batched cost eats the gains.
 
@@ -717,7 +719,7 @@ Compare that 37.5% to the ~1.4% FLOPs-ratio estimate a capacity plan would have 
 
 1. **Draft model quality gap on out-of-domain queries.** A general-purpose draft (e.g., Llama-3.2-1B) might hit α≈0.71 on Python but only α≈0.28 on SQL (different vocabulary/structure distribution). If α drops below the auto-disable threshold, requests silently fall back to standard decoding — but only *after* a warm-up window of low-acceptance requests has already paid the overhead. **Fix**: task-specific draft models, or switch to prompt-lookup/ngram decoding for highly structured, copy-heavy tasks (SQL, code edits) where it can reach α≈0.8+ with zero model cost.
 2. **Temperature mismatch between draft and target** (Section 6.9) — the single most common "speculative decoding is slower than baseline" bug report. Always verify the draft samples at the *same* temperature as the target, or use a serving engine that does this automatically.
-3. **Logit processors silently corrupt the rejection-sampling guarantee.** Repetition penalty, presence/frequency penalties, and logit_bias are *stateful* — they depend on generation history, which diverges between draft and target after the first rejection. Either implement processor-aware verification (advance both models' penalty state consistently) or disable SD for these requests.
+3. **Logit processors silently corrupt the rejection-sampling guarantee.** Repetition, presence and frequency penalties are *stateful*: they depend on the tokens before each position. A verify pass that uses one history for all K positions scores a wrong target distribution. `logit_bias` is the same at each position, but the verify pass must add it too. Either implement processor-aware verification (each position gets the penalty for its own prefix) or disable SD for these requests.
 4. **Enabling SD for prefill-dominated, short-output requests.** A 32K-token RAG prompt with a 10-token "yes/no" answer gains nothing — the decode phase is too short to amortize even a 1B-parameter draft's overhead. Gate on expected output length.
 5. **Tree size tuned on a benchmark, not your traffic.** Medusa/EAGLE tree shapes that maximize throughput on a code benchmark can be oversized for chat traffic, where most branches are rejected — wasted verification compute. Tune tree width/depth against your *production* token distribution, not a published benchmark's.
 6. **Forgetting KV cache overhead for independent draft models at scale.** A 1B draft model's own KV cache, multiplied across hundreds of concurrent sequences, is not free — factor it into the capacity plan alongside the target's KV cache (see [kv_cache_optimization.md](kv_cache_optimization.md)).
@@ -776,8 +778,8 @@ Lookahead decoding reframes greedy decoding as solving y_i = f(prompt, y_1..y_{i
 When the task has high input/output token overlap — RAG answers quoting source documents, code editing where most of the file is unchanged, summarization, or grammar correction. Prompt-lookup searches the prompt/context for the most recent generated n-gram and proposes whatever followed it in the source as the draft — a hash lookup with essentially zero cost, no extra model, no extra forward pass. Acceptance is bimodal: 0.6-0.9+ when overlap is real, near 0 for creative generation with no overlap (where it should be disabled). Many production systems run it alongside a model-based draft as a "free roll" since the marginal cost is negligible.
 
 **Q9: Walk through what goes wrong if you enable speculative decoding alongside repetition penalty.**
-**Short:** Repetition penalty's stateful history diverges between draft and target after the first rejection, breaking the rejection-sampling proof and degrading quality.
-Repetition penalty modifies logits based on the tokens generated *so far* — it's stateful. The draft model applies the penalty based on ITS generated prefix; the target model verifies against ITS generated prefix. After the first token rejection, these prefixes diverge — the draft and target are now scoring logits under different penalty states, which breaks the independence assumption the rejection-sampling proof relies on (it assumes p and q are computed over the *same* effective distribution modulo the draft/target gap). The practical symptom is subtle output-quality degradation that's hard to attribute. The fix is either processor-aware verification (keep draft and target penalty states synchronized) or — what most production systems do — disable speculative decoding for any request using repetition/presence/frequency penalties or logit_bias.
+**Short:** A repetition penalty depends on the tokens before each position. A verify pass that uses one history for all positions scores a wrong target distribution, so the output changes.
+Repetition penalty modifies logits based on the tokens generated *so far* — it's stateful. The verify pass scores K positions at one time, and each position needs the penalty for its own prefix, with the draft tokens before it. An engine that uses one history for all positions, or keeps the penalty state of rejected tokens, computes a wrong `p`. The proof in Section 6.1 allows any `q`, but it needs the true `p`. The practical symptom is subtle output-quality degradation that's hard to attribute. The fix is either processor-aware verification (apply the penalty at each position with that position's own prefix, and drop the state of rejected tokens) or — what most production systems do — disable speculative decoding for any request using repetition/presence/frequency penalties or logit_bias.
 
 **Q10: What is DeepSeek-V3's multi-token prediction (MTP) and why is it interesting beyond just "another speculative decoding method"?**
 **Short:** DeepSeek-V3's multi-token prediction modules are trained jointly with the main model during pretraining, giving a well-calibrated draft with about 0.85-0.9 acceptance.
@@ -793,7 +795,7 @@ K should be adaptive, not static, because acceptance rate α — and therefore t
 
 **Q13: A team reports speculative decoding made their P99 latency WORSE, not better. What's your debugging approach?**
 **Short:** Debugging worse P99 under speculation starts with checking acceptance rate against the break-even threshold, then logit processors, then batch size, then output length.
-First check the acceptance rate by request type — if it's below the break-even threshold (~0.45 for K=4), the draft overhead is structurally exceeding the gains; the fix is task-aware routing or auto-disable. Second, check for logit processors (repetition penalty, logit_bias) on the affected requests — these break the rejection-sampling guarantees and commonly cause both quality and latency regressions. Third, check concurrent batch size — at high concurrency the draft model's own batched forward pass (K × batch_size tokens) becomes bandwidth-significant; verify a `num_speculative_tokens_per_batch_size` schedule is configured. Finally, check output length distribution — if P99-latency requests are short-output (<50 tokens), the draft overhead never amortizes for them specifically even if average-case numbers look fine.
+First check the acceptance rate by request type — if it's below the break-even threshold (~0.45 for K=4), the draft overhead is structurally exceeding the gains; the fix is task-aware routing or auto-disable. Second, check for logit processors (repetition penalty, logit_bias) on the affected requests: a verify pass that applies them wrongly scores a wrong target distribution, and this can cause both quality and latency regressions. Third, check concurrent batch size — at high concurrency the draft model's own batched forward pass (K × batch_size tokens) becomes bandwidth-significant; verify a `num_speculative_tokens_per_batch_size` schedule is configured. Finally, check output length distribution — if P99-latency requests are short-output (<50 tokens), the draft overhead never amortizes for them specifically even if average-case numbers look fine.
 
 **Q14: Compare the engineering cost and acceptance rate of self-speculative decoding (LayerSkip) vs. an independent draft model.**
 **Short:** Self-speculative decoding shares the target's own early layers as the draft with zero extra deployment footprint, but requires the target be trained for early exit.
@@ -852,7 +854,7 @@ Only TPOT (decode). TTFT is dominated by the prefill pass over the input prompt,
 | GPU count (same load) | 8×H100 | 8×H100 | 8×H100 |
 | Cost reduction | — | 65% | 68% |
 
-**What it means.** "The measured 20 ms → 7.8 ms per token is a 2.56× decode win, and you can rebuild that number from nothing but the two acceptance rates in the table — which is the check that tells you the deployment is behaving as theory predicts rather than getting lucky."
+**What it means.** "The measured 20 ms → 7.8 ms per token is a 2.56× decode win. The two acceptance rates give only the tokens per verify pass, before the draft cost. So they set an upper bound for each route, and they cannot confirm the 2.56× by themselves."
 
 Always close this loop after a rollout. A measured speedup that *exceeds* the theoretical ceiling for your α means your acceptance instrumentation is wrong; one that falls far short means overhead you have not accounted for.
 
@@ -878,8 +880,12 @@ Always close this loop after a rollout. A measured speedup that *exceeds* the th
   measured decode speedup = 20.0 / 7.8 = 2.56x
   measured throughput     = 510 / 180   = 2.83x
 
-  2.56x sits between the chat prediction (2.04) and the code prediction (3.01)
-  -- exactly where a mixed traffic blend should land.
+  3.007 and 2.042 are upper bounds: the draft cost is not in them yet.
+  With the example cost c = 0.20 of Section 6.2, one round costs 1 + 5 x 0.20 = 2.00:
+    code  3.007 / 2.00 = 1.50x
+    chat  2.042 / 2.00 = 1.02x
+  So 2.56x needs a cheaper draft, or a second change such as chunked prefill.
+  Measure c and the traffic mix before you credit it all to speculation.
 ```
 
 The chat route's 98%-of-ceiling number is the actionable one: adaptive K correctly held chat at K=3-4, because at α=0.52 the 5th draft token contributes `0.52^5 = 0.038` expected tokens and costs a full draft step. The only way to improve that route is to raise α itself — which is precisely what the EAGLE evaluation below does, lifting chat's ceiling from 2.08 to `1 / (1 - 0.83) = 5.88`.

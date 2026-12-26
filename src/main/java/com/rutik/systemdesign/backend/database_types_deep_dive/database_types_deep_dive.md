@@ -223,7 +223,7 @@ FROM pg_statio_user_indexes;
 **Redis concrete numbers**:
 - Single-threaded event loop: handles 100K+ ops/sec; Redis 6.0 added I/O threads for network (up to 8 threads for I/O, still single-threaded for commands)
 - Max connected clients: 10,000 (configurable)
-- Max database index: 16 (DB 0-15)
+- Databases: 16 by default (DB 0-15), set with `databases` in `redis.conf`
 - Max key expiration precision: milliseconds (PEXPIRE/PTTL)
 
 ### Key-Value Stores — DynamoDB
@@ -325,7 +325,7 @@ each stays under its own 3000/1000 ceiling.
 W + R > RF
 ```
 
-**What it means.** "If the set of nodes you wrote to and the set you read from are guaranteed to overlap in at least one node, then every read is guaranteed to see the latest write."
+**What it means.** "If the set of nodes you wrote to and the set you read from are guaranteed to overlap in at least one node, then every read meets the last write that was acknowledged."
 
 Consistency here is not a property of any single node — it is a property of two *sets* being forced to intersect. That is the entire trick, and it is why the rule is stated as an inequality rather than a configuration flag.
 
@@ -356,8 +356,8 @@ Consistency here is not a property of any single node — it is a property of tw
 
 Pigeonhole is the proof: with only 3 replicas, a write touching 2 and a read touching 2 must
 share at least one node, because `2 + 2 = 4` boxes cannot fit in 3 slots without a collision.
-The overlapping node holds the newest timestamp, and Cassandra's last-write-wins reconciliation
-picks it. This is also why `ONE/ONE` is not "slightly weaker" but *categorically* different —
+The overlapping node holds the acknowledged write. Cassandra returns the value with the highest
+timestamp, so with clocks that differ, an earlier write that carries a higher timestamp still wins. This is also why `ONE/ONE` is not "slightly weaker" but *categorically* different —
 `1 + 1 = 2 ≤ 3` means there exists a legal execution where the read hits neither node that
 took the write.
 
@@ -635,7 +635,9 @@ flowchart LR
 
 **Using PostgreSQL for high-cardinality time-series**: A monitoring platform stored 50 million metrics per day in a PostgreSQL `metrics` table with columns `(metric_name, timestamp, value)`. After 6 months, the table had 9 billion rows. VACUUM could not keep up with dead tuple accumulation. Query performance for "show me the last hour of CPU usage" degraded to 30 seconds despite a `(metric_name, timestamp)` index. Fix: migrate time-series data to TimescaleDB (hypertable with 1-hour chunks) or InfluxDB. Same query: 50ms.
 
-**Cassandra with hot partition**: A team used `user_id` as the partition key for a social media timeline. One user with 10 million followers received millions of writes per second to a single partition. This single partition overwhelmed one node. Fix: use composite partition key `(user_id, time_bucket)` where `time_bucket = floor(timestamp / (24 * 3600))` — daily buckets distribute writes across time.
+**Cassandra with hot partition**: A team used `user_id` as the partition key for a social media timeline. One user with 10 million followers received millions of writes per second to a single partition. This single partition overwhelmed one node. Fix: put a day and a bucket number into the partition key, `(user_id, day, bucket)` with `bucket = hash(post_id) % 100`. The bucket spreads the writes of one moment over 100 partitions, and the day keeps each partition from growing without end. A day alone does not help here, because all writes of the same day still go to one partition. The price is on the read side: a read of one day asks all 100 buckets and merges the answers.
+
+<!-- clip one-key-fills-one-shard -->
 
 **Elasticsearch fielddata OOM**: A team added aggregations on a high-cardinality `user_email` text field. Elasticsearch loaded all unique email addresses into heap as fielddata. With 100 million users, fielddata consumed 8GB of heap, triggering GC storms and OOM. Fix: use `keyword` type (not `text`) for fields used in aggregations; keyword fields use DocValues (on-disk, memory-mapped) instead of fielddata.
 

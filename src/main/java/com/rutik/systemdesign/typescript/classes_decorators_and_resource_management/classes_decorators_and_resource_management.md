@@ -44,7 +44,7 @@ classes, `#private`, `using` — was going to be there anyway.
 
 **Why it matters.** The bins are invisible in a diff. `private password` and `#password` look
 like the same declaration with the same intent, and one survives `JSON.stringify`, `Object.keys`,
-a cast and `obj["password"]` while the other throws a `TypeError` from outside.
+a cast and `obj["password"]` while the other is a syntax error outside the class.
 `constructor(private id: string)` looks shorter than declaring the field, and is the reason
 `node app.ts` refuses to start.
 
@@ -84,7 +84,7 @@ your program *differently*.
 | Mechanism | Enforced by | Visible at runtime | Survives a cast |
 |-----------|-------------|--------------------|-----------------|
 | `private x`, `protected x` | The checker only | Yes — `Object.keys`, `JSON.stringify`, `obj["x"]` | Yes, trivially |
-| `#x` | The JavaScript engine | No — invisible to every reflection API | No, it is a `TypeError` |
+| `#x` | The JavaScript engine | No — invisible to every reflection API | No, `obj.#x` outside the class is a syntax error |
 | Closure variable in the constructor | The engine (scope) | No | No |
 | `WeakMap` keyed by instance | The engine | No, unless the map leaks | No |
 
@@ -150,7 +150,7 @@ flowchart LR
     classDef bad  fill:#2c313a,stroke:#e06c75,color:#abb2bf
     r(["outside code reads<br/>a hidden field"]) --> kind("which declaration<br/>was used?")
     kind --> chk("private modifier:<br/>checker says error 2341") --> esc(["cast or bracket access<br/>reads the value fine"])
-    kind --> eng("hash-name field:<br/>the engine checks<br/>the brand") --> thr(["TypeError, no cast<br/>can reach it"])
+    kind --> eng("hash-name field:<br/>the engine checks<br/>the brand") --> thr(["syntax error outside<br/>the class, no cast helps"])
     class r src
     class kind,chk,eng step
     class thr ok
@@ -168,7 +168,7 @@ flowchart LR
     classDef ok   fill:#2c313a,stroke:#98c379,color:#abb2bf
     classDef acc  fill:#2c313a,stroke:#e5c07b,color:#abb2bf
     d(["class definition<br/>is evaluated"]) --> ev("expressions evaluate<br/>top to bottom")
-    ev --> ap("decorators apply bottom up,<br/>members before the class")
+    ev --> ap("decorators apply bottom up<br/>on each member,<br/>then on the class")
     ap --> ret("each may return a<br/>replacement value")
     ret --> init("addInitializer callbacks<br/>queue for construction")
     init --> cls(["class binding is<br/>finally created"])
@@ -178,8 +178,20 @@ flowchart LR
     class cls ok
 ```
 
-Evaluation order and application order are opposite, so a decorator reading external state at
-definition time sees a different world than one reading it on apply.
+For two decorators on one member, evaluation order and application order are opposite, so a decorator
+reading external state at definition time sees a different world than one reading it on apply. The
+last one applied is the outermost, so a call enters the top decorator first.
+
+```ts
+class Api {
+  @log()     // runs first, wraps last: the outer layer
+  @time()    // runs second, wraps first: next to the method
+  save() {}
+}
+// a call goes through log, then time, then save
+```
+
+<!-- clip decorator-factories-and-wrappers-run-in-opposite-orders -->
 
 ### `using` and the disposal stack
 
@@ -299,9 +311,13 @@ const s = new Session("t", "s");
 s["token"];              // allowed by design — no error, returns "t"; (s as any).token too
 JSON.stringify(s);       // {"token":"t"}  — #secret is absent entirely, as it is from Object.keys
 
-// (s as any).#secret;  Property '#secret' is not accessible outside class 'Session'
+// s.#secret;           Property '#secret' is not accessible outside class 'Session'
 //                      because it has a private identifier. ts(18013)
+// (s as any).#secret;  Private identifiers are not allowed outside class bodies. ts(18016)
 ```
+
+Both are syntax errors in JavaScript too. A `TypeError` comes only from inside the class, when a
+method reads `x.#secret` on an object that the class did not create.
 
 The structural consequence is the interesting one. TypeScript compares classes by shape, so two
 unrelated classes with identical members are mutually assignable — but a `#` field is a **brand no
@@ -412,8 +428,7 @@ Object.keys(LEVELS);                                  // a real array at runtime
 `isolatedModules`, esbuild, swc or Node's stripper: inlining needs the *declaring* file, and a
 single-file transpiler has only this one — the single-file constraint is
 `../modules_resolution_and_package_exports/modules_resolution_and_package_exports.md`. An ambient
-one is `Ambient const enums are not allowed when the '--isolatedModules' flag is provided.
-ts(1209)`; exhaustiveness over unions is
+one is `Cannot access ambient const enums when 'isolatedModules' is enabled. ts(2748)`; exhaustiveness over unions is
 `../unions_narrowing_and_exhaustiveness/unions_narrowing_and_exhaustiveness.md`.
 
 ### 6.7 Decorators: the modern form, and why legacy persists
@@ -474,8 +489,8 @@ function transfer(conn: Conn, from: string, to: string, cents: number) {
 
 The desugaring is a disposal stack plus one `try`/`finally` — the same guarantee, with
 **reverse-order** disposal across N resources for free and no way to forget the `finally`.
-Declaring `using x` on a type without the method is `The type of a 'using' declaration must be
-assignable to type 'Disposable'.` `await using` is the asynchronous half, requiring
+Declaring `using x` on a type without the method is `Property '[Symbol.dispose]' is missing in type
+'X' but required in type 'Disposable'. ts(2741)`. `await using` is the asynchronous half, requiring
 `[Symbol.asyncDispose](): Promise<void>` and awaiting it at scope exit — which plain `finally` does
 only if you remembered the `await`. Node's `FileHandle` already implements one.
 
@@ -484,7 +499,7 @@ async function ingest(urls: string[]) {
   await using stack = new AsyncDisposableStack();
   const db = stack.use(await openDb());          // disposed last
   for (const u of urls) {
-    using file = await open(u);                  // disposed each iteration
+    await using file = await open(u);            // a FileHandle, closed each iteration
     stack.defer(() => metrics.flush(u));         // arbitrary cleanup callback
     await db.write(await file.readFile());
   }
@@ -720,8 +735,8 @@ import { Status } from "@acme/core";
 if (user.status === Status.Active) { /* ... */ }
 // esbuild emits:  if (user.status === Status.Active)   with Status undefined at runtime
 // TypeError: Cannot read properties of undefined (reading 'Active')
-// tsc with isolatedModules: Ambient const enums are not allowed when the
-//   '--isolatedModules' flag is provided. ts(1209)
+// tsc with isolatedModules: Cannot access ambient const enums when
+//   'isolatedModules' is enabled. ts(2748)
 
 // FIX — a const object plus a derived type: same call sites, real runtime value
 export const Status = { Active: 1, Suspended: 2 } as const;
@@ -740,24 +755,35 @@ class Poller {
   tick() { this.count++; }
 }
 const p = new Poller();
-setInterval(p.tick, 1000);
-// TypeError: Cannot read properties of undefined (reading 'count')
+const tick = p.tick;
+tick();                      // TypeError: Cannot read properties of undefined (reading 'count')
+setInterval(p.tick, 1000);   // no error in Node: `this` is the Timeout, so p.count stays 0
 ```
 
-The checker allows it because `p.tick` is a perfectly good `() => void`. Adding `tick(this: Poller)`
-makes the unbound reference `ts(2684)` at compile time; an arrow-function class field
-(`tick = () => { … }`) binds per instance instead, at one closure each and no prototype member.
+The checker allows both because `p.tick` is a perfectly good `() => void`. Adding `tick(this: Poller)`
+makes the call `tick()` fail with `ts(2684)` at compile time. It does not catch `setInterval(p.tick)`,
+because a callback type of `() => void` declares no `this`. Pass `() => p.tick()`, or use an
+arrow-function class field (`tick = () => { … }`), which binds per instance at one closure each and
+no prototype member.
 
 ### Pitfall 3: `using` on a value you did not want disposed
 
 ```ts
+// BROKEN
 using conn = pool.acquire();
 return conn;              // the connection is released before the caller ever sees it
+
+// FIX: the caller gets the connection and its cleanup
+using stack = new DisposableStack();
+const conn = stack.use(pool.acquire());
+return { conn, owner: stack.move() };   // this scope disposes nothing, the caller disposes owner
 ```
 
 `using` means *this scope owns it*. Returning the resource is the case for `stack.move()`, or for
 not writing `using` at all. The same trap hits a cached client: dispose it once at scope exit and
 every later reader of the cache holds a closed handle.
+
+<!-- clip cleanup-moves-with-the-handle -->
 
 ---
 
@@ -765,7 +791,7 @@ every later reader of the cache holds a closed handle.
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns both decorator modes, `--erasableSyntaxOnly` |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns both decorator modes, `--erasableSyntaxOnly` |
 | Node.js | Runtime with built-in type stripping (26 Current, 24 LTS) | Rejects enums, param properties, value namespaces |
 | NestJS | Backend framework built on legacy decorators | The largest `emitDecoratorMetadata` dependency |
 | TypeORM | Decorator-driven ORM | Infers column types from `design:type` metadata |
@@ -781,9 +807,10 @@ every later reader of the cache holds a closed handle.
 **Short:** Compiler-only visibility disappears at emit, while a hash-name field is a real slot the JavaScript engine enforces and no cast can reach.
 
 `private token` is checked (`ts(2341)`) then erased, so `obj["token"]`, `obj as any`,
-`Object.keys`, `JSON.stringify` and any plain-JavaScript caller read it freely. `#token` throws a
-`TypeError` from outside and is invisible to every reflection API — use it for anything that must
-not reach a serialised payload, a log line or an error report.
+`Object.keys`, `JSON.stringify` and any plain-JavaScript caller read it freely. `obj.#token` outside
+the class is a syntax error, and `#token` is invisible to every reflection API. Inside the class it
+throws a `TypeError` on an object that the class did not create. Use it for anything that must not
+reach a serialised payload, a log line or an error report.
 
 **Q: Why are TypeScript enums discouraged, and what do you use instead?**
 **Short:** Enums emit a runtime object rather than erasing, and a numeric one also emits reverse-mapping keys, so the feature is not free and not strippable.
@@ -817,7 +844,7 @@ get a `SuppressedError` carrying both. Use it for transactions, file handles, lo
 `tsc` replaces `Status.Active` with the literal `1` by resolving across files and emits nothing
 for the declaration. esbuild, swc and Node's stripper compile one file at a time, so they leave a
 reference to a binding nobody emitted and the consumer gets `Cannot read properties of undefined`.
-An ambient one is `ts(1209)`. Replace it with `as const` plus `keyof typeof`.
+An ambient one is `ts(2748)`. Replace it with `as const` plus `keyof typeof`.
 
 **Q: Why do parameter properties break `node app.ts`?**
 **Short:** Parameter properties emit assignment statements into the constructor body, so they are syntax that produces code rather than syntax that can be deleted.
@@ -873,12 +900,14 @@ base class after the first inherited call, making `.limit()` a
 some positions, so an over-wide fluent hierarchy gets hard to satisfy.
 
 **Q: How do you stop a method losing its `this` when it is passed as a callback?**
-**Short:** A method detached from its receiver loses the binding, and a leading this parameter makes the checker reject the unbound call site.
+**Short:** Pass `() => p.tick()` or make the method an arrow-function class field, because a method detached from its receiver loses its `this`.
 
-`setInterval(p.tick, 1000)` type-checks — `p.tick` is a valid `() => void` — and throws
-`Cannot read properties of undefined` on the first tick. Declaring `tick(this: Poller)` makes it
-`ts(2684)` at compile time; the parameter erases and `strictBindCallApply` extends the check to
-`.bind`/`.call`/`.apply`. The alternative is an arrow-function class field, one closure per instance.
+`setInterval(p.tick, 1000)` type-checks, since `p.tick` is a valid `() => void`, and then runs with
+the wrong `this`: the `Timeout` in Node, so the counter of `p` never moves. A detached
+`const tick = p.tick; tick()` throws `Cannot read properties of undefined`. Declaring
+`tick(this: Poller)` makes that direct call `ts(2684)`, but it does not catch the `setInterval` call,
+because a `() => void` callback type declares no `this`. `strictBindCallApply` extends the check to
+`.bind`/`.call`/`.apply`.
 
 **Q: What is the difference between `implements` and `extends`?**
 **Short:** Implements is a checked assertion that contributes nothing, while extends inherits real prototype members and changes what the class contains.
@@ -930,8 +959,8 @@ implementations genuinely used through one type. Almost no React component code 
    produces a decorator called with the wrong arity at class-definition time.
 6. **Implement `Disposable` on anything with a close, unlock, release or rollback**, then let
    callers write `using`. Use `DisposableStack` for loops and conditional acquisition.
-7. **Add a `this` parameter to any method passed as a callback**, or make it an arrow-function
-   class field — do not leave the choice to the call site. And reach for a decorator only when the
+7. **Make any method passed as a callback an arrow-function class field**, or wrap it as
+   `() => p.tick()`. A `this` parameter catches only a direct unbound call. And reach for a decorator only when the
    same behaviour applies to 10+ members; below that a wrapper function needs no compiler support.
 
 ---
@@ -965,16 +994,16 @@ properties emit constructor assignments, and `@Injectable()` with `emitDecorator
 `Reflect.metadata("design:paramtypes", [ShipmentRepo, EventBus])` — the only reason DI resolves
 those two dependencies without explicit tokens.
 
-Turning on the gate to find the true scope took one flag and produced **414 errors across 190
-files**:
+Turning on the gate to find the true scope took one flag and produced 367 errors:
 
 ```
-src/shipments/shipment.service.ts:1:1 - error TS1294: This syntax is not allowed when
+src/shipments/shipment.service.ts:1:13 - error TS1294: This syntax is not allowed when
   'erasableSyntaxOnly' is enabled.
 ```
 
-The breakdown: 61 enums, 302 parameter properties, 4 namespaces with runtime values, 47 decorated
-classes. The first three are mechanical; the last is not.
+The breakdown: 61 enums, 302 parameter properties, and 4 namespaces with runtime values. All three
+are mechanical to replace. The flag does not report decorators, which come from a JavaScript
+proposal. The files also hold 47 decorated classes, and those are not mechanical.
 
 ```ts
 // FIX — erasable where it is free, and honest about where it is not
@@ -997,7 +1026,7 @@ constructor parameter *types*, not properties, so the container was unaffected �
 
 **What did not.** The decorators stayed, so `node src/main.ts` still does not work; dev runs
 `nest start --watch` over `swc`, which cut the 38-second rebuild to 2.1 seconds and was the real
-win. The audit still paid: 302 constructs had no reason to be unstrippable, and the codebase now
+win. The audit still paid: 367 constructs had no reason to be unstrippable, and the codebase now
 has exactly **one** unerasable dependency instead of four, with a flag holding the line.
 
 **The lesson.** "Can this codebase run without a compiler?" is answered by its least erasable

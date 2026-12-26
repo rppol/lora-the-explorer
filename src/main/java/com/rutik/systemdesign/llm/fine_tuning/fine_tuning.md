@@ -182,7 +182,7 @@ The asymmetry is the point. Quantization error is fatal for weights you are *opt
     saving 0.373 bits x 65e9 / 8 =  3.0  GB reclaimed by double quant alone
 ```
 
-That reclaimed 0.33 GB on a 7B looks like noise until you read the budget line: the whole QLoRA run fits in ~6 GB, so double quantization is worth roughly one extra GB of activations — a doubled sequence length or batch size, for free.
+On a 7B model double quantization frees 0.33 GB, about 5% of a ~6 GB QLoRA run. The saving grows with the model: on 65B the same 0.373 bits per weight free 3 GB, which can go to activations.
 
 QLoRA enables fine-tuning a 7B model on a single 16GB consumer GPU (RTX 4080 has 16GB; RTX 4090 has 24GB). This democratized fine-tuning dramatically.
 
@@ -304,8 +304,8 @@ xychart-beta
 Full fine-tune = weights + grads + Adam states (needs 2× A100 40GB); LoRA = frozen base + adapter grads; QLoRA = 4-bit base + BF16 adapters.
 QLoRA's 4-bit base model collapses the footprint ~9× (56 GB → 6 GB) — turning a
 two-GPU job into one that runs on a single consumer card. Plain LoRA already removes
-the gradient and optimizer rows (56 GB → ~16 GB); quantizing the frozen base is what
-removes the last 14 GB. This is the whole reason fine-tuning became accessible outside
+the gradient and optimizer rows (56 GB → ~16 GB); quantizing the frozen base from
+14 GB to ~3.5 GB removes about 10 GB more (~16 GB → ~6 GB). This is the whole reason fine-tuning became accessible outside
 research labs.
 
 ### Fine-Tuning Pipeline
@@ -407,10 +407,11 @@ Gradient accumulation trades wall-clock for memory. Activations are freed after 
         = 4 x 8 x 1                        =     32 sequences
 
   T     = B_eff x seq_len
-        = 32 x 1024                        = 32,768 tokens per optimizer step
+        = 32 x 1024                        = 32,768 tokens in a full optimizer step
 
   optimizer steps per epoch
         = ceil(5400 / 32)                  =    169 steps
+          (168 full ones, the last has 24 examples = 24,576 tokens)
   total steps = 169 x 3 epochs             =    507 steps
 
   warmup_ratio 0.03 -> 0.03 x 507          =     15 warmup steps
@@ -749,6 +750,8 @@ merged_bf16.save_pretrained("./merged_bf16")
 
 # Then quantize the merged model separately with GPTQ or bitsandbytes
 ```
+
+<!-- clip rounding-before-the-merge-loses-the-update -->
 
 **Additional interview Q&As:**
 

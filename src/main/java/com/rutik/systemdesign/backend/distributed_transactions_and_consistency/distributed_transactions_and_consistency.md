@@ -154,7 +154,9 @@ Adds a `PRE-COMMIT` phase between prepare and commit to allow participants to de
 
 **What it solves**: In 2PC, a participant in the prepared state cannot tell whether the coordinator crashed before deciding or decided COMMIT. In 3PC, if a participant has received `PRE-COMMIT`, it knows the coordinator decided COMMIT, so it can complete the commit independently.
 
-**What it does NOT solve**: 3PC is non-blocking only under a *synchronous* model — bounded message delay, bounded clock drift, and fail-stop crashes — because its timeouts must be able to distinguish "crashed" from "slow". Real networks are asynchronous, and non-blocking atomic commitment there is as hard as consensus, which FLP (Fischer, Lynch and Paterson, 1985) proved no deterministic protocol can guarantee — agreement and termination together, with even one crash failure. So 3PC does not "solve" 2PC's blocking in a real network; it only moves the failure. Worse, its timeout-driven unilateral commit trades safety away: during a network partition two groups can time out and decide different outcomes (split-brain), so 3PC can end up *inconsistent* where 2PC would merely have stalled. That, not a lack of partition tolerance, is why 3PC is essentially never used in practice; production systems reach for consensus-replicated coordinators (Paxos/Raft) instead.
+**What it does NOT solve**: 3PC is non-blocking only under a *synchronous* model — bounded message delay, bounded clock drift, and fail-stop crashes — because its timeouts must be able to distinguish "crashed" from "slow". Real networks are asynchronous, and non-blocking atomic commitment there is as hard as consensus, which FLP (Fischer, Lynch and Paterson, 1985) proved no deterministic protocol can guarantee — agreement and termination together, with even one crash failure. So 3PC does not "solve" 2PC's blocking in a real network; it only moves the failure. Worse, its timeout-driven decision trades safety away. A group that has the `PRE-COMMIT` message commits when its time is up, and a group without it aborts: during a network partition two groups can time out and decide different outcomes (split-brain), so 3PC can end up *inconsistent* where 2PC would merely have stalled. That, not a lack of partition tolerance, is why 3PC is essentially never used in practice; production systems reach for consensus-replicated coordinators (Paxos/Raft) instead.
+
+<!-- clip precommit-crosses-before-the-cut -->
 
 ### 4.3 Saga Pattern
 
@@ -776,7 +778,7 @@ The subtle part is that the relay only ever *cares about* the unpublished rows, 
 | Symbol | What it is |
 |--------|------------|
 | Poll interval | `fixedDelay = 500` ms — how often the relay scans for unpublished rows |
-| Publish latency | `0` to one full interval. Averages half the interval |
+| Publish latency | The wait until the next poll starts (`0` to one interval plus the run time of a poll), plus the run time of that poll |
 | Ingest rate | Events written per second by the application |
 | Table size | `ingest rate × retention` — governed entirely by the cleanup job |
 | Partial index | `... WHERE published = FALSE` — indexes `created_at` over only the rows the relay reads, so it supplies the ORDER BY *and* stays backlog-sized |
@@ -785,9 +787,9 @@ The subtle part is that the relay only ever *cares about* the unpublished rows, 
 **Walk one example.** The incident's own numbers, and what retention changes:
 
 ```
-  Publish latency added by polling:
-    average  =  500 ms / 2  =  250 ms
-    worst    =  500 ms
+  Publish latency added by polling (wait for the next poll to start, then its run time):
+    fast poll, near 0 ms:   average  =    250 +     0  =    250 ms,  worst  =    500 +     0  =    500 ms
+    slow poll, 2,000 ms:    average  =  1,250 + 2,000  =  3,250 ms,  worst  =  2,500 + 2,000  =  4,500 ms
 
   Table growth, 50,000,000 rows over 3 months (90 days):
     per day     =  50,000,000 / 90        =  555,556 rows/day
@@ -800,7 +802,7 @@ The subtle part is that the relay only ever *cares about* the unpublished rows, 
 
 A sustained 6.4 rows/second is a trivially small write rate — which is the whole lesson. Nothing
 about the traffic was extreme; the table reached 50 million rows purely because nothing ever deleted
-from it, and once a poll takes longer than the 500 ms interval the relay is permanently behind and
+from it, and once a poll takes longer than the 500 ms interval each poll publishes late and
 pins the database. `fixedDelay` counts from the end of the last run, so runs do not overlap, they
 start later. Both fixes are needed and they fix different things: the partial index makes the *scan*
 cheap regardless of table size, and the retention job makes the *table* small. Ship only the index
@@ -809,7 +811,7 @@ the cleanup and the relay is still doing an unindexed sort on every poll.
 
 ### Pitfall 5: Missing Idempotency on Forward Steps
 
-A saga's `ReserveInventoryCommand` consumer was not idempotent. During a Kafka consumer group rebalance, the same message was redelivered to a second consumer instance before the first had committed its offset. Both instances processed the command concurrently, each checking stock availability and reserving — both succeeded. The inventory for one item was double-reserved, causing an oversell.
+A saga's `ReserveInventoryCommand` consumer was not idempotent. During a Kafka consumer group rebalance, the same message was redelivered to a second consumer instance before the first had committed its offset. Both instances processed the command concurrently, each reading the stock count in one statement and writing the lower count in a second one. Both read the same count, so both succeeded. The inventory for one item was double-reserved, causing an oversell.
 
 Fix: transactional inbox (idempotency key insert before processing). All saga command consumers must be idempotent.
 

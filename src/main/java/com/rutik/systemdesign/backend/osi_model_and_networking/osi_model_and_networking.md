@@ -4,7 +4,7 @@
 
 The OSI (Open Systems Interconnection) model is a conceptual framework that standardizes how network communication functions are divided into seven distinct layers. Each layer has a specific purpose and communicates only with the layers directly above and below it. The TCP/IP model collapses these into a 4-layer practical stack. Understanding both models is essential for diagnosing network issues, understanding protocol behavior, and designing systems that interact correctly with infrastructure.
 
-Every byte transmitted across the internet passes through all layers twice — down the stack at the sender, up the stack at the receiver. A single HTTP request encapsulates data through Ethernet frames, IP packets, TCP segments, and finally application-layer bytes.
+Application data passes down through the layers of the sender's stack and up through the layers of the receiver's stack. A router on the way opens only the layers up to 3, and a protocol can skip a layer. A single HTTP request encapsulates data through Ethernet frames, IP packets, TCP segments, and finally application-layer bytes.
 
 ---
 
@@ -157,7 +157,7 @@ The NAT gateway rewrites each internal source IP:port to a shared public IP with
 
 ### 6.1 MTU and Fragmentation
 
-Maximum Transmission Unit (MTU) is the largest frame the data link layer can carry. Ethernet MTU is 1500 bytes (excluding Ethernet header). IP header is 20 bytes minimum, TCP header is 20 bytes minimum. This leaves 1460 bytes for TCP payload — the MSS (Maximum Segment Size).
+Maximum Transmission Unit (MTU) is the largest IP packet that fits in one frame of the data link layer. Ethernet MTU is 1500 bytes, and the Ethernet header comes on top of that. IP header is 20 bytes minimum, TCP header is 20 bytes minimum. This leaves 1460 bytes for TCP payload — the MSS (Maximum Segment Size).
 
 **In plain terms.** "The MTU is the size of the envelope; the headers are the address block printed on it. Whatever space the address block does not eat is how much letter you get to send."
 
@@ -165,7 +165,7 @@ MSS is not a tunable you pick — it is a subtraction the link forces on you. Ev
 
 | Symbol | What it is |
 |--------|------------|
-| MTU (1500) | Largest frame the link layer will carry, in bytes |
+| MTU (1500) | Largest IP packet, headers included, that one frame of the link carries, in bytes |
 | IP header (20) | Minimum IPv4 header — source, destination, TTL, flags |
 | TCP header (20) | Minimum TCP header — ports, sequence, ACK, window |
 | MSS (1460) | What is left over for your actual application bytes |
@@ -187,7 +187,7 @@ MSS is not a tunable you pick — it is a subtraction the link forces on you. Ev
 
 Six times fewer segments means six times fewer interrupts, ACKs, and per-packet CPU cycles. That is the entire argument for jumbo frames inside a datacenter — and why they are useless across the public internet, where the first 1500-byte hop clamps you back down.
 
-If an IP packet exceeds the MTU of a link, IP fragments it:
+If an IPv4 packet exceeds the MTU of a link and its DF (Don't Fragment) bit is 0, the router fragments it. With DF=1 the router drops the packet and reports it. IPv6 routers never fragment (RFC 8200). This is the DF=0 case:
 
 ```mermaid
 flowchart LR
@@ -334,9 +334,9 @@ Last host: 192.168.10.254
 /32: single host
 ```
 
-**Read it like this.** "The prefix length says how many leading bits are frozen as the network's identity. Everything left over is address space you can hand out — minus two, because the all-zeros and all-ones addresses are reserved."
+**Read it like this.** "The prefix length says how many leading bits are frozen as the network's identity. Everything left over is address space you can hand out. Up to a /30 you lose two of them, because the all-zeros and all-ones addresses are reserved."
 
-The `-2` is the part people forget in interviews and in Terraform. The all-zeros host address names the network itself and the all-ones address is the broadcast; neither can be assigned to a machine.
+The `-2` is the part people forget in interviews and in Terraform. The all-zeros host address names the network itself and the all-ones address is the broadcast; neither can be assigned to a machine. A `/31` and a `/32` are the exceptions: a `/31` gives both addresses to the two ends of a point-to-point link (RFC 3021), and a `/32` names one host.
 
 | Symbol | What it is |
 |--------|------------|
@@ -439,9 +439,11 @@ Direct routing wins on latency but needs direct reachability between endpoints; 
 
 **ICMP filtering breaks PMTUD**: Many firewall policies block ICMP. This breaks Path MTU Discovery. TCP connections succeed but hang when transferring large payloads because the sender keeps trying to send 1500-byte packets that get silently dropped at a link with smaller MTU. Symptom: small HTTP requests work, large file uploads or downloads hang forever. Fix: allow ICMP Type 3 Code 4 (Fragmentation Needed) through firewalls, or configure TCP MSS clamping (iptables `--clamp-mss-to-pmtu`).
 
-**DNS TTL too high during migration**: A service migrating from IP A to IP B with TTL=86400 will have clients stuck on the old IP for up to 24 hours. Standard practice: lower TTL to 60–300s several hours before a migration, migrate, then restore TTL after confirming success.
+**DNS TTL too high during migration**: A service migrating from IP A to IP B with TTL=86400 will have clients stuck on the old IP for up to 24 hours. Standard practice: lower the TTL to 60-300s at least one old TTL before the migration, here 24 hours, so that each cached copy with the old TTL has ended. Then migrate, and restore the TTL after confirming success.
 
-**Broadcast storms**: A misconfigured switch loop causes frames to circulate indefinitely, consuming all bandwidth. Spanning Tree Protocol (STP) prevents loops by blocking redundant links. Without STP, a single broadcast storm can take down an entire network segment.
+**Broadcast storms**: A misconfigured switch loop causes frames to circulate indefinitely, consuming all bandwidth. A switch sends a broadcast out of every port except the one it came in on, and an Ethernet frame has no TTL that could end the trip. In a ring of three switches one broadcast leaves two copies that run round in opposite directions, and each new broadcast adds two more. Spanning Tree Protocol (STP) prevents loops by blocking redundant links. The switches find these links with small messages to each other (BPDUs). Without STP, a single broadcast storm can take down an entire network segment.
+
+<!-- clip one-broadcast-keeps-making-copies -->
 
 **NAT connection table exhaustion**: A NAT gateway has a maximum number of concurrent connections in its translation table. Under heavy load, new connections are dropped silently. Common in cloud environments when using a single NAT gateway for thousands of pods. Symptom: intermittent connection failures, no obvious server-side error.
 
@@ -505,9 +507,9 @@ A hub is a Layer 1 device — it broadcasts all traffic to all ports. A switch i
 ARP resolves an IP address to a MAC address within a subnet. A host broadcasts "who has IP X?" and the owner replies with its MAC. A gratuitous ARP is an unsolicited ARP reply announcing an IP-to-MAC mapping — used by hosts to update ARP caches during IP changes (e.g., failover) or by attackers for ARP poisoning.
 
 **Q: What is MTU and why does it matter for backend services?**
-**Short:** MTU is the maximum frame size a link carries, and Ethernet's 1500-byte MTU caps TCP MSS at 1460 bytes.
+**Short:** MTU is the largest IP packet that one frame of a link carries, and Ethernet's 1500-byte MTU caps TCP MSS at 1460 bytes.
 
-MTU is the maximum frame size a link can carry. Ethernet MTU is 1500 bytes. TCP MSS is 1460 bytes (1500 - 20 IP - 20 TCP). If PMTUD is broken (ICMP filtered), large TCP transfers silently hang. Backend services doing bulk data transfers should verify MTU discovery works end-to-end.
+MTU is the largest IP packet, headers included, that one frame of a link can carry. Ethernet MTU is 1500 bytes. TCP MSS is 1460 bytes (1500 - 20 IP - 20 TCP). If PMTUD is broken (ICMP filtered), large TCP transfers silently hang. Backend services doing bulk data transfers should verify MTU discovery works end-to-end.
 
 **Q: What is the difference between a Layer 4 and Layer 7 load balancer?**
 **Short:** A Layer 4 load balancer routes by IP and port without inspecting payload; a Layer 7 balancer parses HTTP for smarter routing.
@@ -517,12 +519,12 @@ A Layer 4 LB routes TCP/UDP flows based on IP:port without inspecting payload �
 **Q: How does DNS resolution work, and what is a DNS TTL?**
 **Short:** DNS resolution walks from root to TLD to authoritative nameserver, and the TTL controls how long resolvers cache the answer.
 
-A client queries a recursive resolver, which follows the chain: root → TLD → authoritative nameserver. The authoritative server returns the record with a TTL. The resolver caches the result for TTL seconds. Clients should not cache TTLs longer than the record specifies. Before migration, lower TTL to 60–300s to enable fast cutover.
+A client queries a recursive resolver, which follows the chain: root → TLD → authoritative nameserver. The authoritative server returns the record with a TTL. The resolver caches the result for TTL seconds. Clients should not cache TTLs longer than the record specifies. Before migration, lower the TTL to 60-300s and wait for the length of the old TTL, so that no resolver still holds a copy with the old one.
 
 **Q: What is IP fragmentation and when does it occur?**
 **Short:** IP fragmentation splits a packet exceeding the link's MTU into smaller pieces, reassembled only at the destination.
 
-When an IP packet exceeds the MTU of the outgoing link, IP fragments it into multiple smaller packets (if the DF bit is not set). Reassembly happens at the destination. Fragmentation is expensive, and DNS over UDP is where backends meet it. Classic DNS capped UDP responses at 512 bytes. EDNS0 lets a client advertise a bigger buffer, and since DNS Flag Day 2020 resolvers default to 1232 bytes, so a response fits in one unfragmented packet on any path with an MTU of 1280 or more. A bigger answer comes back with the TC (truncated) bit set, and the client retries over TCP.
+When an IPv4 packet exceeds the MTU of the outgoing link and the DF bit is not set, the router fragments it into smaller packets. With DF set the router drops it, and an IPv6 router never fragments. Reassembly happens at the destination. Fragmentation is expensive, and DNS over UDP is where backends meet it. Classic DNS capped UDP responses at 512 bytes. EDNS0 lets a client advertise a bigger buffer, and since DNS Flag Day 2020 resolvers default to 1232 bytes, so a response fits in one unfragmented packet on any path with an MTU of 1280 or more. A bigger answer comes back with the TC (truncated) bit set, and the client retries over TCP.
 
 **Q: What is NAT and what are its limitations?**
 **Short:** NAT shares one public IP across many hosts via port mapping, but it breaks protocols embedding IPs and exhausts connection tables.
@@ -570,7 +572,7 @@ DNS resolution (recursive lookup to get IP), TCP three-way handshake to the serv
 
 - Configure TCP MSS clamping on network equipment to handle PMTUD failures from ICMP-blocking firewalls.
 - Size cloud subnets from the peak pod count when pods take VPC IPs, and subtract the 4-5 addresses the provider reserves per subnet; give each availability zone its own subnet.
-- Keep DNS TTLs at 300s during normal operations; lower to 60s before planned migrations; restore after.
+- Keep DNS TTLs at 300s during normal operations; lower to 60s before planned migrations, at least one old TTL ahead; restore after.
 - Enable Dynamic ARP Inspection on managed switches in production environments.
 - Use Layer 7 load balancers for HTTP services to enable health checks at the application level.
 - Monitor NAT gateway connection table utilization in cloud environments with high pod counts.

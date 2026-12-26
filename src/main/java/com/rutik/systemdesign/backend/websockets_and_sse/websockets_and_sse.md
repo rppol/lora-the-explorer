@@ -22,7 +22,7 @@ Long polling was the original workaround: the client sends a request and the ser
 
 ## 3. Core Principles
 
-- **WebSocket**: Starts as HTTP/1.1, upgrades to WS protocol. Persistent TCP connection. Bidirectional. Binary or text frames. No automatic reconnection.
+- **WebSocket**: Starts as an HTTP/1.1 request with `Upgrade`, or as an extended `CONNECT` stream over HTTP/2 or HTTP/3 (§4.3), then switches to WebSocket frames. Persistent connection. Bidirectional. Binary or text frames. No automatic reconnection.
 - **SSE**: Standard HTTP/1.1 (or HTTP/2). Persistent response stream. Server-to-client only. Text format. Automatic reconnection built into EventSource API.
 - **Long polling**: Standard HTTP. Client sends request, server holds it. After response, client immediately sends next request. Works everywhere; less efficient.
 - **Stateful connections**: Both WebSocket and SSE are stateful — the server must route reconnecting clients to the same server instance (sticky sessions) or use a shared pub/sub backend.
@@ -65,7 +65,7 @@ header_bits  = FIN + RSV1-3 + Opcode + MASK + Payload_length
 header_bytes = header_bits / 8
 ```
 
-**Stated plainly.** "The whole header is two bytes, and the payload-length field is only seven bits — so two of its values are reserved as escapes that say 'the real length is in the next 2 or 8 bytes instead.'"
+**Stated plainly.** "The base header is two bytes, and the payload-length field is only seven bits — so two of its values are reserved as escapes that say 'the real length is in the next 2 or 8 bytes instead.'"
 
 That escape trick is the reason a protocol carrying gigabyte messages still costs two bytes to frame a chat message. The header is variable-length, sized to the message rather than to the worst case.
 
@@ -131,6 +131,8 @@ The RFC 6455 frame format, masking included, stays the same inside the stream. T
 - **Proxies translate.** Envoy accepts RFC 8441 when `allow_connect: true` is set in `http2_protocol_options` (`allow_extended_connect` in `http3_protocol_options`, marked work-in-progress in the Envoy API), and turns the stream back into an HTTP/1.1 `GET` + `Upgrade` toward the upstream. HAProxy accepts it from 2.4. The backend app therefore usually still sees an HTTP/1.1 upgrade, and a stream-level timeout on the proxy (Envoy `stream_idle_timeout`, 5 minutes by default) now applies to a long-lived socket.
 
 Load-balancing changes too. With HTTP/1.1 one socket is one TCP connection, so an L4 balancer spreads sockets. With extended CONNECT many sockets ride one connection, so an L4 balancer pins all of them to one backend; only an L7 proxy that terminates HTTP/2 can spread them stream by stream.
+
+<!-- clip new-pods-get-no-calls -->
 
 ### 4.4 STOMP over WebSocket
 
@@ -474,9 +476,11 @@ The levers, in the order they are usually pulled:
 
 ### 6.6 Receive Backpressure and WebSocketStream
 
-The browser `WebSocket` API has no receive backpressure. Every incoming message fires a `message` event whether or not the page has handled the last one, so a fast server can fill tab memory. On the send side the only signal is `bufferedAmount`, which the code must poll. TCP flow control does not help: the browser drains the socket into its event queue as fast as packets arrive.
+The browser `WebSocket` API has no receive backpressure. Every incoming message fires a `message` event whether or not the page has handled the last one, so a fast server can fill tab memory. On the send side the only signal is `bufferedAmount`, which the code must poll. TCP flow control does not help: the browser drains the socket into its event queue as fast as packets arrive. A page that puts its work off in an `async` handler keeps every unfinished message in the memory of the tab.
 
-`WebSocketStream` exposes the socket as a `ReadableStream` and a `WritableStream`. The browser reads from the network only when the page calls `reader.read()`, so a slow consumer fills the TCP receive window and the server's send buffer, and the server sees backpressure. `await writer.write()` resolves only when the data is queued, so the sender slows down with no polling. It is Chromium-only and non-standard (MDN, standardisation tracked in `whatwg/websockets` PR 48), so cross-browser code still needs application-level flow control: credits, acknowledgements, or a server-side per-socket send queue with a byte cap that drops or disconnects slow consumers.
+`WebSocketStream` exposes the socket as a `ReadableStream` and a `WritableStream`. The browser takes one message ahead and then reads the next one only after the page calls `reader.read()`, so a slow consumer fills the TCP receive window and the server's send buffer, and the server sees backpressure. `await writer.write()` resolves only when the data is queued, so the sender slows down with no polling. It is Chromium-only and non-standard (MDN, standardisation tracked in `whatwg/websockets` PR 48), so cross-browser code still needs application-level flow control: credits, acknowledgements, or a server-side per-socket send queue with a byte cap that drops or disconnects slow consumers.
+
+<!-- clip browser-drains-into-a-hidden-queue -->
 
 ---
 
@@ -546,7 +550,7 @@ The decision turns on three questions: does the client need to send at high freq
 
 ## 10. Common Pitfalls
 
-**Nginx buffering SSE responses**: Nginx buffers upstream responses by default. For SSE, this means events are held in Nginx's buffer until it fills or the response completes — clients never receive events until the stream ends (which defeats the purpose). Fix: add `proxy_buffering off;` and `X-Accel-Buffering: no` response header from the backend.
+**Nginx buffering SSE responses**: Nginx buffers upstream responses by default. For SSE, this means events are held in Nginx's buffer until it fills or the response completes. Clients get events late and in batches, and a quiet stream can deliver nothing until it ends, which defeats the purpose. Fix: add `proxy_buffering off;` and `X-Accel-Buffering: no` response header from the backend.
 
 **WebSocket behind a non-sticky load balancer**: WebSocket connections are stateful. Round-robin load balancers route different connections to different backends. For WebSocket, either (1) use sticky sessions (route by session cookie/IP to the same backend), or (2) use a shared pub/sub backend (Redis Pub/Sub) so any backend can deliver messages to any connected client. A missing sticky session causes clients to lose messages or fail to connect to their session.
 
@@ -669,7 +673,7 @@ Nginx buffers upstream responses by default, holding SSE events until the buffer
 **Q: How do you stop a fast WebSocket server from overwhelming a slow browser client?**
 **Short:** The classic WebSocket API cannot push back on receive, so use WebSocketStream in Chromium or add credit-based flow control in the protocol.
 
-The `WebSocket` API fires a `message` event for every arrival and drains the TCP socket regardless of how fast the page handles events, so TCP flow control never reaches the server and the tab's memory grows. Send-side throttling exists only as polling `bufferedAmount`. `WebSocketStream` reads from the network only when the page calls `reader.read()`, so a slow reader fills the TCP window and the server's send buffer blocks; `await writer.write()` gives send backpressure. It is Chromium-only and not yet in a standard, so portable code grants credits (client acks every N messages, server stops at zero credit) and caps each socket's server-side send queue in bytes, dropping or disconnecting a consumer that exceeds it.
+The `WebSocket` API fires a `message` event for every arrival and drains the TCP socket regardless of how fast the page handles events, so TCP flow control never reaches the server and the tab's memory grows. Send-side throttling exists only as polling `bufferedAmount`. `WebSocketStream` takes one message ahead and reads the next one only after the page calls `reader.read()`, so a slow reader fills the TCP window and the server's send buffer blocks; `await writer.write()` gives send backpressure. It is Chromium-only and not yet in a standard, so portable code grants credits (client acks every N messages, server stops at zero credit) and caps each socket's server-side send queue in bytes, dropping or disconnecting a consumer that exceeds it.
 
 **Q: How do you safely handle large WebSocket messages (over 1MB)?**
 **Short:** Split a large payload across continuation frames, with FIN=0 on all but the final chunk.

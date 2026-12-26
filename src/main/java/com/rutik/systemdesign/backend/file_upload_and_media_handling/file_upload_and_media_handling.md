@@ -380,7 +380,7 @@ public void complete(UploadRow row, java.util.List<CompletedPart> clientParts) {
 }
 ```
 
-For a multipart upload S3 checks the CRC32C of each part, not the client's `sha256`. The verify worker computes SHA-256 while it reads the object and rejects a mismatch. Each new batch of part URLs moves `expires_at` to the expiry of that batch, so the sweeper does not end an upload that still runs.
+For a multipart upload S3 checks the CRC32C of each part, not the client's `sha256`. The verify worker computes SHA-256 while it reads the object and rejects a mismatch. Each new batch of part URLs moves `expires_at` to the expiry of that batch, so the sweeper does not end an upload that still asks for URLs. A transfer can go on after its grant expires (§6.2), so make the grace period of the sweeper (15 minutes in §6.10) longer than the slowest transfer that you accept.
 
 Part-size arithmetic matters at the edges. With the 5 MiB minimum and 10,000 parts, 5 MiB parts cap an object at about 48.8 GiB. A client that hard-codes 5 MiB parts fails on a 60 GB file at part 10,001. Compute the part size from the declared size, as above, and prefer 64 to 128 MiB parts for throughput on good links.
 
@@ -727,6 +727,8 @@ response.setHeader("Content-Disposition",
 ```
 
 **The 150 MB file that was "scanned clean".** The pipeline marked anything ClamAV did not flag as clean. clamd read the files from a shared disk with `SCAN`, so `StreamMaxLength` did not apply. With the default `MaxFileSize` of 100M and `AlertExceedsMax no`, every file over 100 MB passed without being scanned. Fix: set `AlertExceedsMax yes`, treat `Heuristics.Limits.Exceeded` as unscanned, and add a test that uploads a 101 MB file with the EICAR test string past the 100 MB mark.
+
+<!-- clip rule-that-checks-nothing-stays-green -->
 
 **Invisible storage bill from abandoned multipart uploads.** A mobile app started a multipart upload for every video draft. Users abandoned 30% of drafts. Parts were never completed or aborted, did not appear in normal object listings, and accumulated for 14 months before a cost review found them. Fix: an `AbortIncompleteMultipartUpload` lifecycle rule on day one, plus a dashboard on incomplete-upload bytes.
 

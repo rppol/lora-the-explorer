@@ -68,12 +68,13 @@ A window is how an unbounded stream gets carved into finite pieces small enough 
                        elapsed  ->  session A CLOSES as [09:00, 09:40),
                        a NEW provisional session B opens: [10:05, 10:35)
 
-  a LATE event at 09:35 then arrives (within allowed lateness, §4.2):
-      09:35 falls inside A's original gap window, AND it is exactly
-      30 minutes before B's start (10:05 - 09:35 = 30 min)  ->  the
-      two sessions' gap windows touch  ->  the engine MERGES A and B
-      into one session [09:00, 10:35), retiring both provisional
-      results and re-emitting a single combined one
+  a LATE event at 09:36 then arrives (within allowed lateness, §4.2):
+      its own window [09:36, 10:06) overlaps A's [09:00, 09:40) and
+      B's [10:05, 10:35), because 10:05 - 09:36 = 29 min is less than
+      the gap  ->  the engine MERGES A and B
+      into one session [09:00, 10:35). It gives its result when the
+      watermark passes 10:35, and the sink must then replace the
+      result that it already got for A
 ```
 
 This merge requirement is why session-window state per key is not just "a running aggregate" the way a tumbling window's is — it must track the full set of that key's currently open, not-yet-merged provisional sessions, merging them as new or late events arrive. That extra bookkeeping is also why session windows are the shape most exposed to the unbounded-growth pitfall in §10: every provisional session is live state until its own gap elapses, and a key that never stops generating events inside the gap never closes any of them.
@@ -187,7 +188,7 @@ EVENT TIME vs PROCESSING TIME  --  events arrive out of order
   two full minutes of watermark-time ago.
 ```
 
-*The watermark is not "now minus a delay" measured against wall-clock time — it only advances when a new maximum event-time is observed, which is why a stalled event source stalls the watermark too (§10). Six events arrive in an order that does not match their event-time; the watermark computed from the latest event-time seen, minus the out-of-orderness bound, is what actually decides which windows are still open and which are closed for good.*
+*The watermark is not "now minus a delay" measured against wall-clock time — it only advances when a new maximum event-time is observed, which is why a stalled event source stalls the watermark too (§10). Six events arrive in an order that does not match their event-time; the watermark computed from the latest event-time seen, minus the out-of-orderness bound, is what decides which windows give their first result. Allowed lateness (§4.2) decides how long a window can still be corrected after that.*
 
 ### 5.2 Four Window Types Over the Same Stream
 
@@ -330,7 +331,7 @@ sequenceDiagram
 
 <!-- clip marker-saves-every-state -->
 
-**Aligned vs. unaligned checkpoints.** The "aligned" version above makes each operator wait for the barrier to arrive on *every* input channel before snapshotting, which guarantees a clean cut but stalls under backpressure — a slow channel delays the barrier, which delays the snapshot, which delays recovery. **Unaligned checkpoints** snapshot immediately on the first barrier seen, and additionally snapshot any in-flight records still buffered ahead of the barrier on the other channels — trading a slightly larger snapshot for a checkpoint that completes in bounded time even when the pipeline is backpressured. The tradeoff is genuinely mechanical: aligned checkpoints are smaller and simpler; unaligned checkpoints are the fix specifically for "checkpoints keep timing out because the pipeline is backpressured," which is otherwise a hard deadlock — the very congestion you need to snapshot through is what prevents the snapshot from completing.
+**Aligned vs. unaligned checkpoints.** The "aligned" version above makes each operator wait for the barrier to arrive on *every* input channel before snapshotting, which guarantees a clean cut but stalls under backpressure — a slow channel delays the barrier, which delays the snapshot, which delays recovery. **Unaligned checkpoints** snapshot immediately on the first barrier seen, and additionally snapshot any in-flight records still buffered ahead of the barrier on the other channels — trading a larger snapshot for a checkpoint that depends far less on how backpressured the pipeline is. The tradeoff is genuinely mechanical: aligned checkpoints are smaller and simpler; unaligned checkpoints are the fix specifically for "checkpoints keep timing out because the pipeline is backpressured," which otherwise feeds itself — the very congestion you need to snapshot through is what prevents the snapshot from completing.
 
 **Alignment, walked through with real timing.** Consider a join operator with three input channels, all carrying the barrier for checkpoint 42:
 
@@ -346,21 +347,27 @@ sequenceDiagram
     t=100-850ms   A and B's buffers grow for 750ms while C catches up
     t=850ms   barrier finally arrives on C -> operator snapshots
               state, THEN processes the 750ms of buffered A/B records
-    checkpoint 42 duration: ~750ms, dominated entirely by channel C
+    alignment time: 850 - 100 = 750ms, set entirely by channel C
+    (writing the snapshot to storage comes on top)
 
   UNALIGNED behavior:
     t=100ms   barrier seen on A, the first channel -> operator
               snapshots state immediately, including as part of the
               snapshot every record on B and C that is still in
               flight ahead of its barrier
-    checkpoint 42 duration: bounded by A's arrival time (~100ms),
-              independent of how backpressured C is
+    wait before the snapshot: 0. It starts at 100ms, however
+              backpressured C is. It is complete once barrier 42 has
+              come in on every channel and all of it is in storage.
+              The barrier overtakes the queued records, so it does not
+              wait until they are processed
     cost: the snapshot payload is larger -- it carries the in-flight
           records, mostly from C, that alignment would instead have
           processed for free during the 750ms wait
 ```
 
-The number that matters operationally is checkpoint **duration**, not payload size: aligned duration is set by the single slowest channel — precisely the channel most likely to be backpressured under the exact conditions a checkpoint most needs to survive — while unaligned duration is decoupled from that slowest channel almost entirely, at the cost of a larger but still bounded snapshot.
+<!-- clip the-first-barrier-takes-the-queued-records -->
+
+The number that matters operationally is checkpoint **duration**, not payload size: with alignment it is set by the single slowest channel — precisely the channel most likely to be backpressured under the exact conditions a checkpoint most needs to survive — while without alignment it is decoupled from that slowest channel almost entirely, at the cost of a larger but still bounded snapshot.
 
 ### 6.3 The Two-Phase-Commit Sink — and Why "Exactly-Once" Really Means "Effectively-Once End to End"
 
@@ -512,15 +519,15 @@ The consequence worth internalizing: `maxParallelism` should be set explicitly a
       subtask 6 owns key groups  96 - 111
       subtask 7 owns key groups 112 - 127
 
-  what actually moves: exactly half of every original subtask's
-  key-group range transfers to one new subtask (old subtask 0's
-  groups 16-31 become new subtask 1's groups 16-31 verbatim) --
+  what actually moves: every old 32-group range splits into two
+  16-group ranges (old subtask 0's groups 0-31 become new subtask
+  0's groups 0-15 and new subtask 1's groups 16-31) --
   a clean split of existing ranges, never a from-scratch scatter
   of individual keys
 
   the ceiling: maxParallelism = 128 means parallelism can scale up
-  to 128 task instances (each owning >= 1 key group) with zero
-  state migration; parallelism = 129 has no group left to assign
+  to 128 task instances (each owning >= 1 key group). Whole key
+  groups and their state move, no key is hashed again; parallelism = 129 has no group left to assign
   it and is rejected outright
 ```
 
@@ -598,7 +605,7 @@ The choice rarely comes down to raw throughput — all four rows in this table s
 
 - **Processing-time windows during a backfill replay produce meaningless results.**
   A job configured with processing-time windows (§3, principle 1) computes windows based on the wall clock of the machine doing the work — during normal operation that tracks event time closely enough to look "fine." Replaying historical data through the same job to backfill or reprocess runs through months of events in minutes, so a one-minute processing-time window during the replay might capture ten thousand events spanning three days of event-time.
-  *Symptom:* a backfill intended to reproduce "January's daily numbers" emits a small handful of windows total instead of the roughly 44,640 one-minute buckets (31 days x 1,440 minutes) that real calendar time would produce, and none of the emitted windows' boundaries correspond to any minute a person would recognize.
+  *Symptom:* a backfill intended to reproduce January's per-minute numbers emits a small handful of windows total instead of the roughly 44,640 one-minute buckets (31 days x 1,440 minutes) that real calendar time would produce, and none of the emitted windows' boundaries correspond to any minute a person would recognize.
   *Metric:* count of windows actually emitted for the backfilled range versus the count calendar arithmetic predicts for that range — a large shortfall is the direct, countable signature of processing-time windows compressing under replay speed.
   *Fix:* event-time windowing is immune to this entirely, because the window boundary is derived from the data's own timestamps, not from when the job happened to process it — the concrete, mechanical reason event time is the default for anything that must survive a replay or backfill.
 
@@ -663,7 +670,7 @@ The checkpoint coordinator injects a **barrier** — a special marker, not a dat
 **Q: What problem do unaligned checkpoints solve that aligned checkpoints don't?**
 **Short:** Unaligned checkpoints complete even under backpressure by snapshotting in-flight buffered records too.
 
-Aligned checkpoints require an operator with multiple input channels to wait until the barrier has arrived on *every* channel before snapshotting — which is exactly what stalls under backpressure, since a slow channel delays the barrier's arrival, which delays the snapshot, which can delay recovery from ever completing while the pipeline is congested. Unaligned checkpoints snapshot the moment the barrier arrives on the *first* channel, and additionally capture whatever records are still buffered ahead of the barrier on the slower channels as part of the snapshot itself — trading a somewhat larger checkpoint payload for one that completes in bounded time regardless of how backpressured the pipeline currently is. Use unaligned checkpoints specifically when checkpoints are timing out or taking minutes under sustained backpressure; aligned checkpoints remain simpler and smaller when the pipeline isn't backpressured in the first place.
+Aligned checkpoints require an operator with multiple input channels to wait until the barrier has arrived on *every* channel before snapshotting — which is exactly what stalls under backpressure, since a slow channel delays the barrier's arrival, which delays the snapshot, which can delay recovery from ever completing while the pipeline is congested. Unaligned checkpoints snapshot the moment the barrier arrives on the *first* channel, and additionally capture whatever records are still buffered ahead of the barrier on the slower channels as part of the snapshot itself — trading a somewhat larger checkpoint payload for one that depends far less on how backpressured the pipeline currently is. Use unaligned checkpoints specifically when checkpoints are timing out or taking minutes under sustained backpressure; aligned checkpoints remain simpler and smaller when the pipeline isn't backpressured in the first place.
 
 **Q: What is the stream-table duality, and why does it matter for a streaming join?**
 **Short:** A stream replayed in order produces a table, and a table's change log replayed in order produces a stream.
@@ -766,7 +773,7 @@ flowchart LR
 
 **Design decisions specific to the 200ms budget**:
 
-1. **Processing-time-biased freshness over event-time watermark purity.** A strict event-time watermark, tuned for completeness (§4.2), would trade freshness for correctness in exactly the wrong direction here — a fraud feature that's 100% complete but 90 seconds stale is worse than one that's 99% complete and 2 seconds stale, because the fraud pattern this system exists to catch (a burst of transactions in a short window) is itself a freshness-sensitive signal. The design uses a short watermark delay (a few seconds) tuned against the p99 of the payment network's own event-delivery lag, accepting that a small fraction of transactions will be scored against slightly incomplete windows — and compensates with a **second, offline** batch job (Lambda, §4.4) that re-scores flagged transactions against the complete, reconciled history within minutes, catching anything the real-time path missed.
+1. **Processing-time-biased freshness over event-time watermark purity.** A strict event-time watermark, tuned for completeness (§4.2), would trade freshness for correctness in exactly the wrong direction here — a fraud feature that's 100% complete but 90 seconds stale is worse than one that's 99% complete and 2 seconds stale, because the fraud pattern this system exists to catch (a burst of transactions in a short window) is itself a freshness-sensitive signal. The design uses a short watermark delay (a few seconds) tuned against the p99 of the payment network's own event-delivery lag, accepting that a small fraction of transactions will be scored against slightly incomplete windows — and compensates with a **second, offline** batch job (Lambda, §4.4) that re-scores every transaction against the complete, reconciled history once the late events are in, to catch signals that the real-time path missed.
 2. **Sliding, not tumbling, windows for the velocity features.** A tumbling 5-minute window would reset to zero at every boundary, meaning a burst of fraud right after a window resets is invisible until the next window has accumulated enough data — exactly the failure mode a fraud system can't tolerate. A sliding window, re-evaluated every few seconds (§4.1), keeps a genuinely rolling 5-minute view with no such blind spot.
 3. **Feature-store read is the only synchronous step in the request path.** Everything computing the window (§6.1's aggregator) runs continuously and asynchronously to any single scoring request; the scoring call's only interaction with the stream-processing layer is a keyed point lookup against already-materialized state, budgeted at single-digit milliseconds — the same "expensive work off the hot path, cheap read on it" pattern that makes caching effective elsewhere in system design.
 4. **RocksDB state backend with a short checkpoint interval.** Per-card state across the full active-card population is far larger than fits comfortably on-heap, so RocksDB (§6.4) is the only realistic choice; a short checkpoint interval (tens of seconds, not minutes) bounds how much windowed state would need to be rebuilt from Kafka replay after a task failure, keeping post-failure feature staleness itself inside an acceptable bound.
@@ -777,16 +784,16 @@ flowchart LR
   POS terminal -> auth request received                =   0 ms  (budget start)
   network + gateway overhead                            =  20 ms
   feature-store point lookups (velocity, 5-min count,
-    device/card cross-reference -- 3 keyed reads)        =  15 ms  (5ms each, in parallel)
+    device/card cross-reference -- 3 keyed reads)        =   5 ms  (5ms each, in parallel)
   model inference (gradient-boosted tree ensemble)       =  25 ms
   decision + response serialization                      =   5 ms
   network back to POS terminal                          =  20 ms
   ------------------------------------------------------------
-  total synchronous latency                              =  85 ms
-  margin against the 200 ms budget                       = 115 ms
+  total synchronous latency                              =  75 ms
+  margin against the 200 ms budget                       = 125 ms
 ```
 
-That margin is deliberate, not slack to be optimized away: it absorbs p99 tail latency on the feature-store reads and model inference under load, and it is the concrete number that makes "the window maintenance runs asynchronously, off this path" more than a slogan — if the feature reads had instead been on-demand aggregation queries against a live-write table (this section's opening argument), that 15ms line item would routinely spike well past the entire 200ms budget under the same load that makes fraud detection matter most.
+That margin is deliberate, not slack to be optimized away: it absorbs p99 tail latency on the feature-store reads and model inference under load, and it is the concrete number that makes "the window maintenance runs asynchronously, off this path" more than a slogan — if the feature reads had instead been on-demand aggregation queries against a live-write table (this section's opening argument), that 5ms line item would routinely spike well past the entire 200ms budget under the same load that makes fraud detection matter most.
 
 **What gets sacrificed when the budget is actually blown.** A 200ms budget on a synchronous authorization path cannot simply be exceeded — the POS terminal and card network have their own timeout above it, so "run a little over" is not an available failure mode; the system must pick, in advance, what it gives up when a request can't finish in time:
 - **Fail open (allow the transaction) if the feature-store read itself times out.** The design accepts a small, bounded increase in real-time fraud exposure during a feature-store degradation in exchange for never blocking a legitimate customer's purchase — the asymmetry is deliberate: a missed fraud signal is recoverable after the fact (the offline Lambda batch path re-scores every transaction, §14's decision 1), a declined legitimate purchase usually is not recoverable at all, since the customer has often already walked away.

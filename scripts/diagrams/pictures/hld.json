@@ -163,7 +163,7 @@
 "7hdpio7fbt-r2": {"rider":"device-mobile","gw":"=scene:gateway","driver":"device-mobile","locTopic":"scene:broker","dispatch":"headset","match":"handshake","rideTopic":"scene:broker","notify":"bell","billing":"invoice","analytics":"chart-bar","eta":"clock","surge":"chart-line-up"},
 "2bqrfur9aml-r2": {"P1":"scene:leader-db","RA1":"scene:replica-db","RB1":"scene:replica-db","P2":"scene:leader-db","RA2":"scene:replica-db","RB2":"scene:replica-db"},
 "2by2mpyjmja-r2": {"r":"selection","a":"equals","b":"equals","c":"equals","t":"users","m":"user","s":"shuffle","x":"copy"},
-"2c2jwwp5nc-r2": {"f1":"hourglass|1","fs":"trash","f2":"clock|1","fw":"pause-circle","l2":"clock|1","ls":"check-circle","l1":"hourglass|1","ldrop":"minus-circle"},
+"q0alsnecb2-r2": {"f1":"hourglass|1","fs":"trash","f2":"clock|1","fw":"pause-circle","l2":"clock|1","ls":"check-circle","l1":"hourglass|1","ldrop":"minus-circle"},
 "2cafpdwpvon-r2": {"firehose":"waves","kafkaPart":"scene:broker|1","streamCount":"scene:window","aggregator":"sigma","topK":"scene:pqueue","redisTrending":"scene:cache|1","api":"scene:api|1"},
 "2cbflsu4jc2-r2": {"wdb":"database","c1":"browser","cmdapi":"pencil-simple","dom":"scene:class","c2":"browser","qapi":"magnifying-glass","rdb":"database|1","eb":"broadcast","eh":"scene:consumer","rm":"eye"},
 "2chhdqioqhq-r2": {"v1":"file-text|1","v2":"file-text|1","v3":"file-text|1","v4":"file-text|1","oldestPtr":"scene:pointer","currentPtr":"scene:pointer|1"},

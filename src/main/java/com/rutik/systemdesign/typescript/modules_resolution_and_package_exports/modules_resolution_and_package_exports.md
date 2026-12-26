@@ -750,7 +750,7 @@ at compile time — the only reliable place to catch it.
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns `module`, `moduleResolution`, `verbatimModuleSyntax` |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns `module`, `moduleResolution`, `verbatimModuleSyntax` |
 | tsc6 | The 6.0 binary shipped as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | Node.js | The ESM and CJS loaders (26 Active LTS, 24 Maintenance LTS) | Implements `exports`, `imports`, `require(esm)` |
 | arethetypeswrong | Resolution checker across the ESM/CJS matrix | Names the masquerading-as-CJS/ESM failures |

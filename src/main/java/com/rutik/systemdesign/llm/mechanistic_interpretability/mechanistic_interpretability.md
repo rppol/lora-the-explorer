@@ -231,7 +231,7 @@ Each nonzero entry i in f(x) means "feature i (column i of W_dec) is active with
 
 **What the formula is telling you.** `Loss = ||x - x_hat||² + sparsity_term(f(x))` says: "rebuild the activation as accurately as you can, while being fined for every feature you switch on to do it."
 
-Those two terms pull in exactly opposite directions, and that tension *is* the SAE. Turn the fine off and the SAE reconstructs perfectly using hundreds of entangled features — useless for interpretation. Turn the fine up and you get a handful of beautifully crisp features that no longer describe the model. Everything in §4.3 (Gated, TopK, JumpReLU) is a different answer to "how do I impose the fine without wrecking the reconstruction?"
+Those two terms pull in exactly opposite directions, and that tension *is* the SAE. Turn the fine off and the SAE reconstructs almost perfectly using hundreds of entangled features — useless for interpretation. Turn the fine up and you get a handful of beautifully crisp features that no longer describe the model. Everything in §4.3 (Gated, TopK, JumpReLU) is a different answer to "how do I impose the fine without wrecking the reconstruction?"
 
 | Symbol | What it is |
 |--------|------------|
@@ -331,25 +331,25 @@ flowchart TD
 
    residual_stream(L)  --[CLT_L: sparse feature dictionary]-->
         features f_1..f_k (each interpretable, e.g.
-            f_42  = "this token names a US state capital"
-            f_107 = "currently inside a rhyming couplet, need word
-                     that rhymes with 'day'")
+            f_42  = "the text is about Texas"
+            f_107 = "the next word must be a capital")
         --[CLT_L decoder]--> writes to MLP-out at layers L..L+m
 
   Stitching all CLTs together yields an ATTRIBUTION GRAPH:
 
-   [input tokens]
-        |
-        v
-  f_42 ("Texas") --------> f_881 ("capital-of relation")
+   [token "Dallas"]           [token "capital"]
         |                         |
         v                         v
-  f_107 ("rhyme target: -ay") -> f_990 ("say 'Austin'") -> logit("Austin")
+  f_42 ("Texas")             f_107 ("say a capital")
+        |                         |
+        +------------+------------+
+                     v
+          f_990 ("say 'Austin'") -> logit("Austin")
 
   Each arrow = a learned, weighted edge between sparse features
   across layers -- small enough (dozens of nodes) for a human to
-  read as a flowchart, e.g. "the model retrieves the capital,
-  then checks it satisfies the rhyme constraint, then emits it."
+  read as a flowchart, e.g. "the model goes from Dallas to Texas,
+  adds 'say a capital', then emits Austin."
 
   This is the technique behind Anthropic's findings on poetry
   planning, multi-step reasoning ("Dallas is in the state whose
@@ -685,7 +685,7 @@ def direct_logit_attribution(
     return contributions
 ```
 
-For the IOI task (§5.4), DLA over `attention_heads` is exactly how the "Name Mover Heads" (large *positive* contribution to `logit(" Mary") - logit(" John")`) and "Negative Name Mover Heads" (small *negative* contribution) were first identified — before path patching confirmed the full causal story.
+For the IOI task (§5.4), DLA over `attention_heads` ranks the "Name Mover Heads" (large *positive* contribution to `logit(" Mary") - logit(" John")`) at the top and the "Negative Name Mover Heads" (*negative* contribution) at the bottom. The paper found both groups by path patching from each head straight to the logits.
 
 **Put simply.** `logit_diff_direction = W_U[:, correct] - W_U[:, incorrect]`, then `component_output @ direction`, says: "point an arrow in logit space from the wrong answer toward the right one, and ask each component how far it pushed along that arrow."
 
@@ -720,7 +720,11 @@ LayerNorm uses a scale that depends on the final residual stream. For an exact s
 
 In this example, the negative name movers lower the score gap. The other heads and MLPs add a smaller positive contribution.
 
-**Why "direct" is a real limitation, not a footnote.** The duplicate-token and S-inhibition heads (layers ~0-8) score near `0.0` in this table, despite being essential — they never write toward `" Mary"` themselves; they write a *signal* that the name movers later read. DLA sees only the last hop. A head can be indispensable and score zero, which is exactly why a DLA ranking is a starting hypothesis and path patching (§4.2) is the confirmation.
+**Why "direct" is a real limitation, not a footnote.** The duplicate-token and S-inhibition heads (layers ~0-8) score near `0.0` in this table, despite being essential — they never write toward `" Mary"` themselves; they write a *signal* that the name movers later read. DLA sees only the last hop. Wang et al. tested the hop before it (Appendix A). With the normal output of the S-inhibition heads, the logit difference is 3.55 in favor of the right name. They then put in the output from a sentence in which the two names change roles. The name movers copied the wrong name, and the difference fell to -3.16.
+
+<!-- clip the-middle-head-gets-no-direct-credit -->
+
+A head can be indispensable and score zero, which is exactly why a DLA ranking is a starting hypothesis and path patching (§4.2) is the confirmation.
 
 ### 6.4 Contrastive Activation Addition (CAA) Steering
 
@@ -1073,7 +1077,7 @@ Engineers reason additively by instinct ("twenty layers, 5% each, call it a roun
   tracked so obsessively.
 ```
 
-Run it backwards to size a project: if you want a 20-layer attribution graph to explain at least 80% of a behavior, you need `r >= 0.99` at *every* layer. Missing that on even one layer caps the whole graph, which is why "our SAE explains 95% of the variance" is a comfortable-sounding number that quietly fails at depth.
+Run it backwards to size a project: if you want a 20-layer attribution graph to explain at least 80% of a behavior, you need `r >= 0.989` when all layers are equal, because `0.8^(1/20) = 0.989`. When they differ, the product counts: one layer at 0.98 and 19 layers at 0.995 still give 0.891. No good layer can bring back what a weak layer loses, which is why "our SAE explains 95% of the variance" is a comfortable-sounding number that quietly fails at depth.
 
 ### 10.8 Compute and Engineering Cost Is Dominated by Evaluation, Not Training
 

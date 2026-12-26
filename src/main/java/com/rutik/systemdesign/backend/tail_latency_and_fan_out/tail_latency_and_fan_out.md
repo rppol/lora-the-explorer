@@ -252,7 +252,7 @@ Worked for `p = 0.01`:
 | 10 | 0.9044 | **9.56%** | roughly the parent's p90 is now the leaf's p99 |
 | 50 | 0.6050 | **39.50%** | two in five requests touch a slow leaf |
 | 100 | 0.3660 | **63.40%** | the *majority* of requests are tail requests |
-| 500 | 0.0066 | **99.34%** | essentially every request; the p99 is the p50 |
+| 500 | 0.0066 | **99.34%** | essentially every request; the leaf's p99 is only the parent's p0.66 |
 
 And read backwards — what leaf percentile is required for a given parent percentile:
 
@@ -316,7 +316,7 @@ public final class HedgedCaller {
 Three properties make this safe and are all easy to omit:
 
 1. **The delay is the live p95, not a constant.** A hardcoded 50ms hedge delay on a service whose p95 drifts to 60ms hedges far more than 5% of the requests, and it doubles your fleet load once nearly all of them take over 50ms.
-2. **The budget is a rate limiter, not a percentage of the current second.** Under an incident every request is past p95, so a percentage-of-current-traffic rule authorises 100% hedging exactly when the fleet cannot take it.
+2. **The budget is a rate limiter, not a percentage of the current second.** Under an incident every request is past p95, so the delay alone authorises 100% hedging exactly when the fleet cannot take it. A cap of 5% of the current traffic still lets the extra load grow with the overload. A fixed rate, sized from healthy traffic, does not grow.
 3. **Losing the race does not fail the request, and neither does losing it early.** The request fails only once every attempt that will ever exist has failed — which is why `outstanding` is decremented on the path where the hedge is *skipped* as well as on the path where it fails. The naive version completes `winner` exceptionally the moment the primary errors, which is before the hedge has even been scheduled to fire, so the peer never gets its turn.
 
 The paper's measured result on a BigTable benchmark: hedging after 10ms cut the 99.9th percentile of a 1000-key lookup from **1800ms to 74ms** — a 24x reduction — while sending **2%** more requests.
@@ -406,6 +406,8 @@ Runnable next() {
 ```
 
 Pair it with a bounded queue so the starved requests are actually rejected rather than accumulating: LIFO with an unbounded queue is a memory leak with a latency SLO.
+
+<!-- clip fresh-requests-pass-the-abandoned-ones -->
 
 ---
 
@@ -723,7 +725,7 @@ The corrected panel immediately surfaced two pods running 60x the fleet latency,
 | Source | Contribution to shard p99.99 | Evidence |
 |--------|---------------------------|----------|
 | G1 mixed GC | 210ms typical, 640ms worst | `jdk.GCPhasePause` |
-| CFS quota throttling | up to 100ms per period, ~9 periods/min | `container_cpu_cfs_throttled_seconds_total` at 0.9 s/s |
+| CFS quota throttling | up to 100ms per period, ~9 periods/min | `container_cpu_cfs_throttled_seconds_total` grows by up to 0.9 s a minute |
 | Segment merge (Lucene) | 300ms–1.9s | merge thread wall-clock samples |
 
 The CPU flame graph showed none of them — throttled and paused time is not CPU time.

@@ -233,6 +233,11 @@ without collecting any data in those labs.
 | Waymo World Model | Feb 6, 2026 | Built on Genie 3 and post-trained for driving; outputs camera and lidar; controlled by driving actions, scene layout and language |
 | Cosmos for AV | 2025-2026 | Weather, lighting and geolocation augmentation of existing data; Li Auto named as an AV adopter in the Cosmos 3 release |
 
+Wayve shows such a re-drive for GAIA-3. The scene is a real recording with an oncoming truck. Only the
+path of the ego vehicle changes, until it hits the truck. The truck keeps the path of the original video.
+
+<!-- clip one-car-leaves-the-recorded-path -->
+
 For the perception stack these models sit beside, see
 [Design Autonomous Driving Perception](../../ml/case_studies/design_autonomous_driving_perception.md).
 
@@ -367,9 +372,11 @@ def project_l1(a: np.ndarray, radius: float) -> np.ndarray:
 ```
 
 `StepFn` is the whole world model as far as a planner is concerned: a batch of latents and a batch of
-actions in, a batch of next latents out. `project_l1` is the safety rail from the V-JEPA 2 paper: every
-sampled action is constrained to an L1 ball of radius 0.075, about 13 cm of maximum end-effector
-displacement per action.
+actions in, a batch of next latents out. `project_l1` is the safety rail that the V-JEPA 2 paper
+describes: every sampled action stays in an L1 ball of radius 0.075. In metres, that caps the
+displacement at 7.5 cm per action. The paper gives about 13 cm, which fits a box instead: the released
+code clips each axis on its own, and the corner of a box with sides ±0.075 is `0.075 x sqrt(3) = 0.13`
+away. Check which of the two your planner uses.
 
 ### 6.2 Latent MPC with the cross-entropy method
 
@@ -483,7 +490,9 @@ policy success.
 The Gemini Robotics evaluation reports two numbers: the mean maximum rank violation (MMRV, lower is better)
 and the Pearson correlation between predicted and real success rates. MMRV is defined as the mean over
 policies `i` of the worst rank violation against any policy `j`, where a violation is the real success-rate
-gap `|R_i - R_j|` counted only when the predicted order disagrees with the real order.
+gap `|R_i - R_j|` counted only when the predicted order disagrees with the real order. The formula
+compares with `<` on both sides, so a predicted tie costs only one of the two policies. For real
+`[0.20, 0.80]` and predicted `[0.50, 0.50]`, one gets 0.60, the other 0, and MMRV is 0.30. Report ties.
 
 ```python
 def mmrv(real: list[float], pred: list[float]) -> float:
@@ -760,7 +769,7 @@ On one RTX 4090, V-JEPA 2-AC planned an action in 16 seconds using 800 samples, 
 **Q: Walk through how V-JEPA 2-AC plans a pick-and-place.**
 **Short:** V-JEPA 2-AC scores predicted outcomes by distance to the goal in latent space. It executes the first planned action and re-plans from a fresh observation.
 
-Pretraining on 1M+ hours of video and 1M images gives a frozen encoder. The team trains a 300M-parameter block-causal predictor on under 62 hours of DROID robot video with a teacher-forcing loss and a rollout loss. At run time the encoder produces `z_now` and `z_goal`. CEM samples 800 action sequences per iteration for 10 iterations, with each action constrained to an L1 ball of radius 0.075 (about 13 cm). The planner minimizes the L1 gap between the imagined final latent and `z_goal`. The robot executes the first planned action, then the planner uses the next camera frame to plan again. For longer tasks the system uses a sequence of image subgoals, which produced 65% to 80% pick-and-place success on new objects in unseen environments.
+Pretraining on 1M+ hours of video and 1M images gives a frozen encoder. The team trains a 300M-parameter block-causal predictor on under 62 hours of DROID robot video with a teacher-forcing loss and a rollout loss. At run time the encoder produces `z_now` and `z_goal`. CEM samples 800 action sequences per iteration for 10 iterations, with each action constrained to a radius of 0.075 (the paper gives about 13 cm as the longest step, see §6.1). The planner minimizes the L1 gap between the imagined final latent and `z_goal`. The robot executes the first planned action, then the planner uses the next camera frame to plan again. For longer tasks the system uses a sequence of image subgoals, which produced 65% to 80% pick-and-place success on new objects in unseen environments.
 
 **Q: What is the real disagreement between the JEPA and generative-video camps?**
 **Short:** JEPA argues predicting pixels wastes capacity on unpredictable detail, while generative camps value pixels for data and checkability; evidence supports each on different jobs.

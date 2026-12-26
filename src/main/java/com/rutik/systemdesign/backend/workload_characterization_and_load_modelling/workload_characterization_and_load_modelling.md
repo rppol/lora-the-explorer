@@ -18,7 +18,7 @@ Most teams do the second without the first. Someone asks a product manager "what
 | Endpoint mix | 75% read / 25% write, guessed | 61% read, 22% write, 17% search | the expensive endpoint was never exercised |
 | Key distribution | uniform over 20,000 seeded ids | Zipfian over 10.2M ids, `s ≈ 0.91` | 99.4% synthetic hit rate vs 78.4% real |
 | Arrival process | constant 50,000 RPS | diurnal, peak/mean 3.4x, plus a cron burst | queueing understated; no burst absorption tested |
-| Data volume | 10,000-row tables | 412M rows, 9.1 GB index | planner picked a different plan in production |
+| Data volume | 10,000-row tables | 412M rows, 9.1 GB index | same plan, but 12,400x the time: the index no longer fits in memory |
 | Payload size | fixed 1.5 KB body | p50 1.2 KB, p95 34 KB, p99 210 KB | serialization and gzip cost invisible |
 
 Each error is individually plausible. Together they produced a test that never touched the database hard enough to find its ceiling, and the ceiling was 1,100 queries per second short of what the first real Tuesday delivered.
@@ -47,7 +47,7 @@ This module owns exactly one question: **is the load you are generating the load
 
 **2. Averages destroy exactly the property you are testing.** A mean payload of 4 KB tells you nothing about the 210 KB p99 that dominates serialization CPU. A mean of 5,000 RPS tells you nothing about the 17,000 RPS cron burst. Model distributions, not means — the tail is where systems fail, and a mean is the statistic that deletes it.
 
-**3. Data volume is part of the workload.** A query plan is a function of table statistics. A test against 10,000 rows is not a smaller version of a test against 412M rows; it is a test of a different execution plan against a fully-cached working set. Row counts, index sizes relative to `shared_buffers`, and cache warmth are inputs, not environment details.
+**3. Data volume is part of the workload.** A query plan is a function of table statistics. A test against 10,000 rows is not a smaller version of a test against 412M rows; it is a test against a fully-cached working set, and the planner may even pick another plan. Row counts, index sizes relative to `shared_buffers`, and cache warmth are inputs, not environment details.
 
 **4. Every model decays.** A client release, a feature-flag ramp, a marketing campaign or a new large tenant changes the mix. A model derived nine months ago is describing a system that no longer exists. Re-derive on a schedule and on trigger events, and version the model artifact with the date and the production window it came from.
 
@@ -266,8 +266,8 @@ traffic, not a rounding error, and it carries a 1.9% error rate and a 212 KB p99
 And `/v2/orders` has a 34 KB p95 request body — bulk carts — which is 23x the fixed 1.5 KB
 the script was sending.
 
-**The tail matters more than the head.** The 19 endpoints below the top 6 are 18.6% of
-requests combined. Dropping them from the model is defensible; pretending the top 6 are 100%
+**The tail matters more than the head.** The 19 endpoints below the top 5 are 18.6% of
+requests combined. Dropping them from the model is defensible; pretending the top 5 are 100%
 of traffic while labelling the run "production-representative" is not. State the coverage
 explicitly: *"model covers 81.4% of production requests by volume; the excluded tail is
 composed of endpoints each under 1.2%."*
@@ -450,13 +450,16 @@ function drawKey() {
 ```
 
 **The trap in that snippet is `SharedArray`.** Building a 200,000-entry CDF inside `default`
-costs roughly 6ms per iteration per VU; at 400 VUs that is 2.4 seconds of generator CPU per
-second of test, and the generator becomes the bottleneck. A generator that cannot sustain the
+costs roughly 6ms of CPU per iteration; at 400 iterations a second that is 2.4 seconds of
+generator CPU per second of test, and the generator becomes the bottleneck. A start that finds
+no free VU is dropped. It never becomes a request, so no latency number shows it. A generator that cannot sustain the
 open-model arrival rate silently converts your open-model test back into a closed one — the
 coordinated-omission failure documented in
 [`load_and_performance_testing`](../load_and_performance_testing/load_and_performance_testing.md).
 Always check that the generator's *achieved* rate matches its configured rate before reading
 any latency number.
+
+<!-- clip scheduled-starts-fall-before-the-server -->
 
 <!-- clip tester-waits-with-the-server -->
 
@@ -523,7 +526,7 @@ it for you.
 
 ### 6.6 State: data volume, selectivity, and cache warmth
 
-**Row counts change plans, not just timings.** The same query, the same index, two volumes:
+**Row counts change the cost of a plan, and can change the plan.** The same query, the same index, two volumes:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -733,7 +736,7 @@ Production tenant shape for the service in §1:
 What a uniform 1,000-tenant model fails to produce:
 
 1. **Per-tenant rate limits never engage.** At 5,000 RPS across 1,000 uniform tenants each sees 5 RPS, well under a 200 RPS limit. In production the largest tenant sends 550 RPS and is throttled, and throttling changes the arrival process of the *remaining* tenants because the shed load frees capacity — a feedback loop the uniform model has no way to express.
-2. **Query plans are chosen for the wrong selectivity.** §6.6's 4.1-second query exists only because one tenant owns 38% of rows.
+2. **Queries run at the wrong selectivity.** §6.6's 4.1-second query exists only because one tenant owns 38% of rows. There the plan stays the same and its cost grows; on other queries the planner can pick another plan.
 3. **Cache is not polluted.** One large tenant's scan evicts 40,000 entries that belong to 300 small tenants; the small tenants' hit rate drops from 81% to 62% while the aggregate barely moves. Aggregate hit rate is the wrong metric here — measure it per tenant cohort.
 4. **Fairness bugs are invisible.** A shared work queue with no per-tenant fairness looks fine when every tenant contributes equally and collapses when one submits 40,000 jobs.
 
@@ -919,8 +922,8 @@ anyone connected them, because the load test *and* the dashboards both averaged 
 **Pitfall 5 — Zero-error synthetic traffic.** The model sent only valid requests, so the 0.7%
 of production requests that 4xx or 5xx were never generated. Those paths performed an uncached
 `SELECT ... WHERE deleted_at IS NOT NULL` costing 6x a success. During an incident where the
-error rate rose to 9%, error handling consumed 41% of database time and turned a partial
-failure into a full one.
+error rate rose to 9%, error handling consumed 37% of database time (9 x 6 of 91 + 54 units)
+and turned a partial failure into a full one.
 
 **Pitfall 6 — The generator was the bottleneck and nobody checked.** A 12,000 RPS
 constant-arrival-rate run reported a clean p99 of 95ms. The generator had achieved 6,850 RPS,
@@ -1120,7 +1123,7 @@ export default function () {
 }
 ```
 
-Three defects compound. Uniform ids over a 20,000-key space inside a 100,000-entry cache make the hit rate 99.4% and delete the database. Uniform tenants over 1,000 make per-tenant selectivity 0.1%, so the planner picks a plan production never uses. And `/v2/search` — 17.2% of real traffic, a 212 KB p99 response and a 1.9% error rate — is not in the script.
+Three defects compound. Uniform ids over a 20,000-key space inside a 100,000-entry cache make the hit rate 99.4% and delete the database. Uniform tenants over 1,000 give each tenant 0.1% of the rows, so no query meets a tenant with 38% of them. In §6.6 the plan is the same in both environments, and the production run still reads 97,644 buffers from disk. And `/v2/search` — 17.2% of real traffic, a 212 KB p99 response and a 1.9% error rate — is not in the script.
 
 **FIXED — the model derived from two hours of production logs:**
 

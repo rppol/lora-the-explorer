@@ -52,6 +52,10 @@ HTTP/1.1 added persistent connections and chunked transfer but remained fundamen
 
 The HTTP core is split across three June 2022 documents: RFC 9110 defines the version-independent semantics (methods, status codes, header fields, conditional requests), RFC 9111 defines caching, and RFC 9112 defines the HTTP/1.1 message syntax. RFC 9113 defines HTTP/2 and RFC 9114 defines HTTP/3.
 
+**QPACK blocked streams.** QPACK sends the entries of its dynamic table on a stream of their own. A response whose headers point to an entry that has not arrived yet must wait for that entry. A response that does not point to it goes on. The sender may take this risk only if the receiver allows it: `SETTINGS_QPACK_BLOCKED_STREAMS` is 0 by default (RFC 9204 §2.1.2 and §5).
+
+<!-- clip headers-wait-for-a-missing-table-entry -->
+
 ### 4.2 TLS Version Comparison
 
 | TLS Version | Status | Handshake RTTs | Notes |
@@ -649,7 +653,7 @@ Five limits cover the three known families. First, keep `MAX_CONCURRENT_STREAMS`
 **Root Cause**: Three compounding issues:
 1. TLS 1.2 needs 2 RTTs, on top of TCP's 1 RTT, so 3 x 150ms = 450ms of handshake before the first byte of the first request can even be sent.
 2. HTTP/1.1 opened 6 connections to api.example.com. Those handshakes run **concurrently**, so the wall-clock cost is one handshake, not six — the real penalty is that each connection starts its own congestion window at the RFC 6928 initial window of 10 segments (~14.6 KB) and has to ramp from scratch, and that only 6 of the 8 requests fit in the first wave.
-3. ~1.2 KB of uncompressed headers x 8 requests = ~9.6 KB of uplink header bytes per cold start, sent on connections whose windows have not yet opened.
+3. ~1.2 KB of uncompressed headers x 8 requests = ~9.6 KB of uplink header bytes per cold start. One request needs ~1.2 KB of a ~14.6 KB initial window, so these bytes cost uplink capacity and no extra round trip.
 
 ```
 TTFB = (TCP + TLS + request) x RTT
@@ -659,7 +663,7 @@ TTFB = (TCP + TLS + request) x RTT
   request = 1 RTT   <- first request/response round trip
 ```
 
-**Stated plainly.** "Six parallel connections do not cost six handshakes of wall clock — they overlap. What they do cost is six cold congestion windows and six sets of uncompressed headers."
+**Stated plainly.** "Six parallel connections do not cost six handshakes of wall clock — they overlap. What they do cost is six cold congestion windows and a full set of headers on each of the eight requests."
 
 That distinction is the whole lesson. The naive model — multiply the handshake by the connection count — overstates the handshake and hides where the time actually goes.
 
@@ -698,18 +702,18 @@ That distinction is the whole lesson. The naive model — multiply the handshake
       of which killing the second request wave          =  150 ms
 ```
 
-So round trips account for ~300 ms, and that is the *only* part of the win this arithmetic derives. The rest is bytes and congestion windows, not handshakes: 8 KB of the ~9.6 KB uplink header total disappears once the debug headers are dropped and HPACK indexes the JWT, and a single connection's window ramps once and stays warm for all 8 requests instead of six windows each starting cold at ~14.6 KB. **Connection consolidation still beats the TLS version bump — but through congestion-window sharing and header compression, not through saved handshakes.** That ranking is invisible if you model six parallel handshakes as six serial ones.
+So round trips account for ~300 ms, and that is the *only* part of the win this arithmetic derives. Half of it comes from TLS 1.3, and half comes from the shared connection, which has no second request wave. More than 8 KB of the ~9.6 KB uplink header total also disappears once the debug headers are dropped and HPACK indexes the JWT. That saves bytes and no round trip, because the requests fit in the initial windows with or without it. The server's congestion windows matter for large responses: six connections ramp six windows from ~14.6 KB each, and one connection ramps one window that all 8 responses share. **The shared connection saves the second request wave and the repeated headers. It saves no handshake time**, because the six handshakes ran in parallel.
 
 **Fixes applied**:
 1. Migrated to TLS 1.3 with session resumption: handshake reduced from 2 RTTs to 1 (300ms to 150ms), 0-RTT on resume.
-2. Enabled HTTP/2 on the API server: 6 connections collapsed to 1, all 8 requests multiplexed on one already-ramped congestion window.
+2. Enabled HTTP/2 on the API server: 6 connections collapsed to 1, all 8 requests multiplexed in one wave.
 3. Removed debug headers from production requests: ~1.2 KB down to ~800 bytes per request.
 4. HPACK then indexed the repeated JWT: request 1 carries it in full, requests 2-8 reference it in a couple of bytes, so ~9.6 KB of header bytes per cold start drops to roughly 1 KB.
 
 **Results** — deliberately only what the ledger above derives, with no headline app-level percentage:
 - Network time until all 8 responses have started, cold: **750ms → 450ms**, a 300ms / 40% cut. Every millisecond of that is traceable to a line in the walk-through.
 - Warm start once TLS 1.3 0-RTT resumption applies: **450ms -> 300ms**, one TCP handshake and one request round trip.
-- Uplink header bytes per cold start: **~9.6 KB → ~1 KB**, roughly 90% less, which is also what stops the request wave stalling behind a cold congestion window.
+- Uplink header bytes per cold start: **~9.6 KB → ~1 KB**, roughly 90% less. This saves uplink bytes and no round trip. The second request wave goes away because one HTTP/2 connection carries all 8 requests at once.
 - The app's end-to-end 3.5s cold start also contains rendering, asset fetch and client-side work that this ledger says nothing about, so no whole-app percentage is quoted. Quoting one off a network-layer change is exactly the error the ledger exists to prevent — if you want that number, measure the app, not the protocol.
 
-**Lesson**: On a high-latency link, count round trips *and* count cold congestion windows — they are different costs and the second one is usually larger. Parallel connections hide their handshakes behind each other but cannot hide their slow starts or their duplicated headers, which is exactly what HTTP/2 multiplexing and HPACK remove.
+**Lesson**: On a high-latency link, count round trips, request waves, and header bytes. They are different costs. Parallel connections hide their handshakes behind each other, but they cannot hide a second request wave or repeated headers. HTTP/2 multiplexing removes the first, and HPACK removes the second.

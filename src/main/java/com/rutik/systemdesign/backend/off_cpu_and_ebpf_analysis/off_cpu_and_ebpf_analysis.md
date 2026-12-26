@@ -37,13 +37,13 @@ There is no third term and no overlap. A CPU profiler measures the first term wi
 ## 3. Core Principles
 
 **1. Wall-clock decomposes exactly; measure both halves or you are guessing about one.**
-`wall = on-CPU + off-CPU` holds per thread, per request, always. Any statement of the form "there's nothing to optimize, CPU is flat" is a statement about one term of a two-term sum, and is only a conclusion if the second term was also measured and also came back small.
+`wall = on-CPU + off-CPU` holds for each thread, always. For a request it holds as long as one thread serves it. When several threads work on a request at the same time, their times overlap and their sum is larger than the wall time. Any statement of the form "there's nothing to optimize, CPU is flat" is a statement about one term of a two-term sum, and is only a conclusion if the second term was also measured and also came back small.
 
 **2. Off-CPU profiling is event-driven, not sampled.**
 On-CPU sampling fires on a timer and asks "what is running." Off-CPU tracing fires on a **scheduler event** and asks "what stopped, and for how long." The cost model is therefore completely different: sampling cost scales with the sampling rate you chose, off-CPU tracing cost scales with the host's **context-switch rate**, which you did not choose. A box doing 200,000 switches/sec is expensive to trace and a box doing 2,000 is free.
 
 **3. Attribution comes from the switch-out stack; duration comes from the switch-in.**
-The stack captured at `sched_switch` (or at `finish_task_switch`) is the *reason* the thread blocked — the `futex_wait`, the `read`, the page-fault handler. The blocked duration is only known later, when the same task is scheduled back in. An off-CPU tracer therefore keeps a per-task map of `{tid -> (timestamp, stack_id)}` and emits a record only on the wakeup side.
+The stack captured at `sched_switch` (or at `finish_task_switch`) is the *reason* the thread blocked — the `futex_wait`, the `read`, the page-fault handler. The blocked duration is only known later, when the same task is scheduled back in. An off-CPU tracer therefore keeps a per-task map of `{tid -> (timestamp, stack_id)}` and adds the duration only on the switch-in side, when the task runs again. A wait that has not ended when the tool stops is missing from the report.
 
 **4. eBPF is safe by proof, not by convention.**
 Before a program is allowed to load, the in-kernel **verifier** walks every reachable path and rejects anything it cannot prove terminates and stays in bounds: unbounded loops, out-of-range memory access, unchecked pointer dereference, exceeding the complexity budget. A program that loads cannot panic the kernel by construction. This is the entire reason a company will let you run tracing code in the kernel of a production host, when it would never let you load a custom kernel module there.
@@ -51,8 +51,8 @@ Before a program is allowed to load, the in-kernel **verifier** walks every reac
 **5. Aggregate in the kernel; move summaries, not events.**
 The naive tracer emits one record per event to userspace. At 200,000 context switches per second that is a firehose that costs more than what it measures. eBPF's answer is the **map**: a kernel-resident hash or histogram the program updates in place, which userspace reads once per second (or once at exit). `runqlat` does not ship you 200,000 latency values, it ships you 24 bucket counters.
 
-**6. Run-queue latency is the one component of off-CPU time that is never the application's fault.**
-Lock waits, I/O waits, and condition-variable waits are all consequences of what the code asked for. **Run-queue latency** — the interval between a task becoming *runnable* and actually *running* — is pure supply-side starvation: the CPU was not available. It is the signal that separates "my code is slow" from "my container was not given a CPU," and it is invisible to every profiler that lives inside the process.
+**6. Run-queue latency is the one component of off-CPU time that no stack of the application explains.**
+Lock waits, I/O waits, and condition-variable waits are all consequences of what the code asked for. **Run-queue latency** — the interval between a task becoming *runnable* and actually *running* — means that the task was ready and no CPU was available to it. The cause can still be the application: a pool that is larger than the CPU quota uses the quota up and then waits (§14). It is the signal that separates "my code is slow" from "my container was not given a CPU," and it is invisible to every profiler that lives inside the process.
 
 ---
 
@@ -254,6 +254,8 @@ Three facts fall out of this that explain every quirk of the real tool:
 
 - **The stack is captured on switch-out, the duration on switch-in.** So a thread that blocks and never wakes contributes nothing — an off-CPU profile of a deadlocked thread is empty, which is exactly backwards from what you want. Use a thread dump for deadlock, not `offcputime`.
 
+<!-- clip wait-never-reaches-the-profile -->
+
 <!-- clip camera-misses-the-waiting -->
 
 - **`prev_state` is the filter that separates blocking from preemption.** State 0 (`TASK_RUNNING`) on switch-out means the task was preempted or throttled, and its stack is not an explanation.
@@ -308,7 +310,7 @@ sudo runqlat-bpfcc -m 10 1
         32 -> 63         : 311      |                                        |
 ```
 
-**How to read this in one sentence**: of 28,585 wakeups, 14,263 — roughly 50% — waited more than 2 milliseconds for a CPU that was, by the container's own metrics, only 40% utilized. That combination is a contradiction unless something is withholding CPU, and the two candidates are (a) the host is oversubscribed and other tenants are winning the scheduler, or (b) this cgroup exhausted its CFS quota and was frozen for the rest of the period. Check `cpu.stat` to decide:
+**How to read this in one sentence**: of 28,585 wakeups, 14,263 — roughly 50% — waited 2 milliseconds or more for a CPU that was, by the container's own metrics, only 40% utilized. That combination is a contradiction unless something is withholding CPU, and the two candidates are (a) the host is oversubscribed and other tenants are winning the scheduler, or (b) this cgroup exhausted its CFS quota and was frozen for the rest of the period. Check `cpu.stat` to decide:
 
 ```bash
 cat /sys/fs/cgroup/cpu.stat
@@ -396,7 +398,7 @@ disk = nvme1n1
       4096 -> 8191       : 903      |*******************                     |
 ```
 
-Two NVMe devices behind the same filesystem, one at 32-127us and one at 2-8ms. That is a 60x difference between devices that are supposedly identical — a failing drive, a different queue depth, or (most often in cloud) one is genuinely local NVMe and the other is network-attached storage wearing an NVMe device name.
+Two NVMe devices behind the same filesystem, one with most reads at 32-127us and one with most reads at 2-8ms. That is roughly a 60x difference between devices that are supposedly identical — a failing drive, a different queue depth, or (most often in cloud) one is genuinely local NVMe and the other is network-attached storage wearing an NVMe device name.
 
 **`tcpretrans`** — every TCP retransmission with the socket four-tuple and state:
 
@@ -609,7 +611,7 @@ Everything above is an interactive, incident-time posture: notice a problem, ssh
 
 - **A trace already answers the question.** If distributed tracing shows the 700ms is a downstream HTTP call, that is the answer. Off-CPU analysis would confirm `sk_wait_data` and tell you nothing new.
 - **The problem is on-CPU.** A service at 95% CPU has an on-CPU problem; use the CPU profiler. Off-CPU tooling on a CPU-saturated box mostly reports run-queue latency, which is a symptom of the CPU problem you already found.
-- **You are debugging a deadlock.** `offcputime` emits a record on *wakeup*, so threads that never wake contribute nothing. Use a thread dump.
+- **You are debugging a deadlock.** `offcputime` adds a wait only when the thread runs again, so threads that never wake contribute nothing. Use a thread dump.
 - **You cannot get the privileges.** On a fully managed platform (see the limits in §10 and §13), the answer may simply be no, and the effort belongs in the in-process profiler instead.
 
 ### Caution
@@ -678,11 +680,12 @@ An engineer debugging a serialization hot path attached a `uprobe`/`uretprobe` p
 *Fix*: the discipline, not the tool. Count first, always:
 
 ```bash
-# five seconds, count only -- costs nothing, tells you everything
+# five seconds, count only -- the probe costs CPU too, so keep the run short
 sudo bpftrace -e '
   uprobe:/opt/app/bin/api:encodeField { @ = count(); }
   interval:s:5 { exit(); }'
-# @: 3204118        -> 640,823/sec. A uprobe here costs ~1.3 cores. Do not.
+# @: 3204118        -> 640,823/sec. A uprobe here costs ~1.3 cores, also in these
+#                      five seconds. Do not leave one attached.
 ```
 
 The right instrument for a 640k/sec function is a **sampling** profiler (it is on-CPU work, and async-profiler will find it for a fraction of a percent), or a USDT probe at the *request* boundary rather than the field boundary. Tracing cost is per event; sampling cost is per unit time. Choose by event rate.
@@ -776,9 +779,9 @@ A: Loading a BPF program requires `CAP_BPF` plus `CAP_PERFMON` (kernel 5.8+) or 
 A: `perf record` streams every sample, with its call stack, into a ring buffer that is written to a `perf.data` file. On a 64-core host, `-F 999 -a -g` for 60 seconds is 999 x 64 x 60 = roughly 3.8 million samples and several hundred megabytes on disk; raising the frequency to 49999 "for resolution" multiplies both by 50, into tens of gigabytes, and the write traffic itself perturbs the disk latency you may have been trying to measure. An eBPF tool at the same event rate updates a counter in a kernel-resident map and userspace reads the aggregate once per interval, so 200,000 events per second collapse into a couple of dozen bucket counters and nothing is written to disk at all. The practical guidance: use `perf record -F 99` (or a prime like 97 or 997, to avoid lock-stepping with periodic application timers) for whole-system sampling, and reach for a bcc/bpftrace histogram whenever the question is distributional rather than "give me every sample."
 
 **Q: Your off-CPU profile of a hung service is empty. Why, and what does that tell you?**
-**Short:** offcputime emits a record only when the task wakes up, so a thread that blocks and never wakes contributes nothing to the profile.
+**Short:** offcputime adds a wait only when the thread runs again, so a thread that blocks and never wakes contributes nothing to the profile.
 
-A: The mechanism is a per-task map: on switch-out the tool stores a timestamp and a stack id, and on switch-in it computes the delta and adds it to the histogram. The record is emitted on the *wakeup* side, so a thread that blocks and never resumes — a deadlock, a lock nobody will release, a socket read with no timeout against a peer that vanished — never produces an entry, no matter how long you trace. An empty off-CPU profile on a service that is visibly stuck is therefore a positive finding, not a failed measurement: it says the threads are not cycling through blocked states, they are permanently parked. Switch instruments: a thread dump (`jstack`, `py-spy dump`, `gdb thread apply all bt`) shows current state including deadlock detection, `offwaketime` shows the waker's stack for threads that do wake, and `/proc/<pid>/task/*/stack` shows kernel stacks for stuck tasks directly.
+A: The mechanism is a per-task map: on switch-out the tool stores a timestamp and a stack id, and on switch-in it computes the delta and adds it to the histogram. The time is added on the switch-in side, so a thread that blocks and never resumes — a deadlock, a lock nobody will release, a socket read with no timeout against a peer that vanished — never produces an entry, no matter how long you trace. An empty off-CPU profile on a service that is visibly stuck is therefore a positive finding, not a failed measurement: it says the threads are not cycling through blocked states, they are permanently parked. Switch instruments: a thread dump (`jstack`, `py-spy dump`, `gdb thread apply all bt`) shows current state including deadlock detection, `offwaketime` shows the waker's stack for threads that do wake, and `/proc/<pid>/task/*/stack` shows kernel stacks for stuck tasks directly.
 
 **Q: How would you decide between an eBPF whole-machine profiler and an in-process language profiler?**
 **Short:** eBPF sees every process and everything below the runtime but no business context; an in-process profiler sees managed frames and trace context but only its own process.
@@ -950,7 +953,7 @@ management.metrics.enable.hikaricp=true
 | Pods required | 72 (after the failed scale-out) | 40 |
 | On-CPU time in the p99 request | 34 ms | 33 ms — **unchanged** |
 
-The last row is the point of the whole exercise. Six weeks of CPU profiling correctly measured 34ms and correctly left it at 34ms. The other 1,106ms was in a term nobody had instrumented, and the off-CPU pass found the pool wait and the throttle in it in under an hour.
+The last row is the point of the whole exercise. Six weeks of CPU profiling correctly measured 34 ms, and the fix left it almost the same at 33 ms. The other 1,106ms was in a term nobody had instrumented, and the off-CPU pass found the pool wait and the throttle in it in under an hour.
 
 **Verification.** Run the same four commands after the change and confirm the numbers moved, rather than trusting the dashboard that was green throughout the incident:
 

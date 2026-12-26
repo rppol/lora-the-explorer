@@ -393,6 +393,8 @@ minimum: a 1,030-token prefix floors to 1,024 and squeaks through, while a 1,020
 floors to 960, falls under `M`, and caches nothing at all. If you are near the floor, pad the
 stable prefix rather than trimming it.
 
+<!-- clip big-block-size-loses-the-shared-prefix -->
+
 ---
 
 ## 6. How It Works — Detailed Mechanics

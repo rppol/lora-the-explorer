@@ -44,7 +44,7 @@ motorClaimForm.submit(async (values) => {
 
 - **Check-time budget:** the whole forms layer adds at most 3 s to a cold `tsc` run and at most 1 s to an incremental editor check after a schema change.
 - **Hard limit:** no form may fail to type-check because of its size or shape. The largest form today has 412 fields, 6 levels of nesting and 10 conditional sections in one group.
-- **Type and runtime agree:** the runtime validator and the static types are derived from the same JSON, so they cannot drift.
+- **Type and runtime agree:** the runtime validator and the static types are derived from the same JSON, and CI fails when the generated types are older than it.
 - **Readable errors:** a mistake in a schema or a call site produces a message a product engineer can act on without reading the engine's types.
 
 ### Explicitly out of scope
@@ -167,7 +167,7 @@ flowchart LR
     class err bad
 ```
 
-One JSON file feeds two consumers: the generator, which writes types, and the runtime engine, which validates submitted values. Both read the same file, so a schema change updates both or neither.
+One JSON file feeds two consumers: the generator, which writes types, and the runtime engine, which validates submitted values. Both read the same file, but the engine sees a schema change at once and the types change only when the generator runs. `forms:check` in CI (§4.7) stops a pull request in which the types are stale.
 
 ### What each design asks of the checker
 
@@ -527,7 +527,7 @@ Three details carry the design.
 
 - **Paths are keys, not computed types.** `watch<K extends keyof P & string>(path: K): P[K]` is one indexed access. Paths inside switch sections are typed `T | undefined`, because they exist only in some variants.
 - **Array paths use a template literal index signature.** ``[p: `drivers.${number}.licenceNumber`]`` accepts `"drivers.2.licenceNumber"` and rejects `"drivers.x.licenceNumber"`, with no recursion.
-- **The `as FormSchema` cast is backed by a check.** The JSON import is widened, so the cast is needed. It is safe only because the generator walked and validated the same file before emitting the import. The cast and the validation sit in one generated file, from one source.
+- **The `as FormSchema` cast is backed by a check.** The JSON import is widened, so the cast is needed. It is safe only because the generator walked and validated the same file before emitting the import. The cast is in the generated file, and the validation is in the generator that writes it.
 
 Measured on the 10-switch motor claim with the same 150 call sites:
 
@@ -632,6 +632,8 @@ type becomes a set of separate unions instead of one product. Cost then grows wi
 cases. The forms team agreed to the limit after seeing the table: no claims adjuster fills in a
 section that depends on 14 independent answers at once, and the builder already shows these
 sections as separate panels.
+
+<!-- clip separate-groups-stop-the-case-product -->
 
 ### 4.9 The development loop
 
@@ -889,7 +891,7 @@ It also costs nothing in the checker. A broken `when` rule once hid a form secti
 **Q: Is the `as FormSchema` cast on the JSON import a problem?**
 **Short:** It is safe here because the generator validated the same file before emitting the import, so the cast records a check that already ran instead of skipping one.
 
-A cast with no check behind it is a lie the compiler cannot see. Keep the cast and the validation in one generated file from one source, so neither can change without the other.
+A cast with no check behind it is a lie the compiler cannot see. Keep both in the generator: it validates the JSON first and then writes the file with the cast.
 
 **Q: Does codegen remove every type-level cost of conditional sections?**
 **Short:** No, it removes the repeated path computation, but the values type is still a product of the sections, and at 14 independent sections even the generated alias fails with TS2590.

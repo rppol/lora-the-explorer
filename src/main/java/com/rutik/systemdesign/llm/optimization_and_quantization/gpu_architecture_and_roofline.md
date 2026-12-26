@@ -525,6 +525,8 @@ activations its own scale. [DeepSeek-V3](https://arxiv.org/abs/2412.19437) uses 
 for small groups of activations and weights. E5M2 gives gradients a wider range in recipes
 that use separate formats.
 
+<!-- clip one-outlier-coarsens-every-step -->
+
 ---
 
 ## 7. Real-World Examples

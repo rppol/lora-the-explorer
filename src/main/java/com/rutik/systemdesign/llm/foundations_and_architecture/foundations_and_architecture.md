@@ -28,7 +28,7 @@ This architectural shift enabled:
 
 > **One-line analogy**: A transformer is like a room of experts where everyone can instantly consult everyone else, then each person synthesizes the group's knowledge to refine their understanding.
 
-**Mental model**: Imagine a sentence as a group of people in a meeting. Each person (token) sends out a "question" (Query) about what context they need, broadcasts what they know (Key), and holds their contribution (Value). Everyone simultaneously reads everyone else's question and decides how much of their knowledge to share. After this group consultation, each person updates their understanding. Repeat this 32-96 times (layers), and you get deeply contextualized representations.
+**Mental model**: Imagine a sentence as a group of people in a meeting. Each person (token) sends out a "question" (Query) about what context they need, broadcasts what they know (Key), and holds their contribution (Value). Each person compares their own question with what everyone knows (the Keys), and so decides how much of each contribution (Value) to take. After this group consultation, each person updates their understanding. Repeat this 32-96 times (layers), and you get deeply contextualized representations.
 
 **Why it matters**: This architecture is why LLMs can understand long-range dependencies ("the pronoun 'it' refers to the antecedent 20 words earlier"), generate coherent text, and scale predictably with compute. Every modern AI system — GPT, Claude, Gemini — is built on this same foundation.
 
@@ -60,7 +60,7 @@ This architectural shift enabled:
 - Examples: BERT, RoBERTa, DeBERTa, ModernBERT
 
 ### 4.2 Decoder-Only (GPT-style)
-- Causal (left-to-right) attention mask; each token only attends to previous tokens
+- Causal (left-to-right) attention mask; each token attends to itself and the tokens before it
 - Best for: text generation, completion, chat, reasoning — almost all modern LLMs
 - Examples: GPT-4, LLaMA 3, Mistral, Gemma, Qwen, Claude, DeepSeek
 
@@ -68,6 +68,8 @@ This architectural shift enabled:
 - Encoder processes input; decoder generates output attending to encoder representations
 - Best for: translation, summarization, structured generation (seq2seq tasks)
 - Examples: T5, FLAN-T5, BART, mT5
+
+<!-- clip each-output-word-reads-its-own-mix -->
 
 ### 4.4 Mixture of Experts (MoE)
 - Instead of a single FFN, multiple "expert" FFNs exist; a router selects K of N for each token
@@ -315,7 +317,7 @@ Q = x · W_Q    shape: [seq_len, d_k]    "what I'm searching for"
 K = x · W_K    shape: [seq_len, d_k]    "what I offer as a match"
 V = x · W_V    shape: [seq_len, d_v]    "what information I carry"
 
-W_Q, W_K, W_V are all [d_model × d_k] — learned during training
+W_Q and W_K are [d_model × d_k], W_V is [d_model × d_v] (d_v = d_k in most models) — learned during training
 ```
 
 The matrices project the same input embedding `x` into three different representation spaces. `W_Q` learns to extract "what this token needs", `W_K` learns "what this token can provide", and `W_V` learns "what content to aggregate when matched". They are trained jointly through backpropagation.
@@ -354,7 +356,7 @@ Candidates often assume Q, K, and V come from three different places. They do no
    different matrix, already differs. In a trained model all three diverge sharply.
 ```
 
-**Why three matrices and not one.** Collapse `W_Q` and `W_K` into a single matrix and every token's query becomes identical to its key, forcing the score matrix to be symmetric — "it" would have to attend to "cat" exactly as much as "cat" attends to "it". Language is not symmetric: a pronoun needs its antecedent far more than the antecedent needs the pronoun. Separating `W_V` matters for a different reason: what makes a token a good *match* ("this is a noun, singular, animate") is rarely the information you want to *copy* ("the specific concept: cat"). One matrix would force the model to use the same vector for both jobs.
+**Why three matrices and not one.** Collapse `W_Q` and `W_K` into a single matrix and every token's query becomes identical to its key, forcing the raw score matrix to be symmetric: "it" scores "cat" exactly as "cat" scores "it", and only the softmax over each row can make the two weights differ. Language is not symmetric: a pronoun needs its antecedent far more than the antecedent needs the pronoun. Separating `W_V` matters for a different reason: what makes a token a good *match* ("this is a noun, singular, animate") is rarely the information you want to *copy* ("the specific concept: cat"). One matrix would force the model to use the same vector for both jobs.
 
 ---
 
@@ -561,7 +563,7 @@ Backward (chain rule):
 
 The `1` term creates a **gradient highway**: the gradient of the loss flows back through the residual connection unchanged, regardless of what `F(x)` does. Even if `dF/dx ≈ 0` (small or saturated gradients), the gradient still reaches early layers.
 
-Without residuals, gradient for layer 1 = product of 100 Jacobians — any of them < 1 → exponential decay → vanishing gradient. With residuals, each layer adds to a running sum rather than multiplying, enabling stable training of models with 100+ layers.
+Without residuals, gradient for layer 1 = product of 100 Jacobians — any of them < 1 → exponential decay → vanishing gradient. With residuals, each factor is `1 + dF/dx` and no longer `dF/dx`, so the product does not shrink toward zero when the layers' own gradients are small. That enables stable training of models with 100+ layers.
 
 **What this actually says.** "Don't ask the layer to produce the answer — ask it to produce a *correction*, and hand the original straight through alongside it. On the way back, the gradient inherits that same shortcut and arrives at the early layers intact."
 
@@ -678,7 +680,7 @@ Say it as a soft dictionary lookup and you have the whole mechanism. A hard Pyth
               = [0.712, 0.319]     <- mostly "cat" content, tinted by its own
 
    out("cat") = 0.622 * [0.2, 0.1] + 0.378 * [0.9, 0.4]
-              = [0.464, 0.213]
+              = [0.465, 0.213]
 ```
 
 The output for "it" is now 73% "cat" — the pronoun has literally absorbed the content of its antecedent. That is coreference resolution falling out of a matrix multiply, and it is the single best sentence to have ready when an interviewer asks what attention actually buys you.
@@ -720,7 +722,7 @@ T8: X X X X X X X X           T8: . . . . . X X X
 Full: 36 active cells             Window: 21 active cells (42% fewer)
 At n=32K, W=4096: full causal is n(n+1)/2 = 537M cells vs the window's
 (n-W)*W + W(W+1)/2 = 126M cells -> ~77% fewer attention computations.
-(The ~87% figure often quoted is the KV *cache* saving, W/n = 4096/32768.)
+(The ~87% figure often quoted is the KV *cache* saving, 1 - W/n = 1 - 4096/32768 = 87.5%.)
 ```
 
 **Information propagation through layer stacking:**
@@ -732,7 +734,8 @@ Layer 2: Token at position i sees positions [i-2r, i]  (because the token at i-r
 Layer L: Token at position i sees positions [i-L*r, i], about L*W tokens for a large W
 
 Mistral 7B v0.1: W=4096, L=32 layers
-  -> Effective span = 32 * 4096 = 131,072 tokens
+  -> Effective span = 32 * 4096 = 131,072 tokens (the round figure of the paper;
+     by the reach formula above it is 32 * 4095 = 131,040 tokens back)
   -> Far exceeds the 8K context window (8,192 tokens)
 ```
 
@@ -867,7 +870,7 @@ GELU(x) = x x Phi(x)
    where ReLU emits a flat 0.0 and, crucially, a flat 0 gradient.
 ```
 
-**Why the smoothness matters — the failure mode without it.** ReLU's gradient is exactly 0 for every negative input, so a neuron whose weights drift into always-negative territory receives no gradient and can never recover — the dying-neuron problem named in the table. GELU has a nonzero gradient everywhere, so no neuron is ever permanently switched off. The tradeoff is cost: `Φ` involves an error function, which is why implementations use the tanh approximation or swap in `SiLU`, and why SwiGLU (a `SiLU`-gated variant) has replaced GELU in LLaMA and PaLM.
+**Why the smoothness matters — the failure mode without it.** ReLU's gradient is exactly 0 for every negative input, so a neuron whose weights drift into always-negative territory receives no gradient and can never recover — the dying-neuron problem named in the table. GELU still passes a gradient for negative inputs (it is zero only at one point, near -0.75, and fades out far below), so a neuron there can recover. The tradeoff is cost: `Φ` involves an error function, which is why implementations use the tanh approximation or swap in `SiLU`, and why SwiGLU (a `SiLU`-gated variant) has replaced GELU in LLaMA and PaLM.
 
 **5. Sparsity & Scale**
 
@@ -928,6 +931,8 @@ lookup is known before the layer runs: a 100B-parameter table held in host DRAM 
 2.8% throughput on an 8B dense model. For serving, that makes Engram memory a host-RAM sizing
 question, not an HBM one.
 
+<!-- clip suffix-fetches-before-the-layer-can-ask -->
+
 ### Where the Parameter Count Comes From
 
 Every budget on this page — `C = 6ND`, KV cache per token, GPU count — is denominated in `N`. But
@@ -950,7 +955,7 @@ tables at the ends."
 |--------|------------|
 | `L` | Number of transformer blocks. 32 in Llama 3 8B |
 | `d_model` | Residual-stream width. 4096 |
-| `d_ff` | FFN intermediate width. 14336 — set by the 8/3x SwiGLU rule, not 4x |
+| `d_ff` | FFN intermediate width. 14336 = 3.5x `d_model`: the 8/3x SwiGLU rule gives 10,922, times a multiplier of 1.3, rounded up to a multiple of 1024 |
 | `n_q`, `n_kv` | Query heads and KV heads. 32 and 8 under GQA |
 | `head_dim` | `d_model / n_q` = 128, so `n_kv x head_dim` = 1024, a quarter of `d_model` |
 | `V` | Vocabulary rows. 128,256 |
@@ -1028,7 +1033,7 @@ The units are the thing candidates fumble. `N` is counted in *parameters* (weigh
 
 **Why everyone deliberately violates it.** Chinchilla optimizes *training* compute only, and training happens once. Inference happens billions of times. A 7B model trained far past 20x tokens keeps improving — slowly, with diminishing returns — but it stays a 7B model at serving time, so every one of those billions of forward passes is cheaper than the 13B Chinchilla-optimal model it now matches. That is the LLaMA philosophy named in the paragraph below: overspend on training to underspend forever on inference.
 
-But in practice, models are often undertrained relative to Chinchilla-optimal because inference costs matter — training a smaller model on more data gives a model that is cheaper to run at equal quality (LLaMA's philosophy).
+So in practice, models often train on far more tokens than the Chinchilla optimum because inference costs matter: a smaller model with more data is cheaper to run at equal quality (LLaMA's philosophy).
 
 ---
 
@@ -1143,7 +1148,7 @@ A: Self-attention computes relationships between all token pairs in O(n²) opera
 **Q: What is the difference between GPT and BERT architectures?**
 **Short:** BERT is a bidirectional encoder trained with masked language modeling for understanding tasks; GPT is a unidirectional causal decoder trained for generation.
 
-A: BERT uses a bidirectional encoder — each token sees all other tokens (both left and right context) via masked language modeling. GPT uses a unidirectional decoder — each token only attends to previous tokens (causal mask) via next-token prediction. BERT excels at understanding tasks; GPT excels at generation.
+A: BERT uses a bidirectional encoder — each token sees all other tokens (both left and right context) via masked language modeling. GPT uses a unidirectional decoder — each token attends to itself and the tokens before it (causal mask) via next-token prediction. BERT excels at understanding tasks; GPT excels at generation.
 
 **Q: Why is the attention score divided by √d_k, and what goes wrong without it?**
 **Short:** Dividing by √d_k rescales dot-product score variance back to about 1, keeping softmax out of its saturated region where gradients vanish.
@@ -1299,11 +1304,11 @@ A: Sum the embedding table, the per-block attention and MLP matrices times the l
   │  total; TP=4): 70GB/4 = 17.5 GB          │
   │  KV cache (paged, 64-tok blocks):        │
   │    Remaining: ~62 GB                     │
-  │    Each block: 80 layers × 2 × 8 KV heads│
-  │    × 128 head dim × 64 tokens × 1 byte   │
-  │    = 80×2×8×128×64 = 10.49 MB/block      │
-  │    Blocks available: 62,000 MB / 10.49 MB│
-  │    = ~5,910 blocks = 378,000 KV tokens   │
+  │    Each block: 80 layers × 2 × 2 KV heads│
+  │    (8 / TP=4) × 128 head dim × 64 tokens │
+  │    × 1 byte = 2.62 MB/block on this GPU  │
+  │    Blocks available: 62,000 MB / 2.62 MB │
+  │    = ~23,650 blocks = 1.51M KV tokens    │
   └──────────────────────────────────────────┘
 
   Attention Bottleneck Analysis:
@@ -1320,10 +1325,11 @@ A: Sum the embedding table, the per-block attention and MLP matrices times the l
     ~5/s at a realistic 40-50% MFU, so 500 RPS needs on the order of 25 pods.
 
   Decode (memory-bandwidth-bound):
-    Each decode step loads all 70B weights once: 70B bytes (FP8) = 70 GB
-    H100 HBM3 bandwidth: 3.35 TB/s → 70 GB loads in 20.9ms
-    → Decode speed ceiling: 1 / 20.9ms = 47.8 tokens/sec/GPU (single request)
-    With batching 16 requests: amortize weight loads → 16×47.8 = 765 tok/s
+    Each decode step loads all 70B weights once: 70 GB (FP8), 17.5 GB on each of the 4 GPUs
+    H100 HBM3 bandwidth: 3.35 TB/s → 17.5 GB loads in 5.2ms
+    → Decode speed ceiling: 1 / 5.2ms = 191 tokens/sec for the pod (single request),
+      before KV reads and the all-reduce between the GPUs
+    With batching 16 requests: amortize weight loads → 16×191 = 3,060 tok/s
 ```
 
 ### Prefill vs Decode: Phase Timeline
@@ -1341,7 +1347,7 @@ T1  T2  T3  ...  T600                   step 1:  [T1..T600]  → T601
 
 Arithmetic intensity HIGH:              Arithmetic intensity LOW:
 many tokens → many FLOPs per            1 token output per full weight-load cycle
-weight byte loaded.                     → 70 GB / 3.35 TB/s ≈ 21 ms/token ceiling.
+weight byte loaded.                     → 17.5 GB per GPU / 3.35 TB/s ≈ 5.2 ms/token at best.
 GPU compute is the bottleneck.          Memory bandwidth is the bottleneck.
 ↳ Faster GPU helps prefill.            ↳ Larger batches amortize weight loads.
 ```
@@ -1508,7 +1514,7 @@ class KVCacheConfig:
 
 # Example output for 70B on 4×H100 with FP8 KV:
 # kv_bytes_per_block_MB: 10.0 MB     (80×2×8×128×64×1 = 10,485,760 B)
-# available_kv_GB: 230 GB            ((4×80 - 70) × 0.92)
+# available_kv_GB: 230 GB            ((4×80 - 70) × 0.92, counted in units of 1024³ bytes)
 # total_blocks: 23,552 blocks
 # max_concurrent_tokens: 1,507,328 tokens
 # max_concurrent_seqs_at_1k_avg: 1,507 sequences per pod
@@ -1550,7 +1556,8 @@ def fixed_flash_attention(
 # BROKEN: Batch prefill and decode requests together naively.
 # An 8192-token prefill is 2 × 70e9 × 8192 = 1.15 PFLOP; on this TP=4 pod
 # (4 × 989 TFLOPS at ~45% MFU ≈ 1.8 PFLOPS) that is ~600ms of compute.
-# A 1-token decode step takes ~20ms. Batching them: decode requests wait
+# A decode step takes ~5ms for the weights, up to ~24ms with a full KV cache.
+# Batching them: decode requests wait
 # ~600ms for the prefill to finish → violates the 45ms/token SLA by 13x.
 def broken_batch_mixed(prefill_requests: list, decode_requests: list) -> list:
     batch = prefill_requests + decode_requests  # mix them — decode starved
@@ -1585,8 +1592,8 @@ def _process_batch(batch: list) -> list:
 ```python
 # BROKEN: Accept all request lengths without limit.
 # A 8192-token prompt for one request uses 8192/64=128 KV blocks.
-# At ~5,910 blocks per GPU, one long request takes 2.2% of total KV cache.
-# 50 concurrent long requests = 6,400 blocks — KV cache exhausted, others preempted.
+# At ~23,550 blocks per pod, one long request takes 0.54% of total KV cache.
+# 200 concurrent long requests = 25,600 blocks — KV cache exhausted, others preempted.
 
 # FIX: Tiered queue with per-tier max_model_len limits.
 # Long requests (> 4096 tokens) go to dedicated low-concurrency pods.
@@ -1616,12 +1623,12 @@ def route_by_prompt_length(prompt_tokens: int) -> str:
 
 ```python
 # BROKEN: KV cache stored in BF16 (2 bytes per element).
-# 70B model, 4×H100: KV bytes/block = 80×2×8×128×64×2 = 20.97 MB/block.
-# Available blocks: 230 GB / 20.97 MB = 11,776 blocks → 753,664 max tokens.
+# 70B model, 4×H100: KV bytes/block = 80×2×8×128×64×2 = 20 MiB/block.
+# Available blocks: 230 GiB / 20 MiB = 11,776 blocks → 753,664 max tokens.
 # Max concurrent 1k-token sequences: 753.
 
 # FIX: Use FP8 KV cache (1 byte per element).
-# KV bytes/block: 10.49 MB; blocks: 23,552; max tokens: 1.5M; sequences: 1,507.
+# KV bytes/block: 10 MiB; blocks: 23,552; max tokens: 1.5M; sequences: 1,507.
 # 2× the concurrent capacity at same GPU count, same model quality.
 # vLLM: --kv_cache_dtype fp8; requires H100 (FP8 tensor core support).
 ```
@@ -1642,7 +1649,7 @@ def route_by_prompt_length(prompt_tokens: int) -> str:
 **Interview Q&As:**
 
 **Q: Why does the decode phase have fundamentally different performance characteristics than the prefill phase?**
-Prefill processes all prompt tokens in parallel — it is compute-bound (high arithmetic intensity). Decode generates one token at a time, requiring a full forward pass through all model weights to produce each token — it is memory-bandwidth-bound (low arithmetic intensity: load 70 GB of weights to produce 1 token). This is why batching dramatically improves decode throughput: processing 16 decode requests together loads the weights once, amortizing the 20ms memory load across 16 tokens. Compute bottlenecks benefit from faster GPUs; memory bandwidth bottlenecks benefit from larger batches.
+Prefill processes all prompt tokens in parallel — it is compute-bound (high arithmetic intensity). Decode generates one token at a time, requiring a full forward pass through all model weights to produce each token — it is memory-bandwidth-bound (low arithmetic intensity: load 70 GB of weights to produce 1 token). This is why batching dramatically improves decode throughput: processing 16 decode requests together loads the weights once, amortizing the 5 ms memory load (17.5 GB on each of the 4 GPUs) across 16 tokens. Compute bottlenecks benefit from faster GPUs; memory bandwidth bottlenecks benefit from larger batches.
 
 **Q: How does Grouped Query Attention (GQA) reduce KV cache memory without significantly hurting quality?**
 GQA uses fewer KV heads than query heads — LLaMA-3-70B has 64 query heads but only 8 KV heads. Each KV head is shared by 8 query heads. The KV cache stores only 8 sets of keys and values, reducing KV cache size by 8× compared to Multi-Head Attention. During attention computation, each KV head is replicated across the 8 query heads that use it — this expansion is cheap (a tensor repeat_interleave) and happens on the fly rather than in the cache. The published evidence is Ainslie et al. 2023, who uptrained T5 checkpoints with 5% of original pre-training compute and found GQA-8-XXL scored 47.1 on their seven-benchmark average (ROUGE-1/BLEU/F1, not ROUGE alone) against MHA-XXL's 47.2 while running at 0.28s vs 1.51s per inference — near-MHA quality at near-MQA speed. That ablation is at T5-XXL (11B) scale; the 8:1 ratio at 70B is an engineering extrapolation, not a measured result in that paper.

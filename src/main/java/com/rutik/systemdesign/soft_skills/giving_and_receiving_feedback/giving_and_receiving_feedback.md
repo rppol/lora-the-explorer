@@ -5,8 +5,8 @@
 Feedback is the highest-leverage, most frequently botched act of communication in
 engineering. Most engineers get almost no formal training in it, deliver it either too
 vague to act on or too blunt to hear, and receive it defensively even when it's accurate —
-and the research is uncomfortable on this point: a landmark meta-analysis found that
-feedback interventions made performance *worse* in a large minority of studies, not better.
+and the research is uncomfortable on this point: in a landmark meta-analysis,
+over 38% of the measured effects of feedback on performance were negative (§6.3).
 This module covers both directions as a craft with named techniques, not a personality
 trait some people have and others don't: **SBI** for constructing observable, specific
 feedback; **Radical Candor** for calibrating care against directness; and the three
@@ -82,7 +82,7 @@ content drops to roughly zero and the conversation becomes about restoring safet
 | **Unsolicited** | Given without being asked | Any of the above | Earning the right to give it before you've given it, especially peer-to-peer |
 
 Code review comments are the highest-volume feedback channel most engineers actually use —
-see §6.5 — and it is also the channel with the least formal training attached to it, which
+see §6.8 — and it is also the channel with the least formal training attached to it, which
 is why weak review comments are so common.
 
 ---
@@ -203,15 +203,27 @@ make accurate feedback get rejected anyway — see §6.6 for the mechanics of ea
 
 ### 6.2 Why the feedback sandwich fails
 
-Praise-criticism-praise trains exactly the wrong reflex over repeated use: the recipient
-learns that an opening compliment is the reliable signal a correction is coming, so they
-brace at the first positive sentence and stop absorbing it as praise at all — which means
-the technique quietly destroys its own first ingredient the second or third time it's used
-on the same person. The middle criticism, meanwhile, tends to get softened to fit the bread
+Praise-criticism-praise can train the wrong reflex over repeated use: the recipient learns
+that an opening compliment signals a correction, so they brace at the first positive
+sentence and stop absorbing it as praise. The technique can then lose its own first
+ingredient. In the clip below, this happens in the third talk. Adam Grant
+[describes this reaction](https://nextbigideaclub.com/magazine/adam-grant-give-bad-feedback-without-jerk/8968/):
+people who hear praise in a feedback conversation "brace themselves", because they are
+"waiting for the other shoe to drop".
+
+<!-- clip praise-starts-to-trigger-the-shield -->
+
+The middle criticism, meanwhile, tends to get softened to fit the bread
 around it, so the one piece of information that actually needed to be clear and specific is
 the piece most likely to get vague. What the recipient walks away with is often neither the
 praise nor the correction, just the sense that something was off and a vague unease about
 which part was real.
+
+The evidence is mixed. In a 2020 experiment with 91 university students, those who got one
+round of written sandwich feedback on math problems then solved more problems than those
+who got plain corrective feedback or none. The authors call it partial evidence, from one
+condition. The experiment did not test repeated use on the same person, which is the case
+above.
 
 What to do instead: give praise and correction as separate conversations, each specific and
 complete on its own, rather than stapled together. If both are genuinely warranted in one
@@ -440,7 +452,7 @@ who wasn't in the room.
 |----------|-------|--------------|------|
 | Immediate, private, SBI-structured | Fast to deliver, fast to act on | High | Low, if behavior not identity |
 | Saved for the review cycle | Slow — months of latency | Low — details have faded | High — feedback debt, surprise reaction |
-| Feedback sandwich | Fast | Low — correction gets softened | Medium — praise stops registering over repeated use |
+| Feedback sandwich | Fast | Low: the correction can get buried | Medium: listeners may discount the praise after repeated use |
 | Public correction | Fast to deliver | Can be high | High — audience turns it into a status event |
 | Written-only (no live conversation) | Fastest, async | Can be very high | Loses tone; ambiguity reads as harsher than intended |
 | Anonymous feedback channel | Removes power-distance barrier | Often low — no follow-up possible | High — can become a way to vent without accountability |
@@ -524,6 +536,8 @@ conversation to surface what had really happened.
 | Kim Scott, *Radical Candor: Be a Kick-Ass Boss Without Losing Your Humanity* (2017) | The Care Personally / Challenge Directly axes and the four named quadrants |
 | Douglas Stone & Sheila Heen, *Thanks for the Feedback: The Science and Art of Receiving Feedback Well* (2014) | The three triggers — truth, relationship, identity — and how to work each |
 | Avraham Kluger & Angelo DeNisi, "The Effects of Feedback Interventions on Performance," *Psychological Bulletin* 119(2), 1996 | The meta-analysis (131 papers, 607 effect sizes) in which over 38% of feedback effect sizes were negative, and Feedback Intervention Theory (self-focus hurts, task-focus helps) |
+| Adam Grant, "How to Give Bad Feedback Without Being a Jerk," Next Big Idea Club | Why listeners brace at the opening praise of a feedback sandwich |
+| Jakub Prochazka, Martin Ovcari & Michal Durinik, "Sandwich feedback: The empirical evidence of its effectiveness," *Learning and Motivation* 71, 2020 | An experiment with 91 students in three groups. The sandwich group then solved more math problems than the other two, the counter-evidence to §6.2 |
 | Ed Catmull with Amy Wallace, *Creativity, Inc.* (2014) | Pixar's Braintrust — candid, non-mandatory peer feedback as an organizational structure |
 
 Related modules in this section: [Influence Without Authority](../influence_without_authority/influence_without_authority.md),
@@ -561,16 +575,16 @@ shortcut to the good one. Radical Candor requires both axes to be high at once �
 has to be real and visible, not assumed.
 
 **Q: Why does the feedback sandwich fail, and what should you do instead?**
-**Short:** The praise stops registering as praise, and the correction gets softened past use.
-Used more than once on the same person, the sandwich trains them to brace at the opening
-compliment because it reliably precedes a criticism, which destroys the praise's value; the
+**Short:** Repeated use can make listeners brace at the praise, and the correction can get buried. Give each one separately and make it specific.
+Used more than once on the same person, the sandwich can train them to brace at the opening
+compliment because it reliably precedes a criticism, which takes away the praise's value; the
 correction in the middle, meanwhile, tends to get diluted to fit the surrounding tone,
 softening the one part that needed to stay sharp. Instead: give praise and correction as
 separate, complete conversations, sequenced rather than stapled, with the correction first
 while attention is sharpest if both are needed in one sitting.
 
 **Q: What did Kluger and DeNisi's 1996 meta-analysis find, and what does it imply about how to give feedback?**
-**Short:** Feedback improved performance on average but decreased it in over 38% of 607 effect sizes, mostly when it pulled attention onto the self.
+**Short:** Feedback improved performance on average but decreased it in over 38% of 607 effect sizes. Their theory: attention on the self hurts, attention on the task helps.
 Their meta-analysis of 131 papers in *Psychological Bulletin* (607 effect sizes, 23,663
 observations) found feedback improved performance on average (d = .41) but made it worse
 in over 38% of the effect sizes — a share of effect sizes, not of studies, and an average

@@ -633,7 +633,7 @@ returning `v is readonly number[]`.
 
 | Tool | Role | Relevance to narrowing |
 |------|------|------------------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns control-flow analysis and inferred predicates |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns control-flow analysis and inferred predicates |
 | tsc6 | The 6.0 binary shipped as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | typescript-eslint | Type-aware linting (8.77.0) | `switch-exhaustiveness-check`, `no-unnecessary-condition` |
 | Zod | Runtime schema parsing | Replaces a hand-written predicate at trust boundaries |

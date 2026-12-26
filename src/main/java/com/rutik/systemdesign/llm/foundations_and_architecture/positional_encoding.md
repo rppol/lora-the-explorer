@@ -8,7 +8,7 @@
 
 ## 1. Concept Overview
 
-Transformers are permutation-equivariant by design: without additional information, `Attention(Q, K, V)` produces the same output regardless of token order. Feeding "cat sat the on mat" produces identical attention patterns as "the cat sat on the mat" — a fundamental problem for language understanding.
+Transformers are permutation-equivariant by design: without additional information (and without a causal mask), a new token order only reorders the rows of `Attention(Q, K, V)`: each token gets the same output vector as before. In "the mat sat on the cat" every word gets exactly the output that it gets in "the cat sat on the mat" — a fundamental problem for language understanding.
 
 Positional encoding injects order information. The challenge is doing this in a way that:
 1. Generalizes to sequences longer than training (extrapolation)
@@ -34,7 +34,7 @@ Key insight: RoPE's key mathematical property — the dot product of two rotated
 
 ## 3. Core Principles
 
-**Permutation equivariance:** `Attn(P·Q, P·K, P·V) = P·Attn(Q, K, V)` where P is any permutation matrix. This means any permutation of input tokens produces the same permuted output — order is completely ignored.
+**Permutation equivariance:** `Attn(P·Q, P·K, P·V) = P·Attn(Q, K, V)` where P is any permutation matrix. This means any permutation of input tokens produces the same permuted output, so order carries no information. A causal mask breaks this property, because each position then sees a different set of tokens.
 
 **Absolute vs relative positional encoding:** Absolute PE assigns each position a unique embedding added to or concatenated with the token embedding. It provides position information but the model must learn to extract relative distances from absolute positions. Relative PE directly encodes the relative distance between two positions — more natural for attention, which is inherently about pairwise relationships.
 
@@ -98,7 +98,9 @@ The attention score adds token-position cross-terms -> extrapolation fails
 
 **Read it like this.** `PE(pos, 2i) = sin(pos / 10000^(2i/d))` says: "give every position a barcode, where each pair of dimensions is one stripe blinking at its own fixed speed — the first stripe cycles roughly every 6 tokens, the last roughly every 60,000."
 
-The reason there is a *ladder* of speeds rather than one frequency is resolution. A single fast stripe tells you where you are within a 6-token window but wraps constantly, so it cannot separate position 3 from position 9. A single slow stripe never wraps but barely moves between neighbours. Stacking both gives a coarse-to-fine odometer: slow stripes fix the neighbourhood, fast stripes fix the exact slot.
+The reason there is a *ladder* of speeds rather than one frequency is resolution. A single fast stripe tells you where you are within a 6-token window but wraps constantly, so it can hardly separate position 0 from position 44: 44 radians are 7.003 turns. A single slow stripe never wraps but barely moves between neighbours. Stacking both gives a coarse-to-fine odometer: slow stripes fix the neighbourhood, fast stripes fix the exact slot.
+
+<!-- clip the-slow-hand-separates-the-repeat -->
 
 | Symbol | What it is |
 |--------|------------|
@@ -307,7 +309,7 @@ That table is the entire argument. PI applies a flat `8.00x` to every pair inclu
 leaves pair 0 untouched at `1.00x` and spends the whole `8.00x` on pair 63, which had the room to
 spare. Local token-order information survives; long-range range is bought anyway.
 
-**Where YaRN goes further.** NTK still applies *some* distortion to every pair. YaRN ("NTK-by-parts")
+**Where YaRN goes further.** NTK still applies *some* distortion to every pair except pair 0. YaRN ("NTK-by-parts")
 sorts the pairs into three bands by `r_i` — how many complete turns that pair made across the
 original 4096 — and ramps each pair between "untouched" and "fully position-interpolated":
 
@@ -389,8 +391,8 @@ the two most common head counts:
     m_h:  0.0441942 0.03125 0.0220971 0.015625 0.0110485 0.0078125 0.00552427 0.00390625
 ```
 
-Both ladders start near `1` and terminate at exactly `2^-8 = 0.00390625`. Doubling the head count
-does not extend the range — it *subdivides* it, interleaving eight new rates between the old ones.
+Both ladders terminate at exactly `2^-8 = 0.00390625`. Doubling the head count mostly *subdivides*
+the range: seven of the eight new rates lie between the old ones, and one (`0.707107`) lies above them.
 The `8` in the exponent is what fixes the endpoint; `H` only sets the resolution.
 
 Now the toll itself, for three heads out of the `H = 8` ladder:

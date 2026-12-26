@@ -93,8 +93,9 @@ union, it distributes.
 |------|-------------|--------|
 | `{ [K in keyof T]: T[K] }` | Yes | Identity: preserves `readonly`, `?`, arrays, tuples |
 | `{ [K in K2]: V }` where `K2` is a key union | No | Builds a fresh object, no modifiers inherited |
+| `{ [P in K]: T[P] }` where `K extends keyof T` | Yes | `Pick`: keeps `readonly` and `?` of the chosen keys |
 | `{ [K in keyof T]?: T[K] }` | Yes | Adds optional to every property |
-| `{ [K in keyof T]-?: T[K] }` | Yes | Removes optional, and removes `undefined` from the value |
+| `{ [K in keyof T]-?: T[K] }` | Yes | Removes optional, and removes `undefined` from the value of each optional property |
 | `{ [K in keyof T as NewK]: T[K] }` `[4.1]` | Yes | Renames or drops keys — `never` drops |
 
 `+` is the explicit form of the default: `+?` and `+readonly` add, `-?` and `-readonly` remove. Nobody
@@ -196,8 +197,9 @@ flowchart LR
     class drop step
 ```
 
-A map written directly over `keyof T` is homomorphic and keeps the source's `readonly` and `?`; an
-`as` clause does not break that, which is why `Getters` below preserves `readonly`.
+A map written directly over `keyof T` is homomorphic and keeps the source's `readonly` and `?`. An
+`as` clause does not break that. An intersection in the key source does: `Getters` below maps over
+`keyof T & string`, so a `readonly id` gives a writable `getId`.
 
 ### Recursion: why one form survives and the other does not
 
@@ -210,7 +212,7 @@ flowchart LR
     r(["a recursive<br/>conditional type"]) --> pos("is the recursive call<br/>the entire branch?")
     pos --> tail("yes: tail position") --> loop(["unrolled as a loop,<br/>about 1000 iterations"])
     pos --> nest("no: wrapped in a tuple,<br/>union or object") --> stack(["nested instantiation,<br/>depth capped at 100"])
-    stack --> err(["error 2589 once<br/>the input is long enough"])
+    stack --> err(["error 5114 once<br/>the input is long enough<br/>(2589 on 7.0)"])
     class r src
     class pos,tail,nest step
     class loop ok
@@ -218,6 +220,8 @@ flowchart LR
 ```
 
 Both forms agree on a 10-element tuple and differ at 60. Moving to tail position is a small edit.
+
+<!-- clip reverse-builds-the-answer-before-the-return -->
 
 ---
 
@@ -392,9 +396,10 @@ type Tight = MyRequired<Loose>;   // { a: string; b: number | undefined } — on
 type P2 = MyPartial<[string, number]>;   // [(string | undefined)?, (number | undefined)?]
 ```
 
-`MyRequired` shows the subtlety in `-?`: it strips the optional marker **and** the `undefined` the
-marker implied, but not an `undefined` you wrote by hand into the value type. The tuple result is the
-homomorphism at work — `MyPartial` maps over `keyof T`, so the checker maps element positions
+`MyRequired` shows the subtlety in `-?`: on an optional property it strips the marker **and** every
+`undefined` in the value type, also the one written by hand in `a`. A required property such as `b`
+keeps its `undefined`. With `exactOptionalPropertyTypes` on, `a` keeps the hand-written `undefined`
+too. The tuple result is the homomorphism at work — `MyPartial` maps over `keyof T`, so the checker maps element positions
 instead of producing `{ 0?: string; 1?: number; length?: 2 }`.
 
 `MyOmit` is where the classic confusion lives. It is `Pick` over `Exclude<keyof T, K>`: `Exclude`
@@ -437,15 +442,15 @@ symbol-keyed type reports `Type 'keyof T' does not satisfy the constraint 'strin
 | `Partial<T>` | `{ [K in keyof T]?: T[K] }` | Homomorphic, not conditional |
 | `Required<T>` | `{ [K in keyof T]-?: T[K] }` | Homomorphic |
 | `Readonly<T>` | `{ readonly [K in keyof T]: T[K] }` | Homomorphic |
-| `Pick<T, K>` | `{ [P in K]: T[P] }` | Not homomorphic over `T` |
+| `Pick<T, K>` | `{ [P in K]: T[P] }` | Homomorphic, through `K extends keyof T` |
 | `Record<K, V>` | `{ [P in K]: V }` | Not homomorphic |
 | `Omit<T, K>` | `Pick<T, Exclude<keyof T, K>>` | **No** — collapses a union of objects |
 | `Exclude<T, U>` | `T extends U ? never : T` | **Yes** |
 | `Extract<T, U>` | `T extends U ? T : never` | **Yes** |
 | `NonNullable<T>` | `T & {}` | Not a conditional at all |
-| `Parameters<T>` | `T extends (...a: infer P) => unknown ? P : never` | Yes |
-| `ReturnType<T>` | `T extends (...a: never[]) => infer R ? R : unknown` | Yes |
-| `InstanceType<T>` | `T extends abstract new (...a: never[]) => infer R ? R : never` | Yes |
+| `Parameters<T>` | `T extends (...a: infer P) => any ? P : never` | Yes |
+| `ReturnType<T>` | `T extends (...a: any) => infer R ? R : any` | Yes |
+| `InstanceType<T>` | `T extends abstract new (...a: any) => infer R ? R : any` | Yes |
 | `Awaited<T>` | recursive `infer` on a `then` method | Yes |
 | `NoInfer<T>` `[5.4]` | compiler intrinsic, no type-level body | Not applicable |
 
@@ -468,19 +473,20 @@ type Reverse<T extends readonly unknown[], Acc extends unknown[] = []> =
 
 type Ok = Reverse<[1, 2, 3]>;            // [3, 2, 1]
 // type Boom = ReverseSlow<VeryLongTuple>;
-// Type instantiation is excessively deep and possibly infinite. ts(2589)
+// 7.0: Type instantiation is excessively deep and possibly infinite. ts(2589)
+// 7.1: Instantiations of type 'ReverseSlow' appear infinitely circular. ts(5114)
 ```
 
 The numbers that matter: the checker caps **nested instantiation depth at 100** and total
-**instantiations at 5,000,000** per compilation unit, and tail-recursion elimination `[4.5]` lets a
-tail-position recursive conditional run to roughly **1,000 iterations** because it consumes no depth.
-`ReverseSlow` fails somewhere between 45 and 50 elements depending on what else is on the stack;
-`Reverse` handles 500 without complaint. Two other errors come from the same family:
+**instantiations at 5,000,000** for one statement or expression, and tail-recursion elimination
+`[4.5]` lets a tail-position recursive conditional run to roughly **1,000 iterations** because it
+consumes no depth. `ReverseSlow` fails somewhere between 45 and 50 elements depending on what else is
+on the stack; `Reverse` handles 500 without complaint. Two other errors come from the same family:
 `Excessive stack depth comparing types 'A' and 'B'. (2321)` when two deep recursive types are
 compared, and `Expression produces a union type that is too complex to represent. (2590)` when a
 cross-product of unions exceeds the 100,000-member union limit.
 
-Three restructurings fix almost every 2589: move the recursive call into tail position with an
+Three restructurings fix almost every 2589 and 5114: move the recursive call into tail position with an
 accumulator, add an early-exit arm for the concrete cases you pass, and cap depth with a counter
 parameter so a mistake fails at your bound rather than the compiler's.
 
@@ -534,7 +540,7 @@ not scale past a dozen endpoints.
 | Explicit hand-written type | No, drifts silently | Near zero | Names the type you wrote | The source is stable |
 | Mapped type over `keyof T` | Yes | One instantiation per key | Usually readable | Shapes track a source object |
 | Conditional with `infer` | Yes | One per instantiation | Names the pattern, not your intent | Extracting from a signature |
-| Recursive conditional | Yes | Grows with input depth | 2589 with no useful location | Nothing shallower will do |
+| Recursive conditional | Yes | Grows with input depth | 2589 or 5114 with no useful location | Nothing shallower will do |
 | Codegen to a `.ts` file | Only when regenerated | Zero at check time | Perfect, it is a real type | The source is a schema or a DB |
 
 ---
@@ -587,18 +593,19 @@ type B3 = Boxed<Shape>;
 // { value: { kind: "circle"; r: number }; at: number }
 //   | { value: { kind: "square"; side: number }; at: number }
 declare const b: B3;
-// const all: Shape = b.value;  // fine, but every consumer must now handle a union of boxes
-// const one: { value: Shape; at: number } = b;
-// Type 'B3' is not assignable to type '{ value: Shape; at: number }'. (2322)
+const one: { value: Shape; at: number } = b;   // fine, each box fits the wide box
+declare const whole: { value: Shape; at: number };
+// const back: B3 = whole;
+// Type '{ value: Shape; at: number; }' is not assignable to type 'B3'. (2322)
 
 // FIX — wrap both sides so the union is tested as a single type
 type BoxedFixed<T> = [T] extends [object] ? { value: T; at: number } : never;
 type B4 = BoxedFixed<Shape>;   // { value: Shape; at: number }
 ```
 
-The tell is a result type with more members than the input had. Distribution is the default and it is
-usually what you want (`Exclude` depends on it), so the fix is never to avoid conditionals — it is to
-ask, every time, whether the branch should see one member or the whole union.
+The tell is a union of boxes where you expected one box around a union. Distribution is the default
+and it is usually what you want (`Exclude` depends on it), so the fix is never to avoid conditionals.
+Ask, every time, whether the branch should see one member or the whole union.
 
 ### Pitfall 2: `Omit` flattening a discriminated union
 
@@ -652,7 +659,7 @@ model.
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns conditional resolution, distribution, mapped types |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns conditional resolution, distribution, mapped types |
 | tsc6 | The 6.0 binary shipped as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | type-fest | A library of derived types | `SetRequired`, `Simplify`, `CamelCasedProperties` |
 | Vitest | Test runner exposing `expectTypeOf` | Asserts a derived type equals what you meant |
@@ -673,13 +680,13 @@ dependency's recursive types). None of them change semantics — they only tell 
 
 `type Boxed<T> = T extends object ? { value: T } : never` given `A | B` returns
 `{ value: A } | { value: B }`, not `{ value: A | B }`. Distribution fires only for a **bare** checked
-parameter, so `[T] extends [object]` tests the union as a whole. The tell is a result with more union
-members than the input had.
+parameter, so `[T] extends [object]` tests the union as a whole. The tell is a union of wrappers where
+you expected one wrapper around a union.
 
 **Q: What does `infer` actually do?**
 **Short:** `infer X` declares a fresh type variable inside an extends clause and binds it to whatever occupies that position when the pattern matches.
 
-`T extends (...a: never[]) => infer R ? R : never` is the whole of `ReturnType`: a function-shaped
+`T extends (...a: any) => infer R ? R : any` is the body of `ReturnType`: a function-shaped
 pattern with a hole in the return position, named `R`. It is legal only in an `extends` clause —
 anywhere else reports `'infer' declarations are only permitted in the 'extends' clause of a
 conditional type. (1338)`. `infer X extends string` `[4.8]` also filters the match and types `X`.
@@ -689,13 +696,13 @@ conditional type. (1338)`. `infer X extends string` `[4.8]` also filters the mat
 
 `Omit<T, K>` is `Pick<T, Exclude<keyof T, K>>`. Using the wrong one fails quietly:
 `Exclude<User, "id">` returns `User` unchanged because `User` is not assignable to `"id"`, and
-`Omit<"a" | "b", "b">` gives `{}`. Ask what you are filtering — union members, or property names.
+`Omit<"a" | "b", "b">` gives an object type with the members of `String`. Ask what you are filtering — union members, or property names.
 
 **Q: What causes `Type instantiation is excessively deep and possibly infinite. ts(2589)` and how do you fix it?**
-**Short:** The checker caps nested instantiation depth at 100 and total instantiations at 5,000,000, and a recursive type whose call is not in tail position consumes depth on every step.
+**Short:** The checker caps nested instantiation depth at 100 and instantiations per statement at 5,000,000, and a recursive call outside tail position uses depth on every step.
 
 `type Rev<T> = T extends [infer H, ...infer R] ? [...Rev<R>, H] : []` nests because the recursive call
-sits inside a tuple spread, and it fails around 45 to 50 elements. Rewriting it with an accumulator so
+sits inside a tuple spread, and it fails around 45 to 50 elements, on 7.1 with error 5114. Rewriting it with an accumulator so
 the call **is** the branch gets tail-recursion elimination `[4.5]` and roughly 1,000 iterations. Add
 an early-exit arm for the concrete cases you pass, and cap depth with a counter parameter.
 
@@ -724,12 +731,13 @@ opaque. The escape is an assertion, and needing one is a signal: a function whos
 computed usually wants an overload set with a wide implementation signature instead.
 
 **Q: What do the `+` and `-` modifiers in a mapped type do?**
-**Short:** The minus modifier removes `readonly` or optional from every mapped property, and `-?` also strips the `undefined` that the optional marker implied.
+**Short:** The minus modifier removes `readonly` or optional from every mapped property, and `-?` also strips `undefined` from the properties that were optional.
 
 `{ [K in keyof T]-?: T[K] }` is `Required`, `{ -readonly [K in keyof T]: T[K] }` is a mutable clone.
 `+?` and `+readonly` are the explicit form of the default and nobody writes them. The subtlety: `-?`
-removes the `undefined` contributed by the `?`, but not an `undefined` you wrote by hand into the
-value type, so `{ b: number | undefined }` stays `number | undefined`.
+touches optional properties only, so `{ a?: string | undefined }` becomes `{ a: string }`, while
+`{ b: number | undefined }` stays as it is. With `exactOptionalPropertyTypes` on, `a` keeps the
+`undefined` that you wrote by hand.
 
 **Q: What makes a mapped type homomorphic, and why does it matter?**
 **Short:** A homomorphic mapped type is written directly over `keyof T`, which makes it preserve arrays, tuples and the source's existing modifiers instead of flattening them.
@@ -737,7 +745,8 @@ value type, so `{ b: number | undefined }` stays `number | undefined`.
 `Partial<[string, number]>` gives `[(string | undefined)?, (number | undefined)?]` and
 `Partial<string[]>` gives `(string | undefined)[]` — because `[K in keyof T]` keeps the origin. Write
 the same map over a separately computed key union and you get a plain object with `0`, `1` and
-`length` properties. `readonly` and `?` also carry across only in the homomorphic form.
+`length` properties. `readonly` and `?` also carry across only in the homomorphic form, which includes
+`Pick`: its `K extends keyof T` keeps the link to `T`.
 
 **Q: How do you delete a key from a mapped type?**
 **Short:** Returning never from the `as` clause drops that key entirely, which is the general form of every key-filtering utility including `Omit`.
@@ -776,15 +785,15 @@ material in a recursive type walking a 500-element tuple.
 **Short:** Both are one conditional each — match a function shape and put the `infer` hole in either the return position or the whole rest-parameter list.
 
 `type R<T> = T extends (...a: never[]) => infer X ? X : unknown` and
-`type P<T> = T extends (...a: infer X) => unknown ? X : never`. `Parameters` yields a **labelled
-tuple**, so parameter names survive into the type. Both are distributive, so `ReturnType` over a
+`type P<T> = T extends (...a: infer X) => unknown ? X : never`. The built-in versions also accept only
+a function type as `T`. `Parameters` yields a **labelled tuple**, so parameter names survive into the type. Both are distributive, so `ReturnType` over a
 union of function types returns a union of return types, which is usually what you want.
 
 **Q: What is tail-recursion elimination on conditional types `[4.5]`?**
 **Short:** Writing the recursive call as the entire branch lets the checker unroll it as a loop instead of nesting instantiations, raising the ceiling to roughly 1,000 iterations.
 
 `type Rev<T, Acc extends unknown[] = []> = T extends [infer H, ...infer R] ? Rev<R, [H, ...Acc]> :
-Acc` handles 500 elements; the same logic with `[...Rev<R>, H]` fails near 50 with 2589. The
+Acc` handles 500 elements; the same logic with `[...Rev<R>, H]` fails near 50 with 5114, or 2589 on 7.0. The
 accumulator is what moves the call into tail position — reach for it whenever a type walks a list of
 unknown length.
 
@@ -823,10 +832,10 @@ Turn on `noUncheckedIndexedAccess` before using the string form on real data.
    objects, rather than relying on a reader to notice a naked parameter.
 3. **Put exit arms before the `extends object` arm** in every recursive type — functions, arrays,
    `Date` and `Map` are all objects and all get mangled without them.
-4. **Move recursive calls into tail position with an accumulator.** It is a five-character edit and
-   raises the ceiling from about 50 to about 1,000.
+4. **Move recursive calls into tail position with an accumulator.** It is a small edit and raises
+   the ceiling from about 50 to about 1,000.
 5. **Cap recursion with a depth counter** so a mistake fails at your bound with your message, not at
-   depth 100 with 2589 and no location.
+   depth 100 with 5114 or 2589 and no useful location.
 6. **Name every derived type and test it** with `expectTypeOf` per
    `../testing_typed_code/testing_typed_code.md`.
 7. **Prefer a generated `.ts` file to a derived type** whenever a generator already owns the source —
@@ -882,15 +891,18 @@ type Audited = DistributiveOmit<Event, "service">;
 
 // The 412-property draft is written out once, in one file, and type-tested against the source
 interface ConfigDraft { /* the 38 fields the draft endpoint actually accepts */ }
-type _Check = ConfigDraft extends DeepPartial<AppConfig> ? true : never;   // must be true
+type Assert<T extends true> = T;
+type _Values = Assert<ConfigDraft extends DeepPartial<AppConfig> ? true : false>;
+type _Keys = Assert<keyof ConfigDraft extends keyof AppConfig ? true : false>;
 ```
 
 **What the migration cost.** Adding the function exit arm to `DeepPartial` produced 14 errors, 9 of
 them methods that had been typed as `{}` and were only ever called through an `any`-typed façade.
 `DistributiveOmit` produced 6 errors, every one a place a field had been silently dropped. Replacing
 `Draft` with the explicit 38-field `ConfigDraft` removed 1.9 million instantiations; hover latency on
-the config module fell from 4.1s to 110ms and a full `tsc` build from 38s to 24s. The `_Check` line
-is 30 characters and is what stops `ConfigDraft` drifting from `AppConfig`.
+the config module fell from 4.1s to 110ms and a full `tsc` build from 38s to 24s. The two `Assert`
+lines stop `ConfigDraft` drifting from `AppConfig`: a value type that no longer fits, or a key that
+is gone, gives `false` where `true` is required, which is error 2344.
 
 **The lesson.** Both defects were the same defect: a computed type that was *plausible* and unchecked.
 `DeepPartial` looked right because it was tested on a flat object; `Omit` looked right because the

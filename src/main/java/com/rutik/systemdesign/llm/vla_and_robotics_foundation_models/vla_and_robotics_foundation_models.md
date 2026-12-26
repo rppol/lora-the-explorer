@@ -154,7 +154,7 @@ pretraining-style data as a regularizer is what enables RT-2's headline novel-ob
 ### 3.7 Control Frequency and the Latency Budget
 
 A robot arm's low-level controller typically runs at **20-50Hz** (a new command every 20-50ms).
-A 7B VLA's forward pass on a single high-end GPU is commonly **100-300ms** — 4-15x too slow to
+A 7B VLA's forward pass on a single high-end GPU is commonly **100-300ms** — 2-15x too slow to
 drive the control loop directly. The field's solutions (action chunking, dual-system architectures,
 distillation to smaller "fast" policies) all exist to close this gap, and **any production VLA
 design discussion must explicitly account for it**.
@@ -275,8 +275,8 @@ across the range was this motion, counted in 256ths'."
 The formula has three moves stacked into one line, and separating them makes the precision loss
 obvious. `(dx - low)` shifts the range so it starts at zero. `/ (high - low)` squashes it to 0-1.
 `* n_bins` stretches it to 0-256. The `floor` is where the information is destroyed — everything
-after the decimal point is gone forever, and the size of that discarded fraction is your control
-error.
+after the decimal point is gone forever. Decoding goes back to the bin center, so the control error
+is the distance from the true value to that center: at most half a bin.
 
 | Symbol | What it is |
 |--------|------------|
@@ -284,8 +284,8 @@ error.
 | `action_low` / `action_high` | The observed range of that dimension across the training data. Here -0.05 m to +0.05 m |
 | `high - low` | The span the bins must cover. Here 0.1 m of travel |
 | `n_bins` | How many discrete values you allow. 256, chosen so one bin fits one repurposed vocabulary token |
-| `floor(...)` | Drops the fractional part. The discarded fraction *is* the quantization error |
-| `vocab_offset` | Where the action tokens start in the vocabulary, so dimension `i`'s bins do not collide with dimension `i+1`'s |
+| `floor(...)` | Drops the fractional part. Decoding returns the bin center, so the quantization error is the distance to that center |
+| `vocab_offset` | Where the block of 256 action tokens starts in the vocabulary. All 7 dimensions share this block |
 
 **Walk one example.** Push the 12 mm move through, then decode it back and measure what was lost:
 
@@ -295,7 +295,7 @@ error.
     shift to zero:  0.012 - (-0.05)      = 0.062
     squash to 0-1:  0.062 / 0.1          = 0.620
     stretch to 256: 0.620 x 256          = 158.72
-    floor:          floor(158.72)        = 158        <- 0.72 of a bin thrown away
+    floor:          floor(158.72)        = 158        <- 0.72 of a bin dropped
 
   DECODE  bin 158 back to metres (take the bin's CENTER, not its edge)
 
@@ -305,24 +305,27 @@ error.
   ROUND-TRIP ERROR
     commanded 0.012000 m
     recovered 0.011914 m
-    error     0.000086 m = 0.086 mm
+    error     0.000086 m = 0.086 mm   (158.72 against 158.5 = 0.22 of a bin)
 
-  BIN WIDTH (the worst case, and the number quoted in 6.1)
+  BIN WIDTH (the number quoted in 6.1)
     0.1 m / 256 = 0.000391 m = 0.39 mm
+
+  WORST CASE for one dimension: half a bin
+    0.39 mm / 2 = 0.195 mm
 ```
 
 The 0.39 mm figure is the *bin width*; the error on any single command is at most half of it,
 because decoding takes the bin center. Our example landed 0.086 mm off — comfortably inside that
-bound. Whether 0.39 mm is acceptable is entirely task-dependent: for placing a box on a conveyor it
-is invisible, for seating a connector with a 0.2 mm tolerance the discretization alone exceeds the
-tolerance budget before any model error is counted. That single comparison is the whole argument for
+bound. Whether this is acceptable is entirely task-dependent. For placing a box on a conveyor it is
+invisible. For seating a connector with a 0.2 mm tolerance, the worst case of 0.195 mm in one axis
+uses up almost the whole tolerance, and 0.195 mm in both x and y is 0.28 mm off, which is too much
+before any model error is counted. That single comparison is the whole argument for
 continuous flow-matching action heads.
 
-**Why the `vocab_offset + i * n_bins` term exists.** Without it, every dimension would map onto the
-same 256 token ids, and the model could not tell "bin 158 of dx" from "bin 158 of dyaw" — the
-decoder would have no way to know which axis a token referred to. Offsetting dimension `i` by
-`i * 256` gives each of the 7 dimensions its own private block, consuming `7 x 256 = 1,792`
-vocabulary slots in total. RT-2 harvests these from the least-used text tokens precisely so the
+**Why 7 dimensions can share 256 tokens.** "Bin 158 of dx" and "bin 158 of dyaw" are the same token
+ID. The decoder still knows the axis, because the order is fixed: the first token is dx, the sixth is
+dyaw. So one block of 256 IDs is enough for the whole action. RT-2 (on PaLM-E) and OpenVLA overwrite
+the 256 least-used text tokens with this block, so the
 pretrained embedding table never has to be resized.
 
 ### 5.3 Action Chunking Timeline
@@ -417,6 +420,8 @@ flowchart LR
 
 System 2 sets the "what/why" (updated ~10x/sec); System 1 handles the "how, right now" (updated ~100-200x/sec) -- directly analogous to an orchestrator (slow, deliberative) delegating to a fast reactive worker.
 
+<!-- clip one-goal-guides-many-live-corrections -->
+
 ### 5.5 Cross-Embodiment Training Data Pipeline (Open X-Embodiment)
 
 ```mermaid
@@ -464,27 +469,27 @@ class ActionTokenizer:
     """Maps continuous action dimensions to/from discrete vocabulary tokens.
 
     Follows RT-2/OpenVLA: each action dimension is independently binned into
-    `n_bins` (typically 256), and bins are mapped onto a contiguous block of
-    token IDs reserved in (or repurposed from) the model's vocabulary.
+    `n_bins` (typically 256), and all dimensions share one contiguous block of
+    `n_bins` token IDs reserved in (or repurposed from) the model's vocabulary.
     """
     action_dims: int = 7          # dx, dy, dz, droll, dpitch, dyaw, gripper
     n_bins: int = 256
     action_low: np.ndarray = None   # (action_dims,) per-dim min, e.g. -0.05
     action_high: np.ndarray = None  # (action_dims,) per-dim max, e.g. +0.05
-    vocab_offset: int = 31_900       # first token id reserved for actions
+    vocab_offset: int = 31_744       # last 256 ids of a 32,000-token vocabulary
 
     def encode(self, action: np.ndarray) -> list[int]:
         """Continuous action (action_dims,) -> list of token ids."""
         normalized = (action - self.action_low) / (self.action_high - self.action_low)
         normalized = np.clip(normalized, 0.0, 0.999999)
         bin_indices = (normalized * self.n_bins).astype(int)         # (action_dims,)
-        return [self.vocab_offset + i * self.n_bins + b for i, b in enumerate(bin_indices)]
+        return [self.vocab_offset + int(b) for b in bin_indices]     # position i tells the axis
 
     def decode(self, token_ids: list[int]) -> np.ndarray:
         """List of token ids -> continuous action (action_dims,)."""
         action = np.zeros(self.action_dims)
         for i, tok in enumerate(token_ids):
-            bin_index = tok - self.vocab_offset - i * self.n_bins
+            bin_index = tok - self.vocab_offset
             bin_center = (bin_index + 0.5) / self.n_bins
             action[i] = self.action_low[i] + bin_center * (self.action_high[i] - self.action_low[i])
         return action
@@ -568,9 +573,9 @@ the 50-100 steps typical of image diffusion — because the action space is low-
 network to answer one question at every point on that line: which direction is the finish, and how
 fast?"
 
-The straightness is the entire reason flow matching needs ~10 steps where diffusion needs 50-100.
-Along a straight line the correct velocity is the *same constant everywhere* — `a_1 - a_0` — so a
-crude Euler integrator with big steps lands exactly on target. Diffusion's path curves, so large
+The straightness is the reason flow matching needs ~10 steps where diffusion needs 50-100.
+For one pair of noise and action, the correct velocity is the *same constant everywhere* on the
+line — `a_1 - a_0` — so a crude Euler integrator with big steps lands exactly on target. Diffusion's path curves, so large
 steps cut the corner and you must take many small ones to stay on it.
 
 | Symbol | What it is |
@@ -602,10 +607,11 @@ steps cut the corner and you must take many small ones to stay on it.
     a_t = (1 - 0.5) x (-0.8) + 0.5 x 0.3 = -0.40 + 0.15 = -0.25   <- matches step 5
 ```
 
-The integrator arrives exactly, not approximately, and it would arrive exactly with 2 steps or 100 —
-because integrating a constant is exact at any step size. Real error comes only from `v_theta`
-mispredicting the velocity, never from the integrator. That is why `num_integration_steps = 10` is a
-safe default rather than a quality compromise.
+In this example the integrator arrives exactly, and it would arrive exactly with 2 steps or 100,
+because integrating a constant is exact at any step size. A real sampler follows the learned field
+`v_theta`, which changes along the path. So two errors remain: a wrong velocity from `v_theta`, and a
+small step error from Euler where the field bends. The field is close to straight, so 10 steps are a
+common default. Compare 5, 10, and 20 steps on your own task.
 
 **Why this beats discrete tokens on step count.** For an `H = 16` chunk of 7-DOF actions, the
 discretized approach must autoregressively decode `16 x 7 = 112` tokens — 112 sequential passes
@@ -933,8 +939,8 @@ validated to be worth the latency cost.
 Using the default `n_bins=256` for a task requiring sub-millimeter precision (e.g., USB connector
 insertion, needle threading) produces visibly jerky, imprecise motion because each action step
 snaps to one of only 256 discrete positions per dimension (§6.1's ~0.4mm resolution example). For
-precision tasks, either increase `n_bins` (at the cost of a larger action vocabulary and more
-autoregressive steps), or switch to a continuous flow-matching/diffusion action representation
+precision tasks, either increase `n_bins` (at the cost of a larger action vocabulary: more
+tokens to overwrite and fewer examples for each bin), or switch to a continuous flow-matching/diffusion action representation
 (§8.1) which has no inherent resolution limit.
 
 ### 10.4 Ignoring Proprioception ("Vision-Only" VLA)
@@ -1038,7 +1044,7 @@ First, the vision encoder(s) process the camera image(s) into visual tokens; the
 
 **Q7: What's the precision tradeoff of discretized action tokens, concretely — when does it actually matter?**
 **Short:** Standard 256-bin action discretization gives roughly 0.4mm resolution, fine for pick-and-place but too coarse for sub-millimeter precision insertion tasks.
-With the standard 256-bin discretization over a typical ±5cm end-effector delta range (§6.1), each bin represents ~0.4mm. For tasks like "pick up a mug" or "open a drawer," 0.4mm resolution is far finer than the task requires — the mug doesn't care if the gripper is 0.4mm off. It matters for **precision insertion/assembly tasks** — connecting a USB plug, threading a bolt, inserting a key into a lock — where the tolerance between success and failure can be sub-millimeter. For those tasks, either increase `n_bins` (more autoregressive steps per command, §6.1) or use a continuous action representation (flow-matching/diffusion, §8.1) which has no inherent quantization. The interview-relevant point: **the precision cost of discretization is task-dependent, and "256 bins" is a default, not a universal constant** — always check it against the target task's tolerance.
+With the standard 256-bin discretization over a typical ±5cm end-effector delta range (§6.1), each bin represents ~0.4mm. For tasks like "pick up a mug" or "open a drawer," 0.4mm resolution is far finer than the task requires — the mug doesn't care if the gripper is 0.4mm off. It matters for **precision insertion/assembly tasks** — connecting a USB plug, threading a bolt, inserting a key into a lock — where the tolerance between success and failure can be sub-millimeter. For those tasks, either increase `n_bins` (more vocabulary tokens to overwrite, the number of decode steps stays at 7, §6.1) or use a continuous action representation (flow-matching/diffusion, §8.1) which has no inherent quantization. The interview-relevant point: **the precision cost of discretization is task-dependent, and "256 bins" is a default, not a universal constant** — always check it against the target task's tolerance.
 
 **Q8: How does Open X-Embodiment's cross-embodiment training actually produce "positive transfer" — intuitively, why would training on a different robot's data help THIS robot?**
 **Short:** Cross-embodiment training helps because most of what a manipulation policy learns is embodiment-agnostic visual and task structure rather than robot-specific kinematics.
@@ -1128,7 +1134,7 @@ On-policy RL needs fresh rollouts after every update, which is slow, wears hardw
 
 A warehouse automation company wants to deploy a generalist VLA-based policy on a 7-DOF robot arm
 to pick varied SKUs (different shapes, sizes, packaging) from a bin and place them onto a conveyor.
-Requirements: **control loop at 30Hz**, **p99 pick success rate >= 90%** across a catalog of 2,000+
+Requirements: **control loop at 30Hz**, **pick success rate >= 90%** across a catalog of 2,000+
 SKUs (most never seen during training), and a **hard safety requirement**: the arm must never exceed
 its rated joint velocity/torque limits, verified independently of the model.
 
@@ -1191,6 +1197,8 @@ class SafetyLayer:
         for joint, vel in next_state.joint_velocities.items():
             if abs(vel) > self.joint_velocity_limits[joint]:
                 proposed_action = self._clamp_velocity(proposed_action, joint)
+        # Checks 2 and 3 must see the command that the controller will get.
+        next_state = self.kinematic_model.apply(current_state, proposed_action)
 
         # Check 2: joint position limits
         for joint, pos in next_state.joint_positions.items():
@@ -1254,6 +1262,10 @@ actions get conservatively rejected) in exchange for **eliminating both safety i
 explicitly acceptable tradeoff given the hard safety requirement. The team additionally logs every
 rejected action for offline analysis: if certain SKU shapes trigger rejections disproportionately,
 those become candidates for additional fine-tuning demonstrations.
+
+On novel SKUs neither row reaches the 90% requirement: 89% without the safety layer and 87% with it.
+The safety requirement is met, the success requirement is not. The policy needs more demonstrations
+and a new pilot before the full catalog goes live.
 
 ### Embedded Q&A
 

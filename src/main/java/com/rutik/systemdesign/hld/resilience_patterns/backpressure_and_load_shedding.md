@@ -146,7 +146,7 @@ flowchart TD
     subgraph FIFO["FIFO under 2x overload: serves oldest first"]
         direction LR
         f1(["req 1, waited 8s<br/>caller gave up at 2s"]) --> fs("served: WASTED,<br/>result discarded")
-        f2(["req 50, waited 4s<br/>still within deadline"]) --> fw("still waiting")
+        f2(["req 50, waited 1s<br/>still within deadline"]) --> fw("still waiting")
     end
 
     subgraph LIFO["LIFO under 2x overload: serves newest first"]
@@ -267,13 +267,17 @@ Why per-stream AND per-connection: one slow stream (stream 7, a large
 file download) reaching a zero window must not stall stream 9 (a small,
 fast API call) multiplexed on the SAME TCP connection. The per-stream
 window isolates that; the per-connection window still caps total
-in-flight bytes across every stream combined.
+in-flight bytes across every stream combined. The bytes of stream 7
+use up connection window too, so the receiver must give that part back
+(WINDOW_UPDATE on stream 0) while it still holds the data of stream 7.
 
 Production tuning: grpc-go, grpc-java and grpc-core auto-tune the
 window upward from the 65,535-byte default using a bandwidth-delay-
 product (BDP) estimate, so a high-latency, high-throughput link isn't
 artificially capped at a window sized for a LAN.
 ```
+
+<!-- clip two-credit-piles-control-one-link -->
 
 ### 6.3 Reactive Streams `request(n)` — Demand Accounting
 
@@ -410,19 +414,22 @@ This is counterintuitive because FIFO is the fairness-preserving, intuitively "c
 | useful throughput | Completed requests whose caller is still waiting for the result |
 | overload factor | `arrival rate / service rate` — how far past capacity, same as §6.5 of the parent |
 
-**Walk one example.** At 2x overload with a 3-second deadline, backlog crossing the deadline is the tipping point:
+**Walk one example.** At 2x overload with a 3-second deadline, a queue of 300 is the tipping point for each request that joins it:
 
 ```
   service rate = 100 req/s
   backlog depth needed to exceed 3s deadline: 100 * 3 = 300 requests
 
-  BEFORE backlog reaches 300: FIFO and LIFO perform identically --
-    every queued request is still within its deadline either way.
+  A request that joins behind 300 others waits 300 / 100 = 3 s.
+    From an empty queue, 200 - 100 = 100 req/s are left over, so the
+    queue is 300 deep after 3 s.
 
-  AFTER backlog exceeds 300: FIFO keeps serving requests older than
-    3s (wasted), while LIFO keeps serving the newest arrivals (useful)
-    -> the two orderings diverge exactly at the point where it matters,
-       not gradually from the start.
+  FIFO reaches the late requests 3 s later: at 6 s the queue is 600
+    deep, its oldest request has waited 3 s, and from then on every
+    answer is too late (wasted).
+
+  LIFO keeps serving the newest arrivals (useful). The old ones at the
+    back time out without using capacity.
 ```
 
 The practical rule: LIFO (or a bounded-recency variant) is the right default specifically for a queue that is *already* being shed — it is not a general replacement for FIFO fairness under normal, within-capacity load, where FIFO's ordering has no downside at all.
@@ -442,8 +449,8 @@ down to 600 req/s (dependency pods restarting).
     arrivals still 1,000 req/s, service only 600 req/s
     excess = 1,000 - 600 = 400 req/s joins the queue
     300 queued requests are 300 / 600 = 500ms of wait, reached after
-    300 / 400 = 0.75 s. From then on each answer comes too late:
-    every call times out and retries once
+    300 / 400 = 0.75 s. Each call that joins from then on is too late.
+    The first ones time out 0.5 s later, at 1.25 s, and retry once:
     new total arrival rate = 1,000 + 1,000 = 2,000 req/s
 
   trigger clears at t=90s: service rate recovers to its normal 1,200
@@ -532,7 +539,7 @@ The retry budget from [Resilience Patterns §6.6](resilience_patterns.md#66-retr
 
 **War Story — An Unbounded Work Queue Turned a 90-Second Latency Blip Into a Full-Service OOM**
 
-A `pricing-service` accepted incoming HTTP requests on a fixed 20-thread pool, handing each request off to `ExecutorService.submit()` backed by a `LinkedBlockingQueue` with no capacity bound — the default most examples online show, because it "just works" under normal load. A downstream currency-conversion dependency had a routine deploy that degraded its p99 from 20ms to roughly 4 seconds for about 90 seconds while new pods warmed up. `pricing-service`'s 20 threads, each now blocked for up to 4 seconds per call instead of 20ms, could drain only a small fraction of the incoming 500 req/s. Every request that couldn't get a thread queued instead — because the queue had no bound, `submit()` never rejected anything. Over the 90-second window, roughly 500 req/s × 90s ≈ 45,000 requests piled into the queue, each `Runnable` closure retaining a full request context (headers, deserialized body, callback references) at several kilobytes apiece — tens of thousands of them added up to hundreds of megabytes of retained heap on top of a JVM heap already sized close to its normal working set. The process OOM-killed roughly 70 seconds into the blip, twenty seconds *before* the triggering deploy had even finished — meaning the dependency had already begun recovering by the time `pricing-service` went down, and it took the deploy pipeline's own health checks down with it as collateral damage, since `pricing-service` served internal price lookups for the deploy tooling's own smoke tests.
+A `pricing-service` accepted incoming HTTP requests on a fixed 20-thread pool, handing each request off to `ExecutorService.submit()` backed by a `LinkedBlockingQueue` with no capacity bound — the default most examples online show, because it "just works" under normal load. A downstream currency-conversion dependency had a routine deploy that degraded its p99 from 20ms to roughly 4 seconds for about 90 seconds while new pods warmed up. `pricing-service`'s 20 threads, each now blocked for about 4 seconds on almost every call instead of 20ms, could drain only a small fraction of the incoming 500 req/s. Every request that couldn't get a thread queued instead — because the queue had no bound, `submit()` never rejected anything. In the 70 seconds until the crash, roughly 495 req/s × 70 s ≈ 34,650 requests piled into the queue, each `Runnable` closure retaining a full request context (headers, deserialized body, callback references) at several kilobytes apiece — tens of thousands of them added up to hundreds of megabytes of retained heap on top of a JVM heap already sized close to its normal working set. The process OOM-killed roughly 70 seconds into the blip, twenty seconds *before* the triggering deploy had even finished. The dependency was still slow when `pricing-service` went down, and the crash took the deploy pipeline's own health checks down with it as collateral damage, since `pricing-service` served internal price lookups for the deploy tooling's own smoke tests.
 
 *Fix*: replaced the unbounded `LinkedBlockingQueue` with a bounded `ArrayBlockingQueue(200)` and a `CallerRunsPolicy` rejection handler (§6.4), and added a queue-depth-based shedding check derived from Little's Law against the service's 300ms p99 SLO (§6.1: with a 150ms queueing budget, `500 * 0.15 = 75` requests may wait at the healthy 500 req/s, and less than one at the 5 req/s of the blip). The next time the same dependency degraded, the shedding check rejected most of the excess with a fast `503`, and for work that did not go through that check the 200-slot queue filled and `CallerRunsPolicy` throttled submission (making the calling threads feel the backpressure directly) — memory stayed flat, and the service continued serving the requests it had actual capacity for throughout the entire 90-second blip.
 
@@ -707,12 +714,12 @@ A: Backpressure requires cooperation — a sender that receives a "slow down" si
 
 **Design.**
 
-1. **Edge admission (§4.5).** The gateway tracks queued requests per pod and returns `503` with `Retry-After: 2` once a pod's queue passes 190. A rejection there costs a TLS handshake, not a database transaction.
+1. **Edge admission (§4.5).** The gateway tracks queued requests per pod and returns `503` with `Retry-After: 2` once a pod's queue passes the limit of the request's class (next point). A rejection there costs a TLS handshake, not a database transaction.
 2. **Priority classes (§4.4).** There are three classes: `pay` (submit payment), `cart` (add or update a cart line), and `browse` (stock-count refresh). The gateway sheds `browse` at half the threshold (95 queued) and `cart` at the threshold (190). It sheds `pay` only when the executor queue itself is full, because a payment for a reserved order is the most expensive request to lose.
 3. **Bounded executor (§6.4).** Each pod uses `ArrayBlockingQueue(350)` with `AbortPolicy`, mapped to a fast `503`. The bound is the backstop if a request bypasses the gateway check. The design does not use `CallerRunsPolicy` here: the submitting thread is a Netty event-loop thread, and checkout work on that thread would stall every connection on the loop.
 4. **FIFO stays (§6.6).** The client timeout is 2 s, so the deadline-crossing depth is `1,600 x 2 = 3,200` queued per pod. Shedding keeps the queue under 350, far below that depth, so LIFO would change nothing. This is the regime where the LIFO rule does not apply.
 5. **Retry budget in the client SDK (§6.7).** The mobile SDK retries a `503` at most once, with full jitter on top of `Retry-After`. It stops retrying when more than 10% of its calls in the last 30 seconds were retries. Without this cap, 800 req/s of rejections come back as up to 800 req/s of extra arrivals, which is the metastable loop from §6.7.
 
-**What happens at the peak.** In the first 0.5 s, each pod's queue fills to the threshold. After that, the gateway sheds about 800 req/s, mostly `browse`, and accepted checkouts wait at most ~120ms in queue. At ~90 s the third pod joins. The service rate rises to 4,800 req/s, above the 4,000 req/s peak, and shedding stops with no operator action. p99 for accepted `pay` requests stays near `25 + 120 + 30 = 175ms`.
+**What happens at the peak.** In the first 0.5 s, each pod's queue fills to the threshold. After that, the gateway sheds about 800 req/s, mostly `browse`, and accepted `browse` and `cart` requests wait at most ~120ms in queue. A `pay` request can join until the queue holds 350, so it can wait up to `350 / 1,600` = ~219ms. At ~90 s the third pod joins. The service rate rises to 4,800 req/s, above the 4,000 req/s peak, and shedding stops with no operator action. p99 for accepted `pay` requests stays near `25 + 120 + 30 = 175ms` as long as payments alone do not push the queue past the threshold.
 
 **What this design would not survive.** At a 10,000 req/s peak, shedding would reject 68% of traffic (`6,800 / 10,000`) for 90 seconds, and the retry budget would cap the returning retries but not remove them. Shedding protects capacity and adds none. At that scale, scale the fleet up before the sale opens, or put a virtual waiting room in front of the gateway that admits users at the fleet's service rate.

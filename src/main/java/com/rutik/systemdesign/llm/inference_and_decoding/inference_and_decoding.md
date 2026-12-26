@@ -60,7 +60,7 @@ Decode phase: Generate one token at a time
 Latency decomposition:
   TTFT (Time To First Token) = prefill time (proportional to input length)
   TPOT (Time Per Output Token) = decode time per token
-  Total latency = TTFT + TPOT × output_length
+  Total latency = TTFT + TPOT × (output_length − 1)   (prefill already gives token 1)
 ```
 
 **The idea behind it.** "You wait once for the model to read your prompt, then you wait a little bit again for every single word it writes — so total time is one fixed charge plus a per-token meter."
@@ -70,7 +70,7 @@ Keeping the two terms separate is the point. They scale off different inputs (in
 | Symbol | What it actually is |
 |--------|---------------------|
 | `TTFT` | Prefill wall-clock. Scales with *input* length. What the user experiences as "is it broken?" |
-| `TPOT` | Decode cost of one token. Set by model size, batch, and bandwidth — not by input length |
+| `TPOT` | Decode cost of one token. Set by model size, batch, and bandwidth. The prompt counts too, because each step reads its KV cache: little at chat lengths, a lot at long context |
 | `output_length` | Tokens generated. Usually the term nobody budgets for, and the one that dominates |
 | `1 / TPOT` | Reading speed in tokens/sec. 30 ms/token → 33 tok/s, comfortably above human reading |
 
@@ -78,20 +78,20 @@ Keeping the two terms separate is the point. They scale off different inputs (in
 
 ```
   Short chat turn:      TTFT = 280 ms,  TPOT = 20 ms,  output =   150 tokens
-    total = 280 ms + (20 ms x 150)   =  280 + 3,000    =  3,280 ms
-    split:  TTFT is  8.5% of the wait, decode is 91.5%
+    total = 280 ms + (20 ms x 149)   =  280 + 2,980    =  3,260 ms
+    split:  TTFT is  8.6% of the wait, decode is 91.4%
 
   RAG answer over a long document:  TTFT = 1,800 ms,  TPOT = 20 ms,  output = 150
-    total = 1,800 ms + (20 ms x 150) = 1,800 + 3,000   =  4,800 ms
-    split:  TTFT is 37.5% of the wait, decode is 62.5%
+    total = 1,800 ms + (20 ms x 149) = 1,800 + 2,980   =  4,780 ms
+    split:  TTFT is 37.7% of the wait, decode is 62.3%
 
   Same TPOT fix (-5 ms/token) applied to each:
-    short chat:  280 + (15 x 150) = 2,530 ms   ->  23% faster
-    RAG:       1,800 + (15 x 150) = 4,050 ms   ->  16% faster
+    short chat:  280 + (15 x 149) = 2,515 ms   ->  23% faster
+    RAG:       1,800 + (15 x 149) = 4,035 ms   ->  16% faster
 
   Same TTFT fix (prompt caching, 1,800 -> 200 ms) applied to each:
     short chat:  no change worth measuring
-    RAG:         200 + 3,000      = 3,200 ms   ->  33% faster
+    RAG:         200 + 2,980      = 3,180 ms   ->  33% faster
 ```
 
 The two levers pay off on opposite workloads, which is why Section 13 insists on monitoring them separately. Optimize the wrong one and you ship a change that measures as nothing.
@@ -287,35 +287,35 @@ The framing that matters in an interview: weights are a *fixed* cost you pay onc
       x 40                        =     3,200
       x 128                       =   409,600
       x 2 bytes                   =   819,200 bytes
-                                  =       800 KB per token
+                                  =     819.2 KB per token (800 KiB)
 
   Step 2 -- one full request at 4K context:
-    800 KB/token x 4,096 tokens   = 3,276,800 KB
-                                  =     3,200 MB
-                                  =     3.125 GB per request
+    819,200 bytes x 4,096 tokens  = 3,355,443,200 bytes
+                                  =     3.36 GB per request
 
   Step 3 -- the whole batch:
-    3.125 GB x 16 requests        =      50.0 GB of KV cache
+    3.355 GB x 16 requests        =      53.7 GB of KV cache
 
   Step 4 -- does it fit on one 80 GB A100?
     weights   13B x 2 bytes       =      26.0 GB
-    KV cache                      =      50.0 GB
+    KV cache                      =      53.7 GB
     activations + fragmentation   =    ~  4.0 GB
-    total                         =      80.0 GB   <- exactly at the edge; batch 17 OOMs
+    total                         =      83.7 GB   <- does not fit
+    largest batch  (80 - 26 - 4) / 3.355  =  14 requests
 ```
 
 Now the same walk for a 7B, which is the config interviewers reach for most often. LLaMA 2 7B: L=32, H_kv=32, d_head=128, FP16:
 
 ```
-  per token   = 2 x 32 x 32 x 128 x 2 bytes  = 524,288 bytes = 512 KB
-  4K context  = 512 KB x 4,096               = 2.0 GB per request
+  per token   = 2 x 32 x 32 x 128 x 2 bytes  = 524,288 bytes = 512 KiB
+  4K context  = 524,288 bytes x 4,096        = 2.15 GB per request
   weights     = 7B x 2 bytes                 = 14.0 GB
 
-  On one 80 GB A100:   (80 - 14 - 4) / 2.0 GB  = 31 concurrent 4K requests
-  Same card at 32K:    per request = 512 KB x 32,768 = 16 GB  ->  only 3 requests
+  On one 80 GB A100:   (80 - 14 - 4) / 2.147 GB = 28 concurrent 4K requests
+  Same card at 32K:    per request = 524,288 bytes x 32,768 = 17.2 GB  ->  only 3 requests
 ```
 
-**Why GQA shows up in this formula and not anywhere else.** `H_kv` is the only term a model architect can shrink without touching quality much. Compare the 13B above against the LLaMA 3 70B already computed in this section: 70B is *bigger* in every other term (80 layers vs 40) yet its per-token cost is **320 KB against the 13B's 800 KB** — because GQA cuts `H_kv` from 64 attention heads down to 8 shared KV heads, an 8× saving that swamps the 2× layer increase. Remove GQA from the formula and 70B would cost 2.56 MB/token, making 128K context economically impossible. Every other lever (INT8 KV → `bytes` 2→1, eviction → `seq_len`, PagedAttention → removes the padding waste *around* the formula) attacks one of the other terms.
+**Why GQA shows up in this formula and not anywhere else.** `H_kv` is the only term a model architect can shrink without touching quality much. Compare the 13B above against the LLaMA 3 70B already computed in this section: 70B is *bigger* in every other term (80 layers vs 40) yet its per-token cost is **320 KiB against the 13B's 800 KiB** — because GQA cuts `H_kv` from 64 attention heads down to 8 shared KV heads, an 8× saving that swamps the 2× layer increase. Remove GQA from the formula and 70B would cost 2.62 MB/token, making 128K context economically impossible. Every other lever (INT8 KV → `bytes` 2→1, eviction → `seq_len`, PagedAttention → removes the padding waste *around* the formula) attacks one of the other terms.
 
 **The interview trap.** Candidates multiply by attention heads instead of KV heads on a GQA model and land 8× too high, or drop the `× 2` and land 2× too low. Say the terms aloud in order — "batch, sequence, layers, KV heads, head dim, times two for K and V, times bytes" — and both errors disappear.
 
@@ -382,7 +382,7 @@ No wasted compute; new requests fill slots as old ones complete
   Ratio from scheduling alone:  0.90 / 0.31            =  2.9x
 ```
 
-That 2.9× is the *scheduling* half of the story and is exactly the "utilization from roughly 30% to 90%" figure quoted in Section 12. The remaining gap to vLLM's headline 24× comes from PagedAttention raising `B` itself: cutting KV fragmentation from 60-80% waste down to under 4% lets the same GPU hold roughly 8× more concurrent sequences, and `2.9 × 8 ≈ 23`. The two optimizations multiply because one fixes *time* wasted and the other fixes *space* wasted — which is why "continuous batching alone gets you 24×" is a wrong answer.
+That 2.9× is the *scheduling* half of the story and is exactly the "utilization from roughly 30% to 90%" figure quoted in Section 12. PagedAttention adds to it by raising `B` itself: cutting KV waste from 60-80% down to under 4% raises the usable KV memory from 20-40% to 96%, so the same GPU holds 2.4× to 4.8× more concurrent sequences, and together that is about 7× to 14×. The rest of vLLM's headline 24× depends on its baseline, HuggingFace Transformers, and on the workload. The two optimizations multiply because one fixes *time* wasted and the other fixes *space* wasted — which is why "continuous batching alone gets you 24×" is a wrong answer.
 
 **PagedAttention** (vLLM innovation — see [vLLM Deep Dive](../vllm_deep_dive/vllm_deep_dive.md) for scheduler and block-manager internals):
 ```
@@ -437,7 +437,7 @@ That framing explains the shape of every number in the table above. Streaks are 
 |--------|---------------------|
 | `alpha` (α) | Acceptance rate — probability one drafted token survives verification. 0 to 1 |
 | `gamma` (γ) | Draft length, how many tokens you speculate per round. Called K elsewhere in this file |
-| `alpha^(gamma+1)` | Probability the *entire* draft is accepted; shrinks fast, which is why long drafts stop helping |
+| `alpha^(gamma+1)` | What the cap at gamma cuts off the infinite streak. The *entire* draft is accepted with probability `alpha^gamma`, which shrinks fast, so long drafts stop helping |
 | `1 / (1 - alpha)` | The ceiling. Infinite drafting can never beat this — the streak's expected length |
 | `c` | Draft cost as a fraction of one target pass. A 1B draft against a 70B target is ~0.1 |
 | `1 + gamma x c` | Total cost of a round: one target verify pass plus gamma draft passes |
@@ -631,7 +631,7 @@ With chunked prefill (chunk_size = 512 tokens):
   Step 2: Prefill chunk 1 (tokens 512-1023) + decode for users B, C, D
   Step 3: Prefill chunk 2 (tokens 1024-1535) + decode for users B, C, D
   ...
-  Step 63: Last prefill chunk + decode for users B, C, D
+  Step 64: Last prefill chunk (chunk 63) + decode for users B, C, D
 
 GPU time is shared: long prefill takes the same total compute, but spreads
 its impact across many steps, keeping decode TPOT stable for other users.
@@ -698,7 +698,7 @@ Group incoming requests by similar input length (±20% of each other):
   Bucket C: 1000-1200 tokens → batch these together
 
 Without bucketing: batch of [50, 1200, 200, 60] tokens
-  → pad ALL to 1200 tokens → 75% of compute is wasted on padding
+  → pad ALL to 1200 tokens → 3,290 of 4,800 positions (69%) are padding
 
 With bucketing: [50, 60] batched together → minimal padding
                 [200] served separately → no padding waste
@@ -1087,7 +1087,9 @@ This is the single most useful reframe in inference: stop asking "how fast is th
 ```
   Token ceiling = memory bandwidth / bytes moved per token
 
-  70B model, BF16 weights, batch = 1, on an A100:
+  70B model, BF16 weights, batch = 1, at the bandwidth of one A100
+  (bandwidth sum only: 140 GB of weights do not fit in 80 GB. Split over N cards,
+  the ceiling is N times this figure, before communication):
 
       2 TB/s          2,000 GB/s          GB     1
     ----------  =  ---------------  =  -------- x --  =  14.3 tokens/sec
@@ -1098,7 +1100,7 @@ This is the single most useful reframe in inference: stop asking "how fast is th
 
     2,000 GB/s / 35 GB                                =  57.1 tokens/sec   (4.0x)
 
-  Same BF16 model moved to an H100 (3.35 TB/s):
+  Same BF16 model at the bandwidth of one H100 (3.35 TB/s, also 80 GB):
 
     3,350 GB/s / 140 GB                               =  23.9 tokens/sec   (1.67x)
 ```
@@ -1245,12 +1247,14 @@ Lever 3 — Chunked prefill interaction with streaming:
   Without chunking: TTFT for 32K input = ~1800ms (user waits, sees nothing)
   With chunking: TTFT for 32K input = ~2000ms total, but other users unblocked
 
-Lever 4 — Speculative prefill:
+Lever 4 — Small model first, large model takes over:
   Start generating with a smaller model immediately (low TTFT)
   Switch to larger model output once its prefill completes
   User sees tokens from small model first → perceived TTFT ~100ms
   Quality tokens from large model arrive ~500ms later and replace if needed
 ```
+
+<!-- clip the-fast-model-writes-before-the-large-one-is-ready -->
 
 ### Semantic Caching — Detailed Pipeline
 
@@ -1495,7 +1499,7 @@ A: Naive batching waits for all requests in a batch to complete before accepting
 
 **Key lessons:**
 - **Know how your engine samples the draft.** vLLM's `draft_sample_method` defaults to `"greedy"` — the draft always takes its argmax and its probabilities are treated as one-hot in the rejection test. That is still exact, but against a high-temperature target the drafted mode is often not what the target would have drawn, so acceptance falls; `"probabilistic"` samples from the full draft distribution instead, at extra GPU memory cost.
-- **Disable speculative decoding for requests carrying logit processors.** Repetition/presence/frequency penalties and `logit_bias` create history-dependent state that diverges between draft and target after the first rejection, subtly corrupting the accepted-token distribution.
+- **Disable speculative decoding for requests carrying logit processors.** Repetition/presence/frequency penalties depend on the tokens before each position, so a verify pass that uses one history for all drafted positions scores a wrong target distribution. `logit_bias` is the same at each position, but the verify pass must add it too.
 - **Disable for short outputs and high concurrency.** Below ~50 expected output tokens, draft overhead exceeds the benefit; above batch size ~32-64, draft-model batching overhead outweighs the per-request acceptance gain (in current vLLM this is expressed as a `num_speculative_tokens_per_batch_size` schedule, which can taper K to 0 at high batch sizes).
 - **Acceptance rate is task-dependent and must be monitored per route, not globally** — code (~0.7-0.9) and chat (~0.5-0.6) populations mixed in one batch drag the effective speedup toward the lower-acceptance task's rate.
 

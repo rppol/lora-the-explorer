@@ -58,7 +58,7 @@ Allows burst traffic up to `capacity`. Long-run average throughput is capped at 
 
 ### Leaky Bucket
 
-Requests enter a queue (bucket) from the top. The queue drains at a fixed `outflowRate` requests per second. If the queue is full, new requests overflow (are rejected). The outflow is perfectly smooth — `outflowRate` requests per second, no more, no less.
+Requests enter a queue (bucket) from the top. The queue drains at a fixed `outflowRate` requests per second. If the queue is full, new requests overflow (are rejected). The outflow never goes above `outflowRate` requests per second. It runs at exactly that rate as long as the queue holds requests, and it falls to the arrival rate when the queue is empty.
 
 Useful for smoothing bursty traffic before sending it to a downstream service that cannot handle bursts (e.g., a legacy system that processes messages at a fixed rate). The tradeoff is that it adds latency (requests queue before being processed) and discards bursts rather than serving them quickly.
 
@@ -117,7 +117,8 @@ window has elapsed. Two integers replace a per-request timestamp log.
 
 The approximation's error comes entirely from the even-spread assumption. If the previous
 window's 80 requests all landed in its *first* second, the true overlap is zero but the
-formula still charges you 60 at `frac = 0.25`: it over-counts and refuses too early. If they
+formula still charges you 60 at `frac = 0.25`: it over-counts. With 45 current requests it
+reads 105 and refuses, although only 45 requests are inside the last 60 seconds. If they
 all landed in its *last* second, all 80 are still inside at `frac = 0.75`, but the formula
 charges only 20: it under-counts and lets too much through.
 
@@ -228,7 +229,7 @@ flowchart LR
     class reject lossN
 ```
 
-*Worked example at 01:45 (75% through the 60-second window): the previous window's 80 requests are discounted by 25%, added to the current window's 30, yielding an estimated count of 50 — under the limit of 100, so the request is allowed.*
+*Worked example at 01:45 (75% through the 60-second window): the previous window's 80 requests count for 25% (a 75% discount), which gives 20. With the current window's 30 the estimate is 50, under the limit of 100, so the request is allowed.*
 
 ### Distributed Rate Limiting with Redis
 
@@ -390,7 +391,7 @@ usual configuration mistake.
 | `capacity` | Maximum tokens the bucket holds. Equals the largest single burst allowed |
 | `refillRatePerSecond` | Tokens added per second. The long-run throughput ceiling |
 | `elapsed x refillRatePerNano` | Tokens earned since the last refill — computed lazily, not by a timer |
-| `Math.min(capacity, ...)` | The cap. Tokens earned above `capacity` are thrown away |
+| `filled >= capacity` | The cap. Tokens earned above `capacity` are thrown away |
 | `tokensRequested` | Cost of this call. Expensive endpoints can charge more than 1 |
 
 **Walk one example.** `capacity = 100`, `refillRate = 10/s`, a client that opens at full tilt:
@@ -407,11 +408,13 @@ usual configuration mistake.
               so a second 100-burst is only available 10 s after the first
 ```
 
-Note how `lastRefillTime` moves. It advances by the time the whole tokens took, not to `now`. With `lastRefillTime = now`, a 10 tokens/s bucket polled every 99 ms earns 0 tokens on one call and 1 token on the next, then throws away the 98 ms already earned toward the next token, so it refills at about 5/s instead of 10/s.
+Note how `lastRefillTime` moves. It advances by the time the whole tokens took, not to `now`. With `lastRefillTime = now`, a 10 tokens/s bucket polled every 99 ms earns 0 tokens on one call and 1 token on the next, then throws away the 98 ms already earned toward the next token, so it refills at about 5/s instead of 10/s. After 10 polls (990 ms) that bucket has earned 5 tokens, and the bucket that keeps the rest has earned 9.
+
+<!-- clip refill-keeps-the-unspent-time -->
 
 Note what `refill()` does *not* do: there is no background thread. Tokens are computed from
 elapsed time on the next request, which is why an idle client costs nothing and why the
-`Math.min(capacity, ...)` clamp exists — an hour of idleness would otherwise mint 36,000
+`filled >= capacity` check exists — an hour of idleness would otherwise mint 36,000
 tokens and let one client replay a whole hour of quota in a single second.
 
 ### Redis Lua Script — Sliding Window Log (Exact)
@@ -1134,6 +1137,6 @@ rate-limiting:
 
 **Results:**
 - Rate limiter adds 1.2ms average latency (0.8ms Redis round-trip + 0.4ms Lua execution)
-- Zero race conditions: atomic Lua scripts eliminate all boundary violations
+- Zero race conditions: each Lua script reads and writes its counters as one atomic step. The sliding window counter stays an estimate, so it can still admit or refuse a few requests wrongly
 - During a credential leak incident, the compromised API key's burst of 50,000 requests in 10 seconds was blocked after 100 requests (free tier limit). Without rate limiting, the leak would have scraped 50,000 records.
 - Layered edge-then-origin limiting meant the CDN's IP rules absorbed the overwhelming majority of a volumetric HTTP flood and the Spring Boot filter refused the rest with a 429, so no attack traffic reached the endpoints behind it. For scale context, the published records for HTTP request floods are Cloudflare's 17.2M rps (2021), 26M rps (2022), 71M rps (Feb 2023) and just over 201M rps (Aug 2023, HTTP/2 Rapid Reset) — a level the Aisuru-Kimwolf botnet reached again in December 2025, with HTTP floods Cloudflare reports as exceeding 200M rps. Volumetric records are measured in Tbps: Cloudflare blocked 7.3 Tbps in May 2025 and a record 31.4 Tbps in Q4 2025. Size the edge tier against those numbers, not against origin capacity.

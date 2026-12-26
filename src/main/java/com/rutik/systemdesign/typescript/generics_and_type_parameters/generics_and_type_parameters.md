@@ -24,7 +24,8 @@ distinct fix:
 | `unknown`, or the default, with no error | Nothing to infer from | Stop inferring from the return position |
 
 The target is **TypeScript 7.1** (2026-12-17, on the native Go compiler from 7.0). The native Go checker re-implemented inference
-without changing its rules, so everything here holds on `tsc6` as well. This module assumes
+without changing its rules, so the rules here hold on `tsc6` as well. The error texts are those of
+7.x, and some differ on `tsc6`. This module assumes
 assignability and literal widening from
 `../structural_typing_and_assignability/structural_typing_and_assignability.md` and narrowing from
 `../unions_narrowing_and_exhaustiveness/unions_narrowing_and_exhaustiveness.md`. `infer`,
@@ -49,8 +50,10 @@ that compiles and a function that keeps a promise. And the difference between `<
 the same signature, two very different APIs.
 
 **Key insight.** Inference is a **search over candidates, not a lookup**. When two arguments suggest
-different types for one parameter the checker picks a supertype, and the result can be wider than
-either. Understanding which positions produce candidates is the whole skill.
+different types for one parameter, the checker looks for one candidate that the others fit: an
+`Animal` and a `Dog` give `Animal`. Literals of the same kind join into a union that is wider than
+either: `"a"` and `"b"` give `"a" | "b"`. With `"a"` and `1` there is no such type, so it takes the
+first and reports the other argument. Understanding which positions produce candidates is the whole skill.
 
 ---
 
@@ -62,8 +65,8 @@ either. Understanding which positions produce candidates is the whole skill.
    caller's exact type and requires it to be a string; `x: string` throws the exact type away.
 3. **Candidates come from argument positions.** A parameter appearing only in the return type has no
    candidate, falls to its default or `unknown`, and should not have been a type parameter at all.
-4. **Literal candidates widen unless the constraint admits literals.** This one rule explains most
-   "why is it `string`?" questions.
+4. **Literal candidates widen unless the constraint admits literals or `T` alone is the return
+   type.** This one rule explains most "why is it `string`?" questions.
 5. **Contextual typing flows the other way.** A callback's parameters are typed *from* the signature
    the callback is passed into, after the enclosing parameters have been fixed.
 6. **Overloads resolve top to bottom, first match wins**, and the implementation signature is not
@@ -96,7 +99,7 @@ function get<T extends object, K extends keyof T>(obj: T, key: K): T[K] {
 const u = { id: "u_1", age: 31 };
 const a = get(u, "age");    // number — K inferred as "age", so T[K] is number
 // get(u, "nope");          // Argument of type '"nope"' is not assignable to parameter
-//                          // of type '"id" | "age"'. (2345)
+//                          // of type '"age" | "id"'. (2345)
 ```
 
 ### 4.2 Where a default is applied
@@ -130,8 +133,8 @@ flowchart LR
     class err bad
 ```
 
-The parameter is **fixed before** callback bodies are contextually typed, so reordering arguments
-changes what a callback sees.
+Plain values are read first, wherever they stand in the argument list. The parameter is **fixed
+before** callback bodies are contextually typed.
 
 ### Why a literal widened
 
@@ -143,7 +146,7 @@ flowchart LR
     classDef note fill:#2c313a,stroke:#e5c07b,color:#abb2bf
     lit(["argument of<br/>literal type red"]) --> q("does the constraint<br/>admit literal types?")
     q --> yes("extends string") --> keep(["stays red"])
-    q --> no("bare T,<br/>no constraint") --> wide(["widens to string"])
+    q --> no("bare T, nested in<br/>the return type") --> wide(["widens to string"])
     q --> arr("array argument,<br/>const modifier") --> tup(["stays a<br/>readonly tuple"])
     class lit src
     class q,yes,no,arr step
@@ -273,11 +276,11 @@ mechanical — a parameter that varies per call goes on the member that varies.
 ```ts
 function routeA(path: string): string { return path; }
 function routeB<T extends string>(path: T): T { return path; }
-function routeC<T>(path: T): T { return path; }
+function routeC<T>(path: T): { path: T } { return { path }; }
 
 const a = routeA("/users");    // string  — the annotation discarded the literal
 const b = routeB("/users");    // "/users" — the constraint admits literals, so it is kept
-const c = routeC("/users");    // string  — unconstrained, so the candidate widened
+const c = routeC("/users");    // { path: string }: unconstrained and nested, so it widened
 
 function requireId<T extends { id: string }>(x: T): T { return x; }
 requireId({ id: "u_1", email: "a@b.c" }).email;   // string — the extra property survives
@@ -296,8 +299,8 @@ parameter, depends on what the caller actually passed.
 declare function merge<T>(a: T, b: T): T;
 const m1 = merge({ id: "x" }, { id: "y" });          // { id: string }
 const m2 = merge("a", 1);
-// Argument of type 'number' is not assignable to parameter of type 'string'. (2345)
-// The first argument fixed T = string; the second is checked, not merged.
+// Argument of type '1' is not assignable to parameter of type '"a"'. (2345)
+// No candidate fits both, so the first one wins and the second argument is checked against it.
 
 declare function pipe<A, B>(v: A, f: (a: A) => B): B;
 const n = pipe(7, x => x.toFixed(2));                // A = number fixed first, x: number, B = string
@@ -309,37 +312,42 @@ const worse = make<{ id: string }>();                 // typed by fiat: an `as` 
 
 The checker collects a candidate from **each argument position** and, where several disagree, prefers
 the one from the highest-priority site — a plain argument outranks a candidate inferred from a
-return type, which outranks a default. In `merge`, the first argument fixes `T` and the second is
-merely checked against it, so the error names `string` rather than reporting a union.
+return type, which outranks a default. In `merge("a", 1)`, the first argument fixes `T` and the second
+is merely checked against it, so the error names `"a"` rather than reporting a union.
 
 Contextual typing runs **after** the enclosing parameters are fixed, which is why `pipe(7, x => …)`
 gives `x: number` with no annotation: `A` was already `number` when the arrow body was checked.
-Reverse the arguments and the arrow is checked first, with nothing to type `x` from —
-`Parameter 'x' implicitly has an 'any' type. (7006)` under `noImplicitAny`. Put the value-producing
-argument before the callback that consumes it.
+The order of a value and a callback does not matter, because the checker skips an arrow with untyped
+parameters until it has read the plain values. Between two such arrows the order does matter: they
+are read left to right. Put the callback that produces a type before the callback that uses it.
 
 ### 6.4 Why an inference widens to `string`
 
 ```ts
-declare function tag<T>(v: T): T;
-declare function tagC<T extends string>(v: T): T;
+declare function tag<T>(v: T): { tag: T };
+declare function tagC<T extends string>(v: T): { tag: T };
+declare function same<T>(v: T): T;
 
-const w1 = tag("GET");                 // string
-const w2 = tagC("GET");                // "GET"
-const w3 = tag("GET" as const);        // "GET" — as const at the call site
-const w4 = tag(["a", "b"]);            // string[] — the array widens too
+const w1 = tag("GET");                 // { tag: string }
+const w2 = tagC("GET");                // { tag: "GET" }
+const w3 = tag("GET" as const);        // { tag: "GET" }, as const at the call site
+const w4 = same(["a", "b"]);           // string[], the array widens too
 
 const method = "GET";                  // "GET" — a const binding keeps the literal
 let mutable = "GET";                   // string — a let binding widens immediately
-const w5 = tag(method);                // string — the parameter is unconstrained, so it widens anyway
+const w5 = tag(method);                // { tag: string }, the call widens it anyway
+
+const w6 = same("GET");                // "GET", T alone is the return type
+let w7 = same("GET");                  // string, the let widens it
 ```
 
 The rule: when a candidate for a type parameter is a **fresh literal type**, the checker widens it
 to its base primitive *unless* the parameter's constraint could contain a literal — `extends string`,
-`extends string | number`, `extends keyof T`. A bare `<T>` cannot, so `"GET"` becomes `string`.
-`w5` is the line that surprises people: the *variable* holds `"GET"`, and the inference still
-widens, because widening is decided by the parameter's constraint and not by the argument's
-declaration. Adding `extends string` fixes every one of these at once and costs nothing.
+`extends string | number`, `extends keyof T`. A bare `<T>` cannot, so `"GET"` becomes `string`. One
+exception: when `T` alone is the return type, as in `same`, the literal is kept and only a `let`
+widens it. `w5` is the line that surprises people: the *variable* holds `"GET"`, and the inference
+still widens, because `const method = "GET"` without `as const` holds a literal that may widen.
+Adding `extends string` to `tag` keeps `"GET"` in `w1` and `w5` and costs nothing.
 
 ### 6.5 `const` type parameters `[5.0]`
 
@@ -360,10 +368,9 @@ const o1 = opts({ mode: "fast", retries: 3 });       // { readonly mode: "fast";
 
 `const` on a type parameter means "infer this argument as if the caller had written `as const`". It
 affects **only the inference at the call site**: pass a variable already typed `string[]` and you get
-`string[]` back, because there is no literal left to preserve. Two more limits — the constraint must
-permit `readonly` (write `readonly string[]`, not `string[]`, or the modifier is stripped straight
-back off), and `const` does nothing for a parameter typed as a mutable array, since a `readonly`
-tuple is not assignable to `string[]` (`4104`).
+`string[]` back, because there is no literal left to preserve. The constraint decides about
+`readonly`: `const T extends string[]` infers the mutable tuple `["/a", "/b"]`, and it rejects a
+caller who passes a `readonly` array (`4104`). Write `readonly string[]` to accept both.
 
 ### 6.6 `NoInfer<T>` `[5.4]`
 
@@ -375,7 +382,7 @@ streetLight(["red", "yellow", "green"], "blue");
 declare function light<C extends string>(colors: C[], fallback: NoInfer<C>): C;
 light(["red", "yellow", "green"], "blue");
 // Argument of type '"blue"' is not assignable to parameter of type
-// '"red" | "yellow" | "green"'. (2345)
+// '"green" | "red" | "yellow"'. (2345)
 ```
 
 `NoInfer<T>` marks a position as **non-inferential**: the argument there is still type-checked, but
@@ -401,8 +408,9 @@ parse("a,b", 2);                 // overload 2 — overload 1 failed on arity, s
 declare const src: string | Buffer;
 parse(src);
 // No overload matches this call.
-//   Overload 1 of 3, '(input: string): string[]', gave the following error.
-//     Argument of type 'string | Buffer' is not assignable to parameter of type 'string'. (2769)
+//   The last overload gave the following error.
+//     Argument of type 'string | Buffer<ArrayBufferLike>' is not assignable to parameter of type
+//     'Buffer<ArrayBufferLike>'. (2769)
 
 // FIX for the union caller: one signature with a union parameter
 function parseUnion(input: string | Buffer, limit?: number): string[] { return []; }
@@ -466,7 +474,8 @@ interface Producer<out T> { get(): T; }
 interface Consumer<in T> { set: (v: T) => void; }
 interface Box<in out T> { get(): T; set: (v: T) => void; }
 // interface Wrong<out T> { set: (v: T) => void; }
-// Type 'Wrong<Dog>' is not assignable to type 'Wrong<Animal>' as implied by variance annotation.
+// Type 'Wrong<sub-T>' is not assignable to type 'Wrong<super-T>' as implied by variance
+// annotation. (2636)
 ```
 
 They introduce **no new behaviour**. Their two real jobs are documenting intent and cutting checker
@@ -515,7 +524,8 @@ function pick<T extends object, K extends keyof T>(obj: T, keys: readonly K[]): 
 const user = { id: "u_1", email: "a@b.c", passwordHash: "...", createdAt: 1767225600 };
 const safe = pick(user, ["id", "email"]);    // { id: string; email: string } — 2 keys, not 4
 // pick(user, ["id", "passwordHash2"]);
-// Type '"passwordHash2"' is not assignable to type '"id" | "email" | "passwordHash" | "createdAt"'.
+// Type '"passwordHash2"' is not assignable to type '"createdAt" | "email" | "id" | "passwordHash"'.
+// Did you mean '"passwordHash"'? (2820)
 ```
 
 Two parameters, three positions between them: `T` links the object to the result, `K` links the key
@@ -531,7 +541,7 @@ list to the result's keys. That is a real relationship, so both parameters earn 
 |-----------------|-------------------------------|----------------|------------|
 | `x: string` | No, widened to `string` | None | You need the literal back |
 | `<T extends string>(x: T)` | Yes | One candidate, one constraint check | Never — this is the default choice |
-| `<T>(x: T)` | No, literals widen | One candidate | You wanted `"a" \| "b"` |
+| `<T>(x: T)` | Only when `T` alone is the return type, else literals widen | One candidate | You wanted `"a" \| "b"` |
 | `<const T extends readonly string[]>` `[5.0]` | Yes, tuple and all | Slightly higher, per call | The caller passes a pre-widened variable |
 | `<T>(): T` | Not applicable — caller asserts | None | Always. It is `as` in disguise |
 
@@ -610,29 +620,32 @@ function withDefaultFixed<T extends string>(allowed: readonly T[], fallback: NoI
   return allowed.includes(fallback) ? fallback : allowed[0]!;
 }
 // withDefaultFixed(["light", "dark"], "sephia");
-// Argument of type '"sephia"' is not assignable to parameter of type '"light" | "dark"'. (2345)
+// Argument of type '"sephia"' is not assignable to parameter of type '"dark" | "light"'. (2345)
 ```
 
 The typo ships. Every argument position is an inference site by default, so a parameter meant to be
 *checked against* a set silently *joins* the set. Any signature with the shape "a collection plus one
 member of it" needs `NoInfer` on the member.
 
+<!-- clip the-fallback-joins-its-own-allowlist -->
+
 ### Pitfall 3: the callback typed before its input
 
 ```ts
-// BROKEN — the arrow is checked before A has a candidate
-declare function applyBad<A, B>(f: (a: A) => B, v: A): B;
-// applyBad(x => x.length, "abc");
-// Parameter 'x' implicitly has an 'any' type. (7006)
+// BROKEN: `use` is read before `make`, so B has no candidate yet
+declare function runBad<B>(use: (b: B) => void, make: (n: number) => B): void;
+// runBad(b => b.toFixed(1), n => n * 2);
+// 'b' is of type 'unknown'. (18046)
 
-// FIX — put the value-producing argument first
-declare function apply<A, B>(v: A, f: (a: A) => B): B;
-const len = apply("abc", x => x.length);     // x: string, len: number
+// FIX: put the callback that produces B first
+declare function run<B>(make: (n: number) => B, use: (b: B) => void): void;
+run(n => n * 2, b => b.toFixed(1));          // b: number
 ```
 
-Contextual typing runs left to right after each parameter is fixed, so argument order is part of a
-generic function's ergonomics rather than a style question. `Array.prototype.reduce` puts the
-accumulator's initial value last and pays for it with an annotation on almost every non-trivial call.
+The checker reads plain values first and then the arrows with untyped parameters, left to right. So
+a value may stand after its callback, and only the order between two such callbacks matters.
+`reduce` with `[]` fails for a different reason: `[]` gives `never[]` as the accumulator. Name the
+type, as in `reduce<number[]>(fn, [])`.
 
 ---
 
@@ -640,7 +653,7 @@ accumulator's initial value last and pays for it with an annotation on almost ev
 
 | Tool | Role | Relevance to generics |
 |------|------|----------------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns inference, variance and overload resolution |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns inference, variance and overload resolution |
 | tsc6 | The 6.0 binary shipped as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | typescript-eslint | Type-aware linting (8.77.0) | `no-unnecessary-type-parameters` finds single-use parameters |
 | Vitest | Test runner exposing `expectTypeOf` | Asserts an inferred instantiation is what you expected |
@@ -650,7 +663,7 @@ accumulator's initial value last and pays for it with an annotation on almost ev
 | tRPC | End-to-end typed RPC | A production-scale study in inference across a boundary |
 
 **Compiler options that change generics:** `strictFunctionTypes` (contravariant function-property
-parameters), `noImplicitAny` (surfaces an un-inferable callback parameter as 7006), `strict` (turns
+parameters), `noImplicitAny` (reports a callback parameter that nothing types as 7006), `strict` (turns
 both on). Neither variance annotations nor `const` type parameters have a flag — they are syntax.
 
 ---
@@ -658,12 +671,13 @@ both on). Neither variance annotations nor `const` type parameters have a flag �
 ## 12. Interview Questions with Answers
 
 **Q: Why did my inference produce `string` when I passed the literal `"GET"`?**
-**Short:** An unconstrained type parameter widens a fresh literal candidate to its base primitive, because a bare `T` cannot hold a literal type meaningfully.
+**Short:** An unconstrained type parameter widens a fresh literal to its base primitive, unless the type parameter alone is the return type.
 
-`declare function tag<T>(v: T): T; tag("GET")` gives `string`. Widening is decided by
-the **parameter's constraint**, not by the argument, so it happens even for a `const` binding typed
-`"GET"`. Add `extends string` and the literal survives; for arrays use a `const` type parameter
-`[5.0]`. Reaching for `as const` at every call site treats the symptom, not the signature.
+`declare function tag<T>(v: T): { tag: T }; tag("GET")` gives `{ tag: string }`. It happens even for
+`const method = "GET"` passed as a variable. A function that returns plain `T` keeps `"GET"`, and
+then a `let` widens it. Add `extends string` and the literal survives in both; for arrays use a
+`const` type parameter `[5.0]`. Reaching for `as const` at every call site treats the symptom, not
+the signature.
 
 **Q: Why are method parameters bivariant when function-typed properties are contravariant?**
 **Short:** Method parameters keep an unsound bidirectional rule on purpose, because making them contravariant would turn `Array` invariant and break the DOM declarations.
@@ -717,8 +731,8 @@ reports `This overload signature is not compatible with its implementation signa
 **Q: Why does passing a `string | Buffer` to a function overloaded on `string` and on `Buffer` fail?**
 **Short:** Each overload is tested against the whole argument type rather than against the union's constituents, so a union that spans two overloads matches neither.
 
-The error is 2769, `No overload matches this call`, elaborated with the first overload's failure:
-`Argument of type 'string | Buffer' is not assignable to parameter of type 'string'`. There is no
+The error is 2769, `No overload matches this call`, elaborated with the last overload's failure: the
+argument of type `string | Buffer` is not assignable to the parameter of type `Buffer`. There is no
 per-constituent dispatch — resolution is a single assignability test per declaration. Replace the
 set with one union-parameter signature when the return type is the same for both.
 
@@ -734,9 +748,10 @@ report 2339. The mutable form stays legal for compatibility, so the discipline i
 **Short:** Adding the const modifier makes the call site infer the argument as if the caller had written `as const`, preserving tuples and literal object members.
 
 `declare function routes<const T extends readonly string[]>(paths: T): T` turns `routes(["/a","/b"])`
-into `readonly ["/a", "/b"]` instead of `string[]`. Two limits: the constraint must permit `readonly`
-or the modifier is stripped, and it does nothing for an argument that was already widened at its own
-declaration — passing a variable of type `string[]` yields `string[]`.
+into `readonly ["/a", "/b"]` instead of `string[]`. With the constraint `string[]` the result is the
+mutable tuple `["/a", "/b"]`, and a `readonly` argument is rejected with 4104. The modifier does
+nothing for an argument that was already widened at its own declaration: passing a variable of type
+`string[]` yields `string[]`.
 
 **Q: What is the difference between constraining a parameter and annotating it?**
 **Short:** Constraining bounds the parameter while keeping the caller's exact type; annotating discards that type and replaces it with the annotation.
@@ -779,12 +794,13 @@ annotation` — so they double as an assertion about your own API. The payoff is
 hierarchies where structural variance computation is measurable, and nothing on a small interface.
 
 **Q: Why does a callback parameter sometimes have an implicit `any`?**
-**Short:** Callback parameters get their types contextually from the enclosing signature, and that only works once the surrounding type parameters have already been fixed by earlier arguments.
+**Short:** Callback parameters get their types from the signature that the callback is passed to, so a callback that no function type describes gets an implicit any.
 
-`apply(v: A, f: (a: A) => B)` types `x` in `apply("abc", x => x.length)` as `string`, because `A` was
-fixed by the first argument. Swap the parameter order and the arrow is checked with `A` still open,
-giving `Parameter 'x' implicitly has an 'any' type. (7006)`. Put value-producing arguments before the
-callbacks that consume them; `reduce` is the standard library's counterexample.
+`const f = x => x.length` reports `Parameter 'x' implicitly has an 'any' type. (7006)`, and so does an
+arrow passed to a parameter of type `unknown`. Inside a generic call the symptom differs: when `B` has
+no candidate yet, the parameter is `unknown` and its use reports 18046. That happens when a callback
+stands before the callback that produces its type. Annotate a callback that stands alone, and put the
+producing callback first; a plain value may stand anywhere.
 
 **Q: What exactly does `strictFunctionTypes` change?**
 **Short:** Only function-typed properties and standalone function types become contravariant in their parameters; method declarations are explicitly exempt and stay bivariant.
@@ -812,7 +828,7 @@ one instance per instantiation; pushing a shared one down to methods lets two me
 2. **Default to `<T extends string>` over `<T>`** for anything tag-like — routes, event names, status
    codes — so literals survive without `as const` at every call.
 3. **Use `const T` `[5.0]` for option tables and key lists**, and write the constraint as
-   `readonly T[]` so the modifier is not stripped.
+   `readonly T[]` so that callers can pass `readonly` arrays too.
 4. **Put `NoInfer<T>` on every parameter whose job is to be checked against another** — defaults,
    fallbacks, initial sort keys, subset selections.
 5. **Type read-only array parameters as `readonly T[]`.** It accepts the same arguments and removes
@@ -821,8 +837,8 @@ one instance per instantiation; pushing a shared one down to methods lets two me
    `strictFunctionTypes` to check them.
 7. **Prefer a union parameter to an overload set** unless arity differs or the return type changes
    with a literal argument; a union caller fails an overload set with 2769.
-8. **Order arguments so values precede the callbacks that consume them**, or the callback parameters
-   arrive implicitly `any`.
+8. **Put the callback that produces a type before the callback that uses it**, or the second one's
+   parameter arrives as `unknown`.
 9. **Return `this` from fluent methods**, never the class name, or every subclass breaks the chain.
 
 ---
@@ -833,7 +849,7 @@ one instance per instantiation; pushing a shared one down to methods lets two me
 
 A platform team maintains an internal TypeScript 7.0 SDK used by 34 services and 210 engineers. Two
 generic signatures written for flexibility caused a four-hour incident: a config typo passed type
-checking and a batch job corrupted a shared array. Neither file contained `any` or `as`.
+checking and a batch job corrupted a shared array. Neither file contained an explicit `any`.
 
 ```ts
 // BROKEN — three independent defects in nine lines
@@ -854,8 +870,8 @@ user.plan.toUpperCase();                                // TypeError when the fi
 
 The typo is the instructive one. `initial` was written to be **validated against** `modes`, but as an
 ordinary parameter it is an inference site, so `M` became `"batch" | "stream" | "steam"` and the
-guard could never fail. The job ran in `steam` mode — falling through to `modes[0]` at runtime while
-the type said otherwise — for 41 minutes before anyone noticed.
+checker could never reject it. At runtime `modes.includes("steam")` was false, so the job ran in
+`batch` mode, the first entry, for 41 minutes before anyone noticed.
 
 ```ts
 // FIX — one blocked inference site, one parser, one readonly annotation

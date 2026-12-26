@@ -3,7 +3,7 @@
 
 Parameter-Efficient Fine-Tuning (PEFT) is a family of techniques that fine-tune large pre-trained models by training only a small fraction of parameters (0.001-1%) while keeping most of the model frozen. This contrasts with full fine-tuning, which updates all parameters. PEFT methods enable adapting large models on limited hardware while preserving the majority of pre-trained knowledge.
 
-The core problem PEFT solves: a 70B model has 70B × 2 bytes × 3 (weights + gradients + optimizer states) ≈ 420GB of training memory requirements — and that is the floor, since fp32 Adam moments alone cost 8 bytes per parameter. Full fine-tuning of a 70B model therefore needs at least 6-8× A100 80GB GPUs, and more once the optimizer runs in fp32. PEFT makes this same model trainable on 1-2 GPUs by training only 0.1-1% of parameters.
+The core problem PEFT solves: a 70B model has 70B × 2 bytes × 3 (weights + gradients + optimizer states) ≈ 420GB of training memory requirements — and that is the floor, since fp32 Adam moments alone cost 8 bytes per parameter, which brings the total to 840GB. Full fine-tuning of a 70B model therefore needs at least 6-8× A100 80GB GPUs, and more once the optimizer runs in fp32. PEFT makes this same model trainable on 1-2 GPUs: it trains only 0.1-1% of the parameters, and QLoRA also stores the frozen base in 4 bits (140GB → 35GB).
 
 ```
 training_memory = params x bytes_per_param x multiplier
@@ -21,7 +21,7 @@ That factor of 3 is the whole reason fine-tuning is a different hardware problem
 |--------|------------|
 | `70B` | Total parameter count of the base model |
 | `× 2 bytes` | BF16/FP16 storage — 2 bytes per parameter |
-| `× 3` | Weights + gradients + optimizer state, each roughly one full copy at 2 bytes. This is the optimistic case: fp32 Adam moments alone are 8 bytes/param, which pushes a real 70B full fine-tune past 1TB |
+| `× 3` | Weights + gradients + optimizer state, each roughly one full copy at 2 bytes. This is the optimistic case: with fp32 Adam moments (8 bytes/param) the total is 12 bytes/param = 840GB, and an fp32 master copy of the weights brings it to 1,120GB |
 | `420GB` | Resulting training-time footprint, before activations are counted |
 | `0.1-1%` | Fraction of parameters PEFT actually leaves trainable |
 
@@ -147,7 +147,7 @@ Adapter:
 
 Prefix (at inference):
   [P_k | K], [P_v | V]  ← extra KV cache allocation per layer
-  Same compute; more memory
+  More memory, and a little more compute: each query also scores the l prefix entries
 ```
 
 ---
@@ -527,7 +527,7 @@ Method           Trainable %  Merge   Inference  Best For
 -----------      -----------  ------  ---------  --------
 Adapter (r=8)    0.06%        No      +4-6%      NLP classification
 Prefix (l=10)    0.03%        No      +ctx window Pre-generation conditioning
-Prompt tuning    ~0.001%      No      +ctx window Very large models only (>10B)
+Prompt (k=100)   ~0.006%      No      +ctx window Very large models only (>10B)
 LoRA (r=16)      0.2-0.6%     Yes     0% merged   Most tasks; gold standard
 QLoRA (r=16)     0.2-0.6%     Yes*    0% merged*  Memory-constrained training
 BitFit           <0.1%        Yes     0%          Simple classification
@@ -535,7 +535,7 @@ DoRA (r=8)       ~0.12%       Yes     0% merged   LoRA quality at lower rank
 (*QLoRA merged requires dequantize first)
 ```
 
-**What the formula is telling you.** "Every one of these percentages is the same three-part product — how many parameters per site, times how many sites per layer, times 32 layers — and the methods differ only in what counts as a site."
+**What the formula is telling you.** "Almost every one of these percentages is the same three-part product: how many parameters per site, times how many sites per layer, times 32 layers. Prompt tuning is the exception, because it acts only at the input and has no `× 32`."
 
 Percentages alone hide the structure. Written as absolute counts against one fixed model, the whole family lines up on a single axis and the reason for each method's position becomes arithmetic rather than folklore.
 
@@ -572,7 +572,7 @@ The BitFit row assumes a GPT-style 7B that has bias terms at all; on a LLaMA-sty
 ```
 Trainable params as % of a 7B model (LOG scale — each step is roughly 10×):
 
-Prompt tuning  ~0.001% │█
+Prompt (k=100) ~0.006% │█
 Prefix (l=10)   ~0.03% │███
 Adapter (r=8)    0.06% │████
 BitFit           <0.1% │████
@@ -582,7 +582,7 @@ QLoRA (r=16)  0.2-0.6% │███████    (same param count as LoRA; fr
                        └──────────────────────────
                         fewer params ──► more adaptation capacity
 ```
-The spread spans ~500× (0.001% to 0.57%). Prompt and prefix tuning sit at the
+The spread spans ~100× (0.006% to 0.57%). Prompt and prefix tuning sit at the
 extreme-thin end; prompt tuning in particular only reaches full-fine-tuning quality at
 very large model scales. LoRA's higher parameter budget is what buys its reliable
 quality across model sizes.
@@ -621,6 +621,8 @@ delta on the original checkpoint. Save the initial adapter first, then export wi
 back into a plain LoRA — and do not stack a mutating initializer with other adapters on the
 same base.
 
+<!-- clip initial-adapter-leaves-with-part-of-the-base -->
+
 This is the concrete content of the "PEFT methods can be combined" principle: LoftQ is not a
 new adapter architecture, it is LoRA plus a quantization-aware starting point, and it costs
 one config field rather than a new method.
@@ -651,7 +653,7 @@ one config field rather than a new method.
 
 | Dimension | Adapter | Prefix | Prompt | LoRA | BitFit | DoRA |
 |-----------|---------|--------|--------|------|--------|------|
-| Trainable % | 0.06% | 0.03% | 0.001% | 0.2-0.6% | <0.1% | ~0.12% |
+| Trainable % | 0.06% | 0.03% | 0.006% | 0.2-0.6% | <0.1% | ~0.12% |
 | Quality | Good | Moderate | Good (large) | Best | Low | Very good |
 | Inference overhead | +4-6% | Context | Minimal | 0% (merged) | 0% | 0% (merged) |
 | Mergeability | No | No | No | Yes | Yes | Yes |
@@ -752,7 +754,7 @@ model = get_peft_model(base_model, config)
 
 **Q: What is PEFT and why is it used instead of full fine-tuning?**
 **Short:** PEFT trains under 1% of parameters, cutting a 70B model's fine-tuning memory from over 420GB to under 40GB at a 1-3% quality cost.
-A: Parameter-Efficient Fine-Tuning (PEFT) trains only a small fraction of model parameters (0.001-1%) while freezing the rest. Full fine-tuning of a 70B model requires at least ~420GB of GPU memory (weights + gradients + optimizer states at 2 bytes each; fp32 Adam moments push it past 1TB) — six to eight A100 80GB GPUs at minimum. PEFT reduces this to under 40GB by training only adapter matrices or low-rank updates. The quality loss is typically 1-3% compared to full fine-tuning, which is acceptable for most applications. Additional benefits: frozen base weights prevent catastrophic forgetting; small adapter files (50-200MB) can be versioned and deployed separately from the 140GB base model; multiple task-specific adapters can be maintained without duplicating the base model.
+A: Parameter-Efficient Fine-Tuning (PEFT) trains only a small fraction of model parameters (0.001-1%) while freezing the rest. Full fine-tuning of a 70B model requires at least ~420GB of GPU memory (weights + gradients + optimizer states at 2 bytes each; fp32 Adam moments bring it to 840GB, and an fp32 master copy of the weights past 1TB) — six to eight A100 80GB GPUs at minimum. PEFT on a 4-bit frozen base reduces this to under 40GB, because only adapter matrices or low-rank updates are trained. The quality loss is typically 1-3% compared to full fine-tuning, which is acceptable for most applications. Additional benefits: frozen base weights prevent catastrophic forgetting; small adapter files (50-200MB) can be versioned and deployed separately from the 140GB base model; multiple task-specific adapters can be maintained without duplicating the base model.
 
 **Q: Compare adapter layers, prefix tuning, prompt tuning, and LoRA — when would you choose each?**
 **Short:** LoRA is the default for zero-overhead merging, adapters suit modular task stacking, and prompt tuning only works well above 10B parameters.
@@ -869,7 +871,7 @@ vLLM Multi-Adapter Serving:
 ```
 
 **Key Design Decisions**:
-1. Separate adapters per domain rather than a single mixed-domain adapter: per-domain accuracy improved from 81% (single mixed adapter) to 88-91% per domain — a 7-10 percentage point improvement that justified the added routing complexity.
+1. Separate adapters per domain rather than a single mixed-domain adapter: per-domain accuracy improved from 81% (single mixed adapter) to 87.1-91.2% per domain — a 6-10 percentage point improvement that justified the added routing complexity.
 2. Different configurations per task: billing (r=16, attention-only) because billing dispute handling is primarily format and tone; technical (r=16, attention+FFN) because product-specific troubleshooting requires factual associations in FFN layers; returns (r=8, q+v only) because returns queries follow highly templated patterns that simple attention adaptation handles adequately.
 3. Intent classifier choice: DistilBERT fine-tuned on 2,000 labeled routing examples achieves 97.3% routing accuracy in under 10ms; incorrect routing adds latency but does not produce catastrophically wrong outputs — the base model handles off-domain queries gracefully.
 4. All adapters trained on identical base model checkpoint: any version mismatch between adapters and the serving base model causes incorrect behavior. Pinned the base model to a specific commit hash.
@@ -940,7 +942,7 @@ def handle_request(query: str) -> str:
 - Total adapter training time: 6 hours across 3 adapters (parallel training on 3 GPUs — 2 hours each)
 
 **Tradeoffs and Alternatives**:
-- Single mixed-domain LoRA adapter: 81% average accuracy — 7-10 percentage points lower; avoids routing complexity but unacceptable quality for this application.
+- Single mixed-domain LoRA adapter: 81% average accuracy — 6-10 percentage points lower; avoids routing complexity but unacceptable quality for this application.
 - Three separate full model deployments: 91-93% accuracy per domain — the quality ceiling; costs 3× more in GPU serving infrastructure and requires 3× the model storage.
 - AdapterFusion: evaluated in a research spike — all three adapters execute on every request (3× compute), routing accuracy from attention weights was only 91% (below the 97.3% of a dedicated classifier), and managing training complexity was significantly higher. Not adopted for production.
 - Prompt engineering (no fine-tuning): 74% average accuracy — insufficient for production customer service where incorrect resolution advice generates escalations and refund costs that exceed the fine-tuning investment.

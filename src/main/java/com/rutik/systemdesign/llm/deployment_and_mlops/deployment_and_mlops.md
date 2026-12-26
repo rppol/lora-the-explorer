@@ -1544,7 +1544,11 @@ self-hosted tier is 11x cheaper than the gpt-6.2-sol tier it replaced) that comp
 The latency win is mostly the cache: a 34% hit rate answers a third of traffic in single-digit
 milliseconds, which drags the median down hard without any model being faster. That is also the
 fragility — the p50 SLA has 20 ms of slack, so a cache hit rate falling from 34% to ~28% breaches
-it while every model in the fleet is behaving perfectly normally.
+it while every model in the fleet is behaving perfectly normally. At this hit rate the p99
+request is a cache miss: the slowest 1% of all requests are the slowest 1.5% of the misses. So almost
+all of the p99 gain comes from the routing and not from the cache.
+
+<!-- clip rare-miss-decides-the-p99 -->
 
 **Interview Q&As**
 

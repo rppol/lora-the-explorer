@@ -117,7 +117,6 @@ class VendingMachine {
     private Item selectedItem;
     private final Inventory inventory;
 
-    // State instances (flyweight — reuse same state objects)
     final VendingMachineState idleState;
     final VendingMachineState hasMoneyState;
     final VendingMachineState productSelectedState;

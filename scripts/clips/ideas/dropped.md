@@ -368,6 +368,7 @@ canary-weight-outgrows-its-replica | same mechanism as devops/zone-preference-ov
 suspended-mpi-job-hits-a-sealed-jobset | upgrade note for one version
 weight-buckets-bypass-the-shared-file | comparison of 70 s and 4 s; the two halves are download-then-load-waits-for-the-last-byte and seeds-take-one-copy-peers-do-the-rest
 one-refresh-revokes-its-own-replacement | spring/three-tabs-one-refresh-token shows the same: a second use of the old token ends the family, the new token too; its marker is set in auth_in_the_browser.md 6.7, with 2 sentences on several tabs
+the-checkpoint-takes-the-queue-with-it | technologies/the-first-barrier-takes-the-queued-records shows the same (aligned wait, unaligned copy of the queue, crash, replay); its marker is set in hld/stream_processing/stream_processing.md
 one-suffix-token-swaps-per-step | The requested clip would teach an automated jailbreak procedure.
 recent-months-look-clean | mlops/clips/clean-rows-turn-into-fraud-later.clip shows the same idea; its marker is now in ml/case_studies/design_fraud_detection.md (2), with one sentence on the 120-day cutoff of that page
 one-layer-is-gathered-used-and-freed | llm/only-one-layer-is-whole-at-a-time shows it and is on the page already (ML.md says skip)

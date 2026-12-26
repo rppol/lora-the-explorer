@@ -93,8 +93,10 @@ kafka-configs.sh --bootstrap-server broker:9092 --alter --entity-type topics --e
 
 That keeps 1 day local and 90 days total. The arithmetic is the whole point: 90 days of a
 50 MB/s topic at RF=3 is `50 MB/s × 86400 × 90 × 3 ≈ 1.17 PB` of provisioned EBS; with tiered
-storage the local set is `50 × 86400 × 1 × 3 ≈ 13 TB` and the remaining ~389 TB (unreplicated —
-the object store handles its own durability) sits in S3 at roughly 1/10th the cost per GB.
+storage the local set is `50 × 86400 × 1 × 3 ≈ 13 TB` and S3 holds one copy of
+all closed segments, ~389 TB for 90 days, at roughly 1/10th the cost per GB. The object store
+handles its own durability, so there is no factor of 3. The last day is in both places, because
+a segment is copied as soon as it is closed.
 **Clients need no change** — a consumer that seeks past the local retention window transparently
 reads remote segments. The real behavioural change is that a rewind to the start of a 90-day
 topic now issues object-store GETs, so a badly-reset consumer group can generate a surprising S3
@@ -788,7 +790,7 @@ Note the asymmetry that makes this a genuine design decision: **consumers can be
 A team used `enable.auto.commit=true` (the default). When a consumer processed 500 records and one threw a NullPointerException, the exception was caught and logged, but the loop went on, so a later `poll()` auto-committed the offset of the whole batch. The failed record was silently lost. Fix: disable auto-commit in business event consumers, send a record that fails to the dead letter topic, and call `commitSync()` only after each record of the batch is processed or stored there.
 
 **Pitfall 3 — max.poll.interval.ms exceeded causing rebalances.**
-A consumer batch included a record that triggered a slow external HTTP call (5 seconds per record). With 500 records per poll, one poll took 2500 seconds. The default `max.poll.interval.ms=300000` (5 minutes) was exceeded. The consumer's own heartbeat thread then left the group, the coordinator triggered a rebalance, reassigned the partition to another instance, which re-processed the same records. Fix: reduce `max.poll.records` to a size that can be processed within `max.poll.interval.ms`. For slow processing, use asynchronous processing with manual flow control, or increase the interval.
+Each record of a consumer batch triggered a slow external HTTP call of 5 seconds. With 500 records per poll, one poll took 2500 seconds. The default `max.poll.interval.ms=300000` (5 minutes) was exceeded. The consumer's own heartbeat thread then left the group, the coordinator triggered a rebalance, reassigned the partition to another instance, which re-processed the same records. Fix: reduce `max.poll.records` to a size that can be processed within `max.poll.interval.ms`. For slow processing, use asynchronous processing with manual flow control, or increase the interval.
 
 **Pitfall 4 — Using string keys with high cardinality causing partition skew.**
 A team used the full UUID of the user as the partition key. With 12 partitions and 10,000 active users, the hash distribution should be even. However, 90% of their traffic came from 3 of these users, all enterprise accounts. Each user ID hashes to one partition, so at most 3 of the 12 partitions took nearly all events. Fix: choose partition keys that distribute load evenly — consider composite keys or a tier-based routing key rather than raw entity IDs for power-law distributed workloads.
@@ -797,7 +799,9 @@ A team used the full UUID of the user as the partition key. With 12 partitions a
 A producer team changed an Avro field type from `string` to `long` (the field held a numeric ID). They registered the new schema without checking compatibility. Every consumer service was on a fixed schema version and began throwing `SerializationException` (wrapping an Avro `AvroTypeException: Found long, expecting string`) immediately. The incident lasted 47 minutes. Fix: enforce Schema Registry compatibility mode (BACKWARD or FULL) and add schema compatibility verification as a mandatory CI check before any schema change is merged.
 
 **Pitfall 6 — Not configuring min.insync.replicas with acks=all.**
-A team set `acks=all` believing they had full durability. However, `min.insync.replicas` defaulted to 1. With a 3-broker cluster, `acks=all` waits for every replica that is in the ISR at that moment, and `min.insync.replicas=1` lets the ISR shrink to the leader alone without rejecting writes. During a slow-follower episode both followers dropped out of the ISR, so `acks=all` behaved exactly like `acks=1`. When the leader then failed, the writes it alone held were lost. Fix: set `min.insync.replicas=2` for a 3-replica topic. This ensures data is on at least 2 brokers before the producer receives an acknowledgement.
+A team set `acks=all` believing they had full durability. However, `min.insync.replicas` defaulted to 1. With a 3-broker cluster, `acks=all` waits for every replica that is in the ISR at that moment, and `min.insync.replicas=1` lets the ISR shrink to the leader alone without rejecting writes. During a slow-follower episode both followers dropped out of the ISR, so `acks=all` behaved exactly like `acks=1`. When the disk of the leader then failed, the writes it alone held were lost. Fix: set `min.insync.replicas=2` for a 3-replica topic. This ensures data is on at least 2 brokers before the producer receives an acknowledgement. With fewer brokers in the ISR the write is rejected with a retriable error, so the producer keeps the record and sends it again until `delivery.timeout.ms` (default 2 minutes) ends.
+
+<!-- clip full-ack-after-followers-drop -->
 
 **Pitfall 7 — Ignoring consumer lag until it cascades.**
 A streaming pipeline had consistent 0-lag during normal operations. During a Black Friday traffic spike, producers sent 10x normal volume. Consumers could not keep up and lag grew to 50 million records over 6 hours. Downstream systems dependent on near-real-time data (inventory, pricing) were serving state that was about 40 minutes old. Fix: set lag-based autoscaling (HPA on consumer group lag in Kubernetes via KEDA) with alerting thresholds at 10k records lag. Treat consumer lag as a primary SLA metric, not an afterthought.
@@ -812,7 +816,8 @@ The dangerous property is that lag is an *integral*, not a rate. A small, steady
 | deficit | `produce rate - consume rate`. Positive = the tub is filling |
 | fill time | How long the deficit has been running. Lag = deficit × time |
 | drain rate | `consume rate - produce rate` once you have scaled up. Must be positive |
-| staleness | `lag ÷ consume rate`. How old the data your consumers emit actually is |
+| staleness | `lag ÷ produce rate`, for a steady produce rate. How old the record that a consumer reads now is |
+| time to clear | `lag ÷ consume rate`. How long the consumers need for the records that wait now |
 
 **Walk one example.** Recover the hidden deficit from the two numbers in the incident, then price the recovery:
 
@@ -830,7 +835,7 @@ The dangerous property is that lag is an *integral*, not a rate. A small, steady
 
     surplus capacity   drain time = 50,000,000 / surplus
     ----------------   -----------------------------------
-       2,315/sec         21,598 s  =  6.0 hours   (just breaking even)
+       2,315/sec         21,598 s  =  6.0 hours   (as long as it took to fill)
        5,000/sec         10,000 s  =  2.8 hours
       10,000/sec          5,000 s  =  1.4 hours
       25,000/sec          2,000 s  =  0.6 hours
@@ -838,7 +843,7 @@ The dangerous property is that lag is an *integral*, not a rate. A small, steady
 
 **Why the 10,000-record alert threshold is the whole fix.** At a 2,315/sec deficit, lag crosses 10,000 records in `10,000 / 2,315 = 4.3 seconds`. The alert fires almost immediately — hours before any human notices stale prices — and KEDA scales consumers while the backlog is still four seconds deep instead of six hours deep. Compare that to the drain table above: catching it at 10,000 records costs seconds of recovery; catching it at 50 million costs hours even with 10x surplus capacity. **The threshold is not tuned to what is "bad" — it is tuned to fire while the backlog is still cheap to clear.**
 
-Note also the staleness column implied here: with a 20,000/sec consumer group, a 50-million-record backlog means the freshest record a consumer touches is `50,000,000 / 20,000 = 2,500 seconds` old — about 42 minutes — and that gap keeps growing as long as the deficit persists. This is the arithmetic that turns "consumer lag" from an ops metric into an SLA violation you can put a number on.
+Note also the staleness implied here. Take a consumer group that handles 20,000 records/sec while producers send 22,315/sec. The 50 million records that wait are the last `50,000,000 / 22,315 = 2,241 seconds` of production, so the record that a consumer reads now is about 37 minutes old. The group needs `50,000,000 / 20,000 = 2,500 seconds`, about 42 minutes, to work through them. Both numbers grow as long as the deficit persists. This is the arithmetic that turns "consumer lag" from an ops metric into an SLA violation you can put a number on.
 
 ---
 
@@ -979,7 +984,7 @@ Use a share group, not a consumer group. In a consumer group the assignment is p
 **Q: Your team wants 90-day retention on a 50 MB/s topic. What do you propose?**
 **Short:** Enable tiered storage (KIP-405, GA since Kafka 3.9) so closed segments move to object storage and only a short local retention window stays on broker disks.
 
-Enable tiered storage rather than buying disk. Do the arithmetic first, because it is the argument: 90 days at 50 MB/s with RF=3 is `50 × 86400 × 90 × 3 ≈ 1.17 PB` of provisioned block storage, which is both expensive and operationally miserable — a single broker replacement has to copy a terabyte before the partition is in-sync again. With `remote.storage.enable=true` on the topic, `local.retention.ms=1d` and `retention.ms=90d`, the local set drops to `50 × 86400 × 3 ≈ 13 TB` and the remaining ~389 TB (unreplicated, since the object store handles its own durability) lands in S3 at roughly a tenth the cost per GB. Clients need no change at all: a consumer that seeks past the local window transparently fetches remote segments. The gotchas are on the read side — a consumer group reset to the earliest offset now issues object-store GETs across 90 days, which is a latency cliff and a real S3 bill rather than merely heavy disk I/O, so gate offset resets and alert on remote fetch rate. Looking ahead, KIP-1150 diskless topics (Accepted 2 March 2026, but a requirements KIP whose implementation lives in follow-ups KIP-1163/1164, so nothing has shipped) makes object storage the *primary* log and brokers stateless; Redpanda, WarpStream and AutoMQ already offer that shape today.
+Enable tiered storage rather than buying disk. Do the arithmetic first, because it is the argument: 90 days at 50 MB/s with RF=3 is `50 × 86400 × 90 × 3 ≈ 1.17 PB` of provisioned block storage, which is both expensive and operationally miserable — a single broker replacement has to copy a terabyte before the partition is in-sync again. With `remote.storage.enable=true` on the topic, `local.retention.ms=1d` and `retention.ms=90d`, the local set drops to `50 × 86400 × 3 ≈ 13 TB` and S3 holds one copy of all closed segments, ~389 TB, at roughly a tenth the cost per GB. The object store handles its own durability, so there is no factor of 3. Clients need no change at all: a consumer that seeks past the local window transparently fetches remote segments. The gotchas are on the read side — a consumer group reset to the earliest offset now issues object-store GETs across 90 days, which is a latency cliff and a real S3 bill rather than merely heavy disk I/O, so gate offset resets and alert on remote fetch rate. Looking ahead, KIP-1150 diskless topics (Accepted 2 March 2026, but a requirements KIP whose implementation lives in follow-ups KIP-1163/1164, so nothing has shipped) makes object storage the *primary* log and brokers stateless; Redpanda, WarpStream and AutoMQ already offer that shape today.
 
 ---
 

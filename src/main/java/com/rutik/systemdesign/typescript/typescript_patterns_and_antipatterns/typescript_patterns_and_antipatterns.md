@@ -751,7 +751,7 @@ once where an argument infers it, once where it is used. `typescript-eslint`'s
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | The compiler and checker (7.0, native Go) | Owns `satisfies`, `unique symbol`, variance, narrowing |
+| TypeScript | The compiler and checker (7.1, native Go) | Owns `satisfies`, `unique symbol`, variance, narrowing |
 | tsc6 | The 6.0 binary as `@typescript/typescript6` | The 6.0 Compiler API; what lint and most codemods run on |
 | Zod | Runtime schema parsing | `z.infer` for one source of truth, `.brand()` for branded output types |
 | Valibot | Modular schema library | Same contract at roughly a tenth of the bundle, via Standard Schema |

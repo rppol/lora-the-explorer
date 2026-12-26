@@ -10,7 +10,7 @@ Long context creates both opportunities (simpler architecture — just put every
 
 ## 2. Intuition
 
-> **One-line analogy**: The context window is like working memory — the more you can hold in mind at once, the more sophisticated the reasoning you can do, but filling it up gets exponentially expensive.
+> **One-line analogy**: The context window is like working memory — the more you can hold in mind at once, the more sophisticated the reasoning you can do, but the attention work grows with the square of what you put in.
 
 **Mental model**: An LLM can only "see" what's in its context window. 2K tokens (GPT-3) = a few pages; 1M (Claude Opus 5.5) = a shelf of books. Bigger context enables richer reasoning but costs quadratically more compute (O(n²) attention). The "lost in the middle" effect means models attend less to information buried in the middle of long contexts. Long context is simpler to build with (just stuff everything in) but expensive and imperfect; RAG is efficient but retrieval can miss the right context.
 
@@ -44,8 +44,8 @@ position_embedding: shape [max_length × d_model]
 Sinusoidal: PE(pos, 2i) = sin(pos / 10000^(2i/d_model))
             PE(pos, 2i+1) = cos(pos / 10000^(2i/d_model))
 
-Problem: model trained on 512 tokens has no embedding for position 513
-  → Cannot extrapolate beyond training length at all
+Problem (learned table): 512 trained positions are rows 0 to 511, so position 512 has no row
+  → A learned table cannot go beyond its training length at all
 Used by: BERT, original GPT
 ```
 
@@ -87,7 +87,7 @@ or the back of the whole document". Read together, they pin down `pos` exactly.
 **Why it still cannot extrapolate.** The sinusoid itself is defined for any `pos`, so you *can*
 evaluate position 5000 on a 512-trained model. The failure is that the model's attention weights
 never saw those angle combinations and have no idea what to do with them — plus in the *learned*
-APE variant there is literally no row 513 in the `[max_length x d_model]` table. Remove nothing
+APE variant there is literally no row 512 (the rows are 0 to 511) in the `[max_length x d_model]` table. Remove nothing
 and it still breaks; this is the gap RoPE and ALiBi were invented to close.
 
 ### 4.2 Relative Positional Encoding (RPE)
@@ -160,7 +160,7 @@ Formula:
 Properties:
   - Dot product naturally encodes relative positions
   - Extrapolates better than learned positional embeddings
-  - Computationally efficient (just multiply)
+  - Computationally cheap (4 multiplications and 2 additions per pair)
 
 Long-context extensions:
   YaRN: dynamic scaling; best for extrapolation beyond training length
@@ -208,15 +208,16 @@ pinned down exactly. `θ_i = 10000^(-2i/d)` is nothing more than the gear ratio 
     16     -0.250            0.1                        62.8 tokens
     32     -0.500            0.01                      628   tokens
     48     -0.750            0.001                   6,283   tokens
-    63     -0.984            0.000115               54,600   tokens
+    63     -0.984            0.000115               54,400   tokens
 
   worked: i = 32 -> 10000^(-0.5) = 1/sqrt(10000) = 1/100 = 0.01 rad per token
                  -> full turn after 2 * 3.1416 / 0.01 = 628 tokens
 ```
 
 Pair 0 turns a full radian per token, so it resolves "1 token apart vs 2 tokens apart" sharply
-but wraps every 6 tokens. Pair 63 turns 0.000115 rad per token — useless for adjacency, but it is
-the only hand that can still tell token 10,000 from token 40,000.
+but wraps every 6 tokens. Pair 63 turns 0.000115 rad per token: useless for adjacency, but it is
+still in its first turn at token 40,000, so its angle alone says that 40,000 comes after 10,000.
+The fast hands differ at the two positions too, but they have wrapped many times in between.
 
 **Walk one example — actually rotating a pair.** Take pair 0, so `θ_0 = 1.0` rad/token, holding
 the vector `(x_0, x_1) = (0.6, 0.8)`:
@@ -241,7 +242,7 @@ the vector `(x_0, x_1) = (0.6, 0.8)`:
 ```
 
 Nothing is added to the vector and nothing is scaled — it is a pure turn. That is why RoPE adds
-zero parameters and costs only a multiply.
+zero parameters and costs only 4 multiplications and 2 additions per pair.
 
 **Walk one example — why the dot product only sees distance.** Give the query and the key the
 same underlying pair `(0.6, 0.8)` and place them at different positions:
@@ -268,12 +269,13 @@ speed `θ = 1.0`. Then every pair reports `cos(m - n)`, so the whole head only k
 and `cos` repeats every 6.28 tokens — distance 1 and distance 7.28 become indistinguishable
 (aliasing). The exponent `-2i/d` sweeps the speeds geometrically from `1.0` down to `~0.0001`, so
 fast hands give fine local resolution and slow hands disambiguate which wrap you are in. Together
-they cover 6 tokens to ~54,600 tokens with no ambiguity.
+they cover 6 tokens to ~54,400 tokens with no ambiguity.
 
-**Why the base 10000 is the context ceiling.** The slowest hand has wavelength
-`2 * pi * base = 2 * 3.1416 * 10,000 = 62,832` tokens. Past that even the hour hand has wrapped
-and two genuinely different positions alias to the same rotation — which is why LLaMA 3 raised
-the base to 500,000, pushing the ceiling to `2 * pi * 500,000 = 3.14M` tokens. The bill comes due
+**Why the base 10000 limits the context.** At `d = 128` the slowest hand has wavelength
+`2 * pi * 10,000^(126/128) = 54,400` tokens. Past that every hand has wrapped at least once, so no
+single hand orders all positions any more. The hands together still differ, but the model meets
+combinations of angles that it never saw in training. LLaMA 3 raised the base to 500,000, which
+stretches the slowest hand to `2 * pi * 500,000^(126/128) = 2.56M` tokens. The bill comes due
 locally: a larger base slows every intermediate pair (at `d = 128`, pair 16 drops from
 `θ = 0.1` to `θ = 0.038`), so fewer hands remain in the fast regime and short-range position
 resolution gets coarser. Long-range reach and short-range precision are traded against each
@@ -410,14 +412,18 @@ Values show the illustrative shape (~99% → ~61%); exact numbers vary by model 
 ```
 Standard Attention:    O(n²) memory and compute
 
-Sparse Attention (GPT-3 Sparse):
-  Local window + global tokens: O(n √n)
-  Each token attends to: local neighborhood + global "summary" tokens
+Strided Sparse Attention (Sparse Transformer; GPT-3 mixes dense and sparse layers):
+  Each token attends to: the last √n tokens + every √n-th token before them
+  O(n √n) instead of O(n²)
 
-Sliding Window (Mistral/Longformer):
-  Each token attends to ±w/2 surrounding tokens
+Local + Global Attention (Longformer):
+  Each token attends to: w/2 neighbors on each side + a few global tokens
+  A global token attends to all tokens, and all tokens attend to it
+  O(n × w), because the number of global tokens does not grow with n
+
+Sliding Window (Mistral):
+  Each token attends to the last w tokens
   O(n × w) instead of O(n²)
-  "Dilated" windows at deeper layers for global context
 
 Ring Attention (Sequence Parallelism for Long Context):
   Distribute sequence across devices: each GPU handles seq/N tokens
@@ -436,10 +442,10 @@ scored operation counts. `n` is the sequence length and `w = 4096` is Mistral's 
 |-----------|-------|--------|--------|----------|------------------|
 | Standard attention | `O(n²)` | 1.0e6 | 6.7e7 | 1.7e10 | 1x (baseline) |
 | Sliding window (w=4096) | `O(n × w)` | 1.0e6 | 3.4e7 | 5.4e8 | 32x cheaper |
-| Sparse (local + global) | `O(n √n)` | 3.3e4 | 7.4e5 | 4.7e7 | 362x cheaper |
+| Sparse (local + strided) | `O(n √n)` | 3.3e4 | 7.4e5 | 4.7e7 | 362x cheaper |
 | Hypothetical | `O(n log n)` | 1.0e4 | 1.1e5 | 2.2e6 | 7,700x cheaper |
 
-**Walk the arithmetic.** Nothing here is estimated — it is just the class evaluated at `n`:
+**Walk the arithmetic.** Each line is the class evaluated at `n`, with `√n` rounded to 362:
 
 ```
   n = 131,072 (128K tokens)
@@ -449,9 +455,9 @@ scored operation counts. `n` is the sequence length and `w = 4096` is Mistral's 
   O(n sqrt n)= 131,072 x 362                =     47,448,064   ~ 4.7e7
   O(n log n) = 131,072 x 17     (log2)      =      2,228,224   ~ 2.2e6
 
-  the savings ratios are the classes divided out, so they are exactly:
+  the savings ratios are the classes divided out:
     n^2 / (n x w)      = n / w      = 131,072 / 4,096 = 32
-    n^2 / (n sqrt n)   = sqrt(n)    = sqrt(131,072)   = 362
+    n^2 / (n sqrt n)   = sqrt(n)    = sqrt(131,072)   = 362 (rounded)
 ```
 
 **Feel the growth, not the symbol.** Going from 1K to 128K is 128x more tokens:
@@ -461,24 +467,26 @@ scored operation counts. `n` is the sequence length and `w = 4096` is Mistral's 
   token multiplier          8x            16x           128x
 
   O(n^2)     work          64x           256x        16,384x   <- squares the multiplier
-  O(n x w)   work           8x            16x           128x   <- linear once n > w
+  O(n x w)   work          32x            16x           512x   <- linear once n > w; 1K still pays n^2
   O(n sqrt n) work         22x            64x         1,448x   <- multiplier to the 1.5
 ```
 
 Read the first row: an 8x longer prompt costs 64x the attention compute, which is the "4x longer
-sequence = 16x compute" principle from §3 restated. This is also why the §8 table jumps from 16M
-ops at 4K to 16B ops at 128K — a 32x token increase buying a ~1,000x compute increase.
+sequence = 16x compute" principle from §3 restated. From 4K to 128K the same rule gives 16.8M
+against 17.2B score operations: 32x more tokens cost about 1,000x more attention compute.
 
-**Why `O(n √n)` and not `O(n)`.** Sparse attention keeps a local neighbourhood plus a set of
-global "summary" tokens; the count of summary tokens has to grow with the sequence or distant
-information has nowhere to route through, and `√n` is the balance point where the local cost and
-the global cost are equal. Drive the global set to a constant and you get `O(n)` — but the
-summary tokens become an information bottleneck, and long-range recall collapses. Sliding window
-takes the opposite bet: no global tokens at all, and it recovers long-range reach only indirectly
+**Why `O(n √n)` and not `O(n)`.** A strided pattern reaches any earlier token in two
+hops, one inside the last `√n` tokens and one along every `√n`-th token, and `√n` is the balance
+point where the two hops cost the same. Longformer keeps a small fixed set of global tokens in
+place of the stride, so the cost stays `O(n)`: a distant fact goes to a global token in one layer
+and from there to any other token in the next. The price is that all distant information has to
+fit through those few tokens. Sliding window takes the opposite bet: no global tokens at all, and it recovers long-range reach only indirectly
 by stacking layers (32 layers x 4,096 window = ~131K effective receptive field), which is lossier
 than true full attention.
 
 <!-- clip fact-hops-one-window-per-layer -->
+
+<!-- clip global-token-relays-the-distant-fact -->
 
 ---
 
@@ -508,11 +516,11 @@ Long context (200K tokens):
 **Key insight for long-context system design:**
 ```
 KV cache memory at 200K context for 1 user (LLaMA 3 70B):
-  320 KB/token × 200K tokens = 64 GB ← entire H100 just for one user's KV cache
+  320 KiB/token × 200K tokens = 65.5 GB ← most of an 80 GB H100 for one user's KV cache
 
 Solutions:
   1. Offload KV to CPU RAM between requests (latency cost on resume)
-  2. KV quantization (INT8: 32 GB, INT4: 16 GB)
+  2. KV quantization (INT8: 33 GB, INT4: 16 GB)
   3. Prefix caching: compute once, cache server-side, amortize across requests
   4. Sliding window + sink tokens: discard mid-context (quality tradeoff)
 ```
@@ -573,6 +581,8 @@ length" ([Inference & Decoding](../inference_and_decoding/inference_and_decoding
 stops holding on a loaded long-context server at 30K. Quantizing KV to FP8 halves
 `kv_bytes_per_token`, which doubles `L*` — it buys per-token latency, not just capacity.
 
+<!-- clip each-token-waits-for-a-longer-read -->
+
 ### Ring Attention — Sequence Parallelism for Ultra-Long Context
 
 Ring Attention distributes the sequence across devices in a ring topology, enabling training and inference on sequences that are too long for a single device:
@@ -616,7 +626,8 @@ data around the circle."
 | `O(seq²/N)` | Each GPU scores its `seq/N` queries against all `seq` keys |
 | `O(seq/N × d)` | Bytes moved per hop: one KV chunk |
 
-**Walk one example.** 1M tokens on 8 GPUs, reusing the 320 KB/token KV figure from above:
+**Walk one example.** 1M tokens on 8 GPUs, with the KV figure from above rounded to 320 KB/token
+(the exact 320 KiB adds 2.4% to each size):
 
 ```
    full attention on one device : 1,000,000 x 1,000,000  = 1.0e12 score ops
@@ -692,8 +703,8 @@ it has never seen. Instead, lie about the positions — divide them all down unt
 inside the 4K range the model was actually trained on."
 
 Physically, using the clock-hands picture from §4.3: interpolation does not add new clock
-positions, it *slows every hand down by the same factor* so the hands still finish inside one
-revolution after 128K tokens instead of 4K. Nothing extrapolates, because nothing leaves the
+positions, it *slows every hand down by the same factor*, so after 128K tokens each hand has turned
+only as far as it once did after 4K. Nothing extrapolates, because nothing leaves the
 range the model knows.
 
 | Symbol | What it is |
@@ -759,7 +770,7 @@ it is the one that will wander into unseen angles, so it gets interpolated.
     16            62.8                   65              r > 32            untouched
     32           628                      6.5            1 < r < 32        ramped, partial
     48         6,283                      0.65           r < 1             full / 32
-    63        54,600                      0.075          r < 1             full / 32
+    63        54,400                      0.075          r < 1             full / 32
 
   read r as "revolutions completed during training". Pair 0 spun 652 times in 4K tokens --
   the model has seen every angle it can produce, so stretching it would only destroy the
@@ -1034,7 +1045,7 @@ A: Ring attention is sequence parallelism — the sequence is split across N dev
 A: Position interpolation compresses positions by a constant factor — treating position p in the extended context as p × (original_length / new_length) — so every new position maps to a fractional position inside the range the model was actually trained on. The catch is that compression uniformly squeezes ALL RoPE frequency bands, including the high-frequency dimensions that distinguish adjacent tokens, so local position resolution degrades; this is exactly why naive `rope_scaling={"type": "linear", "factor": 32}` without continued training produced hallucinated clause references at 60K-100K tokens in the war story below, and why YaRN scales only the low-frequency (long-range) bands while leaving high-frequency (local) bands untouched. Always follow scaling with a short long-context fine-tune (a few hundred steps suffices for YaRN) and validate with a needle test across depths before shipping.
 
 **Q: Does a long context slow down only the first token, or every token?**
-**Short:** Every decode step re-reads the full KV cache from HBM, so tokens-per-second falls linearly with context length once KV reads exceed the weight read.
+**Short:** Every decode step re-reads the full KV cache from HBM, so the time per token grows linearly with context length once the KV read exceeds the weight read.
 A: Every token — each decode step re-reads the whole KV cache from HBM, so once the KV read exceeds the weight read, time-per-output-token grows linearly with context length. The crossover is computable: `L* = weight_bytes / (batch x kv_bytes_per_token)`, which for a 70B FP16 model (140 GB of weights, 320 KiB/token of KV) is ~427K tokens at batch 1 but only ~27K tokens at batch 16, because weights are read once for the whole batch while KV is read per sequence. On 8x H100 that shows up as ~178 tokens/sec per user at 2K context falling to ~86 at 32K and ~55 at 128K, and the long-context rows are additionally forced to a smaller batch because KV capacity runs out — which removes the batching that was amortizing the weight read. Practical consequences: quote TTFT and TPOT separately at the context lengths you actually serve, quantize the KV cache (FP8 halves the bytes per token and doubles `L*`), and never extrapolate a short-prompt token rate to a long-context deployment.
 
 **Q: Why do attention sinks matter when evicting KV cache for streaming long contexts?**

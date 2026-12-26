@@ -3,9 +3,9 @@ A single-JVM broker with topics, partitions, keyed ordering, consumer groups, co
 
 ## Intuition
 
-> **Design intuition**: a message queue deletes a message once someone takes it; a log keeps every message and lets each reader remember how far it got. Build the broker as a log, and both shapes fall out: one consumer group reading a topic behaves like a queue (each message handled once by the group), and several groups reading the same topic behave like pub-sub (each group sees everything).
+> **Design intuition**: a message queue deletes a message once a consumer acknowledges it; a log keeps messages after they are read and lets each reader remember how far it got. Build the broker as a log, and both shapes fall out: one consumer group reading a topic behaves like a queue (each message goes to one member of the group), and several groups reading the same topic behave like pub-sub (each group sees everything).
 
-**Key insight**: ordering, parallelism and delivery guarantees are all decided by one number per partition, the offset. A key always hashes to the same partition, so a key's messages keep their order. A partition is read by one group member at a time, so the group parallelizes across partitions without reordering within one. A consumer commits its offset only after processing, so a crash causes a re-read from the last commit, never a gap.
+**Key insight**: ordering, parallelism and delivery guarantees are all decided by one number per partition, the offset. A key always hashes to the same partition, so a key's messages keep their order. A partition is read by one group member at a time, so the group parallelizes across partitions without reordering within one. A consumer commits its offset only after processing, so a consumer crash causes a re-read from the last commit and not a gap.
 
 **Full runnable implementation:** [`PubSub.java`](PubSub.java), one file, `main()` on `PubSub`. It demonstrates `PsKeyHashPartitioner` sending every `user-1` event to the same partition in publish order, two consumer groups each receiving all 6 messages, one group splitting 3 partitions between two members by round-robin rebalance, and at-least-once redelivery: a member that polls without committing and then leaves has its partition reassigned, and the survivor re-reads those messages from the last committed offset.
 
@@ -24,7 +24,7 @@ process(batch);
 c.commit();
 ```
 
-Interviewers phrase it as "design a pub-sub system", "design a message queue like Kafka", or "design an event bus with multiple subscribers". The Observer pattern answers the smallest version (in-process callbacks); this page answers the version with durability of position, consumer groups and ordering, which is what the follow-up questions probe.
+Interviewers phrase it as "design a pub-sub system", "design a message queue like Kafka", or "design an event bus with multiple subscribers". The Observer pattern answers the smallest version (in-process callbacks); this page answers the version with committed positions, consumer groups and ordering, which is what the follow-up questions probe.
 
 **Machine-coding time-box.** Build in order: one topic with one partition as an `ArrayList`, `publish` and a consumer with its own offset; then multiple partitions with a key partitioner; then consumer groups with round-robin assignment and committed offsets. Retention and rebalance on leave are the 70 to 80 minute additions.
 
@@ -35,15 +35,15 @@ Interviewers phrase it as "design a pub-sub system", "design a message queue lik
 ### Functional
 1. Create topics with a fixed number of partitions.
 2. `publish(topic, key, payload)` returns the partition and offset; messages with the same key are delivered in publish order.
-3. Consumer groups: within a group each message is processed by one member; each group independently receives every message (fan-out).
+3. Consumer groups: within a group each message goes to one member; each group independently receives every message (fan-out).
 4. Consumers pull batches with `poll(max)` and `commit()` their progress.
 5. When a member joins or leaves, partitions are reassigned and the new owner resumes from the last committed offset.
 6. Retention: keep the last N messages per partition.
 
 ### Non-Functional
-1. Publish O(1); poll O(batch size).
+1. Publish O(1) and poll O(batch size). The `ArrayList` in the listing misses the first goal once retention is full, see [Implementation](#implementation).
 2. Thread-safe publish from many threads; each consumer used by one thread.
-3. At-least-once delivery: no committed-then-lost messages; duplicates are possible after a failure.
+3. At-least-once delivery for a group that stays inside retention: no committed-then-lost messages; duplicates are possible after a failure.
 4. A slow group must not slow down publishers or other groups.
 
 ---
@@ -150,6 +150,8 @@ At-least-once is the default because duplicates can be made harmless with an ide
 
 A group with more members than partitions leaves members idle: with 3 partitions, a fourth consumer gets nothing. Raising the partition count later changes `hash(key) mod n`, which moves keys to new partitions and breaks per-key order across the change. Choose partitions for the expected peak consumer count up front.
 
+<!-- clip more-lines-split-one-customer -->
+
 ### Rebalance strategy
 
 | Strategy | Moves on membership change | Notes |
@@ -183,7 +185,7 @@ sequenceDiagram
     Bm->>G: partitionsOf(b) returns p1
     Bm->>L: read from committed 0
     L-->>Bm: offsets 0 and 1
-    Note over Bm: crashes before commit()
+    Note over Bm: crashes before commit()<br/>the demo calls close() in its place
     Bm->>G: leave (rebalance)
     G-->>A: now owns p0, p1, p2
     A->>L: read p1 from committed 0
@@ -242,7 +244,7 @@ public List<PsMessage> poll(int maxPerPartition) {
 }
 ```
 
-`messages.remove(0)` on an `ArrayList` is O(n); a real log uses segment files or a ring buffer so retention drops a whole segment in O(1). The `ArrayList` keeps the listing short and the offsets arithmetic visible.
+`messages.remove(0)` on an `ArrayList` is O(n), so each publish into a full log shifts every retained message; a ring buffer drops the oldest message in O(1), and a real log deletes a whole old segment file at once. The `ArrayList` keeps the listing short and the offsets arithmetic visible.
 
 ---
 
@@ -309,14 +311,14 @@ All three `user-1` events land on partition 0 at offsets 0, 1, 2, so any consume
 Ordering exists only within a partition. A key hash sends every event of `order-42` to the same partition, where offsets fix their order, and the group assigns that partition to a single member. Ordering breaks if the producer retries out of order (Kafka uses idempotent producers with sequence numbers for this), if the partition count changes and the key moves, or if the consumer processes one partition's batch on several threads.
 
 **Q: What is the difference between a consumer group and a subscription to a topic?**
-**Short:** Members of one group share the topic's partitions so each message is handled once by the group, while separate groups each receive every message.
+**Short:** Members of one group share the topic's partitions so each message goes to one member, while separate groups each receive every message.
 
-A consumer group is a queue over the topic: billing has three members, each owns some partitions, and the group processes each message once. A second group, email, keeps its own offsets and sees all messages again. That is how one log serves both work-sharing and fan-out without copying messages per subscriber.
+A consumer group is a queue over the topic: billing has three members, each owns some partitions, and each message goes to the member that owns its partition. A second group, email, keeps its own offsets and sees all messages again. That is how one log serves both work-sharing and fan-out without copying messages per subscriber.
 
 **Q: Why does committing the offset after processing give at-least-once and not exactly-once?**
 **Short:** If the consumer crashes after processing but before committing, the next owner resumes from the old offset and processes those messages again.
 
-Commit-after-processing never loses a message, because a message is only marked done after its effect happened. The gap between effect and commit is where duplicates come from. Make consumers idempotent (dedupe by message ID, or upsert by business key), or store the offset in the same transaction as the result, which turns the effect and the commit into one atomic step.
+With commit-after-processing a consumer crash loses no message, because a message is only marked done after its effect happened. Retention can still drop messages that a slow group has not read. The gap between effect and commit is where duplicates come from. Make consumers idempotent (dedupe by message ID, or upsert by business key), or store the offset in the same transaction as the result, which turns the effect and the commit into one atomic step.
 
 **Q: Why can't a consumer group use more consumers than partitions?**
 **Short:** Each partition is read by at most one member of a group to keep order, so members beyond the partition count get no partitions and sit idle.
@@ -346,7 +348,7 @@ Because offsets are sequential, a consumer that keeps retrying one message block
 **Q: How does retention interact with a slow consumer group?**
 **Short:** If the group's offset falls behind the oldest retained message, those messages are gone, and the consumer must skip ahead to the earliest offset, losing data.
 
-Retention is by time or size, not by whether groups have read a message. In this design `read` snaps a position below `firstOffset` forward, which mirrors Kafka's `auto.offset.reset=earliest` behavior after an out-of-range offset. Monitor consumer lag (latest offset minus committed offset) and alert well before lag approaches the retention window.
+This broker keeps the last N messages of a partition, and Kafka keeps messages by time or size. Neither looks at what a group has read. In this design `read` snaps a position below `firstOffset` forward, which mirrors Kafka's `auto.offset.reset=earliest` behavior after an out-of-range offset. Monitor consumer lag (latest offset minus committed offset) and alert well before lag approaches the retention window.
 
 **Q: Observer pattern or message broker for in-process events?**
 **Short:** Use a plain Observer for synchronous in-process listeners that must run in the same transaction; use a broker or log when consumers are slow, separate, or must survive restarts.
@@ -376,6 +378,8 @@ Lag of 10,000 that is stable is fine for a batch job and terrible for a real-tim
 **Q: What breaks if a consumer processes one poll batch on several threads?**
 **Short:** Messages from the same partition may finish out of order, and committing the batch end offset can mark unfinished messages as done, losing them on a crash.
 
-Parallel processing within a batch gives up per-partition ordering unless you split by key. Worse, committing `lastOffset + 1` while some threads are still working claims messages that have not been processed; a crash then loses them. Either process a partition sequentially, or track completion per offset and commit only up to the lowest unfinished one, which is what libraries like Confluent's parallel consumer do.
+Parallel processing within a batch gives up the order of the partition. If you split the batch by key, each key still keeps its order. Worse, committing `lastOffset + 1` while some threads are still working claims messages that have not been processed; a crash then loses them. Either process a partition sequentially, or track completion per offset and commit only up to the lowest unfinished one, which is what libraries like Confluent's parallel consumer do.
+
+<!-- clip one-unfinished-message-holds-the-commit -->
 
 ---

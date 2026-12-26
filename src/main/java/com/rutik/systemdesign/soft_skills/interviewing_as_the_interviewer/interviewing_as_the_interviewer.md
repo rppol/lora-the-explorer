@@ -463,6 +463,8 @@ speaks in *ascending* order of seniority — the newest or most junior interview
 their evidence first, working up to the most senior — specifically so the room is not
 anchored by the most confident voice before anyone else has had a chance to speak.
 
+<!-- clip scores-arrive-before-the-first-voice -->
+
 **Weak version — a debrief write-up**
 
 > Really liked this candidate. Good energy, seemed sharp, I think they'd be a great add to

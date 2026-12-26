@@ -151,9 +151,10 @@ xychart-beta
     bar [10, 30, 65, 100]
 ```
 
-Same fact — the project is two weeks behind — at four different disclosure points. In
+Same fact — the project is two weeks behind — at four different disclosure points. The bar
+heights are an illustration, not measured data. In
 week 2 it is a schedule change: move the date, tell the three stakeholders who care, done.
-The day before launch it is identical information but costs ten times as much, because now
+The day before launch it is identical information but costs far more, because now
 it also costs the credibility of everyone who repeated your "on track" status upward in
 the meantime. The slip did not get worse by waiting; the bill for hiding it did.
 
@@ -188,7 +189,8 @@ about it.
 
 ### 6.1 The weekly update format
 
-A weekly update that gets read has four fields, in this order, and nothing else:
+A weekly update that gets read has four fields, in this order. Add a fifth only when it
+gives a risk signal that the four miss, such as the confidence line in §14:
 
 ```text
 STATUS: [Green / Yellow / Red] — <one sentence, the headline>
@@ -291,6 +293,8 @@ status report that said "on track" in between, and — this is the part that doe
 the default level of trust your next "on track" gets from that point on. The information
 content of the slip is identical in both cases. The cost is not about the slip; it is about
 how long the organization operated on a false premise before finding out.
+
+<!-- clip the-old-date-collects-commitments -->
 
 **Disclosing a slip and keeping the conversation on the plan, not on you:**
 

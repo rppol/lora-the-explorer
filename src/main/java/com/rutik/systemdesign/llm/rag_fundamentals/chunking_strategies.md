@@ -159,9 +159,15 @@ def fixed_size_chunk(text: str, chunk_size: int = 500,
         end = min(start + chunk_size, len(tokens))
         chunk_tokens = tokens[start:end]
         chunks.append(tokenizer.decode(chunk_tokens))
+        if end == len(tokens):  # without this stop the loop never ends
+            break
         start = end - overlap  # overlap for boundary preservation
     return chunks
 ```
+
+The stop inside the loop is needed. On a text of 10,000 tokens the last window ends at token 10,000. Without the stop, `start` becomes 10,000 - 50 = 9,950. That is still below 10,000, so the loop cuts tokens 9,950 to 10,000. The next `start` is 9,950 again. The same 50-token chunk goes into the list until the memory is full.
+
+<!-- clip last-window-keeps-cutting-the-same-tail -->
 
 Advantages: simple, deterministic, fast, works on any text.
 Disadvantages: cuts mid-sentence frequently, destroys coherence.
@@ -178,7 +184,7 @@ That framing matters because overlap is subtracted from *every* step. Its cost i
 | `overlap` | Tokens re-copied from the tail of chunk k into the head of chunk k+1 |
 | `stride` | `chunk_size - overlap` — how far the window actually moves per step |
 | `ceil(...)` | Round up; the trailing partial window is still a chunk |
-| duplication factor | `chunks x chunk_size / T` — tokens stored divided by tokens of real text |
+| duplication factor | `stored / T`: the tokens of all chunks together, divided by the tokens of real text. The last chunk is often short |
 
 **Walk one example.** A 10,000-token document at the defaults in the code above:
 
@@ -187,10 +193,10 @@ That framing matters because overlap is subtracted from *every* step. Its cost i
 
   stride  = 500 - 50               = 450
   chunks  = ceil((10000 - 50)/450) = ceil(22.11) = 23
-  stored  = 23 x 500               = 11500 tokens
-  dup     = 11500 / 10000          = 1.15x
+  stored  = 22 x 500 + 100         = 11100 tokens   (the last chunk has 100)
+  dup     = 11100 / 10000          = 1.11x
 
-  Reading: you index 15% more text than the document contains. That 15% is
+  Reading: you index 11% more text than the document contains. That 11% is
   the premium you pay for never losing a fact at a boundary.
 ```
 
@@ -202,7 +208,7 @@ Now halve the chunk size but leave `overlap` at its absolute value of 50:
   stride  = 250 - 50               = 200        <- fell 56%, not 50%
   chunks  = ceil((10000 - 50)/200) = ceil(49.75) = 50
   50 / 23 = 2.17x the chunks                    <- MORE than double
-  stored  = 50 x 250 = 12500  ->  dup = 1.25x   (was 1.15x)
+  stored  = 49 x 250 + 200 = 12450  ->  dup = 1.245x   (was 1.11x)
 ```
 
 **Why halving more than doubles.** Overlap is an absolute token count, so it consumes a larger *fraction* of a smaller window: 50 tokens is 10% of a 500-token window but 20% of a 250-token one. The denominator (`stride`) shrinks faster than the numerator, so chunk count grows super-linearly. Scale the overlap proportionally instead (50 -> 25) and the effect vanishes: `stride = 225`, `ceil(9975/225) = 45` chunks = 1.96x, just under double. This is the whole argument for expressing overlap as a percentage rather than a constant.
@@ -276,7 +282,7 @@ def semantic_chunk(text: str, threshold: float = 0.7) -> list[str]:
 Advantages: chunks are semantically coherent (each covers one topic).
 Disadvantages: requires embedding during indexing, computationally heavier.
 Best for: long documents with diverse topics (research papers, technical manuals).
-Tuning: threshold 0.6-0.8; lower threshold = more splits = smaller chunks.
+Tuning: threshold 0.6-0.8; a higher threshold gives more splits and smaller chunks, because the code splits where `sim < threshold`.
 
 ### 6.4 Hierarchical (Parent-Child) Chunking
 
@@ -375,7 +381,7 @@ Rule of thumb: overlap = 10-15% of chunk size
 | `stride / chunk_size` | Its complement, 0.85 to 0.90 — the fraction of new text per chunk |
 | `k` | How many chunks retrieval returns and injects into the prompt |
 | `k x chunk_size` | Context tokens spent per query — the number your token budget cares about |
-| duplication | `chunks x chunk_size / T` again — index bloat from the overlap |
+| duplication | `stored / T` again: index bloat from the overlap |
 
 **Walk one example.** The same 10,000-token document, k = 5, compared against the 50%-overlap sliding window from Section 12:
 
@@ -383,7 +389,7 @@ Rule of thumb: overlap = 10-15% of chunk size
   standard: chunk 500, overlap 50 (10%)
     stride         = 450
     chunks         = 23
-    stored         = 11500  -> dup 1.15x
+    stored         = 11100  -> dup 1.11x
     context per query = 5 x 500 = 2500 tokens
 
   sliding window: chunk 500, stride 250 (50% overlap)
@@ -392,15 +398,15 @@ Rule of thumb: overlap = 10-15% of chunk size
     index size     = 39 / 23 = 1.70x the standard setting
     context per query is UNCHANGED at 2500 tokens
 
-  So the sliding window costs 70% more storage, embeddings, and ANN work,
-  and buys zero extra prompt budget -- only better boundary coverage.
+  So the sliding window costs 70% more vectors, embeddings, and ANN work,
+  stores 76% more tokens (19500 / 11100), and buys zero extra prompt budget -- only better boundary coverage.
 ```
 
 Halving the chunk instead changes the other side of the ledger: at chunk 250 with k = 5 the prompt carries `5 x 250 = 1250` tokens, half the context for the same number of retrieved units. Chunk size therefore sets two independent budgets at once — index size (through stride) and context spend (through `k x chunk_size`) — which is why the two are always tuned together.
 
 ### 6.7 Header-Aware Chunking for Markdown and HTML
 
-Sections 3.1-3.4 split a flat string. Real corpora are rarely flat: Markdown docs, API references and scraped HTML carry an explicit heading hierarchy that already marks the boundaries the other strategies are trying to guess. `RecursiveCharacterTextSplitter` cannot see it — its separators are `["\n\n", "\n", " ", ""]`, so `##` is just two characters, and a pipe table is a run of newline-separated lines the splitter will happily cut between the header row and the data rows, leaving orphan rows whose columns no longer have names.
+Sections 6.1-6.4 split a flat string. Real corpora are rarely flat: Markdown docs, API references and scraped HTML carry an explicit heading hierarchy that already marks the boundaries the other strategies are trying to guess. `RecursiveCharacterTextSplitter` cannot see it — its default separators are `["\n\n", "\n", " ", ""]`, so `##` is just two characters, and a pipe table is a run of newline-separated lines the splitter will happily cut between the header row and the data rows, leaving orphan rows whose columns no longer have names.
 
 <!-- clip row-chunk-loses-its-column-header -->
 
@@ -504,7 +510,7 @@ Fix: Check embedding model's token limit; ensure chunk_size (in tokens) is below
 splitter = RecursiveCharacterTextSplitter(chunk_size=3200)   # ~800 tokens
 model = SentenceTransformer("BAAI/bge-small-en-v1.5")        # max_seq_length = 512
 vectors = model.encode(chunks)   # tokens 513+ silently dropped — the embedding
-                                 # represents only the FIRST HALF of each chunk
+                                 # represents only the first 64% of each chunk
 
 # FIXED: cap chunk size below the model limit with headroom
 model = SentenceTransformer("BAAI/bge-small-en-v1.5")

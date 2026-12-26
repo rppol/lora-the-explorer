@@ -128,7 +128,7 @@ classDiagram
     TokenBucketRateLimiter "1" *-- "*" Bucket : per-client state
 ```
 
-Strategy (`RateLimiter` realized by all four algorithms), Factory (`RateLimiterFactory` turns a `RateLimiterType` + `RateLimiterConfig` into the right concrete class), and the per-client state records that keep each implementation's memory footprint at O(1). The two window algorithms each declare their **own** private `WindowCounter` nested class — same name, different fields: Fixed Window needs only `(windowStartMs, count)`, while Sliding Window Counter also carries `previousCount` so it can weight the overlap. `SlidingWindowLogRateLimiter` is the odd one out, storing a `Deque<Long>` of raw timestamps per client instead, which is exactly the O(N) memory tradeoff called out below.
+Strategy (`RateLimiter` realized by all four algorithms), Factory (`RateLimiterFactory` turns a `RateLimiterType` + `RateLimiterConfig` into the right concrete class), and the per-client state records, which need O(1) memory for three of the four algorithms. The two window algorithms each declare their **own** private `WindowCounter` nested class — same name, different fields: Fixed Window needs only `(windowStartMs, count)`, while Sliding Window Counter also carries `previousCount` so it can weight the overlap. `SlidingWindowLogRateLimiter` is the odd one out, storing a `Deque<Long>` of raw timestamps per client instead, which is the O(limit) memory cost called out below.
 
 ---
 
@@ -184,7 +184,7 @@ sequenceDiagram
 |-----------|-------------------|-------------------------------|-----------------|----------------------------|
 | **Fixed Window Counter** | O(1) — one counter + one timestamp | Poor — allows up to **2x the limit** in a short window straddling two windows (e.g., limit=5, a client can send 5 requests at 0:59.9 and 5 more at 1:00.1 = 10 in 0.2s) | None beyond the 2x boundary artifact | Lowest — one map, one comparison, one reset |
 | **Sliding Window Log** | O(N) where N = limit (e.g., 1000 timestamps stored per client for a 1000 req/min limit — roughly 8KB/client at 8 bytes/timestamp) | Exact — never over- or under-counts, by definition | None — strictly enforces the limit over any rolling window | Medium — deque eviction on every call, O(N) worst case per check |
-| **Sliding Window Counter** | O(1) — two counters (current + previous window) | Good approximation — error bounded by the assumption that requests are evenly distributed within each window. Cloudflare measured 0.003% of requests wrongly allowed or limited over 400M requests, with a 6% average gap between the real and approximated rate; Kong's Rate Limiting Advanced plugin ships the same weighted-previous-window scheme as its default and recommended window type | Smooths the 2x boundary artifact down to a small, bounded overshoot | Medium — requires weighted-overlap arithmetic each call |
+| **Sliding Window Counter** | O(1) — two counters (current + previous window) | Good approximation — it treats the requests of the previous window as evenly spread, so a burst can break the estimate. Cloudflare measured 0.003% of requests wrongly allowed or limited over 400M requests, with a 6% average gap between the real and approximated rate; Kong's Rate Limiting Advanced plugin ships the same weighted-previous-window scheme as its default and recommended window type | Stops the 2x burst at the window edge, but two bursts almost a window apart can still pass (limit=5: 5 at second 59 and 5 at second 118) | Medium — requires weighted-overlap arithmetic each call |
 | **Token Bucket** | O(1) — two fields per client (`tokens`, `lastRefillTimestamp`) | N/A (not window-based) — enforces an average rate, not a per-window count | **Best** — explicitly designed to allow a controlled burst up to `bucketCapacity`, then throttle to `refillRate` | Medium — lazy refill calculation (elapsed time × rate) on every call |
 
 **Why Token Bucket is the most commonly chosen default in production**: O(1) memory, allows legitimate bursty traffic (a user who was idle for 10 seconds and then clicks 5 things rapidly shouldn't be punished), and the two tunables (`capacity`, `refillRate`) map intuitively onto SLA language ("burst up to 10, sustained 1/sec").
@@ -195,14 +195,14 @@ sequenceDiagram
 Fixed Window's flaw is `worst_rolling_count = 2 × limit` — "a counter that resets on a clock edge
 can be drained twice on either side of that edge." Sliding Window Log's cost is
 `bytes_per_client = limit × 8` — "exactness means storing one 8-byte timestamp for every request
-you are willing to allow," so the memory bill scales with the *limit itself*, not with traffic.
+allowed in the window," so a client that uses its full quota costs `limit × 8` bytes.
 
 | Symbol | What it is |
 |--------|-----------|
 | `limit` | Requests permitted per window — the configured quota |
 | `window` | Fixed window duration that the counter resets on (60s here) |
 | `2 × limit` | Worst count observable in any rolling `window`-length span under Fixed Window |
-| `bytes_per_client` | Sliding Window Log footprint, `limit × 8` (one `long` per request) |
+| `bytes_per_client` | Sliding Window Log footprint at full quota, `limit × 8` (one `long` per request) |
 | `8` | Bytes in one Java `long` timestamp stored in the per-client `Deque<Long>` |
 
 **Walk one example.** First the boundary artifact, using the table's own `limit = 5`, 60s window:
@@ -218,7 +218,7 @@ what any rolling 60 s window actually saw:
 so the client got a 60-second quota's worth of traffic twice, 0.2 s apart.
 ```
 
-Now the log's memory bill, for the two limits named in the text:
+Now the log's memory bill for clients that use their full quota, for the two limits named in the text:
 
 ```
 limit = 1,000 req/min   -> 1,000 x 8 bytes =  8,000 B =  7.8 KiB per client
@@ -235,12 +235,12 @@ gap, and the concrete reason the "exact" algorithm loses in production despite b
 Note that the log's bill grows when you make the limit *more generous*, which is the opposite of
 the intuition that a looser limit is cheaper to enforce.
 
-Every figure above uses 8 bytes = one primitive `long`, which is the **floor**. The implementation
+Every figure above counts only the stored values: 8 bytes = one primitive `long`, which is the **floor**. The implementation
 stores boxed values in an `ArrayDeque<Long>`, so each entry really costs a 24-byte `Long` object
 (12-byte header + 8-byte payload, padded to 24) plus the array slot holding the reference — about
 28 bytes with compressed oops, 32 without. That is 3.5-4x the floor. A `long[]` ring buffer per
-client is the standard fix; either way the 500x gap is a lower bound on how badly the log loses,
-not an upper one.
+client is the standard fix. A `Bucket` object and its map entry also cost more than 16 bytes, so
+500x is the ratio of the stored values, and the ratio on a real heap differs.
 
 Turning the tradeoffs above into a concrete decision procedure for the interview:
 
@@ -287,24 +287,26 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    Start(["allowRequest(clientId)"]) --> Lookup["bucket = buckets.computeIfAbsent(clientId)<br/>new Bucket(capacity, now) if absent"]
+    Start(["allowRequest(clientId)"]) --> Now["now = currentTimeMillis()"]
+    Now --> Lookup["bucket = buckets.computeIfAbsent(clientId)<br/>new Bucket(capacity, now) if absent"]
 
     subgraph Sync["synchronized<br/>(bucket)"]
-        Now["now = currentTimeMillis()"] --> Elapsed["elapsedMs =<br/>now - lastRefillTimestamp"]
-        Elapsed --> Refill["tokensToAdd =<br/>elapsedMs / 1000.0 * refillRate"]
+        Elapsed["elapsedMs =<br/>now - lastRefillTimestamp"] --> Newer{"elapsedMs > 0?"}
+        Newer -- yes --> Refill["tokensToAdd =<br/>elapsedMs / 1000.0 * refillRate"]
         Refill --> Cap["tokens = min(capacity,<br/>tokens + tokensToAdd)"]
         Cap --> Stamp["lastRefillTimestamp = now"]
         Stamp --> Check{"at least 1 token available?"}
+        Newer -- no --> Check
         Check -- yes --> Spend["tokens -= 1"]
         Check -- no --> Deny(["DENIED: return false"])
         Spend --> Allow(["ALLOWED: return true"])
     end
 
-    Lookup --> Now
+    Lookup --> Elapsed
 
     class Start io
     class Lookup base
-    class Now,Elapsed,Refill,Cap,Stamp,Check mathOp
+    class Now,Elapsed,Newer,Refill,Cap,Stamp,Check mathOp
     class Spend,Allow train
     class Deny lossN
 ```
@@ -426,7 +428,7 @@ Note: exact decimal values for Token Bucket vary slightly between runs because r
 
 1. **Distributed rate limiting** — replace the `ConcurrentHashMap` per-client state with Redis keys (`INCR` + `EXPIRE` for Fixed Window, sent in one `MULTI` or Lua script so a crash between them cannot leave a counter with no TTL, sorted sets for Sliding Window Log, a Lua script for Token Bucket's refill-and-decrement atomicity). See [`../../hld/rate_limiting/rate_limiting.md`](../../hld/rate_limiting/rate_limiting.md) for the full distributed design, including handling Redis as a single point of failure.
 
-2. **Composite limits (per-endpoint + per-client)** — a real API needs `allowRequest(clientId, endpoint)`, where `/search` might allow 10 req/sec but `/export` allows 1 req/min. Implement by keying the per-client map on a composite key (`clientId + ":" + endpoint`) or by composing two `RateLimiter`s and requiring both to allow.
+2. **Composite limits (per-endpoint + per-client)** — a real API needs `allowRequest(clientId, endpoint)`, where `/search` might allow 10 req/sec but `/export` allows 1 req/min. Keep one `RateLimiter` per endpoint, each with its own limit and still keyed by `clientId`. To cap a client's total across all endpoints as well, add one shared per-client `RateLimiter` and require both to allow.
 
 3. **Tiered limits (free / pro / enterprise)** — store a `tier` per client and look up `RateLimiterConfig` dynamically based on tier (e.g., free = 100/min via Fixed Window, pro = 1,000/min via Sliding Window Counter, enterprise = Token Bucket capacity 10,000 / refill 50/sec). The `RateLimiterFactory` already supports constructing different configs; the extension is a `Map<Tier, RateLimiterConfig>` lookup before calling it.
 
@@ -446,19 +448,19 @@ Note: exact decimal values for Token Bucket vary slightly between runs because r
 A client can send the full limit right before a window resets and the full limit again right after, because the counter has no memory of the previous window at all — with limit=5 and a 60s window, 5 requests at 0:59.9 and 5 more at 1:00.1 puts 10 requests into a span of just 0.2 seconds, double the configured rate. This is a structural property of resetting on a fixed clock boundary, not a bug in the implementation — the worst-case rolling count is exactly `2 x limit` regardless of how carefully the counter itself is coded. It's the reason Sliding Window Counter and Token Bucket both exist: either smooth the boundary artifact (sliding window) or abandon window-based counting entirely (token bucket).
 
 **Q: Why is Sliding Window Log's memory O(N) in the *limit*, rather than O(N) in actual traffic?**
-**Short:** exactness requires storing one timestamp per request you're willing to allow, so the bill scales with the limit itself.
+**Short:** the log keeps one timestamp per allowed request in the window, so the limit sets the largest size, however many requests arrive.
 
-Sliding Window Log stores every request's timestamp in a per-client deque so it can compute the exact count in any rolling window — which means the deque's worst-case size is bounded by the limit (the maximum number of requests you'd ever allow to sit in the window at once), not by how much traffic the client actually sends. Counterintuitively, this means a *more generous* limit costs *more* memory per client, the opposite of what you'd expect from "loosening a restriction should be cheaper to enforce" — a 10,000 req/min limit stores 10,000 timestamps per client regardless of whether that client ever comes close to using it.
+Sliding Window Log stores the timestamp of each allowed request in a per-client deque so it can compute the exact count in any rolling window — which means the deque's worst-case size is bounded by the limit (the maximum number of requests you'd ever allow to sit in the window at once). Denied requests add nothing, so a flood of traffic cannot push it past the limit. Counterintuitively, a *more generous* limit can cost *more* memory per client, the opposite of what you'd expect from "loosening a restriction should be cheaper to enforce" — a 10,000 req/min limit stores up to 10,000 timestamps per client. A client that sends 10 requests a minute stores 10.
 
 **Q: Walk the numbers — what's the actual memory gap between Sliding Window Log and Token Bucket at 1,000,000 clients?**
 **Short:** roughly 8GB for the log versus 16MB for token bucket at a 1,000 req/min limit — a 500x gap.
 
-At a 1,000 req/min limit, Sliding Window Log needs 1,000 timestamps × 8 bytes = 8,000 bytes per client; scaled to 1,000,000 clients that's 8,000,000,000 bytes, roughly 8GB, just for the timestamp deques. Token Bucket needs only two fields per client (a `double` and a `long`, 16 bytes total) regardless of the configured limit, so the same fleet costs 1,000,000 × 16 bytes = 16MB. That 500x gap is the concrete, quantified reason the "exact" algorithm loses in production despite being provably correct — and it's a lower bound, since the real `ArrayDeque<Long>` implementation costs more per entry than the 8-byte floor (see the next question).
+At a 1,000 req/min limit, Sliding Window Log needs 1,000 timestamps × 8 bytes = 8,000 bytes for a client that uses its full quota; scaled to 1,000,000 clients that's 8,000,000,000 bytes, roughly 8GB, just for the timestamp deques. Token Bucket needs only two fields per client (a `double` and a `long`, 16 bytes total) regardless of the configured limit, so the same fleet costs 1,000,000 × 16 bytes = 16MB. That 500x gap is the concrete, quantified reason the "exact" algorithm loses in production despite being provably correct. It compares only the stored values: Java objects add overhead on both sides (see the next question).
 
 **Q: Why does a sliding-window log in an `ArrayDeque<Long>` cost far more than 8 bytes per timestamp?**
 **Short:** Boxed `Long` objects cost ~24-32 bytes each with object-header overhead, not the 8-byte primitive `long` floor.
 
-The 8-byte figure assumes a primitive `long[]`, but the implementation stores boxed values in an `ArrayDeque<Long>`, where each entry is a full `Long` object — a 12-byte header padded to a 24-byte object, plus the array slot holding a reference to it — landing around 28 bytes with compressed oops or 32 without, roughly 3.5-4x the primitive floor. This means the "500x gap" figure computed from the 8-byte floor is itself conservative — it's a lower bound on how badly Sliding Window Log loses, not an upper one. The practical fix is a `long[]` ring buffer per client instead of a boxed `ArrayDeque<Long>`, which recovers the primitive-array memory cost while keeping the same eviction logic.
+The 8-byte figure assumes a primitive `long[]`, but the implementation stores boxed values in an `ArrayDeque<Long>`, where each entry is a full `Long` object — a 12-byte header padded to a 24-byte object, plus the array slot holding a reference to it — landing around 28 bytes with compressed oops or 32 without, roughly 3.5-4x the primitive floor. So 1,000 timestamps take about 28 to 32 KB and not 8 KB. The "500x gap" compares only the stored values; a `Bucket` has object overhead too, so the ratio on a real heap differs. The practical fix is a `long[]` ring buffer per client instead of a boxed `ArrayDeque<Long>`, which recovers the primitive-array memory cost while keeping the same eviction logic.
 
 **Q: Why is Token Bucket's refill computed lazily on each call instead of with a background thread ticking a timer?**
 **Short:** lazy refill means zero cost when idle; a ticking thread would burn CPU on buckets nobody is touching.
@@ -473,7 +475,9 @@ With `capacity = 5` and `refillRate = 1 token/sec`, idling 5 seconds computes `t
 **Q: Why must `lastRefillTimestamp` update even on a request that gets denied?**
 **Short:** skipping the update on denial would let the next call double-count the time that already elapsed.
 
-If a denied request left `lastRefillTimestamp` unchanged, the *next* call — allowed or denied — would compute `elapsedMs` from the older, stale timestamp, effectively crediting the client for time that was already accounted for once but never actually converted into tokens because the request that measured it was denied. Updating the timestamp on every call, regardless of outcome, ensures elapsed time is measured and consumed exactly once, matching the lazy-refill design's core invariant: every millisecond of idle time is counted toward exactly one future refill calculation, never zero and never twice.
+A denied request has already refilled the bucket: it adds a fraction of a token for the elapsed time, and that fraction stays in the bucket. If the timestamp stays old, the next call measures the same stretch of time again and adds it a second time. With 1 token per second and an empty bucket, a call at 0.4 s adds 0.4 token and is denied. A call at 0.7 s should add 0.3, which makes 0.7, and be denied too. With the stale timestamp it adds 0.7, reaches 1.1, and passes. Update the timestamp in the refill step itself, before the check, so each stretch of time counts once.
+
+<!-- clip denied-request-leaves-time-to-spend-twice -->
 
 **Q: Why is `RateLimiterFactory` called a Simple Factory and not GoF Factory Method?**
 **Short:** RateLimiterFactory has one static method that switches on the algorithm enum, not an overridable instance method deferred to a subclass.
@@ -488,17 +492,17 @@ If a denied request left `lastRefillTimestamp` unchanged, the *next* call — al
 **Q: Why does Sliding Window Counter only approximate the sliding window rather than compute it exactly?**
 **Short:** it weights the previous window's count by overlap fraction instead of tracking every individual timestamp.
 
-Sliding Window Counter keeps just two counters — current window and previous window — and estimates the effective count in the current rolling window as a weighted blend of the two, assuming requests are evenly distributed within each fixed window. That assumption is what introduces the approximation error: real traffic isn't perfectly uniform within a window, so the weighted estimate can be slightly off from the true exact count a full timestamp log would give. The payoff is O(1) memory regardless of the limit, instead of Sliding Window Log's O(N) — a tradeoff of a small, bounded accuracy error for a massive reduction in memory cost.
+Sliding Window Counter keeps just two counters — current window and previous window — and estimates the effective count in the current rolling window as a weighted blend of the two, assuming requests are evenly distributed within each fixed window. That assumption is what introduces the approximation error: real traffic isn't perfectly uniform within a window, so the weighted estimate can differ from the exact count of a timestamp log. The error is small for even traffic and large for bursts: with a limit of 5, a client that sends 5 at second 59 and 5 at second 118 gets 10 through in 59 seconds. The payoff is O(1) memory regardless of the limit, instead of Sliding Window Log's O(N).
 
 **Q: What accuracy tradeoff did Cloudflare measure for its weighted sliding-window scheme in production?**
 **Short:** 0.003% of requests wrongly allowed or limited over 400M requests, with a ~6% average gap from the true rate.
 
-Cloudflare's measurement of its own weighted-previous-window sliding counter found that only 0.003% of requests were misclassified (wrongly allowed or wrongly limited) across a sample of 400 million requests, with roughly a 6% average gap between the approximated rate and the true rate. This is the concrete evidence behind the table's "good approximation" characterization for Sliding Window Counter — the error is small and bounded in practice, not a theoretical hand-wave, which is exactly why Kong's Rate Limiting Advanced plugin ships the identical scheme as its default and recommended window type rather than something more exact.
+Cloudflare's measurement of its own weighted-previous-window sliding counter found that only 0.003% of requests were misclassified (wrongly allowed or wrongly limited) across a sample of 400 million requests, with roughly a 6% average gap between the approximated rate and the true rate. This is the concrete evidence behind the table's "good approximation" characterization for Sliding Window Counter — the error was small on real traffic, although a client that times its bursts can still get more through. Kong's Rate Limiting Advanced plugin also weights the previous window in its default sliding window type.
 
 **Q: How would you implement composite limits — a different rate for `/search` than for `/export`, per client?**
-**Short:** key the per-client state map on a composite `clientId + ":" + endpoint`, or compose two limiters requiring both to allow.
+**Short:** Keep one limiter per endpoint with its own limit, keyed by client ID, and add a shared per-client limiter when the total across endpoints needs a cap too.
 
-The simplest approach is keying whatever per-client map each algorithm already maintains (windows, buckets, logs) on a composite key like `clientId + ":" + endpoint` instead of just `clientId` — this needs no interface change, since `allowRequest` still takes one string key, it's just constructed differently by the caller. An alternative is composing two independent `RateLimiter` instances (a per-client one and a per-endpoint one) and requiring both to return `true` before allowing the request, which keeps the two limits conceptually separate at the cost of two lookups instead of one per check.
+A `Map<String, RateLimiter>` from endpoint to limiter gives `/search` and `/export` their own configured limits, and each limiter still counts per `clientId`, so the `RateLimiter` interface does not change. One limiter with the composite key `clientId + ":" + endpoint` also counts each pair separately, but it holds a single limit, so it only fits when all endpoints share the same number. Neither form caps a client's total: a client at the limit on ten endpoints gets the sum of the ten. For that, add one per-client limiter for all endpoints and allow a request only when both limiters say yes. When the second limiter refuses, the first has already counted the request, so give that token back, or check both and spend from both under one lock per client. Both ways need a new method, because `RateLimiter` has only `allowRequest()`.
 
 **Q: Leaky Bucket vs Token Bucket — what's the behavioral difference under a burst of traffic?**
 **Short:** Token Bucket rejects immediately when empty; Leaky Bucket queues the excess and drains it at a fixed rate instead.

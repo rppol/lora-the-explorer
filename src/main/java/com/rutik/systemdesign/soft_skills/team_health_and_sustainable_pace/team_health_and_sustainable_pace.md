@@ -122,7 +122,8 @@ flowchart LR
 ```
 
 Six quiet signals a staff-plus engineer should notice before a manager does, and the
-condition each one usually indicates underneath it — see §6.1 for what to do about each.
+condition each one usually indicates underneath it. §6.2 adds a seventh and says what to do
+about each.
 None of these appear on a dashboard; all six are visible to anyone paying attention in
 review, standup, and retro.
 
@@ -229,8 +230,9 @@ not to simply ask the SRE team to absorb more. Within a shift, the book sets a c
 **two incidents per 12-hour on-call shift**. It derives that from a measured average: one
 incident, with root-cause analysis, remediation, the postmortem and the bug fixes, takes
 about six hours. The ceiling is not the target. The book wants pages "very flat over time,
-with a likely median value of 0", and warns that a component that pages every day (a median
-above one incident a day) means something else is likely to break soon.
+with a likely median value of 0", and warns about a component or issue
+that pages every day ("median incidents/day > 1"): it is likely that something else will
+break at some point, and then there are more incidents than the shift can take.
 
 **Actionable vs. non-actionable pages** is the distinction that determines whether a
 rotation is sustainable or corrosive. An actionable page has a clear, human-necessary
@@ -603,6 +605,8 @@ making the remaining load worse for whoever stayed, a spiral nobody addressed be
 "we're hiring for it" felt like an action. The three new hires inherited the same broken
 rotation and two of them left within a year.
 
+<!-- clip each-departure-shortens-the-pager-rotation -->
+
 **Measuring team health by velocity.** A team's sprint velocity held steady or even rose
 for the two quarters immediately preceding a wave of four departures. The explanation,
 visible only in hindsight, was that the team's two most senior engineers had quietly
@@ -714,7 +718,7 @@ under 50%, rather than asking the team to simply absorb more.
 Google's SRE book caps on-call at two incidents per 12-hour shift, because one incident and
 its follow-up take about six hours, and it wants pages "very flat over time, with a likely
 median value of 0". A component that pages every day is, in the book's reading, a sign that
-something else is likely to break soon. The fix is never telling the person to toughen up, because the
+something else will likely break at some point and push the shift over its limit. The fix is never telling the person to toughen up, because the
 person did not generate the pages — the alerting configuration, runbooks, or underlying
 architecture did, and only fixing those reduces the count.
 
@@ -869,7 +873,7 @@ landed harder on Wei than the write-up itself suggested, because nobody has said
 to her about it directly since.
 
 **What Amir does, in order.** First, he audits the on-call alerts himself and finds that
-5 of the last quarter's roughly 30 pages came from a single disk-headroom alert that fires
+4 of last week's 12 pages came from a single disk-headroom alert that fires
 at 45% usage and self-resolves within ten minutes every time — a textbook non-actionable
 page. He retunes the threshold in an afternoon, which alone should cut weekly volume by
 roughly a third. Second, in the next retro, he personally takes ownership of the
@@ -891,8 +895,8 @@ data (§6.8's strong version) and a fix already partly in motion, so the manager
 becomes deciding whether Wei needs anything further, not diagnosing the problem from
 scratch.
 
-**Outcome, six weeks later.** Weekly page volume settles at roughly 4-5, close to the
-target ceiling. The pipeline-flakiness fix ships on the date Amir committed to, and the
+**Outcome, six weeks later.** Weekly page volume settles at roughly 4-5, under one
+a day. The pipeline-flakiness fix ships on the date Amir committed to, and the
 retro's next item gets an owner and a date without anyone having to be asked twice — the
 team has learned, by seeing it happen once, that the process actually produces an outcome.
 Wei speaks up in the following design review for the first time in seven weeks, proposing

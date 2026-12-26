@@ -186,13 +186,13 @@ month's error budget in one event — so we freeze feature launches per policy."
 #### Availability vs. durability
 
 **Definition.** These measure different failure modes and are not substitutable.
-**Durability** is the probability a stored object is not lost, ever, independent of
-whether it can be fetched right now. **Availability** is the probability a request for
+**Durability** is the probability a stored object is not lost over a stated period (S3
+states it per year), independent of whether it can be fetched right now. **Availability** is the probability a request for
 the object succeeds right now. AWS's S3 FAQ states S3 Standard is "designed to provide
 99.999999999% durability" (eleven nines) of objects over a year — for 10 million objects,
 an expected loss of about one object every 10,000 years — and separately "designed for
 99.99% availability" (four nines) as a target, with the contractual **SLA** committing to
-99.9% Monthly Uptime Percentage before service credits kick in. Six to seven nines
+99.9% Monthly Uptime Percentage before service credits kick in. Eight nines
 between the headline number and the one actually promised for "can I read it right now."
 
 **Misuse.** "S3 has eleven nines, so it's basically never down" — durability and
@@ -370,8 +370,8 @@ helps far more than optimizing the 2ms of service time."
 #### Percentiles — `p50` / `p95` / `p99`, and why "average" is nearly useless
 
 **Definition.** A **percentile** answers "what value does N% of the population fall
-below" — p99 latency of 400ms means 99% of requests finished in 400ms or less, and 1% took
-longer. An **average** is dominated by the bulk of fast requests and hides exactly the
+at or below" — p99 latency of 400ms means at least 99% of requests finished in 400ms or
+less, and at most 1% took longer. An **average** is dominated by the bulk of fast requests and hides exactly the
 tail that determines whether real users have a bad time, especially because request
 latencies are typically multi-modal (a fast in-cache path and a slow cold path), which
 breaks the assumption behind reporting a single central-tendency number at all.
@@ -563,6 +563,11 @@ with no forward progress — two people repeatedly stepping aside for each other
 hallway. **Starvation**: a thread is perpetually denied a resource because other threads
 are repeatedly prioritized ahead of it — not blocked by a cycle, just never scheduled.
 
+<!-- clip both-step-into-the-same-lane -->
+
+A common fix for a livelock is to break the symmetry: each thread waits a random time
+before it tries again, so one of them goes first.
+
 **Misuse.** "The threads are deadlocked" said about a system where CPU usage is high and
 threads are visibly running, just not progressing — that's livelock, not deadlock;
 deadlocked threads show as blocked/waiting in a thread dump, not consuming CPU.
@@ -577,9 +582,10 @@ keep winning the scheduler — that's starvation, fix the priority policy."
 be suspended indefinitely waiting for another (a mutex acquire that never returns if the
 holder never releases). **Non-blocking**: no thread can be suspended indefinitely by
 another's failure to progress, but the system as a whole guarantees only *some* thread
-progresses — this subsumes both of the following. **Lock-free**: at every step, *at
-least one* thread makes progress, even if any individual thread could be starved forever
-by bad luck (CAS loops that keep losing). **Wait-free**: the strongest guarantee — *every*
+progresses — this subsumes both of the following. **Lock-free**: the system
+as a whole keeps making progress, because some thread always completes its operation
+within a finite number of steps, even if any individual thread could be starved forever by
+bad luck (CAS loops that keep losing). **Wait-free**: the strongest guarantee — *every*
 thread progresses within a bounded number of steps, regardless of the others; no thread
 can starve another, even adversarially.
 
@@ -1003,10 +1009,10 @@ sequence.
 **Q: Your team says "we're basically never down, S3 has eleven nines." What's wrong with that sentence?**
 **Short:** It quotes S3's 11-nine durability figure as if it were the 99.9% SLA availability number.
 
-Durability is the probability an object isn't lost, ever; availability is the probability
+Durability is the probability an object isn't lost over a stated period; availability is the probability
 a request for it succeeds right now. S3 Standard's durability is designed for
-99.999999999% (eleven nines); its SLA credits customers below 99.9% monthly uptime — six
-to seven nines lower. Conflating the two leads teams to skip availability planning
+99.999999999% a year (eleven nines); its SLA credits customers below 99.9% monthly uptime
+(three nines), eight nines lower. Conflating the two leads teams to skip availability planning
 because the durability number felt reassuring. Always ask which metric a "nines" claim
 describes.
 

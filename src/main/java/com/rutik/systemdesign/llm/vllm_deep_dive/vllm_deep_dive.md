@@ -286,8 +286,9 @@ averaging 500 tokens of context:
 ```
 
 That 75.6% -> 2.3% collapse is the number to quote. It is also the mechanism behind the SOSP
-paper's headline "2-4× throughput at the same latency": the concurrency multiplier is just
-`max_model_len / average_used`, so it is largest exactly when your users' answers vary most in
+paper's headline "2-4× throughput at the same latency": the concurrency multiplier is
+`max_model_len` divided by the average allocation (the used tokens, rounded up to full blocks:
+2,048 / 512 = 4.0 here), so it is largest exactly when your users' answers vary most in
 length. Set `max_model_len` to 32K to accommodate a rare long request and a contiguous allocator
 wastes 98.4% on a 500-token average — paged allocation is unmoved at 2.3%.
 
@@ -586,30 +587,31 @@ and it takes that headroom from CUDA graphs and NCCL buffers that still need it.
   ------------------------------------------------------------
   kv pool        = 72.0 - 16.0 - 4.0               = 52.0 GB
 
-  num_blocks     = 52.0e9 B / 2,097,152 B per block = 24,800 blocks
-  token capacity = 24,800 x 16                     = 396,800 tokens
+  num_blocks     = 52.0e9 B / 2,097,152 B per block = 24,795 blocks
+  token capacity = 24,795 x 16                     = 396,720 tokens
 
   worst-case slots at max_model_len 2048
-                 = 396,800 / 2,048                 = 194 sequences
-  so --max-num-seqs 256   -> oversubscribed by 32%; preemption under full-length load
+                 = 396,720 / 2,048                 = 193 sequences
+  so --max-num-seqs 256   -> oversubscribed by 33%; preemption under full-length load
      --max-num-seqs 192   -> fits with headroom even if every request runs to 2,048
 
-  average-case slots at the observed 500-token mean
-                 = 396,800 / 500                   = 794 sequences
+  slots if every sequence holds 500 tokens (32 blocks each)
+                 = 24,795 / 32                     = 774 sequences
 ```
 
-The gap between 194 and 794 is the whole tuning problem. Size `max_num_seqs` to the average and the
+The gap between 193 and 774 is the whole tuning problem. Size `max_num_seqs` to the average and the
 server is fast until the day a burst of full-length requests arrives, at which point it preempts
 itself into the latency cascade described in §4. Size it to the worst case and you leave 4× of
 throughput unclaimed on ordinary traffic. Production answer: set it near the worst case (192 here),
 then watch `vllm:num_preemptions_total` and `vllm:kv_cache_usage_perc` and raise it only while
 preemptions stay at zero.
 
-**Why the overhead term cannot be dropped.** It is the difference between 0.90 and 0.98. Set
-`gpu_memory_utilization=0.98` and the arithmetic above gives a 58.4 GB pool — 12% more blocks, which
-looks like free throughput — but the 4 GB of CUDA graph and NCCL space now has to come out of the
-same 78.4 GB, so allocation fails at 95% load rather than at 100%. That is precisely the incident in
-§21: p99 TTFT from 600 ms to 8,000 ms, bought for 12% more blocks that were never usable.
+**Why the overhead term cannot be dropped.** With `gpu_memory_utilization=0.98` the arithmetic above
+gives 78.4 - 16 - 4 = 58.4 GB, which is 12% more blocks and looks like free throughput. The 4 GB in it is
+an estimate, and only 1.6 GB of the card stays outside the budget. When CUDA graph capture, NCCL
+buffers or another process need more than that, an allocation fails. More blocks also do not stop
+preemption when `max_num_seqs` is set for the average case. That is the incident in §21: a burst of long
+requests, a cascade of preemptions, and p99 TTFT from 600 ms to 8,000 ms.
 
 ---
 
@@ -684,8 +686,8 @@ user turn, LLaMA 3 8B on an A100:
   memory cost of holding the shared prefix
     125 blocks x 2 MiB                                      = 250 MiB, ONCE
     same prefix under no caching, 100 concurrent users
-                       = 100 x 250 MiB                      = 25 GiB
-    saved                                                   = 24.75 GiB of the 52 GB pool
+                       = 100 x 250 MiB                      = 24.41 GiB
+    saved                                                   = 24.17 GiB of the 52 GB pool
 ```
 
 Note that the table above quotes "40-70% TTFT reduction" while this example shows 91% of *prefill*
@@ -700,16 +702,16 @@ adapters correctly miss each other's blocks.
 
 **Why prefix-chaining is the failure mode.** Because `block_hash[i]` folds in `block_hash[i-1]`, a
 single changed token at position 3 changes the hash of block 0 and therefore of every block after
-it. Put a timestamp, a request ID, or a user name at the top of your system prompt and the hit rate
-is not degraded — it is exactly zero, forever, while the cache still reports as enabled. This is the
-incident in §21. The fix is structural, not a tuning knob: keep the static prefix byte-identical and
+it. Put a time or a request ID at the top of your system prompt and the hit rate is exactly zero,
+while the cache still reports as enabled. A date or a user name does less harm: the prefix misses once a
+day, or once for each user. The date case is in §21. The fix is structural, not a tuning knob: keep the static prefix byte-identical and
 append all dynamic content after it, so the first 125 blocks always hash the same.
 
 ```
-  BAD   [ "Today is 2026-07-20." | 2,000-token static system prompt | user turn ]
-        block 0 differs daily -> chain breaks at block 0 -> 0 blocks hit -> 220 ms every time
+  BAD   [ "It is 2026-07-20 14:02:31." | 2,000-token static system prompt | user turn ]
+        block 0 differs each second -> chain breaks at block 0 -> 0 blocks hit -> 220 ms
 
-  GOOD  [ 2,000-token static system prompt | "Today is 2026-07-20." | user turn ]
+  GOOD  [ 2,000-token static system prompt | "It is 2026-07-20 14:02:31." | user turn ]
         blocks 0..124 identical -> 125 blocks hit -> 20 ms
 ```
 
@@ -775,7 +777,7 @@ SGLang, TensorRT-LLM, and the rest of the engine landscape are compared in [Infe
 
 ### The Problem
 
-Prefill (processing the prompt) and decode (generating tokens) compete for GPU resources. A long prompt (10K tokens) takes many milliseconds to prefill, during which decode requests stall — causing high TTFT (Time to First Token) for other users.
+Prefill (processing the prompt) and decode (generating tokens) compete for GPU resources. A long prompt (10K tokens) takes many milliseconds to prefill, during which decode requests stall. Users who already read an answer wait longer for the next token (inter-token latency), and new requests wait longer for the first one (TTFT).
 
 ### Solution: Chunk the Prefill
 
@@ -787,14 +789,14 @@ Without chunked prefill:
   Step 2: [decode] [decode] [decode]
 
 With chunked prefill (chunk=512):
-  Step 1: [prefill 0-511] [decode] [decode]
-  Step 2: [prefill 512-1023] [decode] [decode]
+  Step 1: [prefill 0-509] [decode] [decode]        510 + 1 + 1 = 512 tokens
+  Step 2: [prefill 510-1019] [decode] [decode]
   ...
-  Step 16: [prefill 7680-8191] [decode] [decode]
+  Step 17: [prefill 8160-8191] [decode] [decode]
 ```
 
 **Effect:**
-- TTFT for existing decode requests drops dramatically (no more stalls)
+- Inter-token latency of the running decode requests drops (no more stalls)
 - TTFT for the chunked request increases slightly (more steps to finish prefill)
 - Overall system latency distribution becomes more predictable
 
@@ -813,8 +815,8 @@ budget per step:
 
 | | Chunked Prefill ON | Chunked Prefill OFF |
 |---|---|---|
-| Decode TTFT | Low (interleaved) | High (blocked by long prefills) |
-| Prefill TTFT | Slightly higher | Minimal |
+| Inter-token latency of running requests | Low (interleaved) | High (blocked by long prefills) |
+| TTFT of the long prompt | Slightly higher | Minimal |
 | GPU utilization | More consistent | Bursty |
 | Recommended when | Mixed short/long prompts | Mostly uniform prompts |
 
@@ -1062,8 +1064,9 @@ the per-token-head variants `int4_per_token_head`, `int8_per_token_head`,
 
 **Impact**: FP8 KV cache halves KV memory versus FP16. Recompute it for LLaMA 3 70B (80 layers,
 8 KV heads, head_dim 128) at a full 128K context — that is 320 KiB/token, so one sequence holds
-`131,072 × 327,680 B ≈ 43 GB` in FP16 and **≈ 21 GB in FP8**. Two full-context sequences in FP16
-already overflow an 80 GB card; in FP8 three fit. (A "640 GB → 320 GB" figure circulates for this
+`131,072 × 327,680 B ≈ 43 GB` in FP16 and **≈ 21 GB in FP8**. Two full-context caches in FP16
+(86 GB) already overflow an 80 GB card. Three in FP8 take 64 GB, and the weights still need their own
+room: 70 GB in FP8, so weights and one full-context cache already need more than one such card. (A "640 GB → 320 GB" figure circulates for this
 same configuration; it is off by roughly 15× and does not correspond to any head count this model
 actually has.)
 
@@ -1945,10 +1948,12 @@ at runtime: full graphs for uniform decode batches, piecewise for the rest. vLLM
 blunt about the price — it is "generally the most performant setting... but also requires the most
 memory and takes the longest to capture."
 
+<!-- clip attention-steps-out-of-the-replay -->
+
 **Where that price lands.** Capture time is boot latency and captured graphs are resident VRAM —
-they *are* the `overhead_bytes` of §5, and the reason `gpu_memory_utilization=0.98` in §21 fails
-during a capture-adjacent allocation rather than at steady state. `--enforce-eager` skips
-compilation *and* capture: the fastest possible startup and the worst steady-state decode, which
+they *are* the `overhead_bytes` of §5, and one reason why `gpu_memory_utilization=0.98` is risky: on
+an 80 GB card, a capture that needs more than the 1.6 GB outside the budget fails. `--enforce-eager`
+skips compilation *and* capture: the fastest possible startup and the worst steady-state decode, which
 makes it a debug-loop flag and never a production one — the §16 Deployment's
 `initialDelaySeconds: 60` readiness probe already assumes compile-and-capture has finished. Three
 ways to shorten a boot without giving up the graphs: persist the compile artifacts under
@@ -1963,7 +1968,7 @@ free-memory state). `vllm bench startup` measures whether any of it helped.
 | Goal | Key flags |
 |---|---|
 | Max throughput | `--max-num-seqs 512`, `--gpu-memory-utilization 0.95`, prefix caching (on by default) |
-| Min TTFT | `--max-num-batched-tokens 512` (chunked prefill is on by default) |
+| Min inter-token latency | `--max-num-batched-tokens 512` (chunked prefill is on by default); a higher value gives a better TTFT |
 | Long context | `--max-model-len 131072`, `--kv-cache-dtype fp8` |
 | Multi-tenant LoRA | `--enable-lora`, `--max-loras 8`, `--max-cpu-loras 32` |
 | Cost efficiency | `--quantization awq`, `--tensor-parallel-size 1` |
@@ -2045,7 +2050,7 @@ with `vllm bench serve` before committing capacity.
 ```
 
 Two consequences worth internalizing. First, **decode throughput is linear in batch size** until
-the KV pool runs out, which is the entire reason PagedAttention and continuous batching exist.
+the KV pool runs out or the compute ceiling is reached (19,500 tok/s here, at a batch of about 150), which is the entire reason PagedAttention and continuous batching exist.
 Second, a single-stream (batch=1) decode number is a bandwidth measurement, not an engine
 comparison — every engine on the same card lands close to the same value.
 
@@ -2131,9 +2136,9 @@ Before PagedAttention, KV cache was allocated as one contiguous block per reques
 Static batching waits for all requests in a batch to complete before starting a new batch — GPU idles waiting for the slowest request. Continuous batching inserts new requests into the batch the moment a slot opens (after any request completes). This keeps GPU utilization near 100% and dramatically increases throughput, especially for workloads with variable output lengths.
 
 **Q3: What is chunked prefill and when should you enable it?**
-**Short:** Chunked prefill splits a long prompt's processing into small chunks interleaved with decode steps to keep TTFT low for other users.
+**Short:** Chunked prefill splits a long prompt into small chunks that share steps with decode, so running requests keep a low inter-token latency.
 
-Chunked prefill breaks long prompt processing into small chunks interleaved with decode steps. Without it, a 10K-token prefill blocks all decode requests for hundreds of milliseconds (high TTFT for existing users). With it, the 10K prefill is spread across 20 steps of 500 tokens each, interleaved with decode — existing users see much lower latency. Enable it for mixed workloads with both short and long prompts.
+Chunked prefill breaks long prompt processing into small chunks interleaved with decode steps. Without it, a 10K-token prefill blocks all decode requests for hundreds of milliseconds (a long gap between two tokens for users who already read an answer). With it, the 10K prefill is spread across 20 steps of 500 tokens each, interleaved with decode — their inter-token latency stays low. Enable it for mixed workloads with both short and long prompts.
 
 **Q4: How does automatic prefix caching work and when does it help?**
 **Short:** Automatic prefix caching hashes KV blocks so requests sharing a prefix reuse cached pages instead of recomputing them.
@@ -2198,12 +2203,12 @@ Both solve the same core problem — keeping the GPU busy by mixing prefill and 
 **Q16: How does PD (prefill/decode) disaggregation differ from chunked prefill, and when would you choose one over the other?**
 **Short:** Chunked prefill shares one GPU pool for prefill and decode, while PD disaggregation runs them on separate pools linked by KV transfer.
 
-Chunked prefill keeps prefill and decode on the SAME GPU pool; PD disaggregation puts them on SEPARATE pools. Chunked prefill (§7) interleaves the two at the scheduling level — `--max-num-batched-tokens` chunks a long prompt's prefill so it shares steps with ongoing decodes, smoothing TTFT for other requests without changing hardware allocation. PD disaggregation goes further: prefill and decode run on SEPARATE GPU pools, each independently sized for its own roofline profile (prefill is compute-bound, decode is memory-bound), connected by a KV-cache transfer (NVLink intra-node, RDMA/InfiniBand cross-node) once prefill finishes for a request. The win is decoupling TTFT (prefill pool sizing) from TPOT (decode pool sizing) — a burst of long prompts no longer steals decode-step time from in-flight generations — at the cost of the KV-transfer overhead and operating a second fleet. In practice: at LOW QPS or with short, uniform prompts, chunked prefill's single-pool simplicity wins, because the transfer fabric and second control plane are pure overhead; at HIGH QPS with a skewed mix of long and short prompts, disaggregation (as in DistServe, Mooncake, Splitwise, NVIDIA Dynamo) improves goodput because each pool can be scaled and tuned against its own SLO — the transfer cost amortizes across the larger traffic volume. vLLM supports both: `--enable-chunked-prefill` for the co-located case, and an experimental `--kv-transfer-config` KV-connector for disaggregated prefill/decode instances.
+Chunked prefill keeps prefill and decode on the SAME GPU pool; PD disaggregation puts them on SEPARATE pools. Chunked prefill (§7) interleaves the two at the scheduling level — `--max-num-batched-tokens` chunks a long prompt's prefill so it shares steps with ongoing decodes, keeping the inter-token latency of running requests low without changing hardware allocation. PD disaggregation goes further: prefill and decode run on SEPARATE GPU pools, each independently sized for its own roofline profile (prefill is compute-bound, decode is memory-bound), connected by a KV-cache transfer (NVLink intra-node, RDMA/InfiniBand cross-node) once prefill finishes for a request. The win is decoupling TTFT (prefill pool sizing) from TPOT (decode pool sizing) — a burst of long prompts no longer steals decode-step time from in-flight generations — at the cost of the KV-transfer overhead and operating a second fleet. In practice: at LOW QPS or with short, uniform prompts, chunked prefill's single-pool simplicity wins, because the transfer fabric and second control plane are pure overhead; at HIGH QPS with a skewed mix of long and short prompts, disaggregation (as in DistServe, Mooncake, Splitwise, NVIDIA Dynamo) improves goodput because each pool can be scaled and tuned against its own SLO — the transfer cost amortizes across the larger traffic volume. vLLM supports both: `--enable-chunked-prefill` for the co-located case, and an experimental `--kv-transfer-config` KV-connector for disaggregated prefill/decode instances.
 
 **Q17: What does `--enforce-eager` actually turn off in vLLM, and when is it the right flag?**
 **Short:** --enforce-eager disables torch.compile and CUDA-graph capture, trading decode throughput for faster startup and clearer stack traces.
 
-It turns off both `torch.compile` compilation and CUDA-graph capture, trading steady-state decode throughput for the fastest possible startup. vLLM normally captures the decode path into replayable CUDA graphs so a step costs one graph replay instead of hundreds of kernel launches; on V1 the default `cudagraph_mode` is `FULL_AND_PIECEWISE`, meaning full graphs for uniform decode batches and piecewise graphs elsewhere, with the attention ops left eager so the ragged shapes continuous batching produces still work. Those captured graphs are resident VRAM — they are a large part of the `overhead_bytes` term that makes `--gpu-memory-utilization 0.98` fail during allocation rather than at steady state — and capture is also most of the boot time, which is why `--enforce-eager` looks attractive under both memory pressure and slow-startup pressure. It is the wrong fix for either: for a slow boot, persist the compile cache under `VLLM_CACHE_ROOT`, set `VLLM_FORCE_AOT_LOAD=1` so a cache miss fails loudly, and skip re-profiling with `--kv-cache-memory-bytes`; for memory pressure, lower `--max-num-seqs`. Reach for `--enforce-eager` when you need an intelligible stack trace out of a kernel failure, when a custom operator refuses to capture, or when you want to measure how much of a boot is compile-and-capture.
+It turns off both `torch.compile` compilation and CUDA-graph capture, trading steady-state decode throughput for the fastest possible startup. vLLM normally captures the decode path into replayable CUDA graphs so a step costs one graph replay instead of hundreds of kernel launches; on V1 the default `cudagraph_mode` is `FULL_AND_PIECEWISE`, meaning full graphs for uniform decode batches and piecewise graphs elsewhere, with the attention ops left eager so the ragged shapes continuous batching produces still work. Those captured graphs are resident VRAM — they are a large part of the `overhead_bytes` term, and one reason why `--gpu-memory-utilization 0.98` is risky: a capture that needs more than the memory outside the budget fails. Capture is also most of the boot time, which is why `--enforce-eager` looks attractive under both memory pressure and slow-startup pressure. It is the wrong fix for either: for a slow boot, persist the compile cache under `VLLM_CACHE_ROOT`, set `VLLM_FORCE_AOT_LOAD=1` so a cache miss fails loudly, and skip re-profiling with `--kv-cache-memory-bytes`; for memory pressure, lower `--max-num-seqs`. Reach for `--enforce-eager` when you need an intelligible stack trace out of a kernel failure, when a custom operator refuses to capture, or when you want to measure how much of a boot is compile-and-capture.
 
 **Q18: Why is a `vllm bench serve` run at the default request rate the wrong number to quote as a latency SLO?**
 **Short:** The default infinite request rate fires every request at once, so the reported latency measures saturation, not service under real load.
@@ -2225,7 +2230,7 @@ Because `--request-rate` defaults to `inf`, which fires every request at once, s
 > §1-19; they are not measurements from a named deployment. The configuration flags and the block
 > arithmetic are real and checked against vLLM v0.27.1 — the business numbers are not citable.
 
-**Scenario:** A generative AI startup serves a Llama-3-70B instruction model as their core product API. Current load: 500 RPS, average prompt 512 tokens, average output 256 tokens, p99 TTFT SLA < 800ms, p99 decode latency < 50ms/token. GPU budget: 8 x A100 80GB SXM. The naive deployment (HuggingFace `generate()` with static batching) saturates at 40 RPS with p99 TTFT > 3s.
+**Scenario:** A generative AI startup serves a Llama-3-70B instruction model as their core product API. Current load: 10 RPS, average prompt 512 tokens, average output 256 tokens, p99 TTFT SLA < 800ms, p99 decode latency < 50ms/token. GPU budget: 8 x A100 80GB SXM. The naive deployment (HuggingFace `generate()` with static batching) saturates at 0.8 RPS with p99 TTFT > 3s.
 
 **Architecture:**
 
@@ -2241,9 +2246,9 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     lb("Load Balancer L7")
-    pod0(vLLM Pod 0<br/>TP=2, GPU 0-1<br/>+1 spare)
-    pod1(vLLM Pod 1<br/>TP=2, GPU 2-3<br/>+1 spare)
-    pod2(vLLM Pod 2<br/>TP=2, GPU 4-7)
+    pod0(vLLM Pod 0<br/>TP=2, GPU 0-1)
+    pod1(vLLM Pod 1<br/>TP=2, GPU 2-3)
+    pod2(vLLM Pod 2<br/>TP=2, GPU 4-5)
     prom@{ icon: "logos:prometheus", form: "square", label: "Prometheus", pos: "b", h: 44 }
     graf@{ icon: "logos:grafana", form: "square", label: "Grafana", pos: "b", h: 44 }
 
@@ -2260,7 +2265,7 @@ flowchart TD
     class pod2 req
 ```
 
-Metrics scraped from each pod: `vllm:num_requests_running`, `vllm:kv_cache_usage_perc`, `vllm:num_preemptions_total`.
+GPUs 6 and 7 are spare. Metrics scraped from each pod: `vllm:num_requests_running`, `vllm:kv_cache_usage_perc`, `vllm:num_preemptions_total`.
 
 ```
 PagedAttention block layout (per GPU, 70B weights FP8, KV cache FP8)
@@ -2273,16 +2278,19 @@ PagedAttention block layout (per GPU, 70B weights FP8, KV cache FP8)
 
   GPU VRAM: 80 GB
   Model weights (FP8, TP=2): 70e9 x 1 byte / 2       = 35 GB
-  KV cache pool (after overhead):                    ~40 GB
+  KV cache pool (80 x 0.92 - 35 - overhead):         ~35 GB
   Block size: 16 tokens
 
-  KV per token (80 layers, 2 for K+V, 8 KV heads, head_dim 128, 1 byte)
-                 = 80 x 2 x 8 x 128 x 1              =   163,840 B = 160 KiB
-  KV per block   = 160 KiB x 16 tokens               = 2,621,440 B = 2.5 MiB
-  Blocks         = 40e9 / 2,621,440                  = ~15,260 blocks per GPU
-  Token capacity = 15,260 x 16                       = ~244,000 tokens per GPU
+  KV per token per GPU (80 layers, 2 for K+V, 8 KV heads / TP 2 = 4 per GPU,
+  head_dim 128, 1 byte)
+                 = 80 x 2 x 4 x 128 x 1              =    81,920 B = 80 KiB
+  KV per block   = 80 KiB x 16 tokens                = 1,310,720 B = 1.25 MiB
+  Blocks         = 35e9 / 1,310,720                  = ~26,700 blocks per GPU
+  Token capacity = 26,700 x 16                       = ~427,000 tokens per pod
 
-  (In FP16 the same pool holds half that: 320 KiB/token, ~122,000 tokens.)
+  Both GPUs hold a block for the same tokens (each its own 4 heads), so the pod
+  does not hold twice as many tokens.
+  (In FP16 the same pool holds half that: 160 KiB/token per GPU, ~214,000 tokens.)
 ```
 
 **Key implementation — 3 Python code blocks:**
@@ -2308,8 +2316,8 @@ def build_engine() -> AsyncLLMEngine:
         quantization="fp8",                  # weights only
         kv_cache_dtype="fp8",                # separate flag; halves KV memory
         max_model_len=8192,
-        max_num_batched_tokens=32768,        # per-step token budget (default 2048)
-        max_num_seqs=512,                    # max concurrent sequences (default 128)
+        max_num_batched_tokens=2048,         # per-step token budget (2048 is the default on an A100)
+        max_num_seqs=52,                     # max concurrent sequences (default 128 here, 256 in `vllm serve` on an A100)
         gpu_memory_utilization=0.92,         # the pre-v0.34.0 default; v0.34.0 defaults to 1.0
         enable_prefix_caching=True,          # on by default in V1; explicit here
         enable_chunked_prefill=True,         # on by default in V1; explicit here
@@ -2414,9 +2422,11 @@ from typing import AsyncIterator
 import time
 
 
+PREFILL_CHARS_PER_S = 8_000   # illustrative: about 2,000 tokens per second
+
+
 # BROKEN: static batch with fixed wait — causes head-of-line blocking.
-# A slow 2048-token prefill blocks all 31 other requests in the batch.
-# P99 TTFT degrades from 200ms to 4000ms when even one long request arrives.
+# One long prompt makes all other requests in its batch wait for its prefill.
 async def broken_static_batch(
     requests: list[str],
     batch_size: int = 32,
@@ -2432,11 +2442,14 @@ async def broken_static_batch(
             results.extend(await _fake_process(buf))
             buf = []
             deadline = time.monotonic() + wait_ms / 1000
+    if buf:
+        results.extend(await _fake_process(buf))
     return results
 
 
 async def _fake_process(batch: list[str]) -> list[str]:
-    await asyncio.sleep(0.1 * len(batch))  # simulate blocking
+    # Padding makes every row as long as the longest prompt.
+    await asyncio.sleep(max(len(req) for req in batch) / PREFILL_CHARS_PER_S)
     return ["response"] * len(batch)
 
 
@@ -2444,8 +2457,8 @@ async def _fake_process(batch: list[str]) -> list[str]:
 # Each request enters the scheduler independently; the engine interleaves
 # prefill and decode steps across requests so a long prefill does NOT
 # block short requests already in the decode phase.
-# Chunked prefill (max_num_batched_tokens=32768) further caps per-step
-# prefill cost so decode latency stays bounded even under heavy load.
+# Chunked prefill (max_num_batched_tokens=2048) caps a step at about 0.5 s at the
+# compute ceiling of a pod, so one long prompt cannot stop decode for longer.
 async def fixed_continuous_stream(
     engine: Any,   # AsyncLLMEngine
     prompts: list[str],
@@ -2472,21 +2485,21 @@ async def fixed_continuous_stream(
 **Pitfall 1 — KV cache exhaustion causing cascade preemption:**
 
 ```python
-# BROKEN: gpu_memory_utilization=0.98 leaves no headroom;
-# block allocator exhausts at 95% load, triggers mass preemption,
-# p99 TTFT spikes from 600ms to 8000ms under burst traffic.
+# BROKEN: 0.98 leaves 1.6 GB of the card free, and max_num_seqs does not
+# match the pool. A burst of long requests fills the blocks, preemptions
+# cascade, and p99 TTFT spikes from 600ms to 8000ms.
 args_broken = AsyncEngineArgs(
     model="...",
     gpu_memory_utilization=0.98,   # too aggressive
 )
 
-# FIX: keep the 0.92 default so ~8% VRAM stays free as allocation buffer
+# FIX: set 0.92 so ~8% VRAM stays free as allocation buffer
 # for CUDA graphs and NCCL. Monitor vllm:num_preemptions_total; if it climbs,
 # reduce max_num_seqs or increase GPU count.
 args_fixed = AsyncEngineArgs(
     model="...",
     gpu_memory_utilization=0.92,
-    max_num_seqs=400,   # cap concurrent sequences to stay in safe zone
+    max_num_seqs=52,    # 427,000 tokens / 8,192 max_model_len: no preemption
 )
 ```
 
@@ -2494,7 +2507,8 @@ args_fixed = AsyncEngineArgs(
 
 ```python
 # BROKEN: system prompt assembled with f-string including dynamic date.
-# Cache key includes ALL prefix tokens; date changes daily, busting the cache.
+# Cache key includes ALL prefix tokens: the first request of each day misses.
+# With a time in place of the date, every request misses.
 def broken_prompt(user_msg: str) -> str:
     import datetime
     return (
@@ -2540,29 +2554,30 @@ fixed_args = AsyncEngineArgs(model="...", tensor_parallel_size=2)
 
 | Metric | Before (static batching) | After (vLLM + PagedAttention) |
 |--------|--------------------------|-------------------------------|
-| Throughput | 40 RPS | 520 RPS |
-| p50 TTFT | 480 ms | 140 ms |
+| Throughput | 0.8 RPS | 10.4 RPS |
+| p50 TTFT | 480 ms | 240 ms |
 | p99 TTFT | 3,200 ms | 680 ms |
-| p99 decode | 120 ms/token | 38 ms/token |
+| p99 decode (mean of each request) | 120 ms/token | 38 ms/token |
 | GPU memory utilization | 62% (fragmented) | 91% (paged) |
-| KV cache hit rate (prefix) | 0% | 74% (system prompt cached) |
+| KV cache hit rate (prefix) | 0% | 25% (128-token system prompt of a 512-token prompt) |
 | GPU count | 8 x A100 | 8 x A100 (3 pods TP=2 + 2 spare) |
-| Cost per 1M tokens | $4.20 | $0.32 |
+| GPU cost per 1M output tokens | $37.23 | $2.86 |
 
-Sanity-check the top row against §19 before quoting it anywhere: 520 RPS × 256 output tokens is
-~133K output tok/s, which at ~127 decode steps/s per pod implies batch sizes in the high hundreds
-per pod — right at the edge of what a 40 GB FP8 KV pool holds for 768-token sequences. The table
-is the *shape* of a paged-vs-static win, not a measurement you can cite.
+Sanity-check the top row against the roofline of §19 before you quote it. A 70B model needs about 140
+GFLOPs per token, so one A100 computes at most 312e12 / 140e9 = 2,229 tokens/s, and the six GPUs of the
+three pods 13,371 tokens/s. With 128 of the 512 prompt tokens cached, a request costs 384 + 256 = 640
+tokens. So 10.4 RPS is 6,656 tokens/s, about 50% of the ceiling, which is a realistic share. The
+bandwidth side fits too: one step reads 35 GB of FP8 weights on each GPU, 17 ms at 2,039 GB/s, which is
+below the 38 ms per token. The 38 ms is the mean over one request, not the longest gap: a step that also
+computes the 384 prompt tokens of a new request takes at least 86 ms. The slots fit as well: each pod gets
+3.47 RPS x 256 tokens x 38 ms = 34 running requests, below `max_num_seqs=52`. The table is the *shape* of a
+paged-vs-static win, not a measurement that you can cite.
 
-The **cost rows are the weakest two, and they are pure ratio.** `$4.20 -> $0.32` is 13.1x, which is
-exactly the 40 -> 520 RPS throughput ratio: fixed hourly hardware divided by a throughput that went
-up 13x. The ratio is the real content; the absolute figures are not tied to any rentable rate. Work
-the floor yourself and you get very different absolutes — an AWS `p4de.24xlarge` (8x A100 80GB) is
-$27.44705/hr on-demand in us-east-1 (AWS Price List API, 30 July 2026), so at 40 RPS x 256 tokens
-that is 36.9M output tokens/hour, or **$0.74 per 1M**, and at 520 RPS it is 479M/hour, or **$0.057
-per 1M**. Same 13x, an order of magnitude below the table, because the table's absolutes carry
-unstated overhead the GPU bill does not. Quote the ratio if you quote anything; derive the
-absolutes from your own instance rate and your own measured throughput.
+The **cost row is the GPU bill and nothing else.** An AWS `p4de.24xlarge` (8x A100 80GB) is $27.44705/hr
+on-demand in us-east-1 (AWS Price List API, 30 July 2026). At 0.8 RPS x 256 tokens that is 0.74M output
+tokens/hour, or $37.23 per 1M. At 10.4 RPS it is 9.58M/hour, or $2.86 per 1M. The ratio of 13 is the
+throughput ratio, because the hourly price does not change. Derive the absolutes from your own instance
+rate and your own measured throughput.
 
 **Interview Q&As:**
 

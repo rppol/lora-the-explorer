@@ -27,7 +27,7 @@
 - Voice cloning enrollment < 10 s from upload to voice_id ready for use
 - Voice similarity MOS (Mean Opinion Score) > 4.2/5 for cloned voices against 30 s samples
 - Automated clone quality proxy (cosine similarity of speaker embeddings) > 0.85 for high-quality clones
-- Watermarking: every generated audio file carries an imperceptible spread-spectrum watermark encoding generation_id
+- Watermarking: every generated audio file carries an imperceptible phase-quantisation watermark encoding generation_id
 - C2PA metadata in file container for EU AI Act synthetic media compliance
 - 99.95% uptime (4.4 hours downtime/year)
 - Cost per 1,000 characters < $0.02 at scale
@@ -125,9 +125,9 @@ flowchart TD
     VR -->|"stock voice"| VE["Voice Embedding Store\n(Redis + S3 backup)"]
     CV -->|"consent valid"| VE
     VE --> TTS["TTS Inference Engine\n(Cartesia Sonic / XTTS v2 / custom)\nA10G GPU cluster · sentence chunker"]
-    TTS --> BUF["Audio Stream Buffer\nchunk accumulator\nformat transcoding (PCM → MP3/Opus/WAV)"]
-    BUF --> WM["Audio Watermarker\n(spread-spectrum)"]
-    WM --> C2PA["C2PA Metadata Embedder\n(container)"]
+    TTS --> BUF["Audio Stream Buffer\nchunk accumulator (PCM)"]
+    BUF --> WM["Audio Watermarker\n(phase quantisation)"]
+    WM --> C2PA["Encoder + C2PA Metadata Embedder\n(MP3/Opus/WAV container)"]
     C2PA -->|"stored file"| CDN
     CDN@{ icon: "logos:aws-cloudfront", form: "square", label: "CloudFront<br/>(presigned links)", pos: "b", h: 44 }
     C2PA -->|"live stream"| CL(["Client (WebSocket /\nSSE audio stream)"])
@@ -152,7 +152,7 @@ User uploads 30-60s audio sample
 │  1. Consent Token Validation (< 50 ms)                       │
 │     - JWT signed by auth service, claims: {user_id,          │
 │       consent_type: "own_voice", expires_in: 600s}           │
-│     - Single-use: Redis SETEX 10-min TTL, delete on use      │
+│     - Single-use: Redis SET NX, 10-min TTL, never deleted    │
 │                                                              │
 │  2. Audio Quality Check (< 200 ms on CPU)                    │
 │     - Duration: 30-60 s (reject if outside range)            │
@@ -428,7 +428,7 @@ class VoiceEnrollment:
 
 ### 4.3 Audio Watermarking
 
-Every piece of generated audio carries an imperceptible spread-spectrum watermark encoding the platform's identity and the generation_id. The watermark must survive MP3 re-encoding, speed changes of ±20%, and background noise addition.
+Every piece of generated audio carries an imperceptible watermark: the phases of 64 secret frequency bins encode a hash of the generation_id. The code below shows the principle. It tolerates light noise and a re-encode at a high bitrate only with a few wrong bits, and one wrong bit makes the lookup of the payload fail, so a product adds an error-correcting code. A low bitrate or a speed change (Section 9) breaks the mark. The MP3 at 128 kbps of Section 2 is such a low bitrate: that output needs a stronger mark or a higher bitrate.
 
 ```python
 from __future__ import annotations
@@ -451,14 +451,20 @@ class AudioWatermarker:
     residue modulo STEP. Any scheme that "detects" by testing `phase > 0` is broken.
 
     Properties:
-      - Inaudible: maximum phase displacement is STEP/2 = 0.10 rad, in mid-frequency bins
-      - Robust to: MP3/AAC re-encoding at >= 128 kbps, moderate additive noise
-      - NOT robust to: time-stretch, resampling, or pitch shift. Any operation that moves
-        energy between FFT bins destroys the lattice. See the speed-perturbation war story
-        in Section 9 — this is a known, structural limitation of blind spectral
-        watermarking, not an implementation defect, and it is why C2PA signed manifests
-        are the complement rather than the substitute.
-      - Detection accuracy figures quoted anywhere in this design are this platform's own
+      - Inaudible: maximum phase displacement is STEP/2 = 0.098 rad, in mid-frequency bins
+      - Tolerates in part: re-encoding at a high bitrate and light noise, with a few wrong bits.
+        One wrong bit makes the payload lookup fail, so a real payload needs an
+        error-correcting code.
+      - Wrong bits of 64 in one small test of this code (four computer voices, one clip of
+        8 to 10 s each, an example and no benchmark): AAC at 256 kbps 0 to 7, AAC or MP3 at
+        128 kbps 12 to 24, noise 50 dB below the speech 0 to 15.
+      - NOT robust to: a low bitrate (AAC or MP3 at 128 kbps), a cut at
+        the start or the end, time-stretch, resampling, or pitch shift. Any operation that moves
+        energy between FFT bins, or shifts a phase by more than STEP/4, breaks the bits.
+        See the speed-perturbation war story in Section 9 — this is a known, structural
+        limitation of blind spectral watermarking, not an implementation defect, and it is
+        why C2PA signed manifests are the complement rather than the substitute.
+      - Other detection accuracy figures in this design are this platform's own
         measurements on its own corpus, not published benchmark results.
 
     C2PA metadata (visible, not hidden) is separately embedded in the audio container
@@ -466,8 +472,8 @@ class AudioWatermarker:
     """
 
     SAMPLE_RATE = 24_000
-    QUANT_STEP_RADIANS = 0.20       # lattice step; max displacement STEP/2 = 0.10 rad
-    DETECT_MIN_MARGIN = 0.25        # mean normalised distance-to-lattice below this = watermark
+    QUANT_STEP_RADIANS = 2 * np.pi / 32   # 0.196 rad; must divide 2*pi, or bits near +-pi flip
+    DETECT_MAX_RESIDUAL = 0.15      # mean normalised distance to the lattice: marked ~0, unmarked ~0.25
     SEED_PHRASE = b"tts_platform_watermark_v1"
 
     def embed(self, audio: np.ndarray, generation_id: str) -> np.ndarray:
@@ -527,7 +533,7 @@ class AudioWatermarker:
 
         if len(recovered_bits) < 64:
             return None
-        if float(np.mean(residual_distances)) > self.DETECT_MIN_MARGIN:
+        if float(np.mean(residual_distances)) > self.DETECT_MAX_RESIDUAL:
             return None   # phases are not on the lattice: no watermark present
 
         payload_bytes = self._bits_to_bytes(recovered_bits[:64])
@@ -542,9 +548,9 @@ class AudioWatermarker:
                 hashlib.sha256(self.SEED_PHRASE).digest()[:4], "big"
             )
         )
-        max_bin = signal_length // 2 + 1
-        # Select from mid-frequency range (1 kHz - 8 kHz): bins 40-320 at 24 kHz
-        candidate_bins = np.arange(40, min(320, max_bin))
+        # Mid-frequency range, 1 kHz to 8 kHz
+        low, high = (f * signal_length // self.SAMPLE_RATE for f in (1_000, 8_000))
+        candidate_bins = np.arange(low, high)
         return rng.choice(candidate_bins, size=64, replace=False).tolist()
 
     def _bytes_to_bits(self, data: bytes) -> list[int]:
@@ -563,6 +569,8 @@ class AudioWatermarker:
     # from the lattice-residual test in detect(), plus resolving the payload against
     # the generation_id table.
 ```
+
+<!-- clip watermark-bits-snap-to-two-grids -->
 
 ### 4.4 Multi-Speaker Real-Time Conversation
 
@@ -732,8 +740,8 @@ class VoiceSimilarityEval:
 | Voice embedding store | Redis (2 GB for 1M embeddings) | Pinecone / Qdrant (vector DB) | Lookup is always by exact voice_id key, never by ANN similarity search — vector DB brings operational complexity with no benefit; Redis fits all embeddings in memory with sub-2 ms lookup |
 | Streaming protocol | WebSocket (PCM) for voice agents; SSE (MP3) for one-way TTS API | WebRTC; HTTP chunked transfer | WebSocket preferred for voice agents: bidirectional enables barge-in detection (user speaks mid-playback); SSE preferred for simpler TTS API (browser-native, no library needed); PCM over WebSocket = lowest latency (no container overhead); MP3 over SSE = browser-native audio playback |
 | GPU selection | A10G 24 GB for TTS serving | H100 80 GB; A100 40 GB | TTS models (1-6B params) are small and memory-bandwidth-bound; A10G has sufficient HBM; H100 is 4x more expensive per GPU with marginal TTFB improvement (<10%) for models this size; A10G is economically optimal at this model scale |
-| Consent token design | Single-use JWT (Redis SETEX, 10-min TTL) | Long-lived signed consent URL; session cookie | Single-use prevents replay attack: captured token cannot clone voice in a second session; 10-min TTL forces fresh consent per enrollment; session cookie ties consent to authenticated session but is vulnerable to CSRF |
-| Watermarking approach | Spread-spectrum phase-shift (imperceptible) + C2PA container metadata (visible) | Audio fingerprinting only (Shazam-style); no watermark | Spread-spectrum survives transcoding and speed changes; C2PA visible metadata required by EU AI Act Article 50; fingerprinting alone is insufficient (stripped by re-recording) |
+| Consent token design | Single-use JWT (Redis `SET NX`, 10-min TTL) | Long-lived signed consent URL; session cookie | Single-use prevents replay attack: captured token cannot clone voice in a second session; 10-min TTL forces fresh consent per enrollment; session cookie ties consent to authenticated session but is vulnerable to CSRF |
+| Watermarking approach | Phase quantisation in 64 secret frequency bins (imperceptible) + C2PA container metadata (visible) | Audio fingerprinting only (Shazam-style); no watermark | With an error-correcting code the watermark survives a re-encode at a high bitrate, but 128 kbps or a speed change breaks it (Sections 4.3 and 9); C2PA visible metadata required by EU AI Act Article 50; fingerprinting alone is insufficient (stripped by re-recording) |
 
 ### Protocol Comparison
 
@@ -913,9 +921,9 @@ Symptom: public report or internal detection that a tool is circulating which st
 
 Diagnosis: (1) Test the stripping tool against a set of watermarked samples. (2) Determine what transformation the tool applies (speed change, re-encoding, low-pass filter, noise addition). (3) Measure detection rate of current watermark on stripped samples.
 
-Mitigation (immediate): increase watermark redundancy — embed watermark in 128 frequency bins instead of 64; add a second watermark in the time domain (even/odd sample amplitude LSBs). Deploy updated watermark algorithm to all new generation within 24 h.
+Mitigation (immediate): increase watermark redundancy — embed watermark in 128 frequency bins instead of 64; add an error-correcting code to the payload. Deploy updated watermark algorithm to all new generation within 24 h.
 
-Resolution: (1) Publish updated watermark version as `watermark_version="v2"` in OTel spans. (2) Report tool to C2PA working group and affected platform's trust and safety team. (3) For historically generated audio: detection will fail on stripped content — this is expected; document as a known limitation of spread-spectrum watermarking against active adversaries. (4) Add second layer: C2PA signed manifest (cryptographic proof of generation) is not removable by audio processing; stripping tools cannot forge the RSA signature on the C2PA manifest without the platform's private key.
+Resolution: (1) Publish updated watermark version as `watermark_version="v2"` in OTel spans. (2) Report tool to C2PA working group and affected platform's trust and safety team. (3) For historically generated audio: detection will fail on stripped content — this is expected; document as a known limitation of blind spectral watermarking against active adversaries. (4) Add second layer: C2PA signed manifest (cryptographic proof of generation) is not removable by audio processing; stripping tools cannot forge the RSA signature on the C2PA manifest without the platform's private key.
 
 ---
 
@@ -933,9 +941,9 @@ constructed to make the failure concrete and are not verified reports.
 
 **GPU Memory Fragmentation on Audiobook Synthesis**: a publishing company's pipeline synthesized audiobook chapters of 12,000 characters as single API calls to an XTTS v2 deployment. At the ~5.7 chars/word, 150 wpm rate used throughout this design, 12,000 characters is about 2,100 words, or **14 minutes** of audio — 20.2M samples at 24 kHz. The autoregressive model's KV cache grows linearly with output length, so a single chapter carried tens of megabytes of intermediate state on GPU. After a couple of dozen simultaneous chapter requests, the A10G (24 GB HBM) exhausted memory and crashed with `CUDA out of memory`, losing all in-progress synthesis. Fix: chunk long requests at the API gateway into 200-char segments (about 14 seconds of audio each, 1/60th of the KV state); synthesize and concatenate server-side; pipeline so the GPU generates segment N+1 while the CPU encodes and buffers segment N. Stable at 100 simultaneous requests.
 
-**Consent Token Replay Attack**: a malicious user (anonymized enterprise platform, 2023) captured a legitimate consent token JWT from a victim user's browser via a phishing page. The JWT had a 24-hour expiry. The attacker waited until the legitimate user had completed their enrollment, then used the same JWT to enroll the victim's voice under the attacker's account, creating a clone they could use to impersonate the victim in voice agent calls. The 24-hour window gave the attacker time to extract meaningful content. Fix: single-use consent tokens (Redis SETEX with 10-min TTL, `NX` flag to detect first use, delete on successful use). Any second attempt with the same JWT returns `ConsentError: token already used`. The attack surface reduced from 24 hours to 0 seconds post-use. Lesson: consent tokens must be single-use; treating them like API keys (long-lived, reusable) breaks the consent model entirely.
+**Consent Token Replay Attack**: a malicious user (anonymized enterprise platform, 2023) captured a legitimate consent token JWT from a victim user's browser via a phishing page. The JWT had a 24-hour expiry. The attacker waited until the legitimate user had completed their enrollment, then used the same JWT to enroll the victim's voice under the attacker's account, creating a clone they could use to impersonate the victim in voice agent calls. The 24-hour window gave the attacker time to extract meaningful content. Fix: single-use consent tokens (Redis `SET key 1 NX EX 600` on the token ID: the first request sets the key, and the key stays until the token has expired). Any second attempt with the same JWT returns `ConsentError: token already used`. The attack surface reduced from 24 hours to 0 seconds post-use. Lesson: consent tokens must be single-use; treating them like API keys (long-lived, reusable) breaks the consent model entirely.
 
-**Watermark Stripping via Speed Perturbation**: a pitch-preserving time-stretch of as little as 10 percent (`librosa.effects.time_stretch(rate=1.1)`, three lines of Python) collapses detection for any blind spectral watermark, including the phase-quantisation scheme in Section 4.3. The reason is structural, not a bug: resampling moves signal energy between FFT bins, so the bins the detector reads are no longer the bins the embedder wrote, and the phase lattice is destroyed. Mitigations are partial — embed redundantly at multiple frequency scales, add an independent time-domain mark, and prepend a synchronisation preamble so the detector can estimate and undo the stretch before reading. None of these restore clean-audio detection rates. No specific vendor is named here and no published attack paper is cited, because the underlying weakness is generic to the technique rather than an implementation defect in any one product. Lesson: spread-spectrum watermarking provides deterrence and attribution for good-faith users; it does not provide cryptographic guarantees against determined adversaries. C2PA signed manifests (unforgeable without the platform's RSA private key) are the complement, not the substitute.
+**Watermark Stripping via Speed Perturbation**: a pitch-preserving time-stretch of as little as 10 percent (`librosa.effects.time_stretch(rate=1.1)`, three lines of Python) collapses detection for any blind spectral watermark, including the phase-quantisation scheme in Section 4.3. The reason is structural, not a bug: resampling moves signal energy between FFT bins, so the bins the detector reads are no longer the bins the embedder wrote, and the phase lattice is destroyed. Mitigations are partial — embed redundantly at multiple frequency scales, add an independent time-domain mark, and prepend a synchronisation preamble so the detector can estimate and undo the stretch before reading. None of these restore clean-audio detection rates. No specific vendor is named here and no published attack paper is cited, because the underlying weakness is generic to the technique rather than an implementation defect in any one product. Lesson: blind spectral watermarking provides deterrence and attribution for good-faith users; it does not provide cryptographic guarantees against determined adversaries. C2PA signed manifests (unforgeable without the platform's RSA private key) are the complement, not the substitute.
 
 See also: [Red Team Eval Harness](./cross_cutting/red_team_eval_harness.md) for adversarial voice safety testing, jailbreak probing for consent bypass, and watermark robustness evaluation protocols.
 
@@ -1032,12 +1040,12 @@ Transformer TTS uses a KV-cache that grows linearly with output length: generati
 **Q: How do you detect AI-generated audio? Watermarking vs acoustic fingerprinting — when to use each?**
 **Short:** Watermark audio at generation time to detect your own output later, and add C2PA signed manifests for attribution; fingerprinting only finds copies of known audio.
 
-Watermarking embeds a signal at generation time; detection later recovers it. It works if the watermark was embedded (platform-generated audio) and survives post-processing. Acoustic fingerprinting (Shazam-style) identifies audio by its unique acoustic signature — it works only if you have a copy of the original to match against. For platform-generated synthetic audio detection, watermarking is strictly superior: you can detect any generated audio without needing to store the original; the detection is cryptographic (tied to your platform key); and it works on never-before-seen audio. Fingerprinting only helps if you already have the audio (useful for DMCA matching, not for detecting unauthorized synthetic audio in the wild). In practice, platforms use both: watermarking for proactive detection and C2PA signed manifests for cryptographic attribution.
+Watermarking embeds a signal at generation time; detection later recovers it. It works if the watermark was embedded (platform-generated audio) and survives post-processing. Acoustic fingerprinting (Shazam-style) identifies audio by its unique acoustic signature — it works only if you have a copy of the original to match against. For platform-generated synthetic audio detection, watermarking is the better fit: you can detect your own generated audio without storing the original, as long as the mark survives the processing (a low bitrate or a speed change can break it); the detection is cryptographic (tied to your platform key); and it works on never-before-seen audio. Fingerprinting only helps if you already have the audio (useful for DMCA matching, not for detecting unauthorized synthetic audio in the wild). In practice, platforms use both: watermarking for proactive detection and C2PA signed manifests for cryptographic attribution.
 
 **Q: What do the C2PA metadata requirements mean in practice for a TTS platform?**
 **Short:** Attach a cryptographically signed provenance manifest that labels the audio as AI-generated, and pair it with a watermark because re-encoding strips container metadata.
 
-C2PA (Coalition for Content Provenance and Authenticity) defines a standard for embedding cryptographically signed provenance metadata in media files. For a TTS platform, EU AI Act Article 50 (applicable from August 2026) requires that synthetic audio be labeled as AI-generated. C2PA implementation: at audio generation time, create a C2PA manifest (JSON block containing: generation timestamp, AI system identifier, model version, generation_id) and sign it with the platform's RSA-2048 or ECDSA P-384 private key. Embed the signed manifest in the audio file container (ID3 tag for MP3, RIFF INFO chunk for WAV, metadata box for MP4 audio). Any C2PA-aware tool (browser, social media platform, CMS) can verify the signature against the platform's public certificate and display "AI-generated" to the user. The manifest cannot be stripped via audio processing — it is in the container metadata, not the audio stream — but re-encoding to a different format with a new container will strip it (watermarking complements C2PA for format-agnostic detection).
+C2PA (Coalition for Content Provenance and Authenticity) defines a standard for embedding cryptographically signed provenance metadata in media files. For a TTS platform, EU AI Act Article 50 (applicable from August 2026) requires that synthetic audio be labeled as AI-generated. C2PA implementation: at audio generation time, create a C2PA manifest (JSON block containing: generation timestamp, AI system identifier, model version, generation_id) and sign it with the platform's RSA-2048 or ECDSA P-384 private key. Embed the signed manifest in the audio file container (ID3 tag for MP3, RIFF INFO chunk for WAV, metadata box for MP4 audio). Any C2PA-aware tool (browser, social media platform, CMS) can verify the signature against the platform's public certificate and display "AI-generated" to the user. The manifest cannot be stripped via audio processing — it is in the container metadata, not the audio stream — but re-encoding to a different format with a new container will strip it (a watermark does not depend on the container, but a low bitrate can break it).
 
 **Q: How do you handle barge-in (user speaks while TTS is playing) in a voice agent?**
 **Short:** Use a bidirectional WebSocket so microphone audio flows up while TTS flows down; when speech is detected, finish the current chunk and drop all queued chunks.

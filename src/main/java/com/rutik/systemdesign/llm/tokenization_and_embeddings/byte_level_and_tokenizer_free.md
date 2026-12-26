@@ -203,7 +203,7 @@ patch vectors the local encoder has already pooled.
 bytes      t h e _ c a t _ s a t _ o n _ t h e _ m a t .
 entropy    1 0 0 1 8 1 0 1 7 1 0 1 6 1 1 6 0 0 1 8 1 0 0
 cut?               ^       ^       ^     ^       ^
-           (^ = entropy at/above threshold -> a NEW patch starts here)
+           (^ = entropy above threshold -> a NEW patch starts here)
 
 patches    [the_][cat_][sat_][on_][the_][mat.]
            6 patches over 23 bytes, avg 3.83 bytes/patch in this toy walk
@@ -364,7 +364,8 @@ class FixedSizePatcher(nn.Module):
         seq_len = byte_ids.size(0)
         num_patches = seq_len // self.patch_size
 
-        x = self.byte_embed(byte_ids).unsqueeze(0)                  # (1, seq_len, d_local)
+        x = self.byte_embed(byte_ids)                               # (seq_len, d_local)
+        x = x.reshape(num_patches, self.patch_size, x.size(-1))     # one batch row per patch
         x = self.local(x)                                           # cheap, within-patch attention
         x = x.reshape(1, num_patches, self.patch_size * x.size(-1))
         patches = self.pool(x)                                      # (1, num_patches, d_global)
@@ -461,14 +462,14 @@ class ByteEntropyModel(nn.Module):
 
     def next_byte_entropy(self, byte_ids: torch.Tensor) -> torch.Tensor:
         """byte_ids: (seq_len,) values 0-255. Returns per-position entropy
-        H(x_t) = -sum_v p(v) log p(v) of the predicted next-byte
+        H(x_t) = -sum_v p(v) log2 p(v), in bits, of the predicted next-byte
         distribution -- high H means 'the model has no idea what comes
         next,' which is exactly where a patch boundary should go."""
         x = self.embed(byte_ids).unsqueeze(0)                        # (1, seq_len, d_model)
         mask = nn.Transformer.generate_square_subsequent_mask(x.size(1))
         hidden = self.layers(x, mask=mask)         # production: fused 512-byte sliding window
         probs = torch.softmax(self.head(hidden).squeeze(0), dim=-1)  # (seq_len, 256)
-        return -(probs * torch.log(probs.clamp_min(1e-9))).sum(dim=-1)
+        return -(probs * torch.log2(probs.clamp_min(1e-9))).sum(dim=-1)
 
 
 def dynamic_patch_boundaries(
@@ -796,14 +797,15 @@ Only the genuinely tokenizer-free family (ByT5, MEGABYTE, BLT) removes that enti
 "byte-level" and "tokenizer-free" are not synonyms, and conflating them in an interview or a design
 doc understates byte-level BPE's remaining exposure.
 
-**10.7 Breaking a Multi-Byte UTF-8 Character Across a Patch or Model Boundary**
+**10.7 Decoding a Multi-Byte UTF-8 Character Before All Its Bytes Are There**
 
 Most non-ASCII characters (essentially all CJK characters, many accented Latin characters, all
-emoji) are 2-4 raw bytes in UTF-8. Custom patching or chunking code that slices a byte sequence
-without respecting UTF-8 continuation-byte boundaries can produce a patch — or a truncated
-generation — that is not valid UTF-8 on its own, which fails to decode or silently corrupts
-downstream text. Any custom boundary logic (patch cuts, context-window truncation, streaming
-chunk boundaries) must be UTF-8-boundary-aware, not just byte-count-aware.
+emoji) are 2-4 raw bytes in UTF-8. A patch cut inside such a character does no harm: the fixed-size
+patcher of Section 6.3 cuts every `P` bytes, the model reads and writes the bytes in order, and the
+decoder joins them again. The fault comes at the place where bytes become text. A streaming chunk, a
+truncated context or a stop after N bytes can end in the middle of a character, and the piece is
+then not valid UTF-8 on its own. It fails to decode, or it silently corrupts downstream text. Hold
+the last incomplete bytes back until the rest arrives (an incremental UTF-8 decoder does this).
 
 **10.8 Assuming Patched Inference Eliminates Autoregressive Step Count**
 
@@ -813,6 +815,8 @@ transformer runs*: once per patch (every ~4-8 bytes) instead of once per byte, w
 bulk of the FLOPs actually live (MEGABYTE's reported "40% faster generation," Section 7, is the
 same distinction). Do not present patch-based inference savings as "fewer generation steps" — it
 is "cheaper generation steps," a materially different claim.
+
+<!-- clip global-model-takes-one-turn-per-patch -->
 
 ---
 
@@ -1135,9 +1139,9 @@ committing a whole model family to it.
    TensorRT-LLM's `docs/source/models/supported-models.md`. Grep those three lists again before
    assuming the gap has closed — it is one command, and it is the difference between "no engine
    supports this" and "no engine supported this when someone wrote a document".
-7. **Never split a multi-byte UTF-8 character's constituent bytes across an incompatible
-   processing boundary** in custom patch or local-model code — validate that byte sequences remain
-   valid UTF-8 at every boundary you introduce (Pitfall 10.7).
+7. **Decode UTF-8 only from complete characters.** Internal patch cuts may split a character, but
+   streaming output, truncation and stop rules must hold an incomplete character back until its
+   last byte arrives (Pitfall 10.7).
 8. **Reuse the FLOP-matched scaling methodology** (train BPE and byte-level baselines at identical
    compute, not identical step count) whenever you evaluate whether to switch — comparing at equal
    training steps or equal wall-clock time understates the byte model's real cost.

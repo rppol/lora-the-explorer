@@ -74,7 +74,7 @@ here, at this price, for this reader".
    4-element one and reading `["length"]`. Every counted unit is an instantiation.
 6. **Recursion has two ceilings.** Nested instantiation depth caps at 100; a call in **tail
    position** gets tail-recursion elimination `[4.5]` and runs to about 1,000. Total instantiations
-   cap around 5,000,000 for the whole program.
+   cap around 5,000,000 for one statement or expression.
 7. **Every one of these is evaluated on every keystroke**, not on every build. Editor latency, not
    CI time, is what a bad type-level program actually costs. See
    `../the_typescript_compiler_and_type_performance/the_typescript_compiler_and_type_performance.md`.
@@ -218,14 +218,14 @@ that parameter's name ends. The base case is "no colon left", which returns the 
 
 ```mermaid
 xychart-beta
-    title "Elements processed before ts 2589"
+    title "Elements processed before the checker gives up"
     x-axis ["recursive call inside a tuple spread", "recursive call in tail position"]
     y-axis "elements" 0 --> 1100
-    bar [47, 999]
+    bar [48, 999]
 ```
 
 `[...Reverse<Tail>, Head]` nests the call inside a spread, so each step adds a frame and it dies
-around 47 elements. `Reverse<Tail, [Head, ...Acc]>` makes the call **be** the branch, which is what
+around 48 elements. `Reverse<Tail, [Head, ...Acc]>` makes the call **be** the branch, which is what
 tail-recursion elimination `[4.5]` requires, and the same algorithm reaches 999.
 
 ---
@@ -308,7 +308,7 @@ Cost: 4 instantiations per call site for a two-parameter route, proportional to 
 ### 6.3 Splitting, and walking a string one character at a time
 
 ```ts
-// Not tail-recursive: the call sits inside a tuple spread, so it nests. Dies near 47 segments.
+// Not tail-recursive: the call sits inside a tuple spread, so it nests. Dies near 48 segments.
 type SplitSlow<S extends string, D extends string> =
   S extends `${infer H}${D}${infer T}` ? [H, ...SplitSlow<T, D>] : [S];
 
@@ -354,7 +354,7 @@ The accumulator rewrite is a five-character structural change with a 20x effect,
 most useful optimisation in this whole module. The rule for TRE: the recursive reference must be the
 **entire** true or false branch of the conditional. Wrap it in a tuple, an object, a template
 literal, or anything else and the elimination silently does not apply — there is no diagnostic
-telling you it did not fire, only a `ts(2589)` twenty times sooner than you expected.
+telling you it did not fire, only a `ts(5114)`, or `ts(2589)` on 7.0, twenty times sooner than you expected.
 
 A per-character walk is 1 instantiation per character. A 60-character string is 60 instantiations for
 one call — fine once, ruinous inside a mapped type over 400 keys.
@@ -366,7 +366,7 @@ type Head<T extends readonly unknown[]> = T extends readonly [infer H, ...unknow
 type Tail<T extends readonly unknown[]> = T extends readonly [unknown, ...infer R] ? R : [];
 
 type ReverseSlow<T extends unknown[]> =
-  T extends [infer H, ...infer R] ? [...ReverseSlow<R>, H] : [];      // nests, dies near 47
+  T extends [infer H, ...infer R] ? [...ReverseSlow<R>, H] : [];      // nests, dies near 48
 
 type Reverse<T extends unknown[], Acc extends unknown[] = []> =
   T extends [infer H, ...infer R] ? Reverse<R, [H, ...Acc]> : Acc;    // TRE, reaches ~999
@@ -587,11 +587,11 @@ A `const` array is exhaustive, greppable, iterable at runtime, and grows by one 
 instead of by a multiplication. The cross-product form gives you 150 names of which 40 are
 meaningless (`email.retry.coupon`), and it is the meaningless ones that make the union expensive.
 
-### Pitfall 2: the clever validator that hit the depth limit (BROKEN → FIX)
+### Pitfall 2: the clever validator whose error names nothing (BROKEN → FIX)
 
 ```ts
 // BROKEN — validating a semver at the type level. One instantiation per character,
-// three nested splits, and a numeric check built on tuple arithmetic.
+// three splits, and a digit check that recurses.
 type Digits = "0"|"1"|"2"|"3"|"4"|"5"|"6"|"7"|"8"|"9";
 type IsNum<S extends string> =
   S extends `${infer C}${infer R}` ? C extends Digits ? IsNum<R> : false : true;
@@ -601,24 +601,24 @@ type SemVer<S extends string> =
       : never : never : never;
 
 declare function release<S extends string>(v: SemVer<S>): void;
-// release("1.4.11");
-// Type instantiation is excessively deep and possibly infinite. ts(2589)
-// -- and even when it resolves, a typo reports: Argument of type '"1.4.x"' is not
-//    assignable to parameter of type 'never'. (2345)   <- names nothing
+release("1.4.11");   // ok
+release("1..2");     // ok too: IsNum of the empty string is true
+// release("1.4.x");
+// Argument of type '"1.4.x"' is not assignable to parameter of type 'never'. (2345)
 
 // FIX — a pattern type for the shape, a runtime parse for the rest. 1 instantiation.
 type SemVerish = `${number}.${number}.${number}`;
-function release(v: SemVerish): void {
-  const [a, b, c] = v.split(".").map(Number);
-  if (![a, b, c].every(Number.isInteger)) throw new Error(`bad version: ${v}`);
+function releaseFixed(v: SemVerish): void {
+  if (!/^\d+\.\d+\.\d+$/.test(v)) throw new Error(`bad version: ${v}`);
 }
 ```
 
-The FIX is not a cleverer type — it is a **weaker** type plus four words of runtime code. It catches
-`"1.4"` at compile time (wrong shape), catches `"1.4.x"` at the boundary with a message naming the
-value, costs one instantiation, and is readable by someone who has never heard of `infer`. That trade
-is the module's thesis in eight lines. Note that `` `${number}` `` is a shape check only: it accepts
-`"1e5"`, `"-0"` and `"0x10"`, which is exactly why the runtime check is not optional.
+The FIX is a **weaker** type plus one line of runtime code. It rejects `"1.4"`, `"1.4.x"` and `"1..2"`
+at compile time with a message that names the expected shape, costs one instantiation, and is readable
+by someone who has never heard of `infer`. `` `${number}` `` is a shape check only: it accepts `"1e5"`,
+`"-0"` and `"0x10"`, and `"1.4.11.6"` passes because `11.6` is a number. The runtime check rejects
+all of these, so it is not optional. It checks for three groups of digits and nothing more, so
+`"01.4.11"` still passes, although SemVer forbids the leading zero.
 
 ### Pitfall 3: lazy placeholder matching splits at the wrong end
 
@@ -642,7 +642,7 @@ modifier, no lookahead. When you need the last delimiter, recursion on the tail 
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | The compiler and checker (7.0, native Go) | Owns template resolution, TRE, the depth and union caps |
+| TypeScript | The compiler and checker (7.1, native Go) | Owns template resolution, TRE, the depth and union caps |
 | tsc6 | The 6.0 binary as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | type-fest | Derived-type library | `CamelCase`, `Split`, `Get`, `Join` — already written and edge-cased |
 | ts-toolbelt | Type-level standard library | Full arithmetic and list algebra; the reference for what is possible |
@@ -671,9 +671,10 @@ explanation. A wrong-but-simple type plus a runtime check beats a correct-but-un
 the failed clever type reports `not assignable to type 'never'` and names nothing.
 
 **Q: What causes `Type instantiation is excessively deep and possibly infinite. ts(2589)`?**
-**Short:** Nested instantiation depth is capped at 100 frames, so a recursive type whose call is not in tail position consumes one frame per step and dies around 47 elements.
+**Short:** The type recursed too far: a call outside tail position hits the cap of 100 nested instantiations near 48 elements, and a tail call stops near 1,000 steps.
 
-The cap exists because the checker cannot prove termination. `[...Reverse<Tail>, Head]` nests the
+The cap exists because the checker cannot prove termination. On 7.1 a type that recurses on itself to
+this cap reports `ts(5114)`, on 7.0 `ts(2589)`. Past the tail-call limit both report `ts(2589)`. `[...Reverse<Tail>, Head]` nests the
 call inside a tuple spread; `Reverse<Tail, [Head, ...Acc]>` makes the call the entire branch and gets
 tail-recursion elimination `[4.5]`, reaching about 999. Fix it by adding an accumulator, adding an
 early-exit arm for the concrete inputs you actually pass, or by capping depth with your own counter
@@ -727,13 +728,13 @@ written against 6.0 now counts one less unit per emoji than the runtime check. C
 defined in UTF-16 units, such as a column width.
 
 **Q: What is tail-recursion elimination in TypeScript and how do you restructure to get it?**
-**Short:** Tail-recursion elimination applies only when the recursive reference is the entire true or false branch of a conditional, which raises the ceiling from about 47 steps to about 999.
+**Short:** Tail-recursion elimination applies only when the recursive reference is the entire true or false branch of a conditional, which raises the ceiling from about 48 steps to about 999.
 
 Introduced in `[4.5]`, it is why `Split<T, D, [...Acc, H]>` works on a 400-segment string while
 `[H, ...Split<T, D>]` does not. Move the work into an accumulator type parameter so nothing wraps the
 call. The trap is that there is **no diagnostic** when it fails to apply — wrapping the call in a
 tuple, an object or a template literal silently reverts you to the 100-frame limit, and the only
-symptom is a `ts(2589)` twenty times earlier than expected.
+symptom is a `ts(5114)`, or `ts(2589)` on 7.0, twenty times earlier than expected.
 
 **Q: How does type-level arithmetic work, and why is it a warning sign?**
 **Short:** Counting is done by building tuples of `unknown` as tally marks and reading their `length`, which costs one instantiation per counted unit and collapses past about 999.
@@ -764,7 +765,7 @@ runtime; treating it as a real numeric check is the mistake it invites.
 **Short:** Splitting works by matching head, delimiter and tail, pushing the head onto an accumulator tuple, and recursing on the tail until no delimiter remains.
 
 `` S extends `${infer H}${D}${infer T}` ? Split<T, D, [...Acc, H]> : [...Acc, S] ``. The accumulator
-form is required, not stylistic: the spread-into-the-result form nests and dies near 47 segments.
+form is required, not stylistic: the spread-into-the-result form nests and dies near 48 segments.
 Setting `D` to the empty string turns the same type into a per-character walk, which is 1
 instantiation per character — cheap once and ruinous inside a mapped type over 400 keys.
 
@@ -795,11 +796,12 @@ boolean | null | undefined'. (2322)`. Applied to `string` or to a pattern type, 
 are the identity.
 
 **Q: How do you stop a recursive type from failing at depth 100 with no useful message?**
-**Short:** A depth counter parameter that fails at your own bound gives you a named error at a known limit instead of `ts(2589)` pointing at an unrelated call site.
+**Short:** A depth counter parameter that stops at your own bound returns a named error type at a known limit instead of `ts(5114)` or `ts(2589)` pointing at an unrelated call site.
 
 Carry `D extends unknown[] = []`, push one element per step, and return `never` (or a branded error
 type such as `{ __error: "path too deep" }`) once `D["length"] extends 10`. The branded form is
-better: it surfaces in the hover text and tells the reader which limit they hit. Pair it with an
+better: it surfaces in the hover text and tells the reader which limit they hit. It raises no error
+by itself; the compiler complains when a caller uses the result as another type. Pair it with an
 `expectTypeOf` test that asserts the deep case produces the error type, so the guard itself cannot
 rot.
 
@@ -824,8 +826,8 @@ parse, which is a smaller diff than it sounds and is covered by
 3. **Prefer a `const` array to a cross product.** It grows linearly, it is greppable, and the same
    value is available at runtime for validation.
 4. **Put the recursive call in tail position** with an accumulator. Five characters, 20x ceiling.
-5. **Add an explicit depth counter** with a branded error type, so a failure names your limit instead
-   of reporting `ts(2589)` at a caller.
+5. **Add an explicit depth counter** with a branded error type, so the result names your limit instead
+   of reporting `ts(5114)` or `ts(2589)` at a caller.
 6. **Wrap public derived types in `Prettify`** — `{ [K in keyof T]: T[K] } & {}` — because the error
    messages your users read are part of the API.
 7. **Take the library type before writing your own.** `type-fest`'s `CamelCase` and `Split` already
@@ -865,8 +867,8 @@ declare function track(name: EventName, props: Record<string, unknown>): void;
 ```
 
 The build went red on a one-word pull request. Worse, it had been degrading for a year without
-anyone connecting the two facts: `--extendedDiagnostics` showed 8.7 million instantiations against
-the 5,000,000 soft budget, `tsserver` hover latency in the analytics module measured 3.4s at p50, and
+anyone connecting the two facts: `--extendedDiagnostics` showed 8.7 million instantiations for the
+whole project, `tsserver` hover latency in the analytics module measured 3.4s at p50, and
 four engineers had quietly added `// @ts-nocheck` to files that imported `track`. Two of those files
 were shipping malformed event names to production, which is the outcome the type existed to prevent.
 

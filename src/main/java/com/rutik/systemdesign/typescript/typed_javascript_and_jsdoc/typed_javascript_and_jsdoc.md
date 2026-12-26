@@ -601,7 +601,7 @@ against the same types consumers see.
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | Compiler and checker (7.0) | Reads JSDoc in `.js` under `checkJs`, emits `.d.ts` from it |
+| TypeScript | Compiler and checker (7.1) | Reads JSDoc in `.js` under `checkJs`, emits `.d.ts` from it |
 | tsc6 | The 6.0 compiler as `@typescript/typescript6` | Accepts the Closure forms 7.0 rejects, useful to diff behavior |
 | dts-buddy | `.d.ts` bundler (0.8.3) | Builds Svelte's published types from JSDoc |
 | Svelte | UI framework | Source is JavaScript with JSDoc, checked by `tsc` |

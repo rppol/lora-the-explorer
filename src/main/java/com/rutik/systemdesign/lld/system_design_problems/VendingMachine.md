@@ -3,13 +3,13 @@
 
 > **One-line analogy**: Vending Machine design is the canonical State pattern demonstration — the same physical button does completely different things depending on whether you've inserted money yet.
 
-**Mental model**: A vending machine has a small, well-defined set of states (Idle → HasMoney → ProductSelected → Dispensing → OutOfStock) and every user action (insertCoin, selectProduct, dispense, refund) has a different meaning in each state. Without State pattern, you get a tangled mass of `if/else` and `switch` inside each method. With it, each state object handles events independently — and the machine's behavior is immediately clear from the state transition diagram.
+**Mental model**: A vending machine has a small, well-defined set of states (Idle, HasMoney, ProductSelected, Dispensing, OutOfStock) and every user action (insertCoin, selectProduct, dispense, refund) has a different meaning in each state. Without State pattern, you get a tangled mass of `if/else` and `switch` inside each method. With it, each state object handles events independently — and the machine's behavior is immediately clear from the state transition diagram.
 
 **Why it matters**: Vending Machine is often the first State pattern example in interviews because the states are intuitive and the transitions are crisp. Mastering it builds the mental model for applying State pattern to less obvious domains (network connections, order workflows, game entities).
 
-**Key insight**: The `VendingMachine` class itself should be thin — just a `currentState` field and delegating every action to `currentState.handleAction()`. All logic lives in the state objects. If you find yourself adding `if (state == X)` inside the machine class, you've missed the pattern.
+**Key insight**: The `VendingMachine` class holds the balance, the selected item and the stock, but no rules of its own. Its behavior is just a `currentState` field and delegating every action to `currentState.handleAction()`. All rules live in the state objects. If you find yourself adding `if (state == X)` inside the machine class, you've missed the pattern.
 
-**Full runnable implementation:** [`VendingMachine.java`](VendingMachine.java) — 420 lines, one file, `main()` at the bottom. It demonstrates five state classes behind `VendingMachineState` with `Inventory` holding stock and change — including the `OUT_OF_STOCK` dead end and the uncalled restock path this page names as its own gap.
+**Full runnable implementation:** [`VendingMachine.java`](VendingMachine.java) — 419 lines, one file, `main()` at the bottom. It demonstrates five state classes behind `VendingMachineState` with `Inventory` holding the products and their stock and `VendingMachine` holding the balance — including the `OUT_OF_STOCK` state that only a refund leaves, and the uncalled restock path this page names as its own gap.
 
 ---
 
@@ -20,7 +20,7 @@ Design a Vending Machine system that:
 - Allows product selection from a menu
 - Dispenses the selected product and returns change
 - Handles out-of-stock scenarios gracefully
-- Supports refund at any stage
+- Supports a refund at any point between the first coin and the start of dispensing
 
 This problem is the **canonical State pattern example** — the same button press (e.g., "dispense") behaves completely differently depending on the machine's current state.
 
@@ -95,9 +95,9 @@ classDiagram
     VendingMachine o-- VendingMachineState : delegates to
 ```
 
-All five concrete states realize `VendingMachineState` and hold a back-reference to their `VendingMachine` context; the context itself holds only a single `currentState` pointer, so reassigning that one field — not a growing `if/else` — is the entire transition. The five state instances are created once in the constructor and reused for the life of the machine. Each machine builds its own five, so this is object reuse, not Flyweight (see the Patterns Used table below).
+All five concrete states realize `VendingMachineState` and hold a back-reference to their `VendingMachine` context; the context holds one `currentState` pointer, so reassigning that one field — not a growing `if/else` — is the entire transition. The five state instances are created once in the constructor and reused for the life of the machine. Each machine builds its own five, so this is object reuse, not Flyweight (see the Patterns Used table below).
 
-One field in that diagram is a deliberate demo shortcut, and you should be the one to point it out: `balance` is a `double`. Binary floating point cannot represent 0.10 or 0.25 exactly, so a run of coin insertions accumulates drift and an `==` comparison against a price eventually fails. Real money is `BigDecimal` or a `long` count of cents. The same shortcut is in `ATM.java` and `OnlineBookingSystem.java` — it keeps the listings short, and naming it is a cheap point in an interview.
+One field in that diagram is a deliberate demo shortcut, and you should be the one to point it out: `balance` is a `double`. Binary floating point cannot represent 0.10 exactly, so a run of dimes drifts: ten of them add up to 0.9999999999999999, and the balance check refuses a $1.00 item. Quarters are exact, because 0.25 is 1/4. Real money is `BigDecimal` or a `long` count of cents. The same shortcut is in `ATM.java` and `OnlineBookingSystem.java` — it keeps the listings short, and naming it is a cheap point in an interview.
 
 ---
 
@@ -127,7 +127,7 @@ public void selectProduct(String code) {
 Each method becomes an explosion of if-else. Adding a new state (e.g., `MAINTENANCE`) requires touching every method.
 
 ### With State Pattern:
-Each state class handles its own behavior. Adding `MaintenanceState` means creating one new class — no existing classes change (Open/Closed Principle).
+Each state class handles its own behavior. Adding `MaintenanceState` means one new class, plus a field and an entry method for it on `VendingMachine`. The five existing state classes do not change (Open/Closed Principle).
 
 ---
 
@@ -158,7 +158,8 @@ Singleton is **not** used here, and deliberately: `VendingMachine` has an ordina
 | PRODUCT_SELECTED | insertCoin | Error: "Already selected" |
 | PRODUCT_SELECTED | dispense | → DISPENSING → IDLE |
 | PRODUCT_SELECTED | refund | Returns balance, → IDLE |
-| DISPENSING | any | Error: "Please wait" |
+| DISPENSING | insertCoin, selectProduct | Error: "Please wait" |
+| DISPENSING | refund | Error: "Cannot refund while dispensing" |
 | DISPENSING | (internal dispense()) | Dispenses, → IDLE |
 | OUT_OF_STOCK | refund | Returns balance, → IDLE |
 
@@ -195,11 +196,17 @@ sequenceDiagram
     DS->>Inv: dispense("A1")
     DS->>VM: deductBalance(1.50)
     Note over VM: balance = $0.50 (change)
+    DS-->>C: "Dispensing Coke, returning change $0.50"
+    DS->>VM: resetBalance()
+    DS->>VM: clearSelectedItem()
+    Note over VM: balance = $0.00
     DS->>VM: setState(idleState)
-    DS-->>C: "Dispensing Coke... change $0.50"
+    DS-->>C: "Thank you!"
 ```
 
-This double-dispatch is the entire point of `VendingMachine.dispense()` always reading `currentState` fresh: the second `dispense()` call is textually identical to the first, but because `setState(dispensingState)` already ran, it now resolves to `DispensingState.dispense()` instead of looping back into `ProductSelectedState` — exactly the thin-context, no-`if/else` design the Key insight in the Intuition section promises.
+This second dispatch is the entire point of `VendingMachine.dispense()` always reading `currentState` fresh: the second `dispense()` call is textually identical to the first, but because `setState(dispensingState)` already ran, it now resolves to `DispensingState.dispense()` instead of looping back into `ProductSelectedState` — exactly the thin-context, no-`if/else` design the Key insight in the Intuition section promises.
+
+<!-- clip dispense-comes-back-through-the-same-door -->
 
 ---
 
@@ -221,19 +228,19 @@ A Java enum can hold behavior: each constant can override an abstract method in 
 In `HasMoneyState.selectProduct()` — the state that has context about balance. This is "Tell Don't Ask" — the state knows what it can do.
 
 **Q: `Inventory.restock()` exists but nothing calls it — what's missing to actually return a machine to service?**
-**Short:** a `VendingMachine.restock(code, qty)` entry point that also transitions OUT_OF_STOCK back to IDLE.
+**Short:** a `VendingMachine.restock(code, qty)` entry point that refills the slot; a waiting customer in OUT_OF_STOCK also goes back to HAS_MONEY.
 
-`Inventory.restock(code, quantity)` is fully implemented at the inventory layer, but `OutOfStockState` exposes no method that reaches it, so today the machine has no way to recover once it enters `OUT_OF_STOCK` other than a technician bypassing the state machine entirely. The fix named in Follow-Up Extensions is a `VendingMachine.restock(code, qty)` method that both calls `inventory.restock()` and explicitly transitions `OUT_OF_STOCK -> IDLE` — mirroring `ATMContext.refillCash()`, which is deliberately kept off the customer-facing `ATMStateHandler` interface for the same reason: restocking is a technician action, not a state-internal one. Until that method exists, an out-of-stock machine is a dead end reachable only by refunding and physically restocking outside the code path.
+`Inventory.restock(code, quantity)` is implemented at the inventory layer, but `VendingMachine` has no method that reaches it, so an empty slot stays empty. The machine itself is not stuck: `refund()` takes it from `OUT_OF_STOCK` back to `IDLE`, and the other products still sell. The fix is a `VendingMachine.restock(code, qty)` method that calls `inventory.restock()`. If a customer is waiting in `OUT_OF_STOCK` at that moment, the method moves the machine to `HAS_MONEY`, because the coins are still inside. A jump to `IDLE` would strand them, since `IdleState.refund()` answers "No money to refund". Keep `restock` off the `VendingMachineState` interface, as `ATMContext.refillCash()` is kept off `ATMStateHandler`: restocking is a technician action and not a button of the customer.
 
 **Q: `ProductSelectedState.dispense()` doesn't dispense anything itself — what's actually happening in that call?**
 **Short:** it switches the state to Dispensing, then re-invokes `machine.dispense()`, which now resolves differently.
 
-`ProductSelectedState.dispense()` calls `machine.setState(dispensingState)` and then calls `machine.dispense()` again — the exact same method name, called a second time in the same logical operation. Because `VendingMachine.dispense()` always delegates to whichever `currentState` is installed *right now*, and the state was just swapped to `DispensingState` a line earlier, the second call resolves to `DispensingState.dispense()` instead of looping back into `ProductSelectedState`. This double-dispatch is exactly what keeps `VendingMachine` free of `if/else` — the context never asks "which state am I in," it just always calls the current handler and trusts that a state transition already happened before the call that needs the new behavior.
+`ProductSelectedState.dispense()` calls `machine.setState(dispensingState)` and then calls `machine.dispense()` again — the exact same method name, called a second time in the same logical operation. Because `VendingMachine.dispense()` always delegates to whichever `currentState` is installed *right now*, and the state was just swapped to `DispensingState` a line earlier, the second call resolves to `DispensingState.dispense()` instead of looping back into `ProductSelectedState`. This second dispatch is exactly what keeps `VendingMachine` free of `if/else` — the context never asks "which state am I in," it just always calls the current handler and trusts that a state transition already happened before the call that needs the new behavior.
 
 **Q: `VendingMachine.balance` is a `double` — what breaks, and what's the fix?**
 **Short:** binary floating point can't represent values like 0.10 exactly, so repeated coin inserts drift.
 
-Binary floating point cannot represent decimal fractions like 0.10 or 0.25 exactly, so a sequence of coin insertions (`balance += 0.25` repeated many times) accumulates rounding error, and an `==` comparison of `balance` against a product's price can eventually fail even when the "real" amounts match. The fix is `BigDecimal` for all monetary fields, or representing balance as a `long` count of cents and avoiding floating point entirely. This is a deliberate demo shortcut the page names explicitly — the same shortcut appears in `ATM.java` and `OnlineBookingSystem.java`, and naming it unprompted is a cheap, easy point to score in an interview.
+Binary floating point cannot represent decimal fractions like 0.10 exactly, so a sequence of coin insertions accumulates rounding error. Ten times `balance += 0.10` gives 0.9999999999999999, and `balance < price` then refuses a $1.00 item that was paid in full. Quarters do not drift, because 0.25 is 1/4 and has an exact binary form. The fix is `BigDecimal` for all monetary fields, or representing balance as a `long` count of cents and avoiding floating point entirely. This is a deliberate demo shortcut the page names explicitly — the same shortcut appears in `ATM.java` and `OnlineBookingSystem.java`, and naming it unprompted is a cheap, easy point to score in an interview.
 
 **Q: Why is `VendingMachine` NOT a Singleton, unlike `ParkingLot`?**
 **Short:** Several independent machines can coexist in one process and a test needs fresh ones, so the VendingMachine class keeps a public constructor.
@@ -241,9 +248,9 @@ Binary floating point cannot represent decimal fractions like 0.10 or 0.25 exact
 `VendingMachine` has an ordinary public constructor taking an `Inventory`, so a test — or a bank of machines running in one process — can hold several independent instances simultaneously. "One machine per physical unit" is a fact about the hardware, not a reason to make the class itself globally unique in software; a vending operator's back-office system plausibly manages dozens of machine objects at once. `ParkingLot` uses a Singleton because interviewers expect it there, but the same reasoning applies: one coordinating instance per lot keeps ticket counters and spot state consistent, and an injected instance gives that without global state. Reaching for Singleton by pattern-matching on "there's one of these in real life" without checking whether the *software* needs global uniqueness is the trap this comparison is meant to catch.
 
 **Q: What happens if `insertCoin()` is called while the machine is in `DISPENSING`?**
-**Short:** `DispensingState` rejects every external action with "Please wait" until dispensing finishes internally.
+**Short:** `DispensingState` rejects the coin with "Please wait", and the machine takes coins again once `dispense()` has moved it back to IDLE.
 
-Per the Valid and Invalid Transitions table, `DISPENSING` rejects any external action — `insertCoin`, `selectProduct`, `refund` all print "Please wait" and do nothing, because the only legitimate call during this state is the internal, self-triggered `dispense()` that completes the transaction and transitions to `IDLE`. This matters because a real vending machine is physically dispensing a product during this window — accepting more coins or a refund request mid-mechanism would corrupt either the balance or the physical dispensing sequence. The State pattern makes this trivial to enforce: `DispensingState` simply doesn't implement any behavior for those calls beyond a rejection message, with zero risk of a stray `if` statement in `HasMoneyState` accidentally allowing it.
+Per the Valid and Invalid Transitions table, `DISPENSING` rejects `insertCoin` and `selectProduct` with "Please wait" and `refund` with "Cannot refund while dispensing", because the only legitimate call during this state is the internal, self-triggered `dispense()` that completes the transaction and transitions to `IDLE`. This matters because a real vending machine is physically dispensing a product during this window — accepting more coins or a refund request mid-mechanism would corrupt either the balance or the physical dispensing sequence. The State pattern makes this trivial to enforce: `DispensingState` simply doesn't implement any behavior for those calls beyond a rejection message, with zero risk of a stray `if` statement in `HasMoneyState` accidentally allowing it.
 
 **Q: Is reusing the five vending-machine state objects an example of Flyweight?**
 **Short:** No, each machine builds its own five state objects that hold a reference to it, so nothing is shared; Flyweight would share one set and pass the machine in.
@@ -251,14 +258,14 @@ Per the Valid and Invalid Transitions table, `DISPENSING` rejects any external a
 Flyweight applies when many logical "occurrences" of an object share one physical instance because they carry no per-occurrence data. Here a `HasMoneyState` object holds no fields except a final reference to its owning `VendingMachine`, and each machine builds its own five instances in the constructor, so nothing is shared between machines. That is object reuse: transitioning states is a pointer reassignment (`currentState = productSelectedState`), never an allocation, and every value a state reads (balance, selected item, stock) lives on its machine. `Inventory` and `Item` genuinely hold per-machine, per-product data (stock counts, prices) and cannot be reused even that way. Sharing one set across all machines, the textbook Flyweight form, would need the machine passed as a method parameter instead of held as a field, which is how [Flyweight](../structural/flyweight/flyweight.md) and [State](../behavioral/state/state.md) describe shared state objects.
 
 **Q: How would you add a `MaintenanceState` without changing any of the five existing state classes?**
-**Short:** create one new class implementing `VendingMachineState`; existing states and the context stay untouched.
+**Short:** Write one new class that implements `VendingMachineState`, and give the context a field and an entry method for it; the five state classes stay as they are.
 
-Because every state implements the same `VendingMachineState` interface and `VendingMachine` only ever calls `currentState.someAction(...)`, adding a sixth state means writing one new `MaintenanceState` class that implements the interface — rejecting `insertCoin`/`selectProduct`/`dispense` and defining whatever exit condition returns the machine to `IdleState`. No existing class needs a new `if (state == MAINTENANCE)` branch, because none of them know or care how many other states exist; they only know their own transition rules. This is the Open/Closed Principle the "Why State Pattern?" section demonstrates directly — the anti-pattern version (a giant `if/else` in `selectProduct()`) would require editing every single method to add the same state, which is exactly the maintenance cost State pattern eliminates.
+Because every state implements the same `VendingMachineState` interface and `VendingMachine` only ever calls `currentState.someAction(...)`, adding a sixth state means writing one new `MaintenanceState` class that implements the interface — rejecting `insertCoin`/`selectProduct`/`dispense` and defining whatever exit condition returns the machine to `IdleState`. `VendingMachine` needs two small additions: a field that holds the new state and an entry method, such as `enterMaintenance()`, that calls `setState(maintenanceState)`. Without that method nothing leads into the new state, because every other call goes to the current one. No existing state class needs a new `if (state == MAINTENANCE)` branch, because none of them know or care how many other states exist; they only know their own transition rules. This is the Open/Closed Principle the "Why State Pattern?" section demonstrates directly — the anti-pattern version (a giant `if/else` in `selectProduct()`) would require editing every single method to add the same state, which is exactly the maintenance cost State pattern eliminates.
 
 **Q: How would you add a `CreditCardState` for card-based payment, and what must it satisfy?**
 **Short:** it must implement `VendingMachineState` fully, including how "balance" behaves for a card instead of cash.
 
-A `CreditCardState` needs to implement all five `VendingMachineState` methods, but its semantics for `insertCoin` don't map cleanly — a card doesn't "insert coins," so either the interface needs an `insertCard(cardInfo)` method added (which then means every existing state also needs a no-op or rejection implementation of it), or card entry is modeled as a separate flow that transitions directly into a card-specific analogue of `HasMoneyState` once authorization succeeds. The cleaner path is usually the latter: authorize the card externally, then represent "authorized card, awaiting product selection" as its own state that mirrors `HasMoneyState`'s balance-check logic but against an authorized limit instead of a coin-accumulated balance. Either way, the interface-based contract means the *existing* five states never need to change — only the interface itself grows, or a new state slots in beside the existing ones.
+A `CreditCardState` needs to implement all five `VendingMachineState` methods, but its semantics for `insertCoin` don't map cleanly — a card doesn't "insert coins," so either the interface needs an `insertCard(cardInfo)` method added (which then means every existing state also needs a no-op or rejection implementation of it), or card entry is modeled as a separate flow that transitions directly into a card-specific analogue of `HasMoneyState` once authorization succeeds. The cleaner path is usually the latter: authorize the card externally, then represent "authorized card, awaiting product selection" as its own state that mirrors `HasMoneyState`'s balance-check logic but against an authorized limit instead of a coin-accumulated balance. With this second option the five existing states stay as they are. With the first option each of them has to answer `insertCard()`, unless the interface declares it as a `default` method that rejects the card.
 
 **Q: Why does `refund()` work from three different states (`HAS_MONEY`, `PRODUCT_SELECTED`, `OUT_OF_STOCK`) but `insertCoin()` only works from two?**
 **Short:** refund is legal wherever money is held and no purchase is committed; insertCoin only makes sense pre-selection.
@@ -276,9 +283,9 @@ The vending machine's linear progression through well-defined states, where each
 Within one machine and one process, `HasMoneyState.selectProduct()` checking stock and committing to a product is safe because nothing else touches that machine's `Inventory` concurrently. In a distributed vending network — or any distributed workflow selling from a shared, finite inventory pool — the same "check stock, then reserve" sequence becomes a check-then-act race the moment two requests can run concurrently against the same inventory record, exactly the double-booking race `OnlineBookingSystem.md` walks through for concurrent seat selection. The fix at scale is the same family of solutions: a distributed lock (one atomic Redis `SET key value NX PX <ms>`) that serializes access to one inventory slot, or optimistic locking with a version column that lets both requests proceed and rejects whichever commits second. For a plain stock count, a conditional `UPDATE inventory SET qty = qty - 1 WHERE slot = ? AND qty > 0` does the check and the reserve in one statement.
 
 **Q: Why does the demo's log print "act, then transition" (e.g., `[IDLE] Coin inserted` before `[STATE] IDLE -> HAS_MONEY`), and why does that ordering matter?**
-**Short:** each state performs its action and prints its own line, and only afterward reassigns `currentState`.
+**Short:** The coin and selection handlers call `setState()` last, so their work runs and prints under the old state; `dispense()` swaps the state first on purpose.
 
-`IdleState.insertCoin()` runs its own logic first — updating the balance and printing its confirmation line — and only as its last step calls `machine.setState(hasMoneyState)`, so the log line for the action always appears before the log line for the transition that follows it. This ordering isn't cosmetic: it reflects that the *current* state is still the one executing the method body right up until it explicitly hands off, so any side effect the old state performs (its own print statement, its own validation) genuinely happens under the old state's authority, not the new one's. Getting this backwards — transitioning first, then trying to act — would mean the action either runs under the wrong state's rules or requires the new state to somehow know what the previous caller intended, which defeats the point of each state owning its own behavior.
+`IdleState.insertCoin()` runs its own logic first — updating the balance and printing its confirmation line — and only as its last step calls `machine.setState(hasMoneyState)`, so the log line for the action always appears before the log line for the transition that follows it. This ordering isn't cosmetic: it reflects that the *current* state is still the one executing the method body right up until it explicitly hands off, so any side effect the old state performs (its own print statement, its own validation) genuinely happens under the old state's authority, not the new one's. The dispense path uses the other order on purpose: `ProductSelectedState.dispense()` calls `setState(dispensingState)` first, because its next call has to reach the new state. `DispensingState` prints its thank-you line after it has already set `IDLE`, so that line stands below `[STATE] DISPENSING → IDLE` in the log. The rule to keep is that a state does everything that needs its own rules before it hands off.
 
 ---
 
@@ -297,7 +304,7 @@ Within one machine and one process, `HasMoneyState.selectProduct()` checking sto
 
 1. **Payment methods**: Add `CreditCardState` — card inserted triggers a different payment flow
 2. **Multiple product slots**: Inventory supports multiple slots per item
-3. **Restocking interface**: Admin can trigger restock from `OutOfStockState`. Half of this already exists — `Inventory.restock(code, quantity)` is implemented but nothing calls it, and `OutOfStockState` exposes no entry point, so today the machine cannot return to service on its own. The missing piece is a `VendingMachine.restock(code, qty)` that also transitions `OUT_OF_STOCK -> IDLE`, mirroring `ATMContext.refillCash()`
+3. **Restocking interface**: Admin can trigger restock from `OutOfStockState`. Half of this already exists — `Inventory.restock(code, quantity)` is implemented but nothing calls it, and `OutOfStockState` exposes no entry point, so today an empty slot stays empty, although a refund does take the machine back to `IDLE`. The missing piece is a `VendingMachine.restock(code, qty)` that refills the slot and moves a waiting customer from `OUT_OF_STOCK` to `HAS_MONEY`, a technician method like `ATMContext.refillCash()`
 4. **Product expiry**: Items with expiry date; machine won't dispense expired items
 5. **Receipt printing**: Decorator on `DispensingState` to print receipt
 6. **Network-connected machine**: Remote monitoring of stock levels via Observer
@@ -344,4 +351,4 @@ Within one machine and one process, `HasMoneyState.selectProduct()` checking sto
   [STATE] OUT_OF_STOCK → IDLE
 ```
 
-Note the ordering in Scenario 1: the *first* coin is handled by `IdleState.insertCoin()`, which prints its own line and only then flips the state, so `[IDLE] Coin inserted` precedes `[STATE] IDLE → HAS_MONEY`. The second coin is handled by `HasMoneyState`, which prints `Added`. The same "act, then transition" order explains why `[HAS_MONEY] Selected: Coke` appears before `[STATE] HAS_MONEY → PRODUCT_SELECTED`.
+Note the ordering in Scenario 1: the *first* coin is handled by `IdleState.insertCoin()`, which prints its own line and only then flips the state, so `[IDLE] Coin inserted` precedes `[STATE] IDLE → HAS_MONEY`. The second coin is handled by `HasMoneyState`, which prints `Added`. The dispense lines differ: `ProductSelectedState` swaps the state first, and the thank-you line comes after the swap to `IDLE`. The same "act, then transition" order explains why `[HAS_MONEY] Selected: Coke` appears before `[STATE] HAS_MONEY → PRODUCT_SELECTED`.

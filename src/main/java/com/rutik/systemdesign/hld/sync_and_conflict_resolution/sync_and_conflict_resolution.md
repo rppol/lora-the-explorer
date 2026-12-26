@@ -403,7 +403,9 @@ class SyncServer:
             CREATE UNIQUE INDEX item_feed ON item (space, seq);
         """)
 
-    def push(self, client: str, space: str, mutations: list[dict]) -> None:
+    def push(self, client: str, space: str, epoch: str, mutations: list[dict]) -> None:
+        if epoch != self.epoch:
+            raise ResyncRequired(space)          # numbered against a history that is gone
         with self.db:                            # one transaction for the whole batch
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("INSERT OR IGNORE INTO space (id) VALUES (?)", (space,))
@@ -479,7 +481,7 @@ class SyncServer:
                             (up_to, space))
 ```
 
-Six details carry the correctness:
+Seven details carry the correctness:
 
 - **`last_mutation` is one number per device.** Mutations are numbered from 1 with no gaps, so
   deduplication needs one row per device and not one row per request.
@@ -495,16 +497,21 @@ Six details carry the correctness:
 - **The cursor contains an epoch.** After a restore from backup, the head moves back. Without an
   epoch, a device with cursor 900 misses everything that a server restored to 850 writes from
   851 to 900. A new epoch forces a clean start.
+- **A push carries the epoch too.** The restore also takes `last_mutation` back. The restored
+  server can expect mutation 2 while the device sends 3. The server refuses the old epoch, and
+  the client numbers its pending changes again after the bootstrap (§6.3).
+
+<!-- clip restored-feed-reuses-old-positions -->
 
 An edit to an item that no longer exists is ignored. Without that check, a late edit would
 bring back a purged item with one field in it:
 
 ```python
 server = SyncServer()
-server.push("laptop", "s", [{"n": 1, "op": "create", "id": "x", "set": {"title": "Old"}},
-                            {"n": 2, "op": "delete", "id": "x", "set": {}}])
+server.push("laptop", "s", "e1", [{"n": 1, "op": "create", "id": "x", "set": {"title": "Old"}},
+                                  {"n": 2, "op": "delete", "id": "x", "set": {}}])
 server.purge_tombstones("s", up_to=2)
-server.push("tablet", "s", [{"n": 1, "op": "patch", "id": "x", "set": {"color": "red"}}])
+server.push("tablet", "s", "e1", [{"n": 1, "op": "patch", "id": "x", "set": {"color": "red"}}])
 assert server.bootstrap("tablet", "s")["items"] == {}
 ```
 
@@ -539,7 +546,9 @@ class SyncClient:
         self.next_n += 1
 
     def push(self, lose_response: bool = False) -> None:
-        self.server.push(self.name, self.space, self.pending)
+        if self.cursor is None:
+            self.pull()                          # the push needs the epoch
+        self.server.push(self.name, self.space, self.cursor[0], self.pending)
         if lose_response:
             raise ConnectionError                # applied, but the client does not know
 
@@ -548,6 +557,7 @@ class SyncClient:
             snap = self.server.bootstrap(self.name, self.space)
             self.base, self.cursor = snap["items"], snap["cursor"]
             self._ack(snap["last_mutation"])
+            self._renumber(snap["last_mutation"])
         while True:
             try:
                 page = self.server.pull(self.name, self.space, self.cursor)
@@ -565,6 +575,11 @@ class SyncClient:
 
     def _ack(self, last: int) -> None:
         self.pending = [m for m in self.pending if m["n"] > last]
+
+    def _renumber(self, last: int) -> None:      # changes numbers only after a restore
+        for n, m in enumerate(self.pending, last + 1):
+            m["n"] = n
+        self.next_n = last + len(self.pending) + 1
 ```
 
 `view()` recomputes the screen from both layers. When a pull changes `base`, the pending
@@ -575,6 +590,33 @@ returns the last mutation id with each pull for the same purpose.
 
 `_ack` runs only when the client reaches the head. If it ran on the first page, a pending edit
 could disappear from the screen until the page with its result arrives.
+
+<!-- clip early-ack-hides-the-edit -->
+
+This is a restore from backup. The server forgets mutation 2, and the pending change 3 becomes
+the new 2:
+
+```python
+server = SyncServer()
+phone = SyncClient("phone", server, "s")
+phone.mutate("create", "x", title="A")
+phone.push(); phone.pull()
+backup = sqlite3.connect(":memory:", isolation_level=None)
+server.db.backup(backup)
+phone.mutate("patch", "x", title="B")            # confirmed, but newer than the backup
+phone.push(); phone.pull()
+phone.mutate("patch", "x", color="red")          # pending, number 3
+server.db, server.epoch = backup, "e2"           # the restore
+try:
+    phone.push()
+except ResyncRequired:
+    phone.pull()                                 # bootstrap, then new numbers
+phone.push(); phone.pull()
+assert phone.view() == {"x": {"title": "A", "color": "red"}} and not phone.pending
+```
+
+The confirmed title "B" is gone. Only a copy on a device can bring such an edit back, so decide
+in advance whether devices send confirmed data again after a restore.
 
 In a real client, `base`, `pending`, `next_n`, and `cursor` are tables in one local database.
 Write each page and its cursor in one local transaction. If the cursor is saved first and the
@@ -689,12 +731,14 @@ b = Card(((105, 0, "b"), "blue"), start.added | {("urgent", "b1")})           # 
 c = Card(start.color, start.added | {("home", "c1")})
 
 results = set()
-for order in permutations([a, b, c, a, b]):         # any order, with duplicates
+for order in permutations([a, b, c, a, b]):         # any order, with repeats
     state = start
     for update in order:
         state = state.merge(update)
     results.add(state)
 assert len(results) == 1
+assert a.merge(b).merge(c) == a.merge(b.merge(c))   # any grouping
+assert a.merge(b).merge(b) == a.merge(b)            # a repeat changes nothing
 assert results.pop().labels() == {"urgent", "home"} # b's add was not seen by the remove
 assert a.merge(b).color[1] == "blue"                # equal time: device id decides
 ```
@@ -712,8 +756,8 @@ Each part is a small CRDT:
 <!-- clip remove-takes-only-the-add-it-saw -->
 
 The three laws are commutative (`a+b = b+a`), associative (grouping does not matter), and
-idempotent (`a+a = a`). The loop checks all three because it permutes the updates and includes
-duplicates. For text, use a library. Yjs states that its document updates are "commutative,
+idempotent (`a+a = a`). The loop checks the order for one set of updates, and the two asserts
+after it check grouping and repeats. A property test does the same with random updates. For text, use a library. Yjs states that its document updates are "commutative,
 associative, and idempotent", and two peers can exchange **state vectors** so that each sends
 only what the other lacks. A state vector is a cursor with one entry per client.
 
@@ -975,8 +1019,9 @@ server cannot read the content.
 **Q: How does a client show local edits at once and still accept server changes?**
 **Short:** It keeps the last confirmed state and a list of unconfirmed changes separately, and it recomputes the screen by replaying the unconfirmed changes on each new confirmed state.
 
-This is optimistic UI with a rebase. When the server confirms change 7, the client removes it
-from the list, and the confirmed state already contains its effect. If the server refuses it,
+This is optimistic UI with a rebase. The client removes change 7 from the list after it has
+applied the last page of a pull that confirms it, so the confirmed state already contains its
+effect. If the server refuses it,
 the screen corrects itself at the next pull because the change is no longer replayed. Tell the
 user when that happens.
 
@@ -1036,7 +1081,8 @@ of a cloned device, and the correct answer is an error that forces a new registr
 **Short:** The server's sequence moves back while devices keep higher cursors, so they receive nothing until the head passes their cursor and they miss every change in between.
 
 Put an epoch in the cursor and change it with each restore. A cursor with an old epoch, or one
-above the current head, forces a resync. Devices may also hold confirmed data that the restored
+above the current head, forces a resync. The mutation counters go back too, so the client numbers
+its pending changes again after the resync. Devices may also hold confirmed data that the restored
 server lost. Decide in advance whether to upload it again, because the devices are then the
 only copy.
 

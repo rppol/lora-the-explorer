@@ -481,8 +481,9 @@ def worker_loop():
 
 An outbox relay publishes `outbox` rows to the queue and deletes them after the broker confirms
 (the outbox pattern from [Distributed Transactions](../distributed_transactions/distributed_transactions.md)).
-If you use the database as the queue (§4.4), the outbox disappears: workers claim rows with
-`SKIP LOCKED` and the claim `UPDATE` above is the whole protocol.
+If you use the database as the queue (§4.4), the outbox disappears: workers find rows with
+`SKIP LOCKED` and commit the claim before the work starts, so no row lock is held during the job.
+The lease renewal, the retries and the guarded completion stay the same.
 
 ### 6.3 Sizing the Worker Pool With Little's Law
 
@@ -503,7 +504,7 @@ Below 100% utilization the queue drains; near 100% the wait time grows sharply (
 curve in [Queueing Theory for Capacity](../../backend/queueing_theory_for_capacity/queueing_theory_for_capacity.md)). Two
 refinements matter more than the arithmetic:
 
-- **Separate pools by job size.** One 40-minute export holds a slot that could have served 500
+- **Separate pools by job size.** One 40-minute export holds a slot that could have served 240
   ten-second jobs. A short pool and a long pool, each sized by Little's Law for its own mix,
   stop long jobs from starving short ones.
 - **Autoscale on oldest-message age, not on queue depth.** Depth with a constant service time is
@@ -516,7 +517,7 @@ A retry policy has four numbers and one classification:
 ```
 delay(n)      = min(cap, base x 2^n) with full jitter: random(0, that value)
 base = 2 s, cap = 300 s, max attempts = 8
-worst-case delays before jitter: 2, 4, 8, 16, 32, 64, 128, 256 s -> 510 s, about 8.5 min
+8 attempts have 7 waits, before jitter: 2, 4, 8, 16, 32, 64, 128 s -> 254 s, about 4.2 min
 classification: timeout, 429, 503, connection reset  -> retry
                 400, 404 on an input, schema violation -> fail now, no retry
 ```
@@ -546,14 +547,16 @@ guidance for long work is a heartbeat that periodically extends the timeout, and
 
 The same shape exists everywhere under different names: a lease with a TTL on a job row, a
 Temporal activity heartbeat timeout, a Kafka consumer's poll interval. The rule does not change:
-**the holder renews while alive; expiry means "the holder stopped", never "the work was slow"**.
-Pair every lease with a fencing check on completion (the `attempt = :attempt` guard in §6.2), so
+**the holder renews while alive; expiry means "the renewals stopped", never "the work was slow"**.
+A paused or cut-off holder also stops renewing, and it can still be running. Pair every lease with a fencing check on completion (the `attempt = :attempt` guard in §6.2), so
 a worker that wakes up after its lease was reassigned cannot overwrite the new owner's result.
 That worker must not delete the message either: if the new owner dies, the message is the only
 thing that starts the job again. When the job row has its own lease, make it a little shorter than
 the visibility timeout, or the returned message finds a job that is still leased and waits again.
-That fencing idea is developed fully in
+The fencing check is developed fully in
 [Coordination and Contention](../coordination_and_contention/coordination_and_contention.md).
+
+<!-- clip redelivery-arrives-before-the-row-unlocks -->
 
 ### 6.6 Cancellation, Deadlines and Progress
 
@@ -807,7 +810,7 @@ deterministic keys, guard state transitions with conditional updates, and pass i
 external side effects such as payment calls. The engine or broker cannot do this for you.
 
 **Q: How do you size a visibility timeout for jobs whose duration varies from 10 seconds to 40 minutes?**
-**Short:** Set a moderate timeout and heartbeat to extend it while working, so expiry means the worker died, not that the job was long.
+**Short:** Set a moderate timeout and heartbeat to extend it while working, so expiry means the renewals stopped, not that the job was long.
 
 A fixed timeout either redelivers long jobs while they run or delays retries of crashed short
 jobs by 40 minutes. A heartbeat that calls `ChangeMessageVisibility` every minute keeps the lease
@@ -1034,11 +1037,12 @@ writes a manifest, so a retried attempt never mixes its parts with a dead attemp
 result is served through a 1-hour signed URL, the download pattern from
 [Large Blobs and Media Pipelines §4.7](../large_blobs_and_media_pipelines/large_blobs_and_media_pipelines.md).
 
-**4. Fairness.** A tenant may have at most 20 running exports; a worker that claims a job for a
-tenant at its cap releases it back with a short delay. One customer's scripted backfill of 5,000
+**4. Fairness.** A tenant may have at most 20 running exports; a worker that receives a job for
+a tenant at its cap sends a delayed copy of the message and deletes the original. A copy starts with
+a receive count of zero, so a wait at the cap never pushes a job to the DLQ. One customer's scripted backfill of 5,000
 exports now takes longer for that customer and no longer for anyone else.
 
-**5. Retries and DLQ.** Timeouts and replica-unavailable errors retry up to 6 times with full
+**5. Retries and DLQ.** Timeouts and replica-unavailable errors get up to 6 attempts (5 retries) with full
 jitter (base 5 seconds, cap 5 minutes); schema errors and permission failures fail immediately with
 a readable message on the operation. After 6 receives a message moves to the DLQ, which pages
 on-call when it holds more than 20 messages.

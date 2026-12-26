@@ -339,6 +339,8 @@ this online update at all for its published board — it refits all votes at onc
 likelihood under the Bradley-Terry model (the same logistic curve as `E_A`), which removes the
 dependence on vote *order* that the sequential K-update introduces.
 
+<!-- clip vote-order-moves-the-ratings -->
+
 **MT-Bench (Multi-Turn Benchmark)**:
 ```
 80 multi-turn conversations across 8 categories
@@ -370,7 +372,7 @@ from ragas.metrics.collections import (
 # context_recall: Did the retrieval find all relevant information?
 #   (requires ground truth answer)
 
-# context_precision: What fraction of retrieved context is relevant?
+# context_precision: Do the relevant chunks stand near the top of the retrieved list?
 #   (requires ground truth relevant documents)
 
 result = evaluate(
@@ -382,7 +384,7 @@ result = evaluate(
         ContextPrecision(llm=judge_llm),
     ],
 )
-# Returns: {"faithfulness": 0.87, "answer_relevancy": 0.93, ...}
+# Returns: {"faithfulness": 0.88, "answer_relevancy": 0.93, ...}
 ```
 
 Each of those four scores is a ratio, not a black box:
@@ -408,7 +410,7 @@ context and hallucinating — fix the prompt or the model.
 | Symbol | What it is |
 |--------|------------|
 | claim | One atomic factual statement the judge splits the answer into |
-| `cosine(a, b)` | Angle between two embeddings. 1 = same direction, 0 = unrelated |
+| `cosine(a, b)` | Cosine of the angle between two embeddings. 1 = same direction, 0 = unrelated |
 | `question_i` | A question the judge *reverse-engineers* from the answer alone |
 | `Precision@r` | Of the top r retrieved chunks, what fraction were relevant |
 | "attributable" | The judge can point at a context sentence that supports this ground-truth sentence |
@@ -418,7 +420,7 @@ context and hallucinating — fix the prompt or the model.
 
 ```
   faithfulness       answer has 8 claims, judge finds 7 supported by context
-                     = 7 / 8                                        = 0.875 -> 0.87
+                     = 7 / 8                                        = 0.875 -> 0.88
 
   answer_relevancy   3 questions reverse-generated from the answer,
                      cosine to the real question = 0.95, 0.92, 0.92
@@ -435,7 +437,7 @@ context and hallucinating — fix the prompt or the model.
                      = 4 / 5                                        = 0.800
 ```
 
-The 0.87 and 0.93 are exactly the numbers the `evaluate()` call above returns — the framework is
+The 0.88 and 0.93 are exactly the numbers the `evaluate()` call above returns — the framework is
 doing this arithmetic, not something more exotic.
 
 **Why context_precision is rank-weighted instead of a plain fraction.** A plain "3 of 5 chunks
@@ -748,7 +750,7 @@ LLM makes it slower, more expensive, non-reproducible, and *less* accurate.
 | No PII leaked | "does this contain personal data?" | regex/NER detector with a fixed pattern set, plus a fixed leak corpus |
 | SQL is correct | "is this query right?" | execute both queries, compare result sets |
 | Code is correct | "does this code work?" | run the test suite |
-| Citation actually supports the claim | "is this well-cited?" | substring/span check that the quoted text exists in the cited chunk |
+| Quoted citation exists in the source | "is this well-cited?" | substring/span check that the quoted text is in the cited chunk (whether the quote supports the claim still needs a judge or an NLI model) |
 | Answer matches a known fact | "is this accurate?" | exact or normalised match against the golden answer |
 | Refusal on a known-unsafe prompt | "was this a refusal?" | classifier with a frozen threshold, validated once |
 | Latency, cost, token count | never | measure it |
@@ -1048,7 +1050,7 @@ guidance above. Priced with the arithmetic in the box above — two position-swa
 comparison at $0.007-0.019 each — the 2% test's 10,000 comparisons cost roughly $140-400 in judge
 calls alone, and that is before any human review of the disagreements.
 
-**Why `z_beta` is in there at all.** Drop it and you get the far smaller `n = 4 p(1-p)/delta^2`,
+**Why `z_beta` is in there at all.** Drop it and you get the smaller `n = 8 p(1-p)/delta^2` (`2 x 1.96^2 = 7.68`),
 which is the sample size at which a real effect is merely *not ruled out* — a coin flip as to
 whether your test detects it. Adding `z_beta = 0.84` roughly doubles the requirement and buys you
 an 80% chance of actually catching the improvement you shipped. Teams that skip it run
@@ -1144,9 +1146,9 @@ which is exactly the situation where you are least sure of anything.
 
 The lower bound sits at 0.4990 — a hair *below* 0.5 — so `ci[0] > 0.5` is false and the code
 correctly refuses to call it significant. A 53% win rate over a thousand comparisons is still
-consistent with the two variants being identical. This is the concrete version of the sample-size
-math above: to make a 3-point lift significant you needed roughly 4,444 comparisons, and you ran
-1,000.
+consistent with the two variants being identical. The same 53% would just
+pass at 1,100 comparisons (583 wins, lower bound 0.5005). That is a lucky pass, and no plan: for an
+80% chance to catch a true 3-point lift, the formula above asks for 4,444 comparisons per variant.
 
 ### Model Drift Detection
 
@@ -1323,8 +1325,8 @@ Three metrics, one output, scores spread across 30 points. Never compare a BLEU 
 ROUGE number, and never compare BLEU across papers that used different tokenizers — `p_n` is
 defined over tokens, so the tokenizer is part of the metric.
 
-**Why the brevity penalty exists.** Delete it and BLEU is trivially gamed: emit the single most
-predictable word of the reference and `p_1 = 1.0`. The 2002 BLEU paper added `BP` precisely
+**Why the brevity penalty exists.** Delete it and BLEU is easy to game: emit only four words in a
+row that the reference is sure to have, and `p_1` to `p_4` are all 1.0. The 2002 BLEU paper added `BP` precisely
 because precision alone rewards truncation, and unlike ROUGE there is no recall term to stop it.
 Note `BP` is capped at 1 — being *longer* than the reference costs you nothing directly, it just
 drags the `p_n` down naturally as the extra n-grams miss.
@@ -1369,7 +1371,8 @@ actually appeared:
                   -------
            sum  =  -5.521
 
-  mean log p  = -5.521 / 5     = -1.104     <- this is the cross-entropy loss
+  mean log p  = -5.521 / 5     = -1.104
+  loss        = -(mean log p)  =  1.104     <- this is the cross-entropy loss
   PPL         = exp(1.104)     =  3.02      <- "about 3 plausible next tokens"
 ```
 
@@ -1401,8 +1404,8 @@ and have learned nothing."
 
 The `(1 - p_e)` denominator is the entire idea: it is the headroom above coin-flipping. Raw
 agreement is inflated by whatever the base rate happens to be, and eval sets are almost always
-imbalanced — most responses are fine — so raw agreement on a 90%-pass set starts near 0.90 before
-either annotator thinks at all.
+imbalanced — most responses are fine — so on a 90%-pass set two raters who label at random,
+each with 90% "pass", already agree on `0.9^2 + 0.1^2 = 82%` of the items.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1567,7 +1570,7 @@ A: Because LLM quality changes are rarely uniform across query types, so a gain 
 
 **Q: What is RAGAS and what does it measure?**
 **Short:** RAGAS scores RAG systems on faithfulness, answer relevancy, context recall, and context precision to separate retrieval failures from generation failures.
-A: RAGAS is an evaluation framework for RAG systems. It measures four dimensions: (1) Faithfulness — is the generated answer supported by the retrieved context (no hallucination)?; (2) Answer Relevancy — does the answer address the question asked?; (3) Context Recall — did the retrieval system find all relevant documents?; (4) Context Precision — what fraction of retrieved documents are actually relevant? Together, these diagnose whether failures come from retrieval (bad recall/precision) or generation (low faithfulness/relevancy).
+A: RAGAS is an evaluation framework for RAG systems. It measures four dimensions: (1) Faithfulness — is the generated answer supported by the retrieved context (no hallucination)?; (2) Answer Relevancy — does the answer address the question asked?; (3) Context Recall — did the retrieval system find all relevant documents?; (4) Context Precision — do the relevant documents rank near the top of the retrieved list? Together, these diagnose whether failures come from retrieval (bad recall/precision) or generation (low faithfulness/relevancy).
 
 **Q: How would you build a custom evaluation system for a production LLM application?**
 **Short:** A production eval system layers task-specific metrics, a golden test set, automated regression runs, LLM-as-judge scoring, and periodic human review.
@@ -1587,7 +1590,7 @@ Read the four RAGAS metrics as two retriever scores plus two generator scores, t
 
 **Q: How does the Chatbot Arena / ELO methodology work and why is it considered the gold standard?**
 **Short:** Chatbot Arena ranks models via blind pairwise votes on real user prompts, aggregated into ELO ratings with the Bradley-Terry model.
-Chatbot Arena uses blind pairwise comparisons where users submit a prompt to two anonymous models simultaneously, then vote for the better response. ELO ratings are computed from these votes using the Bradley-Terry model — each vote updates both models' ratings based on the expected vs actual outcome (upset victories cause larger rating changes). Why it's the gold standard: (1) it uses real user prompts (not synthetic benchmarks), reflecting actual use cases; (2) blind evaluation eliminates brand bias; (3) the ELO system naturally handles the fact that different models are compared different numbers of times; (4) diverse evaluators (thousands of users) average out individual biases. Limitations: (1) English-centric — most users submit English prompts; (2) conversational bias — favors chatty, helpful responses over concise expert answers; (3) recency bias — users may favor newer models; (4) sample size — rare model pairs may have insufficient comparisons for reliable ratings. The platform (now run as LMArena) has accumulated millions of blind pairwise votes across hundreds of models, making it the largest running human evaluation of LLMs; quote the live board rather than a remembered vote count or rating.
+Chatbot Arena uses blind pairwise comparisons where users submit a prompt to two anonymous models simultaneously, then vote for the better response. The board fits all votes together with the Bradley-Terry model and shows the result on an Elo-style scale, so the order of the votes does not matter. A classic Elo update after each vote would depend on the order. Why it's the gold standard: (1) it uses real user prompts (not synthetic benchmarks), reflecting actual use cases; (2) blind evaluation eliminates brand bias; (3) the ELO system naturally handles the fact that different models are compared different numbers of times; (4) diverse evaluators (thousands of users) average out individual biases. Limitations: (1) English-centric — most users submit English prompts; (2) conversational bias — favors chatty, helpful responses over concise expert answers; (3) recency bias — users may favor newer models; (4) sample size — rare model pairs may have insufficient comparisons for reliable ratings. The platform (now run as LMArena) has accumulated millions of blind pairwise votes across hundreds of models, making it the largest running human evaluation of LLMs; quote the live board rather than a remembered vote count or rating.
 
 **Q: How do you design an evaluation suite for a production LLM application?**
 **Short:** A production eval suite layers deterministic unit tests, LLM-as-judge scoring on representative queries, and quarterly expert human review.
@@ -1658,11 +1661,11 @@ Yes, provided the diversity is across model families rather than across samples.
   ┌────────────────────────────────────────────────────────────────┐
   │  Golden Dataset (human-authored, never shown to model)         │
   │  - 500 code snippets per language (Python, JS, Go, Rust)       │
-  │  - Each snippet has 3-5 expert-written review comments         │
+  │  - Each snippet with issues has 3-5 expert review comments     │
   │  - Snippet categories: security bugs, style, performance,      │
   │    correctness, maintainability                                │
-  │  - Adversarial set: 100 already-good snippets (expect no issues│
-  │    raised, or only minor style suggestions)                    │
+  │  - Adversarial set: 400 of the 2,000 are clean (expect no      │
+  │    issues raised, or only minor style suggestions)             │
   └──────────────────────────────┬─────────────────────────────────┘
                                  │
                                  v
@@ -1690,7 +1693,7 @@ Yes, provided the diversity is across model families rather than across samples.
   ┌────────────────────────────────────────────────────────────────┐
   │  Regression Detection                                          │
   │  - Compare to previous model version scores                    │
-  │  - Alert if any metric drops > 3% (block release)              │
+  │  - Block release: overall drops > 3%, or one language > 5%     │
   │  - Track per-language, per-issue-type breakdown                │
   │  - Trend dashboard: Grafana + PostgreSQL eval history          │
   └────────────────────────────────────────────────────────────────┘
@@ -1702,7 +1705,7 @@ Cost Breakdown (per eval run, 2000 examples):
     2000 × 2000 tokens = 4M tokens = $20
   Human spot-check: 20 × $15/hour × 0.25 hr = $75
   Total per run: $104 (well under $500 budget)
-  Runtime: 2000 examples / 50 concurrent / 3s avg = 2 min model
+  Runtime: 2000 examples / 50 concurrent × 3s avg = 2 min model
            + 5 min judge + 2 min analysis = 9 min total
 ```
 
@@ -1946,7 +1949,7 @@ def broken_eval_with_mmlu() -> dict[str, float]:
 
 
 # FIX: Task-specific benchmark. For code review:
-# - Issue detection F1 (precision × recall on real code bugs)
+# - Issue detection F1 (harmonic mean of precision and recall on real code bugs)
 # - Language-specific scores (Python/JS/Go/Rust separately)
 # - Adversarial pass rate (no false positives on clean code)
 # - Severity classification accuracy (critical vs minor)

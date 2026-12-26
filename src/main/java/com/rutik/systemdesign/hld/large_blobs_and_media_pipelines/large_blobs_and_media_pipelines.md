@@ -96,8 +96,8 @@ mobile network will fail. Large transfers are split into independently retryable
 dropped connection costs one part, not the whole file.
 
 **Keys are server-generated and immutable.** The server chooses the object key (usually from
-an asset ID or a content hash), and an object is never overwritten in place. New content gets
-a new key. Immutability makes CDN caching trivially correct and makes "which version is this?"
+an asset ID or a content hash), and the bytes under a key never change. A retried processing step
+may write the same bytes to the same key again. New content gets a new key. Immutability makes CDN caching trivially correct and makes "which version is this?"
 a non-question.
 
 **Garbage is the default outcome.** Abandoned sessions, half-finished multipart uploads,
@@ -253,8 +253,8 @@ sequenceDiagram
     Q->>W: deliver event
     W->>S: HEAD object, read size and checksum
     W->>D: UPDATE status UPLOADED WHERE status PENDING
-    Note over W,D: zero rows updated means a duplicate event,<br/>which is a no-op, not an error
-    W->>Q: enqueue processing job
+    Note over W,D: zero rows updated means a duplicate event,<br/>which is not an error
+    W->>Q: enqueue processing job if status is UPLOADED
 ```
 
 The client never sends a byte to the API. The API's only knowledge that the bytes exist comes
@@ -378,14 +378,14 @@ prefixes" (§10), not "how many app servers do I need for bytes".
 ### 6.2 Part Size Is a Formula, Not a Guess
 
 Two constraints bound the part size for S3 multipart: at most 10,000 parts, and parts of 5 MiB
-to 5 GiB (except the last).
+to 5 GiB (the last part may be smaller).
 
 ```
 min_part = max(5 MiB, ceil(object_size / 10,000))
 
 2 GB video     : ceil(2,000,000,000 / 10,000) = 200 KB  -> floor wins: 5 MiB  -> 382 parts
 100 GB export  : ceil(100 x 10^9 / 10,000)    = 10 MB   -> choose 16 MiB      -> 5,961 parts
-48.8 TiB max   : 48.8 TiB / 10,000            = 5.0 GiB -> exactly the part ceiling
+largest object : 10,000 parts x 5 GiB          = 48.83 TiB -> the 48.8 TiB limit of S3
 ```
 
 Above the floor, the part size is a tradeoff between three costs:
@@ -451,6 +451,8 @@ CREATE INDEX assets_pending_expiry ON assets (upload_expires_at) WHERE status = 
 ```
 
 ```python
+s3 = boto3.client("s3", config=Config(signature_version="s3v4"))   # signs If-None-Match too
+
 def create_upload(user, declared_size, declared_type):
     check_quota(user, declared_size)                       # pre-check, not the final word
     asset_id = uuid4()
@@ -460,27 +462,40 @@ def create_upload(user, declared_size, declared_type):
                "upload_expires_at) VALUES (%s, %s, %s, %s, %s)",
                (asset_id, user.id, key, declared_size, expires))
     url = s3.generate_presigned_url("put_object",
-        Params={"Bucket": RAW_BUCKET, "Key": key}, ExpiresIn=15 * 60)
+        Params={"Bucket": RAW_BUCKET, "Key": key, "IfNoneMatch": "*"},  # write once
+        ExpiresIn=15 * 60)                                 # the client sends If-None-Match: *
     return {"assetId": asset_id, "uploadUrl": url}
 
 def on_object_created(event):                              # consumer of the storage event
     key = event["key"]
     head = s3.head_object(Bucket=RAW_BUCKET, Key=key,
                           ChecksumMode="ENABLED")          # storage's facts; returns the checksum
-    rows = db.execute(
+    db.execute(
         "UPDATE assets SET status = 'UPLOADED', actual_size = %s, checksum = %s "
         "WHERE object_key = %s AND status = 'PENDING'",    # idempotent transition
         (head["ContentLength"], head.get("ChecksumCRC64NVME"), key))
-    if rows == 0:
-        return                                             # duplicate event or unknown key
-    enqueue("process_asset", key=key)                      # async, outside any request
+    db.commit()                                            # before the job can read the row
+    status = db.scalar("SELECT status FROM assets WHERE object_key = %s", (key,))
+    if status == "UPLOADED":                               # no job has claimed it yet
+        enqueue("process_asset", key=key)                  # a repeated event sends the job again
 ```
 
 The `WHERE status = 'PENDING'` clause is what makes the at-least-once storage event safe: S3
 documents that event notifications are delivered at least once, typically in seconds and
 sometimes a minute or longer, so the finalizer will see duplicates and must treat a zero-row
-update as success. It is the same conditional-write discipline as
+update as success. The enqueue depends on the status, not on the row count: if the finalizer
+crashes after the `UPDATE`, the row says `UPLOADED` without a job, and the redelivered event sends
+it. The job starts with `UPDATE ... SET status = 'PROCESSING' WHERE status = 'UPLOADED'`, so only
+one of two copies of a job wins the claim. A worker that dies after the claim leaves the row in
+`PROCESSING`. Give the claim a lease, so that a retry can take it over
+([Long-Running Tasks §6.5](../long_running_tasks_and_workflows/long_running_tasks_and_workflows.md)). It is the same conditional-write discipline as
 [Coordination and Contention §6.2](../coordination_and_contention/coordination_and_contention.md).
+
+The URL also stores an object only once. Without a condition, the client can send other bytes with the same
+URL until it expires, even after the malware scan has passed. With `If-None-Match: *`, S3 writes
+the key only when no object exists there, and answers a later `PUT` with 412. A client that lost
+the first answer and gets 412 knows that its upload is already stored.
+
 The final quota and type checks run in the processing job against `actual_size` and the sniffed
 type (§6.6), never against the declared values.
 
@@ -687,9 +702,12 @@ domain with `Content-Disposition: attachment` for anything not rendered as media
 
 **A processing trigger that triggers itself.** *Broken:* a function subscribed to every
 `ObjectCreated` event in a bucket writes thumbnails back into the same bucket, each thumbnail
-creates an event, and the function runs on its own output until concurrency or the bill stops it.
-AWS documents this loop explicitly. *Fix:* write derivatives to a separate bucket, or scope the
-notification to the `raw/` prefix only.
+creates an event, and the function runs on its own output until a limit or the bill stops it.
+AWS documents this loop. AWS Lambda's loop detection breaks a chain after about 16 calls when the
+function uses a supported SDK; a worker of your own has no such stop. *Fix:* write derivatives to
+a separate bucket, or scope the notification to the `raw/` prefix only.
+
+<!-- clip each-thumbnail-starts-another-job -->
 
 **Hot prefixes returning 503 Slow Down.** *Broken:* keys are written as
 `uploads/2026-11-25/{id}`, so every write on a given day lands on one prefix. When a prefix that
@@ -789,7 +807,7 @@ clean up.
 
 S3 documents at-least-once delivery for event notifications, usually in seconds and sometimes a
 minute or longer. Make the finalizer a conditional transition that treats zero updated rows as
-success, write derivatives to deterministic keys so a rerun overwrites rather than adds, and send
+success and sends the job as long as the row still says `UPLOADED`, write derivatives to deterministic keys so a rerun overwrites rather than adds, and send
 user notifications only from the transition that actually changed state.
 
 **Q: What does a presigned URL authorize, and how do you limit the damage if one leaks?**
@@ -797,7 +815,8 @@ user notifications only from the transition that actually changed state.
 
 Anyone who holds the URL can use it, as many times as they like, until it expires; S3 allows up
 to 7 days with SigV4 and never longer than the signing credentials. Scope it to one key and one
-method, expire it in minutes for uploads that take minutes, use a presigned `POST` policy with
+method, expire it in minutes for uploads that take minutes, sign `If-None-Match: *` so that an
+upload cannot replace an object that is already there, use a presigned `POST` policy with
 `content-length-range` when you need a hard size cap, and deny old signatures with the
 `s3:signatureAge` condition if you need a bucket-wide ceiling.
 
@@ -882,7 +901,7 @@ content and long only for public, moderated assets.
 storage and the CDN move bytes. Revisit any design where a file's size appears in your API's
 capacity math.
 
-**Generate keys on the server and never overwrite.** Use `raw/{asset_id}` for originals and
+**Generate keys on the server and never put new content under an old key.** Use `raw/{asset_id}` for originals and
 `derived/{asset_id}/{rendition}/{params_hash}` for outputs. Immutable keys make caching correct
 and retries idempotent.
 
@@ -974,7 +993,7 @@ upload by hours.
 
 **2. Finalizer as the only writer of `UPLOADED`.** It consumes `ObjectCreated` events, reads the
 real size and checksum with `HEAD`, and runs the conditional update from §6.3. Duplicate events
-update zero rows and are acknowledged.
+update zero rows, and they send the job again only while the row still says `UPLOADED`.
 
 **3. Processing as jobs, not requests.** Each upload enqueues a job: malware scan and type sniff,
 then for photos three resized variants, for videos a probe followed by three renditions and

@@ -61,13 +61,13 @@ stateDiagram-v2
 *Three states cycle continuously — CLOSED to OPEN to HALF_OPEN to CLOSED — and a failed probe in HALF_OPEN sends the breaker back to OPEN instead of resetting.*
 
 **CLOSED (normal operation)**
-All requests flow through. The circuit breaker monitors the failure rate over a sliding window. When the failure rate exceeds `failureRateThreshold` (default: 50%) over at least `minimumNumberOfCalls` (default: 100), the circuit transitions to OPEN.
+All requests flow through. The circuit breaker monitors the failure rate over a sliding window. When the failure rate reaches `failureRateThreshold` (default: 50%) over at least `minimumNumberOfCalls` (default: 100), the circuit transitions to OPEN.
 
 **OPEN (failure detected)**
 All requests are immediately rejected with `CallNotPermittedException` without calling the downstream service. The circuit stays open for `waitDurationInOpenState` (default: 60 seconds). This gives the downstream service time to recover without being hammered with requests.
 
 **HALF_OPEN (probing for recovery)**
-After the wait duration expires, the circuit allows `permittedNumberOfCallsInHalfOpenState` (default: 10) probe requests through. If the failure rate among those probes is below the threshold, the circuit transitions back to CLOSED. If it is still above, the circuit returns to OPEN for another wait cycle.
+After the wait duration expires, the circuit allows `permittedNumberOfCallsInHalfOpenState` (default: 10) probe requests through. If the failure rate among those probes is below the threshold, the circuit transitions back to CLOSED. If it is equal to the threshold or above it, the circuit returns to OPEN for another wait cycle.
 
 ### Sliding Window Types
 
@@ -192,7 +192,7 @@ flowchart LR
     class ROOT base
     class CT,RT,SC,OW mathOp
 ```
-*Each inner timeout must fire strictly before the one that wraps it: the 5s read timeout must trip before the 10s SDK budget expires, and the circuit breaker's 2s slow-call threshold must trip before the 5s read timeout — otherwise slow-call protection never engages (Pitfall 4, §10).*
+*Each inner timeout must fire strictly before the one that wraps it: the 5s read timeout must trip before the 10s SDK budget expires, and the circuit breaker's 2s slow-call threshold must be below the 5s read timeout. The threshold is not a timer: the breaker measures each call when it ends, so with a threshold above the read timeout no call ever counts as slow (Pitfall 4, §10).*
 
 ---
 
@@ -282,7 +282,7 @@ to recover unbothered.
                               4 or fewer failures -> back to CLOSED
 ```
 
-Drop `minimumNumberOfCalls` to its default of 100 on a low-traffic service and the opposite
+Raise `minimumNumberOfCalls` from 20 to its default of 100 on a low-traffic service and the opposite
 failure appears: 30 failures out of 30 calls is a 100% failure rate the breaker never acts on,
 because it is still waiting for call number 100. The minimum is a statistical-significance
 guard in both directions.
@@ -311,11 +311,11 @@ BROKEN — fixed delay causes synchronized retry storms:
 
 ```java
 // BROKEN: all clients that started failing at t=0 will retry at exactly
-// t+1s, t+2s, t+3s. When the service restarts, a thundering herd of
+// t+1s and t+2s. When the service restarts, a thundering herd of
 // synchronized retries arrives, immediately overloading the recovering service.
 RetryConfig broken = RetryConfig.custom()
     .maxAttempts(3)
-    .waitDuration(Duration.ofSeconds(1))  // fixed delay: t+1s, t+2s, t+3s
+    .waitDuration(Duration.ofSeconds(1))  // fixed delay: 3 attempts = the call and 2 retries
     .retryExceptions(IOException.class)
     .build();
 ```
@@ -333,7 +333,7 @@ FIX — jitter desynchronizes retries. Note carefully which *kind* of jitter eac
 // already-capped interval, so a drawn delay can exceed maxInterval by up to 1.5x.
 //   attempt 1: uniform( 50ms, 150ms)
 //   attempt 2: uniform(100ms, 300ms)
-//   attempt 3: uniform(200ms, 600ms)
+// maxAttempts(3) has 2 waits. A third wait would be uniform(200ms, 600ms).
 // That is bounded jitter — good enough for most services, and it keeps a
 // minimum wait, but it spreads clients less than full jitter does.
 
@@ -375,16 +375,15 @@ it just moves that instant further out.
 | `min(cap, base * 2^attempt)` | The ceiling actually in force for this attempt |
 | `random(0, ceiling)` | Full jitter. Uniform pick, so the expected delay is half the ceiling |
 
-**Walk one example.** The three attempts full jitter allows here, and where clients land:
+**Walk one example.** `maxAttempts(3)` is the original call and two retries, so there are two waits:
 
 ```
                  base x 2^attempt    ceiling after cap    delay drawn from   mean delay
   attempt 0       100 x 1 =  100          100 ms          [0, 100)             50 ms
   attempt 1       100 x 2 =  200          200 ms          [0, 200)            100 ms
-  attempt 2       100 x 4 =  400          400 ms          [0, 400)            200 ms
 
-  worst-case added latency :  100 + 200 + 400 =  700 ms
-  expected added latency   :   50 + 100 + 200 =  350 ms
+  worst-case added latency :  100 + 200 =  300 ms
+  expected added latency   :   50 + 100 =  150 ms
 
   10,000 clients all failing at t=0, attempt 0:
     fixed delay 1s  ->  all 10,000 arrive in the same millisecond at t=1000ms
@@ -578,8 +577,8 @@ public class ResilientPaymentService {
 // Why all three timeouts are necessary:
 // 1. Connect timeout: prevents hanging during TCP handshake (firewall drop)
 // 2. Read timeout: prevents hanging waiting for a slow response after connecting
-// 3. Circuit breaker slow-call threshold: counts slow calls as failures even if
-//    they eventually succeed, to trip the breaker before the retry/timeout layer does
+// 3. Circuit breaker slow-call threshold: counts a call as slow when it ends after more
+//    than 2s, also when it succeeds. Many slow calls open the breaker, no timer fires
 
 OkHttpClient httpClient = new OkHttpClient.Builder()
     .connectTimeout(2, TimeUnit.SECONDS)   // TCP connect must complete in 2s
@@ -745,7 +744,9 @@ The following is a composite of a recurring failure pattern, not a specific publ
 
 ### Pitfall 2: Circuit Breaker Without Fallback (Cascading Failure)
 
-A team deployed circuit breakers on all downstream calls but did not implement fallbacks. When the product recommendation service went down, the circuit breaker opened correctly and stopped calling the service. However, the API returned a 500 error to all clients because no fallback was configured. The 500s triggered the circuit breaker on the API gateway level, which then marked the entire product API as degraded. The recommendation service being down brought down the product catalog. The fix: always test the fallback path in staging with a chaos engineering tool before deploying circuit breakers.
+A team deployed circuit breakers on all downstream calls but did not implement fallbacks. When the product recommendation service went down, the circuit breaker opened correctly and stopped calling the service. However, the API returned a 500 error to all clients because no fallback was configured. The 500s triggered the circuit breaker on the API gateway level, which then marked the entire product API as degraded and stopped all calls to it, catalog requests included. The recommendation service being down brought down the product catalog. The fix: catch the failed or rejected call and return the catalog data without recommendations, so the gateway sees a 200. Test this fallback path in staging with a chaos engineering tool before deploying circuit breakers.
+
+<!-- clip one-fallback-gap-trips-two-breakers -->
 
 ### Pitfall 3: Forgetting `minimumNumberOfCalls` (Flapping Circuit Breaker)
 
@@ -863,12 +864,12 @@ resilience4j:
 **Q: What are the three states of a circuit breaker and what triggers each transition?**
 **Short:** CLOSED trips to OPEN on high failure rate, OPEN moves to HALF_OPEN after a wait duration, and probes decide the next state.
 
-CLOSED is the normal state where all requests pass through; it transitions to OPEN when the failure rate exceeds the threshold over the minimum required calls. OPEN rejects all requests immediately without calling the downstream service; it transitions to HALF_OPEN after the `waitDurationInOpenState` expires. HALF_OPEN allows a limited number of probe calls through; it transitions back to CLOSED if the probe failure rate is below the threshold, or back to OPEN if it is still above. The most commonly forgotten transition is HALF_OPEN back to OPEN, which requires the probe calls to still be failing.
+CLOSED is the normal state where all requests pass through; it transitions to OPEN when the failure rate reaches the threshold over the minimum required calls. OPEN rejects all requests immediately without calling the downstream service; it transitions to HALF_OPEN after the `waitDurationInOpenState` expires. HALF_OPEN allows a limited number of probe calls through; it transitions back to CLOSED if the probe failure rate is below the threshold, or back to OPEN if it is equal to the threshold or above it. The most commonly forgotten transition is HALF_OPEN back to OPEN, which requires the probe calls to still be failing.
 
 **Q: Why is fixed-delay retry dangerous in distributed systems?**
 **Short:** Fixed-delay retry synchronizes every client's retry into a thundering herd against a recovering service.
 
-Fixed-delay retry causes synchronized retry storms. If 10,000 clients all encounter a failure at the same time (e.g., a brief service restart), they all retry at exactly t+1s, t+2s, t+3s. This creates a thundering herd that can overwhelm the recovering service with 10,000 simultaneous requests every second, potentially preventing it from ever recovering. The fix is exponential backoff with full jitter, which desynchronizes retries by randomizing the delay across the range [0, exponential_cap].
+Fixed-delay retry causes synchronized retry storms. If 10,000 clients all encounter a failure at the same time (e.g., a brief service restart), they all retry at exactly t+1s, then t+2s, and so on. This creates a thundering herd that can overwhelm the recovering service with 10,000 simultaneous requests every second, potentially preventing it from ever recovering. The fix is exponential backoff with full jitter, which desynchronizes retries by randomizing the delay across the range [0, exponential_cap].
 
 **Q: What is the difference between COUNT_BASED and TIME_BASED sliding windows?**
 **Short:** COUNT_BASED tracks the last N calls regardless of time, while TIME_BASED ages calls out on a fixed clock.

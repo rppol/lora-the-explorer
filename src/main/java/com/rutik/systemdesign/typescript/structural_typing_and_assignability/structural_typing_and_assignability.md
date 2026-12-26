@@ -589,7 +589,7 @@ set, and `noUncheckedIndexedAccess` when the keys are genuinely dynamic.
 
 | Tool | Role | Relevance to assignability |
 |------|------|---------------------------|
-| TypeScript | The compiler and checker (7.0, native Go binary) | Owns the relation; `--checkers` parallelises it |
+| TypeScript | The compiler and checker (7.1, native Go binary) | Owns the relation; `--checkers` parallelises it |
 | tsc6 | The 6.0 binary shipped as `@typescript/typescript6` | The 6.0 Compiler API that ts-morph and typescript-eslint load by default |
 | typescript-eslint | Type-aware linting (8.77.0) | `no-unsafe-assignment` catches `any` crossing boundaries |
 | ts-morph | Programmatic AST and type manipulation | Queries checker assignability results in codemods |

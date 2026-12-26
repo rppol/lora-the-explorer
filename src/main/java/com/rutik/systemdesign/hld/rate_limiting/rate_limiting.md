@@ -204,46 +204,60 @@ class LeakyBucket:
         leaked = int(elapsed * self.leak_rate)
         for _ in range(min(leaked, len(self.queue))):
             process(self.queue.popleft())
-        self.last_leak = now
+        self.last_leak = now            # drops the unused part of a request, see below
 ```
 
-**What this actually says.** "Work out how many requests the drain could have processed while you weren't looking, process exactly that many, and drop anything that arrives while the queue is already full."
+**What this actually says.** "Work out how many requests the drain could have processed while you weren't looking, process up to that many, and drop anything that arrives while the queue is already full."
 
 Token bucket and leaky bucket use the same lazy clock trick, but they meter opposite ends: token bucket credits *permission* to enter, leaky bucket credits *service* on the way out. That is why one produces bursts and the other cannot.
 
 | Symbol | What it is |
 |--------|------------|
 | `capacity` | Maximum queue depth — `20` in the diagram. Requests beyond this are dropped, not delayed |
-| `leak_rate` | Requests drained per second — `5/s`. The constant output rate the downstream sees |
+| `leak_rate` | Requests drained per second, `5/s` |
 | `elapsed` | Seconds since `_leak` last ran |
 | `elapsed * leak_rate` | How many requests the drain owes for that interval |
 | `int(...)` | Floor to a whole request — you cannot process 12.5 requests |
 | `min(leaked, len(queue))` | Never drain more than is actually queued |
 
-**Walk one example.** The diagram's bucket (`capacity = 20`, `leak_rate = 5/s`) hit by a burst of 20, then left alone:
+**Walk one example.** The diagram's bucket (`capacity = 20`, `leak_rate = 5/s`) hit by a burst of 20. The next request arrives after 2.5 s:
 
 ```
   t = 0.0s   20 requests arrive at once
              queue = 20 (exactly at capacity)
              requests 21, 22, ... -> dropped immediately
 
-  t = 2.5s   _leak() runs
+  t = 2.5s   the next arrival calls _leak()
              elapsed = 2.5 s
              leaked  = int(2.5 x 5) = int(12.5) = 12
-             process min(12, 20) = 12
+             process min(12, 20) = 12, all in this one call
              queue   = 20 - 12 = 8
 
-  Drain time for the full queue:
+  Drain time for the full queue, when a timer drains it:
              capacity / leak_rate = 20 / 5 = 4.0 s
 
   Worst-case latency for the request at the back of a full queue:
              4.0 s of pure waiting -- it is never rejected, just late.
 ```
 
-Two things fall out of this arithmetic. First, the output rate is `5/s` no matter what the input looked like — a 20-request burst and a 20-request trickle produce identical downstream load, which is the whole point of a traffic shaper. Second, note the `int()`: the code floors the leak but then sets `last_leak = now`, silently discarding the `0.5` request of credit. Over many small intervals that rounding makes the effective drain slightly slower than `leak_rate`. A production implementation carries the fractional remainder forward instead of advancing `last_leak` all the way.
+This lazy code has two faults, because `_leak()` runs only when a request arrives. First, the output is not smooth: after 2.5 s without an arrival, one call sends 12 requests downstream together. Second, the `int()` rounds the credit down and `last_leak = now` then drops the rest. With an arrival every 0.1 s, each call computes `int(0.1 x 5) = 0` and sets the clock to now, so a full queue never drains and every new request is refused.
+
+A traffic shaper drains on a timer that no arrival touches:
+
+```python
+def drain(self):                        # runs in its own thread
+    while True:
+        sleep(1 / self.leak_rate)       # 0.2 s at 5 requests/s
+        if self.queue:
+            process(self.queue.popleft())
+```
+
+With this thread, delete the `_leak()` call in `add_request`, or both will drain the queue. If you keep the lazy version as a meter that only accepts or refuses, carry the rest forward: `self.last_leak += leaked / self.leak_rate`.
+
+<!-- clip every-arrival-erases-the-drain-credit -->
 
 #### Pros
-- Guarantees a constant, smooth output rate — ideal for systems sensitive to traffic spikes
+- Smooth output that never goes above the leak rate, when a timer drains the queue — ideal for systems sensitive to traffic spikes
 - Prevents downstream overload by acting as a traffic shaper
 - Simple conceptual model
 
@@ -401,14 +415,18 @@ Watch how the weight decays as the current window advances, holding the counts f
   t = 01:15   elapsed 15s   weight 0.75   est = 36 + 63.0 =  99.0  allow
   t = 01:30   elapsed 30s   weight 0.50   est = 36 + 42.0 =  78.0  allow
   t = 01:45   elapsed 45s   weight 0.25   est = 36 + 21.0 =  57.0  allow
-  t = 02:00   elapsed 60s   weight 0.00   est = 36 +  0.0 =  36.0  allow
+  t = 01:59   elapsed 59s   weight 0.02   est = 36 +  1.4 =  37.4  allow
+
+  At 02:00 the next window starts: 84 drops out, and 36 is the previous count.
 
   The previous window's influence fades smoothly to zero instead of
   vanishing all at once -- which is exactly the boundary spike the
   fixed window counter suffers.
 ```
 
-The `1 - elapsed / window_size` term is the entire fix. Set it to `0` and you have a fixed window counter, with the `2x` boundary burst back. Set it to `1` and the previous window never expires, so a client is throttled forever by traffic it sent minutes ago. The linear decay in between is the uniform-arrival assumption made concrete, and it is why the error stays under `1%` for evenly spread traffic but can under-count a client who crammed all `84` previous requests into the final second of that window.
+The `1 - elapsed / window_size` term is the entire fix. Set it to `0` and you have a fixed window counter, with the `2x` boundary burst back. Set it to `1` and the previous window counts in full until the current one ends, so a client that sent 100 requests by 01:00 stays blocked until 02:00. The linear decay in between is the uniform-arrival assumption made concrete, and it is why the estimate is close for evenly spread traffic but can under-count a client who crammed all `84` previous requests into the final second of that window.
+
+<!-- clip the-counter-spreads-out-a-burst -->
 
 #### How It Works
 
@@ -423,7 +441,7 @@ xychart-beta
 We assume the 84 previous-window requests were uniformly distributed, so the 75% of the previous window that still overlaps the sliding view contributes 75% of them (63) to the estimate: 36 + 63 = 99, just under the limit of 100, so the request is allowed.
 
 #### Why It Works
-The approximation is statistically sound when traffic is roughly uniform. In practice, the error is very small (usually < 1%). Redis documents this two-counter construction as one of the standard limiter recipes in its own rate-limiting tutorials, alongside the fixed-window and sorted-set sliding-log variants.
+The approximation is statistically sound when traffic is roughly uniform. Cloudflare measured it on 400 million requests: the estimate was 6% off the real rate on average, and 0.003% of the requests were wrongly allowed or limited. Redis documents this two-counter construction as one of the standard limiter recipes in its own rate-limiting tutorials, alongside the fixed-window and sorted-set sliding-log variants.
 
 #### Pseudocode
 
@@ -448,7 +466,8 @@ class SlidingWindowCounter:
 
         # Advance window if needed
         if state['curr_window_start'] != curr_window_start:
-            state['prev_count'] = state['curr_count']
+            one_step = state['curr_window_start'] == curr_window_start - self.window_size
+            state['prev_count'] = state['curr_count'] if one_step else 0   # older counts are out of view
             state['curr_count'] = 0
             state['curr_window_start'] = curr_window_start
 
@@ -466,11 +485,11 @@ class SlidingWindowCounter:
 #### Pros
 - Memory efficient: only 2 counters per client (vs. N timestamps in sliding log)
 - Eliminates the boundary spike of fixed windows
-- Approximation error is negligible for most use cases
+- Few wrong decisions in practice: 0.003% of requests in Cloudflare's measurement
 - Easy to implement in Redis with atomic operations
 
 #### Cons
-- Approximate, not exact — rare edge cases near the limit may be slightly off
+- Approximate, not exact — a burst at the end of the previous window is counted too low
 - Slightly more complex logic than fixed window
 
 ---
@@ -834,7 +853,7 @@ slots, fast rejection when full), applied to inbound callers rather than outboun
 | Leaky Bucket | None — smooths to constant rate | O(1) — queue size or counter | Exact | Low-Medium | Traffic shaping in front of fragile downstreams |
 | Fixed Window Counter | Up to 2x at window boundary | O(1) — 1 counter | Approximate (boundary flaw) | Very Low | Coarse, low-stakes limits where simplicity wins |
 | Sliding Window Log | None (precise) | O(N) — 1 timestamp/request | Exact | Medium | Low-volume, compliance-sensitive limits |
-| Sliding Window Counter | Bounded, no 2x spike | O(1) — 2 counters | ~99% accurate (uniform-traffic assumption) | Medium | High-volume APIs needing accuracy + low memory (most production systems) |
+| Sliding Window Counter | Bounded, no 2x spike | O(1) — 2 counters | Approximate (assumes the previous window was uniform) | Medium | High-volume APIs needing accuracy + low memory (most production systems) |
 
 The table above lists each algorithm's burst handling and complexity separately; plotting them together shows the actual tradeoff space you're choosing from:
 
@@ -899,7 +918,7 @@ Token Bucket and Sliding Window Counter sit in the upper half because they toler
 *Fix:* Use Sliding Window Counter (or Sliding Window Log for exactness) instead of Fixed Window Counter for any limit where boundary gaming matters.
 
 **3. Clock skew across distributed rate-limit nodes**
-*Broken:* Each API server computes token-bucket refill using its own local clock. A 500ms drift between nodes causes buckets to "refill in the past" on lagging nodes, silently inflating the effective limit by ~10% on a 1000/min bucket.
+*Broken:* Each API server computes token-bucket refill using its own local clock. One node runs 500 ms ahead, and a negative elapsed time counts as 0. Each time a key moves from the slow node to the fast one, the fast node refills 500 ms that the slow node refills too: 8.3 extra tokens on a 1000/min bucket. Twelve such moves a minute add about 10%, and more moves add more.
 *Fix:* Use the rate-limit store's clock as the single source of truth (e.g., Redis `TIME` command) rather than each caller's wall clock.
 
 **4. No defined behavior when the rate limiter's own dependency fails**
@@ -977,7 +996,7 @@ A: If a window is 1 minute, a client can send 100 requests at 00:59 and 100 more
 **Q: How does the Sliding Window Counter avoid the boundary spike while being memory efficient?**
 **Short:** The sliding window counter weights the previous window's count by its remaining overlap, so it stores two counters per client instead of every timestamp.
 
-A: It uses the formula: `rate = curr_count + prev_count * (1 - elapsed/window_size)`. It only stores 2 counters per client (current and previous window counts), unlike Sliding Window Log which stores every timestamp. The approximation is accurate within ~1% for uniform traffic.
+A: It uses the formula: `rate = curr_count + prev_count * (1 - elapsed/window_size)`. It only stores 2 counters per client (current and previous window counts), unlike Sliding Window Log which stores every timestamp. The approximation is close for uniform traffic, and too low when the previous window ended in a burst.
 
 **Q: How do you handle the "celebrity problem" in rate limiting?**
 **Short:** Pre-warm caches, raise limits for verified accounts, or rate-limit the content resource rather than only the requester.
@@ -1020,9 +1039,9 @@ A: Rate limiting rejects excess requests (hard cap — 429 response). Throttling
 A: Use a circuit breaker around the Redis call. Options: (1) fail open — allow all traffic when Redis is unavailable (risky but maintains availability), (2) fail closed — reject all traffic (too strict), (3) fall back to local in-memory rate limiting with conservative limits. Option 3 is usually best — each server enforces limit/N where N is server count.
 
 **Q: Why does clock skew across API servers silently inflate a distributed token bucket's effective limit?**
-**Short:** Clock skew across servers lets a lagging node compute refills from the past, silently inflating the effective limit.
+**Short:** A node whose clock runs ahead refills time that the slower node then refills again, so the same milliseconds give tokens twice.
 
-A: When each server computes bucket refill from its own local clock, a lagging node calculates a refill "from the past" and grants tokens the bucket shouldn't have yet. Common Pitfall 3 and the §14 case study both quantify it: roughly 500ms of drift across nodes inflated a 1000/min bucket to an effective ~1100/min — about 10% of free extra quota, invisible in any single node's logs because each node's math is locally correct. The fix is to make the rate-limit store the single source of time truth — the case study's Lua script takes `redis.call('TIME')` instead of the caller's wall clock, so every refill calculation uses the same clock regardless of which datacenter the request landed in. Never mix caller-side timestamps into shared rate-limit state; time must come from the same place the counters live.
+A: When each server computes the refill from its own clock, a node that runs 500 ms ahead credits those 500 ms. The slower node then sees a negative elapsed time, counts it as 0 and writes its older time into the bucket, so the next call on the fast node credits the same 500 ms again. On a 1000/min bucket each move from the slow node to the fast one adds 8.3 tokens; twelve moves a minute make it about 1100/min. No single node's log shows it, because each node's math is locally correct. The fix is to make the rate-limit store the single source of time truth — the case study's Lua script takes `redis.call('TIME')` instead of the caller's wall clock, so every refill calculation uses the same clock regardless of which datacenter the request landed in. Never mix caller-side timestamps into shared rate-limit state; time must come from the same place the counters live.
 
 **Q: Why should a rate-limit check move from the application layer out to the NGINX edge?**
 **Short:** Rejecting abuse at the edge avoids burning app-server CPU and Redis round trips on requests already destined for denial.
@@ -1134,7 +1153,7 @@ A payments platform exposes a public REST API used by millions of integrations. 
 average_rate = calls_per_day / 86,400
 
   peak_factor  = peak_rate / average_rate
-  blast_radius = 1 / nodes
+  blast_radius = 1 / shards
 ```
 
 **Put simply.** "Convert every daily total into a per-second rate, then check that no single tenant and no single Redis shard is left carrying a number that could hurt."
@@ -1147,8 +1166,8 @@ Scale estimation in a rate-limiter design is really two questions: what rate mus
 | `86,400` | Seconds in a day. The divisor that turns any daily total into an average rate |
 | peak factor | Peak rate ÷ baseline rate. How much burst headroom the limiter must carry |
 | per-key limit | `1000 requests/minute` default — the tenant-level ceiling, before endpoint splits |
-| Redis nodes | `6`, with `RF=2`. Keys are sharded by API key hash, so one key lives on one shard |
-| blast radius | Share of Redis capacity one rogue key can consume — `1 / nodes` |
+| Redis nodes | `6`, with `RF=2`: 3 primaries, each with one replica, so 3 shards. Keys are sharded by API key hash, so one key lives on one shard |
+| blast radius | Share of the whole cluster that one rogue key can take: `1 / shards`. Its own shard can still be full |
 
 **Walk one example.** Push the stated scale through each division:
 
@@ -1166,9 +1185,9 @@ Scale estimation in a rate-limiter design is really two questions: what rate mus
     16.7 / 600 = 2.8% of peak traffic -- comfortably contained.
 
   Blast radius of one rogue key on the Redis cluster
-    a key hashes to exactly ONE of the 6 shards
-    worst-case CPU share = 1 / 6 = 16.7%   -> the stated "~16%"
-    the other 83.3% of the cluster keeps serving everyone else.
+    a key hashes to exactly ONE of the 3 shards
+    worst-case CPU share = 1 / 3 = 33.3%   -> the stated "~33%"
+    the other 66.7% of the cluster keeps serving everyone else.
 
   Memory for the bucket state
     ~500,000 active keys x ~100 bytes = ~50 MB
@@ -1176,7 +1195,7 @@ Scale estimation in a rate-limiter design is really two questions: what rate mus
     hygiene rather than capacity.
 ```
 
-The interesting number is `16.7%`, not the traffic rates. A single-node Redis would give a rogue key a `100%` blast radius: saturate that instance and every tenant's rate check starts timing out, which under the fail-open policy means the limiter silently stops limiting for everyone. Sharding converts a total bypass into a partial one, and the fail-open rule is what keeps that partial failure invisible to payments.
+The interesting number is `33.3%`, not the traffic rates. A single-node Redis would give a rogue key a `100%` blast radius: saturate that instance and every tenant's rate check starts timing out, which under the fail-open policy means the limiter silently stops limiting for everyone. Sharding converts a total bypass into a partial one, and the fail-open rule is what keeps that partial failure invisible to payments.
 
 The mechanism: a token bucket per API key per endpoint stored in Redis. A Lua script executes atomically (single Redis command) to refill and decrement, so two concurrent requests cannot both consume the last token.
 
@@ -1203,7 +1222,7 @@ flowchart LR
     class svc train
 ```
 
-Sharded by API key hash across 6 nodes (RF=2) — e.g. `key:sk_live_abc:charges` maps to node 2 — so the Lua token-bucket script executes atomically on whichever shard owns that key.
+Sharded by API key hash across 3 primaries, each with one replica (6 nodes, RF=2). The braces in `rl:{sk_live_abc}:charges` are a Redis Cluster hash tag: only the part inside them picks the shard, so all endpoints of one API key share a shard, and the Lua token-bucket script executes atomically on whichever shard owns that key.
 
 ### Key Design Decisions
 
@@ -1215,11 +1234,11 @@ Sharded by API key hash across 6 nodes (RF=2) — e.g. `key:sk_live_abc:charges`
 
 3. **API-key-level limits, not IP** — large platform customers front many merchants behind one IP/load balancer. IP-based limits would penalize big customers and miss attackers using rotating IPs.
 
-4. **Per-endpoint limits** — POST /charges (expensive) limited to 100/min; GET /charges (cheap, read-replica) at 1000/min; webhooks unlimited. Keys are `<api_key>:<endpoint_class>` so a noisy GET loop doesn't starve a critical POST.
+4. **Per-endpoint limits** — POST /charges (expensive) limited to 100/min; GET /charges (cheap, read-replica) at 1000/min; webhooks unlimited. Keys are `rl:{<api_key>}:<endpoint_class>` so a noisy GET loop doesn't starve a critical POST.
 
 5. **429 response with `Retry-After` header** — Clients know exactly when to retry. SDKs auto-retry with exponential backoff. Also include `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` so well-behaved clients self-throttle.
 
-6. **Sharded Redis cluster on API key hash** — Spreads load across 6 nodes. A single rogue key cannot saturate one Redis instance (only consumes that shard's CPU, ~16% of total).
+6. **Sharded Redis cluster on API key hash** — Spreads load across 3 shards. A single rogue key can load only its own shard, 1 of 3 (~33% of the cluster); the other two keep working.
 
 7. **Fail-open on Redis outage** — If Redis is unreachable for > 100 ms, the limiter allows the request and logs the bypass. Rationale: payment availability matters more than enforcing limits during a Redis incident; abuse during the bypass window can be detected post-hoc from logs.
 
@@ -1228,7 +1247,7 @@ Sharded by API key hash across 6 nodes (RF=2) — e.g. `key:sk_live_abc:charges`
 Token bucket Lua script (executed via `EVALSHA`):
 
 ```lua
--- KEYS[1] = bucket key (e.g., "rl:sk_live_abc:charges")
+-- KEYS[1] = bucket key (e.g., "rl:{sk_live_abc}:charges")
 -- ARGV[1] = capacity (tokens)
 -- ARGV[2] = refill_rate (tokens per second)
 -- ARGV[3] = requested tokens (usually 1)
@@ -1286,24 +1305,25 @@ This is the one line that turns a `429` from a rude "no" into a usable contract.
     shortfall = 1 - 0.4          = 0.6 tokens
     seconds   = 0.6 / 1.667      = 0.360 s
     ms        = 0.360 x 1000     = 360.0
-    ceil      = 360 ms           -> Retry-After tells the client 360 ms
+    ceil      = 360 ms           -> Retry-After: 1 (whole seconds, rounded up)
 
   GET /charges, rate = 1000/60 = 16.67 tokens/sec
     same 0.6-token shortfall
     seconds   = 0.6 / 16.67      = 0.036 s
-    ceil      = 36 ms
+    ceil      = 36 ms            -> Retry-After: 1 too
 
-  Same deficit, a 10x faster refill, a 10x shorter wait. The client is
-  never told to sleep longer than its own tier actually requires.
+  Same deficit, a 10x faster refill, a 10x shorter wait. The header has
+  no unit below one second, so send the milliseconds in the response body
+  when clients need them.
 ```
 
-Two supporting details are easy to skim past. `now_ms` comes from `redis.call('TIME')`, not from the application server — with requests landing in any of 3 datacenters, using local clocks would make `elapsed_sec` negative under clock skew and mint free tokens. And `math.floor(tokens)` in the return is only for the `X-RateLimit-Remaining` header; the stored value keeps its fractional part, so partial tokens are never silently thrown away across calls.
+Two supporting details are easy to skim past. `now_ms` comes from `redis.call('TIME')`, not from the application server — with requests landing in any of 3 datacenters, local clocks under skew would make `elapsed_sec` negative on a slow server, which takes tokens away, and too large on a fast one. And `math.floor(tokens)` in the return is only for the `X-RateLimit-Remaining` header; the stored value keeps its fractional part, so partial tokens are never silently thrown away across calls.
 
 Java caller using Jedis:
 
 ```java
 public RateLimitResult check(String apiKey, String endpoint) {
-    String key = "rl:" + apiKey + ":" + endpoint;
+    String key = "rl:{" + apiKey + "}:" + endpoint;
     EndpointPolicy p = policies.get(endpoint);
 
     // The script reads Redis TIME itself, so the caller sends no timestamp
@@ -1325,9 +1345,14 @@ NGINX response wiring:
 
 ```nginx
 location /v1/ {
+    set $rl_limit "";
+    set $rl_remaining "";
+    set $rl_retry_after "";            # only a 429 fills it: ceil(retry_after_ms / 1000)
     access_by_lua_block { ratelimit.check_or_429() }
-    proxy_set_header X-RateLimit-Limit     $rl_limit;
-    proxy_set_header X-RateLimit-Remaining $rl_remaining;
+    # "always" also covers the 429, and an empty value sends no header
+    add_header X-RateLimit-Limit     $rl_limit       always;
+    add_header X-RateLimit-Remaining $rl_remaining   always;
+    add_header Retry-After           $rl_retry_after always;
     proxy_pass http://api_upstream;
 }
 ```
@@ -1344,10 +1369,10 @@ location /v1/ {
 ### Metrics & Results (design targets, not measurements)
 
 - p50 rate-limit check: 0.4 ms; p99: 0.9 ms (budget: < 1 ms)
-- Throughput: 8k checks/sec sustained per Redis shard; 48k cluster-wide
+- Throughput: 8k checks/sec sustained per Redis shard; 24k across the 3 shards
 - Target 429 rate for legitimate (non-abusive) traffic: well under 0.1% — worth stating as an explicit SLO, since a limiter that throttles good clients is a product bug, not a security win. No public vendor figure is cited here because none of the major payment APIs publish one
 - At the 600 req/sec holiday peak the limiter is the cheap part of the request: 0.9 ms p99 against a ~30 ms API call is 3% of the budget
-- Memory per active key: ~80 bytes; 500k keys × 80 = 40 MB cluster-wide, so under 7 MB on each of the 6 shards (the ~50 MB figure in the scale estimate above rounds the per-key cost up to 100 bytes)
+- Memory per active key: ~80 bytes; 500k keys × 80 = 40 MB cluster-wide, so under 14 MB on each of the 3 shards (the ~50 MB figure in the scale estimate above rounds the per-key cost up to 100 bytes)
 - Cost: 6 × `cache.r6g.large` at the current us-east-1 on-demand list price of ~$0.206/node-hour is ~$150/node-month, so ~$900/month before reserved-node discounts. Re-price before quoting it: ElastiCache list prices change, and AWS now recommends the Valkey engine for new clusters, which is priced ~20% below the Redis OSS engine for node-based deployments
 - Mean time to detect abuse (post-rate-limit alert): 8 min
 
@@ -1357,7 +1382,7 @@ location /v1/ {
 
 2. **Shared bucket across all of a customer's API keys** — Broken: a large platform customer generates a key per merchant (~1,000 keys under one parent account). A single misbehaving merchant's integration consumed the shared bucket, blocking all other merchants for the parent account. Fix: per-key limits by default, with optional account-level shared quota for billing/visibility but not throttling.
 
-3. **Clock skew between rate-limit nodes** — Broken: API servers in 3 datacenters each used their local clock when computing the bucket refill. Clock drift of 500 ms caused buckets to "refill in the past" on some nodes, granting extra tokens. Effective limit became ~1100/min instead of 1000. Fix: the Lua script reads `redis.call('TIME')` itself instead of taking a caller timestamp, so Redis is the single source of time truth for all buckets.
+3. **Clock skew between rate-limit nodes** — Broken: API servers in 3 datacenters each used their local clock when computing the bucket refill. The clocks were 500 ms apart and the code counted negative elapsed time as 0, so each move of a key from a slow node to a fast one added 8.3 tokens. With about 12 moves a minute the limit was ~1100/min instead of 1000. Fix: the Lua script reads `redis.call('TIME')` itself instead of taking a caller timestamp, so Redis is the single source of time truth for all buckets.
 
 4. **No fail-open behavior on Redis outage** — Broken: when Redis became unreachable, the rate limiter threw exceptions and the API gateway returned 500 to every request. A 30-second Redis blip caused a 30-second total API outage. Fix: wrap rate-limit check with a 100 ms timeout + fallback that allows requests and logs `rate_limiter_bypassed`. Post-incident analysis covers any abuse during the bypass window.
 

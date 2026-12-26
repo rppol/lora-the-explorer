@@ -640,7 +640,7 @@ required.
 
 | Tool | Role | Relevance here |
 |------|------|----------------|
-| TypeScript | Compiler and checker (7.0) | `Awaited`, combinator types, `TS1064`, `TS2763` |
+| TypeScript | Compiler and checker (7.1) | `Awaited`, combinator types, `TS1064`, `TS2763` |
 | typescript-eslint | Type-aware lint rules (8.77.0) | `no-floating-promises`, `no-misused-promises`, `return-await` |
 | Node.js | Runtime (26 Current, 24 LTS) | `--unhandled-rejections=throw` default, `timers/promises`, `FileHandle` disposal |
 | AWS SDK for JavaScript | Cloud client library (v3) | Paginators typed as `AsyncGenerator<T, undefined, unknown>` |

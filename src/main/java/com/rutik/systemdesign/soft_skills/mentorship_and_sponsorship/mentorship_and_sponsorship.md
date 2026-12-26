@@ -306,6 +306,8 @@ because it is faster this once. It is almost always faster this once. It is neve
 across the six months it takes to grow someone who can do this without you, and every time
 the keyboard gets taken back, the ladder resets closer to the bottom than it was.
 
+<!-- clip the-keyboard-goes-back-down-the-ladder -->
+
 ### 6.5 Teaching by review
 
 Code review is the highest-bandwidth teaching channel most engineers have, because it

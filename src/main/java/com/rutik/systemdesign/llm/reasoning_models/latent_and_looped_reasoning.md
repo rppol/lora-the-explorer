@@ -42,7 +42,7 @@ This page is a research-line survey, not a vendor guide. The checkpoints in this
 1. **Depth is the scarce resource for serial reasoning.** Saunshi et al. (ICLR 2025) show that a `k`-layer transformer looped `L` times nearly matches a `kL`-layer non-looped model on synthetic reasoning tasks and is much better than a `k`-layer model. Many reasoning problems need depth, not parameters.
 2. **A loop is a latent chain of thought.** The same paper proves that looped models can simulate `T` steps of CoT with `T` loops. Merrill and Sabharwal (ICLR 2024) show CoT length controls expressive power: logarithmic decoding steps add little, linear steps add all regular languages, polynomial steps reach the class P. Looping buys serial steps without emitting tokens.
 3. **Re-inject the input at every iteration.** Huginn's core takes `(s_{i-1}, e)` each step, where `e` is the embedded input. If `e` appeared only at the start, the iteration would not be a stable data-dependent operator (the paper's gradient-descent analogy).
-4. **Train with random depth, test with chosen depth.** Huginn samples `r` per sequence from a log-normal Poisson with mean 32 and `sigma = 1/2`, and backpropagates through only the last `k = 8` iterations, so memory is independent of `r`.
+4. **Train with random depth, test with chosen depth.** Huginn samples `r` from a log-normal Poisson around `r_bar = 32` with `sigma = 1/2`, one draw per micro-batch, and backpropagates through only the last `k = 8` iterations, so memory is independent of `r`.
 5. **Loops do not add stored knowledge.** Ouro measured about 2 bits of knowledge per parameter for looped and non-looped models alike. The gain is better **manipulation** of stored knowledge, not more of it.
 6. **Compute per token can vary.** Easy tokens converge in a few iterations, hard tokens need more. Both Huginn (KL between successive steps) and Ouro (learned exit gate) exploit this.
 7. **Reasoning that is not written down is not auditable by reading.** This is the safety trade-off. Everything that follows from it (probes, action monitors, gating) is compensation.
@@ -65,7 +65,7 @@ Geiping, McLeish, Jain, Kirchenbauer, Singh, Bartoldson, Kailkhura, Bhatele, Gol
 | Parameters | about 1.5B prelude + head, about 1.5B core, about 0.5B tied embedding = 3.5B |
 | Vocabulary / sequence length | 65,536 BPE tokens, packed sequences of 4,096 |
 | Training tokens | about 800B (795B scheduled on Frontier, ORNL, AMD MI250X, up to 4,096 GPUs) |
-| Mean recurrence in training | `r_bar = 32`, sampled per sequence from a log-normal Poisson |
+| Mean recurrence in training | `r_bar = 32`. Each micro-batch gets one draw from a log-normal Poisson, plus 1, so the target mean is 33 |
 | Backprop | Truncated: last `k = 8` iterations only |
 | Test-time compute | Scales "up to a computation load equivalent to 50 billion parameters" |
 | Non-recurrent twin | Same setup, 180B tokens, one pass through the core |
@@ -261,7 +261,7 @@ xychart-beta
     line [2.22, 59.70, 70.67, 71.55, 72.30, 69.48, 69.04, 66.81]
 ```
 
-One step is near zero, three steps recover almost everything, and the curve peaks at the trained depth then declines. Depth is a trained quantity, not a free dial. Series values are Table 12 of arXiv v1, identified with OlympiadBench through the 71.55 figure at T = 4 in the paper's text.
+One step is near zero, three steps recover almost everything, and the curve is highest one step past the trained depth (71.55 at T = 4, 72.30 at T = 5), then declines. Depth is a trained quantity, not a free dial. Series values are Table 12 of arXiv v1, identified with OlympiadBench through the 71.55 figure at T = 4 in the paper's text.
 
 ### Per-Token Exit Breaks Naive Batching
 
@@ -306,7 +306,7 @@ All recurrent cache entries come from the same K and V projections, so a later i
 
 ### 6.1 Compute and Memory Arithmetic for a Huginn-Shaped Model
 
-Parameters from the paper: about 1.5B outside the core, about 1.5B in the core. Equivalent dense parameters at depth `r` is roughly `1.5 + 1.5r` billion, which reproduces the paper's "50B at `r = 32`". KV figures assume full multi-head KV (55 heads x 96, bf16, no GQA) and are **this page's arithmetic**, not paper numbers: `2 (K and V) x 5280 x 2 bytes = 21,120 bytes per layer per token`.
+Parameters from the paper: about 1.5B in the prelude and head, about 1.5B in the core, and 0.5B in the tied input embedding. The compute estimate leaves the 0.5B out, because an input embedding is a table lookup and not a matrix product. Equivalent dense parameters at depth `r` is roughly `1.5 + 1.5r` billion, which reproduces the paper's "50B at `r = 32`". KV figures assume full multi-head KV (55 heads x 96, bf16, no GQA) and are **this page's arithmetic**, not paper numbers: `2 (K and V) x 5280 x 2 bytes = 21,120 bytes per layer per token`.
 
 | Recurrences `r` | Dense-equivalent params | GFLOPs per token (`2 x params`) | KV per token, all iterations cached | KV for a 4,096-token context |
 |----------------|------------------------|---------------------------------|--------------------------------------|------------------------------|
@@ -321,7 +321,7 @@ Three consequences:
 
 1. **Latent reasoning is not a cheap lunch in FLOPs.** At `r = 32` each generated token costs about 99 GFLOPs, the same as a 49.5B dense model. A 3.5B CoT model generating 1,000 thinking tokens costs `2 x 3.5B x 1,000 = 7 TFLOPs` (ignoring attention), while the recurrent model at `r = 32` generating 100 answer tokens costs `2 x 49.5B x 100 = 9.9 TFLOPs`. The win is **memory capacity and no thinking tokens in the context**, not fewer FLOPs.
 2. **KV cache scales with cached iterations, not just tokens.** Caching every iteration at `r = 32` is 11.42 GB for a single 4,096-token sequence. With a cache budget of 4 iterations (the paper's MTBench setting), it falls to 1.73 GB, and MTBench stayed at 5.86 (vs 5.63 standard).
-3. **Decode is memory-bound, so latency tracks `r`.** At batch 1, each iteration re-reads the core weights (about 3 GB in bf16). At `r = 32` that is about 96 GB of core-weight traffic per token, close to reading a dense 50B model (about 100 GB in bf16). On a 3 TB/s-class accelerator that is roughly 32 ms per token as an upper bound on batch-1 speed. Larger batches amortise the reads across sequences ([GPU Architecture and Roofline](../optimization_and_quantization/gpu_architecture_and_roofline.md)).
+3. **Decode is memory-bound, so latency tracks `r`.** At batch 1, each iteration re-reads the core weights (about 3 GB in bf16). At `r = 32` that is about 96 GB of core-weight traffic per token, close to reading a dense 50B model (about 100 GB in bf16). On a 3 TB/s-class accelerator the core reads alone take about 32 ms per token. So batch 1 gives at most about 31 tokens per second. Larger batches amortise the reads across sequences ([GPU Architecture and Roofline](../optimization_and_quantization/gpu_architecture_and_roofline.md)).
 
 ### 6.2 Sampling Depth and Truncated Backprop (Huginn Training)
 
@@ -335,7 +335,7 @@ from torch import Tensor, nn
 
 
 def sample_recurrence(mean_r: int = 32, sigma: float = 0.5) -> int:
-    """Log-normal Poisson depth, as in the paper: most draws below the mean, a heavy upper tail."""
+    """Log-normal Poisson depth plus 1, as in the paper (eq. 2), so the mean is mean_r + 1."""
     tau = torch.normal(torch.tensor(math.log(mean_r) - 0.5 * sigma**2), torch.tensor(sigma))
     return int(torch.poisson(torch.exp(tau).reshape(1)).item()) + 1
 
@@ -366,6 +366,8 @@ class RecurrentDepthLM(nn.Module):
 
 The prelude still receives gradients because `e` is injected into each of the last `k` iterations. The paper samples one `r` per micro-batch and synchronises it across workers ("locked-step sampling"), so no GPU idles waiting for the deepest sample.
 
+<!-- clip the-backward-pass-stops-eight-loops-from-the-end -->
+
 ### 6.3 Per-Token Adaptive Exit, Cache Sharing, Warm Start, Self-Speculation
 
 Huginn's zero-shot inference features (paper §6), none of which needed special training:
@@ -377,6 +379,8 @@ Huginn's zero-shot inference features (paper §6), none of which needed special 
 | **Missing KV entries after early exit** | Attend to the deepest available KV entry of earlier tokens (all entries come from the same K and V projections) | Avoids recomputing skipped states |
 | **Continuous-CoT warm start** | Start the next token from the previous token's final state instead of random noise | 1 to 2 fewer steps on average to converge |
 | **Self-speculative decoding** | Draft `N` tokens with few iterations, verify with more iterations, reuse the drafting states | No separate draft model ([Speculative Decoding](../inference_and_decoding/speculative_decoding.md)) |
+
+<!-- clip a-deep-token-borrows-a-shallower-cache-entry -->
 
 ```python
 import torch
@@ -707,7 +711,7 @@ See also [Inference Engines](../inference_engines/inference_engines.md) for what
 **Q: A paper says a 3.5B model reaches "a computation load equivalent to 50 billion parameters". Is it as good as a 50B model?**
 **Short:** No. The 50B figure is a FLOPs-per-token statement at 32 recurrences. On standard benchmarks Huginn is roughly OLMo-7B-class, not 50B-class.
 
-The Huginn paper states the model "can continuously improve in performance with test-time scaling up to FLOP budgets equivalent to a standard 50 billion parameter fixed-depth transformer", and in the same section calls the model "roughly comparable to OLMo-7B in most metrics". About 1.5B parameters sit outside the core and 1.5B in it, so `1.5 + 1.5 x 32 = 49.5B` dense-equivalent. That is compute, not stored knowledge. Looping does not add facts: Ouro measured about 2 bits of knowledge per parameter with and without loops. In an interview, say: equal FLOPs per token, same knowledge capacity as 3.5B, better composition on reasoning-heavy tasks, and always state the recurrence count.
+The Huginn paper states the model "can continuously improve in performance with test-time scaling up to FLOP budgets equivalent to a standard 50 billion parameter fixed-depth transformer", and in the same section calls the model "roughly comparable to OLMo-7B in most metrics". About 1.5B parameters sit in the prelude and head and 1.5B in the core, so `1.5 + 1.5 x 32 = 49.5B` dense-equivalent. The 0.5B input embedding is a table lookup and is not counted. That is compute, not stored knowledge. Looping does not add facts: Ouro measured about 2 bits of knowledge per parameter with and without loops. In an interview, say: equal FLOPs per token, same knowledge capacity as 3.5B, better composition on reasoning-heavy tasks, and always state the recurrence count.
 
 **Q: What does latent reasoning give up, and why do safety researchers care?**
 **Short:** It removes the written chain of thought, so a monitor can no longer read the reasoning for intent to misbehave. That signal is cheap, imperfect, and fragile, but it is the best oversight handle today.
@@ -725,9 +729,9 @@ On ProntoQA it is 99.8% vs 98.8% with about 9 tokens instead of 92.5. The mechan
 The authors use gradient descent as the model: each step uses the current state and the data. If `e` entered only as `s_0 = e`, the recurrence would be a function of boundary conditions alone and could not represent descent on data-dependent convex functions. In the implementation the adapter `A` maps `concat(s_{i-1}, e)` (width `2h`) to `h`, and a random initial `s_0` (instead of encoding the input there) promotes convergence to a path-independent steady state. They also tried a core block that takes the step index as input and found it interacts badly with path independence and cannot extrapolate. Guidance: inject the input every step, start from noise, and do not condition the block on the iteration number.
 
 **Q: How do you train a recurrent-depth model without exploding memory?**
-**Short:** Sample the iteration count per sequence from a heavy-tailed distribution but backpropagate through only the last k = 8 iterations, so activation memory does not depend on the sampled depth.
+**Short:** Sample the iteration count per micro-batch from a heavy-tailed distribution but backpropagate through only the last k = 8 iterations, so activation memory does not depend on the sampled depth.
 
-Huginn draws `r` from a log-normal Poisson with mean 32 and `sigma = 1/2`: most samples below the mean, a heavy tail of occasional deep ones, so the model learns to be useful at many depths and extrapolates upward. Truncated backpropagation (like truncated BPTT, but across depth) lets the tail exist without paying for it in memory. The prelude still gets gradients because `e` feeds the last `k` iterations. One `r` is sampled per micro-batch and synchronised across workers so no GPU waits for the deepest sample. The model's final design needed sandwich norms and a lower learning rate, because two earlier runs collapsed or learned to ignore the state.
+Huginn draws `r` from a log-normal Poisson around `r_bar = 32` with `sigma = 1/2`: most samples below the mean, a heavy tail of occasional deep ones, so the model learns to be useful at many depths and extrapolates upward. Truncated backpropagation (like truncated BPTT, but across depth) lets the tail exist without paying for it in memory. The prelude still gets gradients because `e` feeds the last `k` iterations. One `r` is sampled per micro-batch and synchronised across workers so no GPU waits for the deepest sample. The model's final design needed sandwich norms and a lower learning rate, because two earlier runs collapsed or learned to ignore the state.
 
 **Q: Does latent reasoning scale test-time compute better than emitting tokens?**
 **Short:** Not in general. It scales serial depth without growing context, and it is strongest on search and composition tasks, but the evidence is small-scale, single-run, and the FLOPs per token are higher.
