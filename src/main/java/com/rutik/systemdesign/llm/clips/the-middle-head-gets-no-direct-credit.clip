@@ -1,0 +1,84 @@
+# Direct logit attribution: which part of a model gets no credit?
+writer llm3-02
+page llm/mechanistic_interpretability/mechanistic_interpretability.md
+stage 36 37.6 10
+t1 text 18.5,1.8 "When Mary and John went to the store,"
+t2 text 18.5,3.8 "John gave a drink to ___"
+ha text 6.2,6.8 "earlier heads"
+A cells 6.2,9.2 grey "_" side=88 tall=26
+ca text 6.2,12 ""
+hb text 27.9,6.8 "name movers"
+B cells 27.9,9.2 grey "_" side=88 tall=26
+cr cells 18.5,20.8 green hidden "credit" side=52 tall=22
+M cells 24.8,16 blue "Mary" side=56 tall=24
+J cells 31,16 orange "John" side=56 tall=24
+v1 cells 27.9,9.2 blue hidden "Mary" side=56 tall=22
+v2 cells 27.9,9.2 orange hidden "John" side=56 tall=22
+sc text 1.4,18.6 left "score of the next word"
+S cells 18.5,23.2 grey "_ _" side=140 tall=8
+z text 18.5,25.2 "0"
+sl text 1.4,20.8 left "John ahead"
+sr text 35.2,20.8 right "Mary ahead"
+d dot 18.5,23.2 gold ""
+sv text 30.9,25.2 ""
+sw text 7.4,25.2 ""
+r1 text 1.1,28.6 left ""
+r2 text 1.1,30.6 left ""
+r3 text 1.1,32.6 left ""
+l1 text 1.1,35 left "gold dot: the logit difference, Mary minus John"
+l2 text 1.1,36.9 left "earlier heads: the S-inhibition heads of GPT-2 small"
+
+> John is in the text two times. So earlier heads send a signal: not John.
+quote IOI Circuit (GPT-2 Small, Wang et al. 2022)
+quote they write a *signal* that the name movers later read
+send A B "not John" orange
+then dim J
+expect 1 M blue
+
+> The name movers read this signal. They copy Mary and add it to the score.
+quote the logit difference is 3.55 in favor of the right name
+send M B
+then show v1
+then move v1 27.9,12.6
+then move v1 18.5,12.6
+then move v1 18.5,23.2
+then hide v1
+move d 30.9,23.2
+then set sv "3.55"
+expect 1 M blue
+
+> Direct credit asks who wrote into the score. The earlier heads get almost none.
+quote The duplicate-token and S-inhibition heads (layers ~0-8) score near `0.0` in this table
+quote DLA sees only the last hop.
+show cr
+then move cr 18.5,12.6
+then move cr 27.9,12.6
+then move cr 27.9,9.2
+then paint B[0] green
+then set ca "credit: near 0"
+example 0 near zero, the credit of the earlier heads on the page
+
+> Are the earlier heads useless then? Start again, but turn their signal round.
+quote They then put in the output from a sentence in which the two names change roles.
+set r1 "normal signal: 3.55, Mary wins"
+set sv ""
+move d 18.5,23.2
+paint B[0] grey
+hide cr
+then send A B "not Mary" blue
+then dim M
+show J
+
+> Nobody changed the name movers. Still, they now copy John, and John wins.
+quote The name movers copied the wrong name, and the difference fell to -3.16.
+send J B
+then show v2
+then move v2 27.9,12.6
+then move v2 18.5,12.6
+then move v2 18.5,23.2
+then hide v2
+move d 7.4,23.2
+then set sw "-3.16"
+set r2 "signal turned round: -3.16, John wins"
+then set r3 "credit near 0, yet these heads decide the name"
+expect 1 J orange

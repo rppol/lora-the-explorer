@@ -1,0 +1,73 @@
+# Two decorators stand above one method. Which one does a call meet first?
+writer typescript-01
+page typescript/classes_decorators_and_resource_management/classes_decorators_and_resource_management.md
+stage 3.6 5.1 100
+L1 cells 1.24,1.04 blue "@log()" side=92 tall=30 "the code"
+L2 cells 1.24,1.44 blue "@time()" side=92 tall=30
+L3 cells 1.24,1.84 blue "save()" side=92 tall=30
+u dot 0.66,1.04 blue hidden
+W1 cells 3.30,1.04 grey "_" side=92 tall=38 "decorators"
+W2 cells 3.30,1.46 grey "_" side=92 tall=38
+B1 cells 2.30,3.24 gold hidden "_" side=310 tall=156
+B2 cells 2.30,3.38 gold hidden "_" side=200 tall=94
+mt text 2.30,4.20 "the method that a call reaches"
+v value 1.24,1.84 blue hidden "save"
+g1 value 1.24,1.04 gold hidden "log"
+g2 value 1.24,1.44 gold hidden "time"
+z dot 0.62,3.54 purple hidden
+t1 text 0.62,4.60 left "lines run:"
+t2 text 0.62,4.82 left "wrapped on:"
+t3 text 0.62,5.04 left "a call meets:"
+l text 2.30,5.30 "gold: a decorator, purple: a call, green: it was here"
+
+> The lines run from top to bottom. log() gives back a decorator, and it waits.
+quote runs first, wraps last: the outer layer
+quote expressions evaluate<br/>top to bottom
+show u
+then show g1
+then move g1 W1
+then set t1 "lines run: log"
+expect 1 g1 gold
+
+> time() runs second. Its decorator waits too, and save has no layer yet.
+quote runs second, wraps first: next to the method
+move u 0.66,1.44
+then show g2
+then move g2 W2
+then set t1 "lines run: log, time"
+expect 2 g1+g2 gold
+
+> Now they go on from the bottom up. time stands next to save, so it wraps first.
+quote runs second, wraps first: next to the method
+quote decorators apply bottom up<br/>on each member
+move u 0.66,1.84
+then show v
+then move v 2.30,3.54
+then move g2 2.30,3.13
+then show B2
+set t2 "wrapped on: time"
+expect 1 B2 gold
+
+> log goes on last, around the result. So log is the outer layer.
+quote runs first, wraps last: the outer layer
+quote The last one applied is the outermost
+move g1 2.30,2.68
+then show B1
+set t2 "wrapped on: time, log"
+expect 1 B1 gold
+
+> A call comes from outside. It meets log first, then time, then save.
+quote a call goes through log, then time, then save
+hide u
+show z
+then move z 1.02,3.54
+then paint g1 green
+set t3 "a call meets: log"
+then move z 1.58,3.54
+then paint g2 green
+set t3 "a call meets: log, time"
+then move z 2.30,3.54
+then paint v green
+hide z
+set t3 "a call meets: log, time, save"
+expect 3 g1+g2+v green

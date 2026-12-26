@@ -1,0 +1,211 @@
+# Too much work: serve the oldest or the newest first?
+writer backend2-01
+page backend/tail_latency_and_fan_out/tail_latency_and_fan_out.md
+stage 36 27.6 10
+d1 dot 29.5,7.5 blue hidden
+d2 dot 13.9,18.1 blue hidden
+Q1 cells 17.5,7.5 blue "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=8 tall=24
+Q2 cells 17.5,18.1 blue "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=8 tall=24
+P1 gear 32.7,7.5 blue h=26 beside
+P2 gear 6.5,18.1 blue h=26 beside hidden
+c1 user 32.7,2.9 blue h=26 beside
+c2 user 2.7,18.1 blue h=26 beside hidden
+c1t text 30.9,2.9 right "caller"
+c2t text 2.9,20.5 ""
+U users 3.1,12.7 blue h=28 beside
+ut text 6.3,12.7 left "1,400 a second"
+st text 29.5,12.7 "second 0"
+r1 text 4.1,4.7 left "oldest first"
+r2 text 11.7,15.3 left ""
+n1 text 20.5,10.1 "1,000 done a second"
+e1 text 11.1,8.5 ""
+e2 text 10.9,17.3 ""
+dt text 31.3,15.3 ""
+n2 text 20.5,20.7 ""
+T trash 32.7,18.1 grey h=24 beside hidden
+lg text 18.5,23.1 "a box: 200 requests. grey: the caller has left"
+ta text 18.5,24.9 ""
+tb text 18.5,26.5 ""
+example 200 the requests in one box of this drawing
+example 0 1 2 3 4 5 6 7 8 the seconds of the overload
+hide Q1[0..20]
+hide Q2[0..20]
+link U e1
+
+> 1,400 requests come each second, 1,000 get done. So 400 more wait each second.
+quote Suppose 1,000 req/s of capacity, 1,400 req/s arriving, and a 2-second client timeout. Under FIFO the queue grows 400/s.
+math 400 / 200 = 2
+show Q1[19..20]
+set st "second 1"
+then show Q1[17..18]
+show d1
+set st "second 2"
+then show Q1[15..16]
+move d1 32.1,7.5
+set st "second 3"
+then show Q1[13..14]
+hide d1
+set st "second 4"
+then show Q1[11..12]
+move d1 29.5,7.5
+set st "second 5"
+then show Q1[9..10]
+show d1
+set st "second 6"
+then show Q1[7..8]
+move d1 32.1,7.5
+set st "second 7"
+then hide d1
+expect 14 Q1 blue
+
+> At second 7 the oldest box has waited 2 s. That is when its callers leave.
+quote waits 2 seconds and reaches the head at second 7, when its client gives up
+paint Q1[20] grey
+paint Q2[20] grey
+move d1 29.5,7.5
+paint c1 grey
+then move c1 35.1,2.9
+then hide c1
+set c1t "caller: gone"
+expect 1 Q1 grey
+
+> Oldest first: each answer is ready after its caller has left. Nobody reads it.
+quote From then on every request at the head is too old.
+quote goodput collapses to zero while throughput reads 1,000 req/s
+paint d1 grey
+then show d1
+hide Q1[20]
+then move d1 32.1,7.5
+then move d1 32.7,3.9
+move Q1 18.7,7.5
+show Q1[5..6]
+paint Q1[19..20] grey
+then hide d1
+set n1 "done: 200, read: 0"
+math 200 * 1 = 200
+move d1 29.5,7.5
+then show d1
+hide Q1[19]
+then move d1 32.1,7.5
+then move d1 32.7,3.9
+move Q1 19.9,7.5
+show Q1[4..4]
+paint Q1[18..19] grey
+then hide d1
+set n1 "done: 400, read: 0"
+math 200 * 2 = 400
+move d1 29.5,7.5
+then show d1
+hide Q1[18]
+then move d1 32.1,7.5
+then move d1 32.7,3.9
+move Q1 21.1,7.5
+show Q1[2..3]
+paint Q1[16..18] grey
+then hide d1
+set n1 "done: 600, read: 0"
+math 200 * 3 = 600
+move d1 29.5,7.5
+then show d1
+hide Q1[17]
+then move d1 32.1,7.5
+then move d1 32.7,3.9
+move Q1 22.3,7.5
+show Q1[1..1]
+paint Q1[15..17] grey
+then hide d1
+set n1 "done: 800, read: 0"
+math 200 * 4 = 800
+move d1 29.5,7.5
+then show d1
+hide Q1[16]
+then move d1 32.1,7.5
+then move d1 32.7,3.9
+move Q1 23.5,7.5
+show Q1[0..0]
+paint Q1[14..16] grey
+then hide d1
+set n1 "done: 1,000, read: 0"
+math 200 * 5 = 1000
+set st "second 8"
+expect 2 Q1 grey
+
+> The same queue from second 7 on, but newest first. Its callers are still there.
+quote Under LIFO the freshest arrival is served first, so the requests being served have waited milliseconds and their clients are still there.
+set st "second 7"
+show Q2[7..20]
+show P2+c2
+set c2t "caller"
+set r2 "newest first"
+then link U e2
+then show d2
+hide Q2[7]
+then move d2 7.1,18.1
+then paint d2 green
+move d2 4.1,18.1
+show Q2[6..7]
+paint Q2[19] grey
+then hide d2
+set n2 "done: 200, read: 200"
+move d2 12.7,18.1
+paint d2 blue
+then show d2
+hide Q2[6]
+then move d2 7.1,18.1
+then paint d2 green
+move d2 4.1,18.1
+show Q2[6..6]
+paint Q2[18..19] grey
+then hide d2
+set n2 "done: 400, read: 400"
+move d2 12.7,18.1
+paint d2 blue
+then show d2
+hide Q2[6]
+then move d2 7.1,18.1
+then paint d2 green
+move d2 4.1,18.1
+show Q2[5..6]
+paint Q2[16..19] grey
+then hide d2
+set n2 "done: 600, read: 600"
+move d2 11.5,18.1
+paint d2 blue
+then show d2
+hide Q2[5]
+then move d2 7.1,18.1
+then paint d2 green
+move d2 4.1,18.1
+show Q2[5..5]
+paint Q2[15..19] grey
+then hide d2
+set n2 "done: 800, read: 800"
+move d2 11.5,18.1
+paint d2 blue
+then show d2
+hide Q2[5]
+then move d2 7.1,18.1
+then paint d2 green
+move d2 4.1,18.1
+show Q2[5..5]
+paint Q2[14..19] grey
+then hide d2
+set n2 "done: 1,000, read: 1,000"
+set st "second 8"
+expect 7 Q2 grey
+
+> The grey ones at the old end were lost anyway. They are thrown away.
+quote The old requests at the bottom starve and get dropped
+quote which is the correct outcome, because they were already lost
+move d2 23.5,18.1
+paint d2 grey
+then show d2
+hide Q2[14..20]
+show T
+then move d2 31.9,18.1
+then hide d2
+set dt "1,400 dropped"
+math 7 * 200 = 1400
+then set ta "the same 1,000 answers in the same second:"
+set tb "oldest first: 0 are read. newest first: 1,000"
+expect 9 Q2 blue

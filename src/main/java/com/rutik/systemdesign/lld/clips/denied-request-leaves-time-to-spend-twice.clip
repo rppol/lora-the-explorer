@@ -1,0 +1,116 @@
+# Token bucket: how does a refused call give the next one free time?
+writer lld3-01
+page lld/system_design_problems/RateLimiter.md
+stage 36 29.6 10
+example 0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 1 4 10 seconds and tokens at the refill of 1 token per second, with one block for 0.1 token
+math 0.4 + 0.3 = 0.7
+math 0.4 + 0.7 = 1.1
+math 1 - 0.7 = 0.3
+math 1.1 - 1 = 0.1
+ta text 8.9,1.5 left "stamp moves at each call"
+tb text 8.9,14.3 left "stamp moves only after a yes"
+a1 text 1.1,3.5 left "time"
+b1 text 1.1,16.3 left "time"
+a2 text 1.1,9.3 left "tokens"
+b2 text 1.1,22.1 left "tokens"
+a3 text 1.1,6.1 left "stamp 0 s"
+b3 text 1.1,18.9 left "stamp 0 s"
+A cells 16.95,3.5 grey "_ _ _ _ _ _ _" side=19 tall=19
+B cells 16.95,16.3 grey "_ _ _ _ _ _ _" side=19 tall=19
+S cells 20.4,9.3 grey "_ _ _ _ _ _ _ _ _ _" side=19 tall=19
+T cells 20.4,22.1 grey "_ _ _ _ _ _ _ _ _ _" side=19 tall=19
+T1 cells 33.45,22.1 grey "_" side=19 tall=19
+S1 cells 33.45,9.3 grey "_" side=19 tall=19
+na text 35.6,1.5 right "now 0 s"
+nb text 35.6,14.3 right "now 0 s"
+M mark 8.9,2.7 purple
+N mark 8.9,15.5 purple
+p cells 13.5,3.5 gold hidden "_ _ _ _" side=19 tall=19
+q cells 13.5,16.3 gold hidden "_ _ _ _" side=19 tall=19
+r cells 21.55,3.5 gold hidden "_ _ _" side=19 tall=19
+u cells 13.5,16.3 red hidden "_ _ _ _" side=19 tall=19
+v cells 20.4,16.3 gold hidden "_ _" side=19 tall=19
+w cells 23.85,16.3 gold hidden "_" side=19 tall=19
+c value 33,4.5 blue hidden "call"
+d value 33,17.3 blue hidden "call"
+e value 33,4.5 blue hidden "call"
+f value 33,17.3 blue hidden "call"
+sa text 8.9,11.4 left "0 tokens"
+sb text 8.9,24.2 left "0 tokens"
+ta1 text 31.3,11.4 right "10 = 1 token"
+tb1 text 31.3,24.2 right "10 = 1 token"
+l1 text 18,26.9 "blue: new time, all time after the stamp"
+l2 text 18,28.7 "gold block: 0.1 token. A call needs 10 blocks"
+
+> Two empty buckets. Time runs, and 0.4 s later a call comes to each one.
+quote Use the demo's settings
+paint A[0]+B[0] blue
+set na+nb "now 0.1 s"
+then paint A[1]+B[1] blue
+set na+nb "now 0.2 s"
+then paint A[2]+B[2] blue
+set na+nb "now 0.3 s"
+then paint A[3]+B[3] blue
+set na+nb "now 0.4 s"
+then show c+d
+
+> 0.4 s of new time gives 0.4 token. Only the upper bucket stamps it as used.
+quote With 1 token per second and an empty bucket, a call at 0.4 s adds 0.4 token
+show p+q
+then move p 13.5,9.3
+move q 13.5,22.1
+then set sa+sb "0.4 token"
+move M 18.1,2.7
+set a3 "stamp 0.4 s"
+then paint A[0..3] grey
+expect 8 p+q gold
+expect 4 A+B blue
+
+> 4 blocks of 10 are too few, so both say no. The new tokens stay in the bucket.
+quote A denied request has already refilled the bucket
+paint c+d grey
+set c+d "no"
+expect 8 p+q gold
+
+> At 0.7 s the next call comes. New time is 0.3 s above, but still 0.7 s below.
+quote A call at 0.7 s should add 0.3
+hide c+d
+paint A[4]+B[4] blue
+set na+nb "now 0.5 s"
+then paint A[5]+B[5] blue
+set na+nb "now 0.6 s"
+then paint A[6]+B[6] blue
+set na+nb "now 0.7 s"
+then show e+f
+expect 3 A blue
+expect 7 B blue
+
+> So the lower bucket adds the first 0.4 s once more. Red: time counted twice.
+quote the next call measures the same stretch of time again and adds it a second time
+show r+u+v+w
+then move r 21.55,9.3
+move u 22.7,22.1
+move v 29.6,22.1
+move w 33.45,22.1
+then set sa "0.4 + 0.3 = 0.7 token"
+set sb "0.4 + 0.7 = 1.1 tokens"
+move M 25,2.7
+set a3 "stamp 0.7 s"
+then paint A[4..6] grey
+expect 4 u red
+
+> Above: no, not enough yet. Below, the call gets in 0.3 s too early.
+quote With the stale timestamp it adds 0.7, reaches 1.1, and passes.
+paint e grey
+set e "no"
+set sa "0.7 token: 0.3 missing"
+then paint f red
+set f "yes"
+then dim q+u+v
+set sb "1.1 - 1 = 0.1 left"
+move N 25,15.5
+set b3 "stamp 0.7 s"
+then paint B[0..6] grey
+set l1 "red: time counted twice, so the call is in too early"
+set l2 "dim: spent by the call"
+expect 1 f red "yes"

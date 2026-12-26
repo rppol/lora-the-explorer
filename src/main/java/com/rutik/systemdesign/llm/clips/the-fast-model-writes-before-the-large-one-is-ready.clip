@@ -1,0 +1,132 @@
+# Slow large model: how can the first word still come at once?
+writer llm3-01
+page llm/inference_and_decoding/inference_and_decoding.md
+stage 3.6 3.3 100
+example 0 14 30 225 350 475 725 850 975 1100 the words of this answer, and a word each 125 ms
+P value 2.3,0.72 grey "prompt"
+S cells 1.35,1.35 grey "_" side=140 tall=34
+L cells 3.25,1.35 grey "_" side=140 tall=34
+set S[0] "small model"
+set L[0] "large model"
+bs bar 1.35,1.66 gold w=136 0 "" ""
+bl bar 3.25,1.66 gold w=136 0 "" ""
+X trash 2.3,1.72 grey hidden h=26 beside ""
+K cells 2.3,2.46 grey "_ _ _ _ _" side=60 tall=34 below "screen of the user"
+T bar 2.15,3.08 purple w=150 0 "time" "0 ms"
+p1 value 2.3,0.72 grey hidden "prompt"
+p2 value 2.3,0.72 grey hidden "prompt"
+a0 value 1.02,2.46 blue hidden "You"
+a1 value 1.66,2.46 blue hidden "have"
+a2 value 2.30,2.46 blue hidden "30"
+a3 value 2.94,2.46 blue hidden "days"
+b0 value 1.02,2.46 green hidden "You"
+b1 value 1.66,2.46 green hidden "have"
+b2 value 2.94,1.97 green hidden "14"
+b3 value 2.94,2.46 green hidden "days"
+b4 value 3.58,2.46 green hidden "only"
+o value 2.3,2.46 red hidden "30"
+o2 value 2.94,2.46 red hidden "days"
+l1 text 2.3,3.36 "example times, gold bar: part of the prompt that is read"
+l2 text 2.3,3.58 ""
+
+> The prompt goes to both models. Each has to read it before it can write.
+quote Start generating with a smaller model immediately (low TTFT)
+quote perceived TTFT ~100ms
+show p1+p2
+then move p1 S
+move p2 L
+then hide p1+p2
+fill bs 1
+fill bl 100/600
+fill T 100/1100
+set T "100 ms"
+
+> The small model is ready after about 100 ms. Its words go to the screen at once.
+quote User sees tokens from small model first
+set l2 "blue: words of the small model"
+show a0 from S
+then set K[0] "You"
+paint K[0] blue
+hide a0
+then fill bl 225/600
+fill T 225/1100
+set T "225 ms"
+show a1 from S
+then set K[1] "have"
+paint K[1] blue
+hide a1
+then fill bl 350/600
+fill T 350/1100
+set T "350 ms"
+show a2 from S
+then set K[2] "30"
+paint K[2] blue
+hide a2
+then fill bl 475/600
+fill T 475/1100
+set T "475 ms"
+show a3 from S
+then set K[3] "days"
+paint K[3] blue
+hide a3
+expect 4 K blue
+
+> At about 600 ms the large model has read all of it. Now its words take over.
+quote Switch to larger model output once its prefill completes
+quote Quality tokens from large model arrive ~500ms later
+math 100 + 500 = 600
+fill bl 1
+fill T 600/1100
+set T "600 ms"
+then dim S
+set l2 "blue: words of the small model, green: of the large one"
+show b0 from L
+then set K[0] "You"
+paint K[0] green
+hide b0
+then fill T 725/1100
+set T "725 ms"
+show b1 from L
+then set K[1] "have"
+paint K[1] green
+hide b1
+expect 2 K green
+
+> Its third word is 14, not 30. So the words of the draft from 30 on go away.
+quote replace if needed
+fill T 850/1100
+set T "850 ms"
+show b2 from L
+then show X
+show o+o2
+set l2 "blue: small model, green: large model, red: taken away"
+set K[2] ""
+paint K[2] grey
+set K[3] ""
+paint K[3] grey
+then move o 2.3,1.76
+move o2 2.3,1.76
+then hide o+o2
+move b2 2.3,2.46
+then set K[2] "14"
+paint K[2] green
+hide b2
+expect 3 K green
+
+> The large model writes the rest. The user saw a word at 100 ms, not at 600 ms.
+quote perceived TTFT ~100ms
+hide X
+fill T 975/1100
+set T "975 ms"
+show b3 from L
+then set K[3] "days"
+paint K[3] green
+hide b3
+then fill T 1
+set T "1100 ms"
+show b4 from L
+then set K[4] "only"
+paint K[4] green
+hide b4
+then set l2 "first word: 100 ms. Large model alone: 600 ms"
+expect 5 K green

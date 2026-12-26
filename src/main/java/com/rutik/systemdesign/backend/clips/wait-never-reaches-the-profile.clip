@@ -1,0 +1,89 @@
+# Off-CPU profile: why the stuck thread is missing
+writer backend2-01
+page backend/off_cpu_and_ebpf_analysis/off_cpu_and_ebpf_analysis.md
+stage 36 28.6 10
+H cells 6.3,4.7 grey "_ _" side=42 tall=34 "two cores"
+La lock 4,12.9 gold h=26 beside
+Lao lock-open 4,12.9 green hidden h=26 beside
+Lb lock 8.6,12.9 gold h=26 beside
+lat text 4,15.3 "lock 1"
+lbt text 8.6,15.3 "lock 2"
+A cells 4,4.7 blue "A" side=28 tall=22
+B cells 8.6,4.7 orange "B" side=28 tall=22
+N cells 18.9,8.1 grey "_|_" side=84 tall=30 "notes of the tool"
+Rp text 30.3,3.9 "report: waits"
+ra bar 30.3,6.5 blue w=90 0
+rat text 30.3,8.1 "A: no bar"
+rb bar 30.3,10.5 orange w=90 0
+rbt text 30.3,12.1 "B: no bar"
+na cells 12.9,6.4 blue hidden "A:2s" side=44 tall=20
+nb cells 12.9,9.8 orange hidden "B:4s" side=44 tall=20
+C bar 19.1,19.5 purple w=300 0
+ct text 19.1,21.1 "the tool runs: 0 of 30 s"
+D note-pencil 18.9,15.3 green hidden h=26 beside
+dt text 25.9,15.3 ""
+q dot 16.9,15.3 green hidden
+lg text 18.5,23.3 "A:2s means: A left its core at second 2"
+ta text 18.5,25.1 ""
+tb text 18.5,26.8 ""
+example 0 1 2 4 8 10 12 18 24 26 the seconds and the threads of this example
+
+> At 2 s thread A must wait for a lock and leaves its core. The tool notes this.
+quote The stack is captured on switch-out, the duration on switch-in.
+fill C 2/30
+set ct "the tool runs: 2 of 30 s"
+then move A 4,9.5
+show na
+then move na 18.9,6.4
+expect 1 na blue
+
+> At 4 s thread B waits for another lock. The tool notes this start too.
+quote keeps a per-task map of `{tid -> (timestamp, stack_id)}`
+fill C 4/30
+set ct "the tool runs: 4 of 30 s"
+then move B 8.6,9.5
+show nb
+then move nb 18.9,9.8
+expect 1 nb orange
+
+> At 12 s lock 1 opens and A runs again. Now the tool can take the difference.
+quote adds the duration only on the switch-in side, when the task runs again
+math 12 - 2 = 10
+fill C 8/30
+set ct "the tool runs: 8 of 30 s"
+then fill C 12/30
+set ct "the tool runs: 12 of 30 s"
+then hide La
+show Lao
+then move A 4,4.7
+then move na 23.5,6.4
+then hide na
+fill ra 10/30
+set rat "A: 12 - 2 = 10 s"
+expect 1 nb orange
+
+> B still waits when the tool stops at 30 s. Its note never turns into a bar.
+quote # 30 seconds, one process
+quote a thread that blocks and never wakes contributes nothing
+fill C 18/30
+set ct "the tool runs: 18 of 30 s"
+then fill C 24/30
+set ct "the tool runs: 24 of 30 s"
+then fill C 1
+set ct "the tool has stopped: 30 of 30 s"
+then dim nb
+expect 1 B orange
+
+> Only A is in the report. A thread dump asks what a thread does now: it finds B.
+quote Use a thread dump for deadlock, not `offcputime`.
+math 30 - 4 = 26
+show D
+set dt "thread dump"
+then show q
+then move q 10.7,10.1
+then move q 16.9,15.3
+then hide q
+set dt "B waits for lock 2"
+then set ta "A waited 10 s: in the report"
+set tb "B waited 26 s and still waits: not in the report"
+expect 1 B orange

@@ -1,0 +1,130 @@
+# Robots with two models: who corrects the arm while the slow model thinks?
+writer llm3-02
+page llm/vla_and_robotics_foundation_models/vla_and_robotics_foundation_models.md
+stage 36 36 10
+S cells 7.5,2.8 purple "_" side=124 tall=26
+sb text 1.1,5.4 left ""
+sp bar 7.5,7 purple w=124 0 "" ""
+F cells 7.5,15.4 blue "_" side=124 tall=26
+ft text 1.1,18 left "corrections: 0"
+W cells 23.6,12.6 grey "_" side=4 tall=150
+V cells 30.4,12.6 grey "_" side=4 tall=150
+K cells 27,22.6 grey "cup" side=56 tall=24
+g1 cells 7.5,3.2 teal hidden "_" side=124 tall=22
+g2 cells 7.5,3.2 teal hidden "_" side=124 tall=22
+R dot 29.8,6.6 red hidden ""
+C dot 15,15.4 gold hidden ""
+H cells 27,2.8 blue "hand" side=44 tall=24
+r1 text 1.1,26.2 left ""
+r2 text 1.1,28.1 left ""
+l1 text 1.1,30.8 left "red: out of the lane. Red dot: where the hand is"
+l2 text 1.1,32.7 left "gold dot: a command. Teal: the goal. Green: held"
+l3 text 1.1,34.8 left "1 second: about 10 goals, 100 to 200 corrections"
+set S[0] "slow model"
+set F[0] "fast controller"
+set g1[0] "goal: go to the cup"
+set g2[0] "goal: grip the cup"
+math 100 / 10 = 10
+math 200 / 10 = 20
+example 0 1 2 3 4 the corrections that this drawing shows and one second
+
+> The slow model looks at the scene. It sets a goal: go to the cup.
+quote In: camera images + instruction
+quote System 2 sets the "what/why" (updated ~10x/sec)
+send H S "camera" blue
+then show g1
+then move g1 7.5,12.6
+then set sb "next goal: in work"
+expect 1 g1 teal
+
+> The fast controller sends a move. But the arm slips out of its lane.
+quote System 1 handles the "how, right now" (updated ~100-200x/sec)
+show C
+then move C 23.4,2.8
+then hide C
+move H 27,6
+then move H 33.3,7
+then paint H[0] red
+move C 15,15.4
+
+> It reads where the hand is and sends a correction. The goal has not changed.
+quote consumes latest latent + CURRENT proprioception
+move R 29.8,7
+then show R
+then move R 14.9,15.4
+then hide R
+show C
+then move C 29.4,7
+then hide C
+move H 27,8.6
+fill sp 1/5
+then paint H[0] blue
+set ft "corrections: 1"
+expect 1 g1 teal
+
+> New slips get new corrections at once. The slow model is still at work.
+quote High — System 1 reacts every 5-10ms regardless of System 2's update cycle
+move H 20.7,10.8
+move C 15,15.4
+move R 17.8,10.8
+then paint H[0] red
+then show R
+then move R 14.9,15.4
+then hide R
+show C
+then move C 17.4,10.8
+then hide C
+move H 27,12.4
+fill sp 2/5
+then paint H[0] blue
+set ft "corrections: 2"
+then move H 33.3,14.4
+move C 15,15.4
+move R 29.8,14.4
+then paint H[0] red
+then show R
+then move R 14.9,15.4
+then hide R
+show C
+then move C 29.4,14.4
+then hide C
+move H 27,15.6
+fill sp 3/5
+then paint H[0] blue
+set ft "corrections: 3"
+then move H 20.7,17.4
+move C 15,15.4
+move R 17.8,17.4
+then paint H[0] red
+then show R
+then move R 14.9,15.4
+then hide R
+show C
+then move C 17.4,17.4
+then hide C
+move H 27,18.4
+fill sp 4/5
+then paint H[0] blue
+set ft "corrections: 4"
+expect 1 g1 teal
+expect 1 H blue
+
+> Only now the next goal is ready. It takes the place of the old one.
+quote directly analogous to an orchestrator (slow, deliberative) delegating to a fast reactive worker
+move C 15,15.4
+fill sp 1
+then set sb ""
+show g2
+then hide g1
+move g2 7.5,12.6
+then set sb "the goal after it: in work"
+fill sp 0
+set ft "corrections: 0"
+then show C
+then move C 23.4,18.4
+then hide C
+move H 27,20.2
+then paint K[0] green
+set r1 "for one goal: 4 corrections in this drawing"
+set r2 "in a real robot: about 10 to 20"
+expect 1 g1+g2 teal

@@ -1,0 +1,151 @@
+# Looped model: the backward pass stops early. How does the first part still learn?
+writer llm3-02
+page llm/reasoning_models/latent_and_looped_reasoning.md
+stage 36 35.4 10
+P cells 18.5,3 grey "_" side=332 tall=26
+pt text 18.5,3 "prelude: makes the embedding"
+W cells 7.5,12.5 grey "_" side=118 tall=48
+B cells 7.5,12.5 grey "_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _|_ _ _ _ _ _ _ _" side=10 tall=10
+L cells 24.7,12.5 grey "25 26 27 28 29 30 31 32" side=22 tall=38
+bt text 7.5,18 "loops 1 to 24"
+lt text 24.7,18 "the last 8 loops"
+eb text 7.5,5.2 ""
+e0 text 15.6,5.2 ""
+e1 text 18.2,5.2 ""
+e2 text 20.8,5.2 ""
+e3 text 23.4,5.2 ""
+e4 text 26,5.2 ""
+e5 text 28.6,5.2 ""
+e6 text 31.2,5.2 ""
+e7 text 33.8,5.2 ""
+C cells 14.05,13.4 red hidden "_" side=5 tall=76
+S dot 1.5,15.8 teal ""
+Q cells 31.4,24 grey "loss" side=70 tall=26
+G dot 33.8,21.8 gold hidden ""
+r1 text 1.1,22 left ""
+r2 text 1.1,24 left ""
+l1 text 1.1,28 left "blue: ran, no record. Purple: ran, record kept"
+l2 text 1.1,30 left "gold: the gradient, how to change each part"
+l3 text 1.1,32 left "each box: one loop. Red: here the records end"
+l4 text 1.1,34 left "teal: the embedding and the state of the model"
+example 25 26 27 28 29 30 31 32 the loops of a run with 32 loops
+math 32 - 8 = 24
+example 1 24 the first loops of that run
+
+> The prompt becomes an embedding. One block then loops, 24 times with no record.
+quote with torch.no_grad():  # activation memory independent of r
+quote e = self.prelude(tokens)  # re-injected on every iteration
+quote | Mean recurrence in training | `r_bar = 32`.
+paint P[0] purple
+then send eb W teal
+then move S 4.00,15.8
+then paint B[0] blue
+paint B[1] blue
+paint B[8] blue
+paint B[9] blue
+paint B[16] blue
+paint B[17] blue
+then move S 6.80,15.8
+then paint B[2] blue
+paint B[3] blue
+paint B[10] blue
+paint B[11] blue
+paint B[18] blue
+paint B[19] blue
+then move S 9.60,15.8
+then paint B[4] blue
+paint B[5] blue
+paint B[12] blue
+paint B[13] blue
+paint B[20] blue
+paint B[21] blue
+then move S 12.40,15.8
+then paint B[6] blue
+paint B[7] blue
+paint B[14] blue
+paint B[15] blue
+paint B[22] blue
+paint B[23] blue
+expect 24 B blue
+
+> In the last 8 loops the model keeps a record. Each loop reads the embedding too.
+quote Truncated: last `k = 8` iterations only
+quote re-injected on every iteration
+move S 15.6,15.8
+link e0 L[0] teal
+then paint L[0] purple
+then move S 18.2,15.8
+link e1 L[1] teal
+then paint L[1] purple
+then move S 20.8,15.8
+link e2 L[2] teal
+then paint L[2] purple
+then move S 23.4,15.8
+link e3 L[3] teal
+then paint L[3] purple
+then move S 26,15.8
+link e4 L[4] teal
+then paint L[4] purple
+then move S 28.6,15.8
+link e5 L[5] teal
+then paint L[5] purple
+then move S 31.2,15.8
+link e6 L[6] teal
+then paint L[6] purple
+then move S 33.8,15.8
+link e7 L[7] teal
+then paint L[7] purple
+expect 8 L purple
+
+> The loss says how wrong the answer is. The gradient runs back over the records.
+quote backpropagates through only the last `k = 8` iterations
+move S 33.8,21.8
+then hide S
+paint Q[0] gold
+then show G
+then move G 33.8,15.8
+then paint L[7] gold
+then move G 31.2,15.8
+then paint L[6] gold
+then move G 28.6,15.8
+then paint L[5] gold
+then move G 26,15.8
+then paint L[4] gold
+then move G 23.4,15.8
+then paint L[3] gold
+then move G 20.8,15.8
+then paint L[2] gold
+then move G 18.2,15.8
+then paint L[1] gold
+then move G 15.6,15.8
+then paint L[0] gold
+expect 8 L gold
+
+> Before loop 25 there is no record. So the gradient stops, and 24 loops get none.
+quote activation memory independent of r
+show C
+then move G 15.2,15.8
+then set r1 "loops 1 to 24: no gradient"
+expect 24 B blue
+
+> But each of the 8 loops also read the embedding. The gradient goes up there too.
+quote The prelude still receives gradients because `e` is injected into each of the last `k` iterations.
+unlink e0 L[0]
+unlink e1 L[1]
+unlink e2 L[2]
+unlink e3 L[3]
+unlink e4 L[4]
+unlink e5 L[5]
+unlink e6 L[6]
+unlink e7 L[7]
+then send L[0] e0 gold
+send L[1] e1 gold
+send L[2] e2 gold
+send L[3] e3 gold
+send L[4] e4 gold
+send L[5] e5 gold
+send L[6] e6 gold
+send L[7] e7 gold
+then paint P[0] gold
+set r2 "the prelude still learns"
+expect 8 L gold

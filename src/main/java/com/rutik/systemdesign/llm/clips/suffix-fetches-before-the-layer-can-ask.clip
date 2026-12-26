@@ -1,0 +1,76 @@
+# Engram: how can a model fetch from slow memory and not wait?
+writer llm3-01
+page llm/foundations_and_architecture/foundations_and_architecture.md
+stage 3.6 4.34 100
+example 90 10 0 the two gate values of this example, in percent
+c1 text 0.62,0.72 left "We land in New York, the"
+s1 cells 2.75,0.72 grey hidden "big apple" side=48 tall=24
+K1 cells 1.45,1.38 grey "_ _ _" side=16 tall=30 "early layers"
+G1 cells 3.0,1.38 grey "_" side=62 tall=34 "gate"
+d1 dot 0.78,1.38 blue
+b1 bar 3.74,1.38 gold w=52 0 "" ""
+n1 text 3.74,1.14 ""
+M cells 1.55,2.4 grey "_|_|_" side=110 tall=22
+set M[0] "milky way"
+set M[1] "big apple"
+set M[2] "by the way"
+c0 text 2.72,2.31 left "big table"
+c9 text 2.72,2.49 left "in the RAM"
+K2 cells 1.45,3.42 grey "_ _ _" side=16 tall=30 below "early layers"
+G2 cells 3.0,3.42 grey "_" side=62 tall=34 below "gate"
+d2 dot 0.78,3.42 blue
+b2 bar 3.74,3.42 gold w=52 0 "" ""
+n2 text 3.74,3.66 ""
+c2 text 0.62,4.08 left "I ate a red and very"
+s2 cells 2.75,4.08 grey hidden "big apple" side=48 tall=24
+v1 value 2.75,0.72 purple hidden "big apple"
+v2 value 2.75,4.08 purple hidden "big apple"
+r1 cells 3.12,1.38 gold hidden "_" side=22 tall=16
+r2 cells 3.12,3.42 gold hidden "_" side=22 tall=16
+l1 text 0.62,4.42 left "blue: the state, what the model knows of the text"
+l2 text 0.62,4.64 left ""
+
+> Both texts end with big apple. This lookup uses just these two tokens.
+quote Hash the last 2-3 (normalised) token ids into large embedding tables
+show s1
+show s2
+then paint s1[0..1]+s2[0..1] purple
+expect 2 s1 purple
+expect 2 s2 purple
+
+> The two token IDs name the row. So the fetch starts before the gate needs it.
+quote Because the table address depends only on token ids, the lookup is known before the layer runs
+show v1+v2
+then move v1 2.2,1.38
+move v2 2.2,3.42
+then move v1 1.55,2.4
+move v2 1.55,2.4
+move d1 1.25,1.38
+move d2 1.25,3.42
+then hide v1+v2
+paint M[1] gold
+expect 1 M gold "big apple"
+
+> The row travels while the early layers still work. It is there before the state.
+quote it can be fetched over PCIe in advance
+show r1 from M[1]
+show r2 from M[1]
+set l1 "blue: the state of the text, gold: the row"
+then move d1 1.65,1.38
+move d2 1.65,3.42
+then move d1 2.86,1.38
+move d2 2.86,3.42
+expect 1 r1 gold
+expect 1 r2 gold
+
+> Now the state decides how much of the row it takes. New York fits the row.
+quote a gate scores the retrieved vector against the hidden state
+fill b1 0.9
+then set n1 "90% in"
+set l2 "example values at the gate"
+
+> In this example the red fruit does not fit, so the gate lets in just 10%.
+quote the gate goes to zero when the memory contradicts context
+fill b2 0.1
+then set n2 "10% in"
+then set l2 "example: one row, fetched early, 90% in and 10% in"

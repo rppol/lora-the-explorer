@@ -1,0 +1,152 @@
+# Byte models: how can a model write each byte with fewer large passes?
+writer llm3-02
+page llm/tokenization_and_embeddings/byte_level_and_tokenizer_free.md
+stage 36 38 10
+t1 text 1.1,1.6 left "flat model: a large pass for each byte"
+H cells 3.5,4.2 purple "large" side=42 tall=20
+M cells 18.5,6.4 grey "_ _ _ _ _ _ _ _ _ _ _" side=26 tall=10
+F cells 18.5,8.5 grey "_ _ _ _ _ _ _ _ _ _ _" side=26 tall=22
+c1 text 1.1,11 left "large passes: 0"
+t2 text 1.1,14.4 left "model with patches: a large pass for each patch"
+G cells 6.5,17 purple "large" side=42 tall=20
+P0 cells 6.5,19.4 grey "_" side=86 tall=19
+P1 cells 17,19.4 grey "_" side=116 tall=19
+P2 cells 26,19.4 grey "_" side=56 tall=19
+P3 cells 32,19.4 grey "_" side=56 tall=19
+S cells 3.5,21.8 teal "small" side=42 tall=20
+E cells 18.5,24.2 grey "_ _ _ _ _ _ _ _ _ _ _" side=26 tall=22
+c2 text 1.1,26.7 left "large passes: 0"
+r1 text 1.1,29.8 left ""
+r2 text 1.1,31.7 left ""
+l1 text 1.1,34.6 left "purple: a large pass, slow. Teal: the small model"
+l2 text 1.1,36.5 left "vector: numbers for one patch. Dot: a space"
+example 0 the count before the first pass
+example 1 2 3 4 5 6 7 8 9 10 11 the passes and the bytes in the order in which they run
+
+> A flat model has to write 11 bytes. For each byte its large part runs one time.
+quote once per patch (every ~4-8 bytes) instead of once per byte
+quote 4 patches over 11 bytes
+then paint M[0] purple
+paint F[0] blue
+set F[0] "t"
+set c1 "large passes: 1"
+then move H 6.5,4.2
+then paint M[1] purple
+paint F[1] blue
+set F[1] "h"
+set c1 "large passes: 2"
+then move H 9.5,4.2
+then paint M[2] purple
+paint F[2] blue
+set F[2] "e"
+set c1 "large passes: 3"
+expect 3 M purple
+
+> The large part does most of the work, and here it works 11 times.
+quote which is where the bulk of the FLOPs actually live
+move H 12.5,4.2
+then paint M[3] purple
+paint F[3] blue
+set F[3] "·"
+set c1 "large passes: 4"
+then move H 15.5,4.2
+then paint M[4] purple
+paint F[4] blue
+set F[4] "c"
+set c1 "large passes: 5"
+then move H 18.5,4.2
+then paint M[5] purple
+paint F[5] blue
+set F[5] "a"
+set c1 "large passes: 6"
+then move H 21.5,4.2
+then paint M[6] purple
+paint F[6] blue
+set F[6] "t"
+set c1 "large passes: 7"
+then move H 24.5,4.2
+then paint M[7] purple
+paint F[7] blue
+set F[7] "·"
+set c1 "large passes: 8"
+then move H 27.5,4.2
+then paint M[8] purple
+paint F[8] blue
+set F[8] "s"
+set c1 "large passes: 9"
+then move H 30.5,4.2
+then paint M[9] purple
+paint F[9] blue
+set F[9] "a"
+set c1 "large passes: 10"
+then move H 33.5,4.2
+then paint M[10] purple
+paint F[10] blue
+set F[10] "t"
+set c1 "large passes: 11"
+expect 11 M purple
+expect 11 F blue
+
+> Now with 4 patches. One large pass gives a vector for the whole first patch.
+quote boundaries at t = 0, 3, 7, 9
+then paint P0[0] purple
+set P0[0] "vector"
+set c2 "large passes: 1"
+then paint E[0] blue
+set E[0] "t"
+then move S 6.5,21.8
+then paint E[1] blue
+set E[1] "h"
+then move S 9.5,21.8
+then paint E[2] blue
+set E[2] "e"
+expect 3 E blue
+expect 1 P0+P1+P2+P3 purple
+
+> A small model writes the bytes of the patch, still one at a time.
+quote local decoder still emits bytes one at a time within a patch
+move G 17,17
+then paint P1[0] purple
+set P1[0] "vector"
+set c2 "large passes: 2"
+then move S 12.5,21.8
+then paint E[3] blue
+set E[3] "·"
+then move S 15.5,21.8
+then paint E[4] blue
+set E[4] "c"
+then move S 18.5,21.8
+then paint E[5] blue
+set E[5] "a"
+then move S 21.5,21.8
+then paint E[6] blue
+set E[6] "t"
+expect 7 E blue
+expect 2 P0+P1+P2+P3 purple
+
+> So the large part has to run only when a new patch begins.
+quote What shrinks is *how often the expensive global transformer runs*
+move G 26,17
+then paint P2[0] purple
+set P2[0] "vector"
+set c2 "large passes: 3"
+then move S 24.5,21.8
+then paint E[7] blue
+set E[7] "·"
+then move S 27.5,21.8
+then paint E[8] blue
+set E[8] "s"
+then move G 32,17
+then paint P3[0] purple
+set P3[0] "vector"
+set c2 "large passes: 4"
+then move S 30.5,21.8
+then paint E[9] blue
+set E[9] "a"
+then move S 33.5,21.8
+then paint E[10] blue
+set E[10] "t"
+then set r1 "bytes, one at a time: 11 and 11"
+set r2 "large passes: 11 and 4"
+expect 11 E blue
+expect 4 P0+P1+P2+P3 purple

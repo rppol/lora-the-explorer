@@ -1,0 +1,103 @@
+# A function opens a connection and returns it. Why does the caller get a closed one?
+writer typescript-01
+page typescript/classes_decorators_and_resource_management/classes_decorators_and_resource_management.md
+stage 3.6 5.1 100
+P cells 2.30,1.62 grey "_" side=340 tall=166
+Q cells 2.30,3.76 grey "_" side=340 tall=166
+pt text 0.62,0.70 left "the function: one scope"
+qt text 0.62,2.84 left "the caller"
+C1 cells 1.28,1.10 blue "open" side=76 tall=28
+C2 cells 1.28,1.50 blue "return" side=76 tall=28
+C3 cells 1.28,1.90 blue "}" side=76 tall=28
+u dot 0.78,1.10 blue
+T cells 3.38,1.28 grey "_" side=84 tall=38 "stack of the scope"
+N cells 3.38,1.94 grey hidden "_" side=84 tall=38 below "new stack"
+c value 2.24,1.28 green hidden "conn is open"
+k value 3.38,1.28 gold hidden "close"
+q value 1.16,3.30 blue hidden "query"
+d value 1.16,4.04 blue hidden "dispose"
+z dot 1.28,1.90 blue hidden
+r text 3.52,3.30 ""
+l1 text 2.30,4.86 "gold: a cleanup that waits, blue: code that runs"
+l2 text 2.30,5.08 "green: open, grey: closed, red: closed too early"
+l3 text 2.30,5.36 ""
+
+> using conn ties the cleanup to this scope. close waits until the scope ends.
+quote using conn = pool.acquire();
+quote `using` means *this scope owns it*
+show c from C1
+then show k from c
+expect 1 c green "conn is open"
+expect 1 k gold
+
+> The code returns conn. But at the brace the scope ends, and close runs first.
+quote the connection is released before the caller ever sees it
+move u 0.78,1.50
+then move u 0.78,1.90
+then move k 2.24,1.64
+then set c "conn closed"
+paint c red
+hide k
+expect 1 c red "conn closed"
+
+> So the caller gets a closed connection, and its query fails.
+quote the connection is released before the caller ever sees it
+quote holds a closed handle
+move c 2.42,3.30
+then show q
+then move q 1.56,3.30
+then paint q red
+set r "it fails"
+expect 1 c red "conn closed"
+
+> Start again with a DisposableStack. conn opens, and close waits on the stack.
+quote using stack = new DisposableStack();
+quote const conn = stack.use(pool.acquire());
+hide c+q
+set r ""
+move u 0.78,1.10
+then move c 2.24,1.28
+move k 3.38,1.28
+move q 1.16,3.30
+set c "conn is open"
+paint c green
+paint q blue
+then show c
+then show k
+expect 1 c green "conn is open"
+expect 1 k gold
+
+> move() makes a new stack for the caller, and close goes over to it.
+quote return { conn, owner: stack.move() };
+quote `move()` to transfer ownership out
+move u 0.78,1.50
+then show N
+then move k N
+expect 1 k gold
+
+> At the brace the old stack is empty, so nothing runs. conn leaves open.
+quote this scope disposes nothing, the caller disposes owner
+move u 0.78,1.90
+then show z
+then move z 3.38,1.28
+then hide z
+then move c 2.42,3.30
+move N 3.30,4.04
+move k 3.30,4.04
+expect 1 c green "conn is open"
+expect 1 k gold
+
+> The caller runs its query, then disposes the new stack. Only now close runs.
+quote the caller disposes owner
+show q
+then move q 1.56,3.30
+then paint q green
+set r "it works"
+then show d
+then move d 2.48,4.04
+then move k 2.42,3.64
+then set c "conn closed"
+paint c grey
+hide k
+set l3 "using: closed too early. move(): the caller closes it"
+expect 1 c grey "conn closed"

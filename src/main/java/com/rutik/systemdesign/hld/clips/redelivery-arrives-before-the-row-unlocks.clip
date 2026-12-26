@@ -1,0 +1,140 @@
+# A worker dies. Why does the next one start 8 minutes too late?
+writer hld2-02
+page hld/long_running_tasks_and_workflows/long_running_tasks_and_workflows.md
+stage 36 40.5 10
+Q cells 5,8.6 grey "_" side=78 tall=62 "queue"
+J value 5,7.8 blue "job 42"
+js text 5,10.6 "visible"
+A server 18,5.4 blue h=34 beside
+an text 18,2 "worker A"
+B server 18,12.4 blue h=34 beside
+bn text 18,15.8 "worker B"
+R cells 30.8,8.6 grey "free" side=88 tall=26 "row of job 42"
+L lock 30.8,11.8 gold hidden h=22 beside
+vt text 1.1,20 left "message hidden"
+rt text 1.1,22.6 left "row locked"
+V1 cells 17.95,20 gold hidden "_" side=98 tall=22
+V2 cells 27.85,20 gold hidden "_" side=98 tall=22
+W1 cells 18.5,22.6 gold hidden "_" side=109 tall=22
+V3 cells 18.5,20 gold hidden "_" side=109 tall=22
+W2 cells 17.95,22.6 gold hidden "_" side=98 tall=22
+kt text 1.1,24.9 left "minute"
+k0 text 13,24.9 "0"
+k1 text 22.5,24.9 "9"
+k2 text 24.4,24.9 "10"
+k3 text 32.8,24.9 "18"
+M mark 13,24.6 purple "now"
+l1 text 1.1,31 left "gold: hidden or locked, green: B has the job"
+l2 text 1.1,33 left "purple: the time now, red: dead or refused"
+r1 text 1.1,36.2 left ""
+r2 text 1.1,38.4 left ""
+example 42 0 4 9 10 18 the minutes: row 9 and message 10 are from the case study, the first run has them the wrong way round
+math 18 - 10 = 8
+math 9 + 9 = 18
+
+> The queue gives job 42 to worker A and hides its message for 9 minutes.
+quote hidden from other consumers for the visibility timeout
+send J A "job 42"
+then paint J gold
+set js "hidden"
+set V1[0] "9 min"
+show V1
+expect 1 J gold
+
+> A locks the row of the job in the database, but for 10 minutes.
+quote a lease with a TTL on a job row
+send A R "lock"
+then set R[0] "locked by A"
+paint R[0] gold
+show L
+set W1[0] "10 min"
+show W1
+expect 1 R gold "locked by A"
+
+> A dies. Nobody renews the two times, so both run down.
+quote the holder renews while alive
+fail A
+then move M 17.4,24.6
+
+> Minute 9: B gets the message, and it is hidden again. But the row says no.
+quote the returned message finds a job that is still leased and waits again
+move M 22.9,24.6
+then paint J blue
+set js "visible"
+dim V1
+then send J B "job 42"
+then paint J gold
+set js "hidden"
+set V2[0] "9 min more"
+show V2
+then send B R "lock"
+then send R B "no" red
+expect 1 J gold
+
+> The row is free at minute 10, but the message stays hidden until minute 18.
+quote finds a job that is still leased and waits again
+move M 24,24.6
+then dim W1
+hide L
+set R[0] "free"
+paint R[0] grey
+expect 1 J gold
+
+> Only at minute 18 does the message come back, and B can start.
+quote it becomes visible again and another consumer can receive it
+move M 32.8,24.6
+then paint J blue
+set js "visible"
+dim V2
+then send J B "job 42"
+then paint J green
+set js "with B"
+then send B R "lock" green
+then set R[0] "locked by B"
+paint R[0] green
+then set r1 "message 9 min, row 10 min: B starts at minute 18"
+expect 1 R green "locked by B"
+
+> Start again, the other way round: the row for 9 minutes, the message for 10.
+quote make it a little shorter than the visibility timeout
+quote Visibility timeout 10 minutes on the long queue and a row lease of 9
+hide V1+V2+W1+M
+paint J blue
+set js "visible"
+heal A blue
+set R[0] "free"
+paint R[0] grey
+then move M 13,24.6
+then send J A "job 42"
+then paint J gold
+set js "hidden"
+set V3[0] "10 min"
+show V3
+send A R "lock"
+then set R[0] "locked by A"
+paint R[0] gold
+show L
+set W2[0] "9 min"
+show W2
+show M
+then fail A
+
+> At 9 the row is free. At 10 the message comes back, and B starts at once.
+quote make it a little shorter than the visibility timeout
+move M 22.9,24.6
+then dim W2
+hide L
+set R[0] "free"
+paint R[0] grey
+then move M 24,24.6
+then paint J blue
+set js "visible"
+dim V3
+then send J B "job 42"
+then paint J green
+set js "with B"
+then send B R "lock" green
+then set R[0] "locked by B"
+paint R[0] green
+then set r2 "message 10 min, row 9 min: B starts at minute 10"
+expect 1 R green "locked by B"

@@ -1,0 +1,249 @@
+# Two circuit breakers: the first one opens and trips the second
+writer backend2-01
+page backend/fault_tolerance_patterns/fault_tolerance_patterns.md
+stage 36 28.4 10
+l1 text 1.1,2.1 left "green plug: closed, calls pass"
+l2 text 1.1,3.8 left "red plug: open, calls stop here"
+l3 text 1.1,5.5 left "200: good answer. 500: error"
+P user 2.9,10.5 blue h=30 beside
+pt text 2.9,13.1 "user"
+G plugs-connected 11.7,10.5 green h=30 beside
+Go plugs 11.7,10.5 red hidden h=30 beside
+gt text 11.7,13.1 "gateway breaker"
+A server 20.9,10.5 blue h=34 beside
+at text 20.9,7.9 "product API"
+K server 33.3,4.7 blue h=30 beside
+kt text 33.3,7.1 "catalog"
+B plugs-connected 27.1,15.5 green h=26 beside
+Bo plugs 27.1,15.5 red hidden h=26 beside
+bt text 26.7,17.9 "inner breaker"
+R server 33.3,15.5 blue h=30 beside
+rt text 35,12.9 right "recommendations"
+u1 text 9.7,20.3 "gateway: last 8 calls"
+U cells 9.7,22 green "_ _ _ _ _ _ _ _" side=14 tall=14
+ut text 9.7,23.8 "0 of 8 failed"
+i1 text 27.5,20.3 "inner: last 4 calls"
+I cells 27.5,22 green "_ _ _ _" side=14 tall=14
+it text 27.5,23.8 "0 of 4 failed"
+ta text 18.5,26.1 "a breaker opens when half of its calls fail"
+tb text 18.5,27.8 ""
+c dot 5.1,10.5 blue hidden
+k dot 22.7,9.5 blue hidden
+t dot 22.7,11.3 blue hidden
+g cells 17.5,10.5 green hidden "200" side=34 tall=18
+b cells 17.5,10.5 red hidden "500" side=34 tall=18
+example 0 1 2 3 4 8 the calls that the two breakers of this example look back on
+quote need at least 20 calls before evaluating
+
+> A product page needs two answers: the catalog data and the recommendations.
+quote The recommendation service being down brought down the product catalog
+quote so the gateway sees a 200
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then move t 31.3,15.5
+then paint k+t green
+then move t 25.7,15.1
+move k 22.7,9.5
+then move t 22.7,11.3
+then hide k+t
+show g
+then move g 11.7,10.5
+then move g 6.3,10.5
+expect 8 U green
+
+> The recommendations fail. No plan B: the product API answers 500, an error.
+quote the API returned a 500 error to all clients because no fallback was configured
+hide g
+paint k+t blue
+paint R red
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then move g 17.5,10.5
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then move t 31.3,15.5
+then paint k green
+paint t red
+then move t 25.7,15.1
+move k 22.7,9.5
+then move t 22.7,11.3
+then hide k+t
+paint I[0] red
+set it "1 of 4 failed"
+show b
+then move b 11.7,10.5
+then paint U[0] red
+set ut "1 of 8 failed"
+move b 6.3,10.5
+expect 1 U red
+expect 1 I red
+
+> At 2 failed calls of 4 the inner breaker opens. It lets no call through now.
+quote the circuit breaker opened correctly and stopped calling the service
+math 2 / 4 * 100 = 50
+quote // open when >= 50% fail
+hide b
+paint k+t blue
+then move b 17.5,10.5
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then move t 31.3,15.5
+then paint k green
+paint t red
+then move t 25.7,15.1
+move k 22.7,9.5
+then move t 22.7,11.3
+then hide k+t
+paint I[1] red
+set it "2 of 4 failed"
+show b
+then move b 11.7,10.5
+then paint U[1] red
+set ut "2 of 8 failed"
+move b 6.3,10.5
+then hide B
+show Bo
+expect 2 I red
+expect 1 Bo red
+
+> It says no at once. Still no plan B, so two more calls end with a 500.
+quote the API returned a 500 error to all clients because no fallback was configured
+hide b
+paint k+t blue
+then move b 17.5,10.5
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then paint k green
+paint t red
+then move k 22.7,9.5
+move t 22.7,11.3
+then hide k+t
+show b
+then move b 11.7,10.5
+then paint U[2] red
+set ut "3 of 8 failed"
+move b 6.3,10.5
+then hide b
+paint k+t blue
+then move b 17.5,10.5
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then paint k green
+paint t red
+then move k 22.7,9.5
+move t 22.7,11.3
+then hide k+t
+show b
+then move b 11.7,10.5
+then paint U[3] red
+set ut "4 of 8 failed"
+move b 6.3,10.5
+then hide G
+show Go
+expect 4 U red
+expect 1 Go red
+
+> 4 of 8 failed, so the gateway is open too. The healthy catalog gets no calls.
+quote The 500s triggered the circuit breaker on the API gateway level
+quote stopped all calls to it, catalog requests included
+math 4 / 8 * 100 = 50
+hide b
+paint k+t blue
+then move b 17.5,10.5
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then show c
+then move c 9.1,10.5
+then paint c red
+set tb "no plan B: both open, no catalog for the user"
+expect 1 Go red
+
+> Go back, with a plan B: after a no, the product API sends the catalog alone.
+quote catch the failed or rejected call and return the catalog data without recommendations, so the gateway sees a 200
+hide c+Go
+show G
+paint U[0..3] green
+set ut "0 of 8 failed"
+set ta ""
+set tb ""
+move c 5.1,10.5
+paint c blue
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then paint k green
+paint t red
+then move k 22.7,9.5
+move t 22.7,11.3
+then hide k+t
+show g
+then move g 11.7,10.5
+then move g 6.3,10.5
+expect 8 U green
+
+> For the gateway each call is good. It stays closed, and users get the catalog.
+quote so the gateway sees a 200
+hide g
+paint k+t blue
+move c 5.1,10.5
+move k 22.7,9.5
+move t 22.7,11.3
+then move g 17.5,10.5
+then show c
+then move c 11.7,10.5
+then move c 19.1,10.5
+then hide c
+show k+t
+then move k 31.1,5.5
+move t 25.5,14.9
+then paint k green
+paint t red
+then move k 22.7,9.5
+move t 22.7,11.3
+then hide k+t
+show g
+then move g 11.7,10.5
+then move g 6.3,10.5
+then set ta "no plan B: both breakers open, no catalog"
+set tb "plan B: only the inner one opens, the catalog comes"
+expect 1 G green

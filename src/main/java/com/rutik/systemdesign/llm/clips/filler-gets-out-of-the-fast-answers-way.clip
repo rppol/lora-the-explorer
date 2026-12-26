@@ -1,0 +1,80 @@
+# Voice agent: when should it say "One moment..."?
+writer llm3-02
+page llm/voice_agents/voice_agents.md
+stage 36 38 10
+Gb cells 11.6,16.9 grey hidden "_" side=3 tall=52
+Gc cells 11.6,28.3 grey hidden "_" side=3 tall=52
+t1 text 1.1,1.6 left "cached answer, a filler each time"
+w1 text 1.1,4.2 left "lookup"
+h1 text 1.1,6.8 left "caller"
+La bar 8.6,4.2 blue w=12 0 "" ""
+Ha bar 14,6.8 teal w=120 0 "" ""
+Aa cells 13.4,4.2 green hidden "answer" side=66 tall=20
+r1 text 1.1,9.2 left ""
+t2 text 1.1,13 left "cached answer, with the 300 ms rule"
+w2 text 1.1,15.6 left "lookup"
+h2 text 1.1,18.2 left "caller"
+Lb bar 8.6,15.6 blue hidden w=12 0 "" ""
+Ab cells 13.4,15.6 green hidden "answer" side=66 tall=20
+r2 text 1.1,20.6 left ""
+t3 text 1.1,24.4 left "slow lookup, with the 300 ms rule"
+w3 text 1.1,27 left "lookup"
+h3 text 1.1,29.6 left "caller"
+Lc bar 17,27 blue hidden w=180 0 "" ""
+Hc bar 17.6,29.6 teal hidden w=120 0 "" ""
+Ac cells 30,27 green hidden "answer" side=66 tall=20
+Ca cells 8,5.5 gold "_" side=3 tall=52
+Cb cells 8,16.9 gold hidden "_" side=3 tall=52
+Cc cells 8,28.3 gold hidden "_" side=3 tall=52
+r3 text 1.1,32 left ""
+l1 text 1.1,35 left "teal: the filler phrase. Gold line: the time now"
+l2 text 1.1,36.9 left "grey line: 300 ms. All times are examples"
+
+> The answer is in the cache: ready after 100 ms. But the filler already plays.
+quote A cached answer is ready after 100 ms.
+move Ca 9.2,5.5
+fill La 1
+fill Ha 1/10
+then show Aa
+expect 1 Aa green
+
+> A voice says one thing at a time. So the answer is held until the filler ends.
+quote User hears filler, then immediate answer — sounds broken.
+quote With a filler each time, the caller hears that answer after 1,000 ms.
+move Ca 20,5.5
+fill Ha 1
+then move Aa 23.5,4.2
+then move Aa 23.5,6.8
+set r1 "answer heard after 1,000 ms"
+
+> Start again with a rule: wait 300 ms first. The answer is there, so no filler.
+quote FIX: Give the answer 300 ms. Play filler only when it is not there by then.
+quote With the 300 ms rule the caller hears it after 100 ms.
+show Cb+Gb+Lb
+then move Cb 9.2,16.9
+fill Lb 1
+then show Ab
+then move Ab 12.7,18.2
+then set r2 "answer heard after 100 ms"
+expect 1 Ab green
+
+> Now a slow lookup. At 300 ms there is no answer, so the filler starts.
+quote A slow lookup takes 1,500 ms: the filler starts at 300 ms
+show Cc+Gc+Lc
+then move Cc 11.6,28.3
+fill Lc 1/5
+then set r3 "300 ms and no answer: play the filler"
+show Hc
+then move Cc 23.6,28.3
+fill Lc 13/15
+fill Hc 1
+
+> The lookup went on behind the filler. The answer comes at 1,500 ms.
+quote yield await answer
+quote the caller waits in silence for 500 ms in total and not for 1,500 ms.
+move Cc 26,28.3
+fill Lc 1
+then show Ac
+then move Ac 29.4,29.6
+then set r3 "answer after 1,500 ms, only 500 ms of it silent"
+expect 1 Ac green

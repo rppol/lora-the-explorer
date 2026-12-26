@@ -1,0 +1,137 @@
+# Two types reverse a list. Why does one of them break near 50 items?
+writer typescript-01
+page typescript/conditional_and_mapped_types/conditional_and_mapped_types.md
+stage 3.6 4.95 100
+example 0 6 12 18 24 30 36 42 48 the waiting steps of this drawing, 48 lies between the 45 and 50 of the page
+example 0 10 20 30 40 50 the items done so far in this drawing
+Pa cells 1.40,2.27 grey "_" side=164 tall=290 "ReverseSlow"
+Pb cells 3.20,2.27 grey "_" side=164 tall=290 "Reverse"
+ta text 1.40,0.98 "list"
+tb text 3.20,0.98 "list"
+L cells 1.40,1.24 blue "1 2 3" side=40 tall=28
+M cells 3.20,1.24 blue "1 2 3" side=40 tall=28
+F1 cells 1.40,1.74 gold hidden "rest _" side=52 tall=31
+F2 cells 1.40,2.11 gold hidden "rest _" side=52 tall=31
+F3 cells 1.40,2.48 gold hidden "rest _" side=52 tall=31
+A cells 1.40,3.02 grey "_ _ _" side=40 tall=32 below "answer"
+B cells 3.20,3.02 grey "_ _ _" side=40 tall=32 below "answer"
+x1 value 1.00,1.24 blue hidden "1"
+x2 value 1.40,1.24 blue hidden "2"
+x3 value 1.80,1.24 blue hidden "3"
+y1 value 2.80,1.24 blue hidden "1"
+y2 value 3.20,1.24 blue hidden "2"
+y3 value 3.60,1.24 blue hidden "3"
+wa text 1.40,3.58 "waiting steps: 0"
+wb text 3.20,3.58 "waiting steps: 0"
+h text 2.30,4.00 ""
+lt text 2.66,4.24 hidden "limit"
+S bar 2.30,4.46 gold hidden w=120 0 "ReverseSlow" "0 wait"
+Q bar 2.30,4.82 blue hidden w=120 0 "Reverse" "0 done"
+V cells 2.66,4.46 red hidden "_" side=3 tall=24
+l text 2.30,5.14 "gold: a step that waits for the rest of the list"
+
+> ReverseSlow takes 1 off the list. It adds 1 after the rest, so this step waits.
+quote [...ReverseSlow<R>, H]
+quote the call sits inside a tuple spread, so each step nests
+show F1
+then show x1
+set L[0] ""
+paint L[0] grey
+then move x1 F1[1]
+then set wa "waiting steps: 1"
+expect 2 F1 gold
+
+> The rest is a new, shorter list. So 2 and 3 open one more step each.
+quote so each step nests
+show F2
+then show x2
+set L[1] ""
+paint L[1] grey
+then move x2 F2[1]
+then set wa "waiting steps: 2"
+then show F3
+then show x3
+set L[2] ""
+paint L[2] grey
+then move x3 F3[1]
+then set wa "waiting steps: 3"
+expect 6 F1+F2+F3 gold
+
+> The list is empty. Now the steps close backwards, and each one adds its item.
+quote type Ok = Reverse<[1, 2, 3]>;            // [3, 2, 1]
+move x3 A[0]
+then hide F3
+set wa "waiting steps: 2"
+then move x2 A[1]
+then hide F2
+set wa "waiting steps: 1"
+then move x1 A[2]
+then hide F1
+set wa "waiting steps: 0"
+then set wa "most that waited: 3"
+expect 3 x1+x2+x3 blue
+
+> Reverse puts each item at the front of the answer at once. No step waits.
+quote Reverse<R, [H, ...Acc]>
+quote the call IS the branch, so the checker unrolls it as a loop
+show y1
+set M[0] ""
+paint M[0] grey
+then move y1 B[0]
+then show y2
+set M[1] ""
+paint M[1] grey
+move y1 B[1]
+then move y2 B[0]
+then show y3
+set M[2] ""
+paint M[2] grey
+move y1 B[2]
+move y2 B[1]
+then move y3 B[0]
+then set wb "most that waited: 0"
+expect 3 y1+y2+y3 blue
+
+> Now 60 items. ReverseSlow opens a step for each one and hits a limit near 50.
+quote differ at 60
+quote fails somewhere between 45 and 50 elements
+quote the checker caps **nested instantiation depth at 100**
+set h "the same two types with 60 items"
+show S
+show Q
+show V
+show lt
+then fill S 6/60
+set S "6 wait"
+then fill S 12/60
+set S "12 wait"
+then fill S 18/60
+set S "18 wait"
+then fill S 24/60
+set S "24 wait"
+then fill S 30/60
+set S "30 wait"
+then fill S 36/60
+set S "36 wait"
+then fill S 42/60
+set S "42 wait"
+then fill S 48/60
+set S "48 wait"
+then paint S red
+set S "error"
+
+> Reverse goes through all 60, because no step has to wait for a later one.
+quote handles 500 without complaint
+quote because it consumes no depth
+fill Q 10/60
+set Q "10 done"
+then fill Q 20/60
+set Q "20 done"
+then fill Q 30/60
+set Q "30 done"
+then fill Q 40/60
+set Q "40 done"
+then fill Q 50/60
+set Q "50 done"
+then fill Q 60/60
+set Q "60 done"

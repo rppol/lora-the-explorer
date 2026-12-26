@@ -1,0 +1,134 @@
+# Delete the cache twice: how an old address can slip back in
+writer backend2-01
+page backend/case_studies/design_multi_tenant_saas_backend/design_multi_tenant_saas_backend.md
+stage 36 29 10
+G1 server 3.9,5.3 blue h=36 beside
+g1t text 1.1,8.1 left "gateway 1"
+G2 server 3.9,17.5 blue h=36 beside
+g2t text 4.1,20.1 "gateway 2"
+ut text 3.9,25.2 "user"
+U user 3.9,23.1 blue h=26 beside
+R cells 28.7,4.5 grey "_" side=112 tall=34 "registry: the true address"
+C cells 18.1,11.3 grey "_" side=84 tall=34 "cache"
+W gear 30.9,11.3 blue h=32 beside
+wt text 30.9,13.9 "workflow"
+B bar 30.5,15.7 w=84 0 purple
+bt text 30.5,17.3 ""
+S1 server 15.5,22.1 orange h=30 beside
+S2 server 29.5,22.1 green h=30 beside
+s1t text 15.5,24.6 "shared server"
+s2t text 29.5,24.6 "own server"
+lg text 18.5,27 "orange: old address. green: new address"
+ta text 18.5,28.6 ""
+r0 cells 28.7,4.5 orange "old" side=44 tall=20
+r1 cells 30.9,8.7 green hidden "new" side=44 tall=20
+v cells 28.7,4.5 orange hidden "old" side=44 tall=20
+c1 cells 18.1,11.3 orange hidden "old" side=44 tall=20
+n1 cells 28.7,4.5 green hidden "new" side=44 tall=20
+n2 cells 10.7,17.5 green hidden "new" side=44 tall=20
+d1 cells 27.3,11.3 purple hidden "delete" side=52 tall=20
+d2 cells 27.3,11.3 purple hidden "delete" side=52 tall=20
+q dot 6.3,6.1 blue hidden
+q2 dot 6.3,16.9 blue hidden
+q3 dot 6.1,23.3 blue hidden
+q4 dot 6.3,16.9 blue hidden
+example 1 2 the names of the two gateways
+example 0 100 300 the time marks between the two deletes of this example
+
+> Gateway 1 finds no address in the cache. It reads the old one and gets stuck.
+quote switchIfEmpty(registry.findRoute(tenantId)
+quote a gateway that read the old row can write it back after the first delete.
+show q
+then move q 13.7,10.3
+then move q 6.3,6.1
+then move q 22.5,4.7
+then show v
+hide q
+then move v 9.7,5.3
+then paint G1 gold
+set g1t "gateway 1: stuck"
+expect 1 v orange "old"
+
+> The company now gets its own server. The workflow writes the new address down.
+quote deletes the cache entry right after the registry update commits
+show r1 from W
+then move r1 28.7,4.5
+hide r0
+expect 1 r1 green "new"
+
+> Then it deletes what the cache holds. Nothing old is there at this moment.
+quote deletes the cache entry right after the registry update commits
+show d1
+then move d1 18.1,11.3
+then hide d1
+set bt "0 of 500 ms"
+quote Duration.ofMillis(500)
+
+> Gateway 1 goes on. It saves the old address that it still holds.
+quote a gateway that read the old row can write it back after the first delete.
+paint G1 blue
+set g1t "gateway 1"
+move v 18.1,11.3
+fill B 1/5
+set bt "100 of 500 ms"
+expect 1 v orange "old"
+
+> The next request gets the old address too, and it goes to the wrong server.
+quote a gateway that already cached the OLD route would otherwise keep forwarding to the old cell
+show q3 from U
+then move q3 6.3,18.3
+then hide q3
+show q2
+then move q2 14.5,13.3
+then show c1
+hide q2
+then move c1 10.7,17.5
+fill B 3/5
+set bt "300 of 500 ms"
+move q3 6.1,23.3
+then move q2 6.3,17.5
+then show q2
+then move c1 15.5,19.5
+move q2 12.9,22.1
+then paint S1 red
+set s1t "wrong server"
+expect 1 S1 red
+
+> After 500 ms the workflow deletes a second time. The late copy is gone.
+quote deletes it again after a short delay
+quote second delete: a gateway can write the old row back
+hide c1+q2
+paint S1 orange
+set s1t "shared server"
+fill B 1
+set bt "500 of 500 ms"
+then show d2
+then move d2 18.1,11.3
+then hide v+d2
+
+> The next request finds an empty cache, reads the registry and gets the new one.
+quote switchIfEmpty(registry.findRoute(tenantId)
+quote A 60-second TTL bounds the *worst case* if invalidation is ever missed
+show q3
+then move q3 6.3,18.3
+then hide q3
+show q4
+then move q4 14.5,12.7
+then move q4 11.3,15.5
+then move q4 11.3,6.5
+then move q4 22.5,4.7
+then show n1
+hide q4
+then move n1 11.3,6.5
+then move n1 10.7,17.5
+then show n2
+move n1 18.1,11.3
+then move q4 6.3,18.1
+then show q4
+then move n2 24.1,19.5
+move q4 22.1,22.1
+then move n2 29.5,19.5
+move q4 26.9,22.1
+then set s2t "right server"
+set ta "two deletes: old is gone after 500 ms. one: up to 60 s"
+expect 2 n1+n2 green "new"

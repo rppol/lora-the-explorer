@@ -1,0 +1,172 @@
+# A form has only a few switches. Why does its type grow until TypeScript gives up?
+writer typescript-01
+page typescript/case_studies/design_the_type_layer_for_a_schema_driven_form_engine.md
+stage 3.6 5.0 100
+example 3 2 2 the cases of the three switches in this drawing, two- and three-case switches as on the page
+math 3 * 2 = 6
+math 6 * 2 = 12
+math 3 * 2 * 2 = 12
+math 3 + 2 + 2 = 7
+P cells 2.30,1.12 grey "_" side=340 tall=76
+pt text 0.62,0.62 left "incident: all switches in one object"
+Z cells 2.30,2.06 grey hidden "_" side=340 tall=262
+Z1 cells 2.30,1.28 grey hidden "_" side=310 tall=60
+Z2 cells 2.30,2.04 grey hidden "_" side=310 tall=60
+Z3 cells 2.30,2.80 grey hidden "_" side=310 tall=60
+z1 text 1.44,1.28 hidden "incident.vehicle"
+z2 text 1.44,2.04 hidden "incident.glass"
+z3 text 1.44,2.80 hidden "incident.towing"
+dv text 1.34,0.92 "vehicle"
+dg text 2.62,0.92 "glass"
+dt text 3.50,0.92 "towing"
+V cells 1.34,1.20 blue "car van moto" side=44 tall=28
+G cells 2.62,1.20 blue "yes no" side=38 tall=28
+T cells 3.50,1.20 blue "yes no" side=38 tall=28
+n text 2.30,1.74 ""
+c00 cells 1.10,1.20 gold hidden "_" side=104 tall=26
+c01 cells 1.34,1.20 gold hidden "_" side=104 tall=26
+c02 cells 1.78,1.20 gold hidden "_" side=104 tall=26
+c20 cells 1.16,2.15 gold hidden "_" side=104 tall=26
+c21 cells 2.30,2.15 gold hidden "_" side=104 tall=26
+c22 cells 3.44,2.15 gold hidden "_" side=104 tall=26
+c10 cells 1.16,2.15 gold hidden "_" side=104 tall=26
+c11 cells 2.30,2.15 gold hidden "_" side=104 tall=26
+c12 cells 3.44,2.15 gold hidden "_" side=104 tall=26
+c30 cells 1.16,2.79 gold hidden "_" side=104 tall=26
+c31 cells 2.30,2.79 gold hidden "_" side=104 tall=26
+c32 cells 3.44,2.79 gold hidden "_" side=104 tall=26
+M magnifying-glass 0.80,3.58 purple hidden h=26 "" ""
+R cells 2.30,3.86 purple hidden "_" side=140 tall=30 below "a prefill: one whole incident"
+p1 value 1.84,3.86 purple hidden "car"
+p2 value 2.32,3.86 purple hidden "yes"
+p3 value 2.78,3.86 purple hidden "no"
+l0 text 2.30,4.46 "blue: a case, gold: a combination, green: it fits"
+l1 text 2.30,4.72 ""
+l2 text 2.30,4.96 ""
+l3 text 2.30,5.20 ""
+set R[0] "car yes no"
+set c00[0] "car"
+set c01[0] "van"
+set c02[0] "moto"
+
+> An incident has 3 switches. The first one gives 3 cases: car, van or moto.
+quote one select drives which set of fields exists
+show c00
+show c01
+show c02
+then move c00 1.16,2.15
+move c01 2.30,2.15
+move c02 3.44,2.15
+then set n "3 cases"
+expect 3 c00+c01+c02 gold
+
+> Glass is in the same object. So each of the 3 splits again: glass yes or no.
+quote One switch: a union with one member per case, each tagged by the switch value.
+set c00[0] "car yes"
+set c20[0] "car no"
+show c20
+set c01[0] "van yes"
+set c21[0] "van no"
+show c21
+set c02[0] "moto yes"
+set c22[0] "moto no"
+show c22
+set n "3 × 2 = 6 combinations"
+then move c20 1.16,2.79
+move c21 2.30,2.79
+move c22 3.44,2.79
+expect 6 c00+c01+c02+c20+c21+c22 gold
+
+> Towing splits all 6 again. The type is now a list of 12 whole combinations.
+quote Each extra section multiplies the work.
+set c00[0] "car yes yes"
+set c10[0] "car yes no"
+set c20[0] "car no yes"
+set c30[0] "car no no"
+show c10
+show c30
+set c01[0] "van yes yes"
+set c11[0] "van yes no"
+set c21[0] "van no yes"
+set c31[0] "van no no"
+show c11
+show c31
+set c02[0] "moto yes yes"
+set c12[0] "moto yes no"
+set c22[0] "moto no yes"
+set c32[0] "moto no no"
+show c12
+show c32
+set n "3 × 2 × 2 = 12 combinations"
+then move c10 1.16,2.47
+move c11 2.30,2.47
+move c12 3.44,2.47
+move c30 1.16,3.11
+move c31 2.30,3.11
+move c32 3.44,3.11
+expect 12 c00+c01+c02+c10+c11+c12+c20+c21+c22+c30+c31+c32 gold
+
+> TypeScript compares a prefill with the whole list. 14 switches are too many.
+quote makes the checker compare the literal against the union of all combinations
+quote 14 independent choices stored side by side in one object have 279,936 legal combinations
+quote `TS2590` in the generated file itself
+show R
+then show M
+then move M 0.80,2.15
+then move M 3.80,2.15
+then move M 3.80,2.47
+then move M 0.80,2.47
+then paint c10[0] green
+then move M 0.80,2.79
+then move M 3.80,2.79
+then move M 3.80,3.11
+then move M 0.80,3.11
+then hide M
+set l1 "one object: 3 × 2 × 2 = 12 combinations"
+then set l2 "14 switches: 279,936 combinations, error TS2590"
+expect 1 c10 green
+
+> Start again. Each switch moves into its own group inside the incident.
+quote Independent sections move into their own sub-groups
+quote so each switch owns an object
+hide R
+hide c00
+hide c01
+hide c02
+hide c10
+hide c11
+hide c12
+hide c20
+hide c21
+hide c22
+hide c30
+hide c31
+hide c32
+hide P
+hide dv+dg+dt
+set n ""
+set pt "incident: one group for each switch"
+then show Z
+then show Z1+Z2+Z3
+then move V 2.98,1.28
+then move G 2.98,2.04
+then move T 2.98,2.80
+then show z1+z2+z3
+expect 7 V+G+T blue
+
+> The prefill falls into 3 parts. Each part meets only the cases of its group.
+quote a set of separate unions instead of one product
+quote Cost then grows with the sum of the cases.
+show p1+p2+p3
+then move p1 V[0]
+then paint V[0] green
+hide p1
+then move p2 G[0]
+then paint G[0] green
+hide p2
+then move p3 T[0]
+then move p3 T[1]
+then paint T[1] green
+hide p3
+then set l3 "three groups: 3 + 2 + 2 = 7 cases"
+expect 3 V+G+T green

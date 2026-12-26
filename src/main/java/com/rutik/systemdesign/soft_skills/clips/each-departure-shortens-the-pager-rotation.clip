@@ -1,0 +1,151 @@
+# Three of five engineers leave. Why do new hires not end the on-call problem?
+writer softskills-01
+page soft_skills/team_health_and_sustainable_pace/team_health_and_sustainable_pace.md
+stage 3.6 4.4 100
+example 0 1 2 3 4 5 the weeks from one turn of A to the next, at one week for each person
+S warning 2.3,1.05 red h=28
+at text 2.08,0.8 right "alerts nobody fixes"
+lt text 3.4,0.68 hidden "left the team"
+Z cells 2.3,2.05 grey "_ _ _ _ _" side=64 tall=66
+A user 0.94,2.1 blue h=30 "A"
+B user 1.62,2.1 grey h=30 "B"
+C user 2.3,2.1 grey h=30 "C"
+D user 2.98,2.1 grey h=30 "D"
+E user 3.66,2.1 grey h=30 "E"
+F user 2.3,2.1 teal hidden h=30 "F"
+G user 2.98,2.1 teal hidden h=30 "G"
+H user 3.66,2.1 teal hidden h=30 "H"
+K device-mobile 0.94,2.72 gold h=26
+wt text 2.3,2.98 "weeks from one turn of A to the next"
+b1 bar 2.4,3.18 blue w=150 0 "5 people" ""
+b2 bar 2.4,3.37 blue hidden w=150 1 "while 3 leave" "5 weeks"
+b4 bar 2.4,3.56 blue hidden w=150 0 "5, three new" ""
+b5 bar 2.4,3.75 blue hidden w=150 0 "3 people" ""
+lg text 0.57,4.1 left "gold: the pager, one week each in this example"
+l2 text 0.57,4.28 left "red: a page. teal: new people. green: fixed"
+o1 text 0.57,4.54 left ""
+o2 text 0.57,4.72 left ""
+
+> Five people take turns with the pager. The next turn of A comes after 5 weeks.
+quote A team lost three of five engineers in four months
+send S A red
+then move K 1.62,2.72
+fill b1 1/5
+set b1 "1 week"
+then send S B red
+then move K 2.3,2.72
+fill b1 2/5
+set b1 "2 weeks"
+then send S C red
+then move K 2.98,2.72
+fill b1 3/5
+set b1 "3 weeks"
+then send S D red
+then move K 3.66,2.72
+fill b1 4/5
+set b1 "4 weeks"
+then send S E red
+then move K 0.94,2.72
+fill b1 5/5
+set b1 "5 weeks"
+expect 5 A+B+C+D+E
+
+> C, D and E leave. The time between two turns of A shrinks from 5 weeks to 2.
+quote A team lost three of five engineers in four months
+quote each departure making the remaining load worse for whoever stayed
+math 5 - 1 = 4
+math 5 - 2 = 3
+show b2
+then move C 3,1.12
+show lt
+fill b2 4/5
+set b2 "4 weeks"
+then move D 3.4,1.12
+fill b2 3/5
+set b2 "3 weeks"
+then move E 3.8,1.12
+fill b2 2/5
+set b2 "2 weeks"
+expect 5 A+B+C+D+E
+
+> A and B are left. Each has the pager every second week, with the same alerts.
+quote had effectively become a two-person rotation once the departures started
+send S A red
+then move K 1.62,2.72
+then send S B red
+then move K 0.94,2.72
+expect 1 b2 blue
+
+> Three new people fill the places. The turns are far apart, but the alerts stay.
+quote The three new hires inherited the same broken rotation
+hide C+D+E
+hide lt
+then show F+G+H
+show b4
+then send S A red
+then move K 1.62,2.72
+fill b4 1/5
+set b4 "1 week"
+then send S B red
+then move K 2.3,2.72
+fill b4 2/5
+set b4 "2 weeks"
+then send S F red
+then move K 2.98,2.72
+fill b4 3/5
+set b4 "3 weeks"
+then send S G red
+then move K 3.66,2.72
+fill b4 4/5
+set b4 "4 weeks"
+then send S H red
+then move K 0.94,2.72
+fill b4 5/5
+set b4 "5 weeks"
+expect 3 F+G+H teal
+
+> Two of the three leave within a year, and the turn of A comes sooner again.
+quote inherited the same broken rotation and two of them left within a year
+move G 3.4,1.12
+move H 3.8,1.12
+show lt
+then show b5
+then send S A red
+then move K 1.62,2.72
+fill b5 1/5
+set b5 "1 week"
+then send S B red
+then move K 2.3,2.72
+fill b5 2/5
+set b5 "2 weeks"
+then send S F red
+then move K 0.94,2.72
+fill b5 3/5
+set b5 "3 weeks"
+set o1 "alerts kept: pages in each turn, 2 of 3 new people leave"
+expect 2 G+H teal
+
+> Start again with five people. This time the team fixes the alerts first.
+quote tuning or deleting the alert that is not actionable
+hide F+G+H
+hide lt
+hide b2+b4+b5
+then move C 2.3,2.1
+move D 2.98,2.1
+move E 3.66,2.1
+then show C+D+E
+then send C S green "fix"
+then paint S green
+set at "fixed: only real faults"
+expect 5 A+B+C+D+E
+expect 1 S green
+
+> The pager goes round. In this example no needless page comes any more.
+quote corrective work on the load, not on the person
+then move K 1.62,2.72
+then move K 2.3,2.72
+then move K 2.98,2.72
+then move K 3.66,2.72
+then move K 0.94,2.72
+set o2 "alerts fixed first: no needless pages in any turn"
+expect 5 A+B+C+D+E

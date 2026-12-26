@@ -1,0 +1,98 @@
+# The server is restored from a backup. Why does a phone miss 50 new writes?
+writer hld2-02
+page hld/sync_and_conflict_resolution/sync_and_conflict_resolution.md
+stage 36 40.2 10
+k0 text 8,2 "800"
+k1 text 21,2 "850"
+k2 text 34,2 "900"
+bn text 1.1,5 left "backup"
+B cells 14.5,5 blue "_ _ _ _ _" side=22 tall=20
+sn text 1.1,9.2 left "server"
+se text 1.1,11 left "epoch e1"
+S1 cells 14.5,9.2 blue "_ _ _ _ _" side=22 tall=20
+S2 cells 27.5,9.2 blue "_ _ _ _ _" side=22 tall=20
+n1 cells 22.3,9.2 green hidden "_" side=22 tall=20
+n2 cells 24.9,9.2 green hidden "_" side=22 tall=20
+n3 cells 27.5,9.2 green hidden "_" side=22 tall=20
+n4 cells 30.1,9.2 green hidden "_" side=22 tall=20
+n5 cells 32.7,9.2 green hidden "_" side=22 tall=20
+X text 34.4,13.6 ""
+q1 text 27.6,18 ""
+q0 text 27.6,11 ""
+a0 text 12,11 ""
+a1 text 12,18 ""
+pn text 1.1,20 left "phone"
+A1 cells 14.5,20 blue "_ _ _ _ _" side=22 tall=20
+A2 cells 27.5,20 blue hidden "_ _ _ _ _" side=22 tall=20
+P1 cells 14.5,20 blue hidden "_ _ _ _ _" side=22 tall=20
+P2 cells 27.5,20 green hidden "_ _ _ _ _" side=22 tall=20
+M mark 21,19.6 gold ""
+mt text 1.1,23.6 left "bookmark: e1, 850"
+l1 text 1.1,26.8 left "one block: 10 writes, each of a new item"
+l4 text 1.1,28.7 left "gold: how far the phone has read"
+l2 text 1.1,30.6 left "blue: written before the restore, green: after it"
+l3 text 1.1,32.5 left "red: out of date or refused"
+r1 text 1.1,35.9 left ""
+r2 text 1.1,38 left ""
+math 900 - 850 = 50
+math 50 / 10 = 5
+example 800 1 2 the first number of this drawing and the two epochs e1 and e2
+
+> The server numbers all writes. The phone reads up to 900 and keeps a bookmark.
+quote a device with cursor 900
+show A2 from S2
+then move M 33.6,19.6
+set mt "bookmark: e1, 900"
+expect 5 A2 blue
+
+> The server breaks. Its backup ends at 850, so the last 50 writes are gone.
+quote After a restore from backup, the head moves back.
+hide S1+S2
+then show S1 from B
+expect 5 S1 blue
+
+> New writes come. The server gives them the numbers 851 to 900 a second time.
+quote a server restored to 850 writes from 851 to 900
+show n1 from X
+then show n2 from X
+then show n3 from X
+then show n4 from X
+then show n5 from X
+expect 5 n1+n2+n3+n4+n5 green
+
+> The phone asks for all after 900. There is nothing: it misses the 50 new writes.
+quote misses everything
+send q1 q0 "after 900"
+then send a0 a1 "nothing" red
+then paint A2[0..4] red
+then set r1 "epoch stays e1: the phone keeps the old 851 to 900"
+expect 5 A2 red
+
+> Go back. Now the restore gives the history of the server a new name: epoch e2.
+quote changes when a restore rewinds history
+paint A2[0..4] blue
+hide S1+n1+n2+n3+n4+n5
+set se ""
+then show S1 from B
+set se "epoch e2"
+then show n1+n2+n3+n4+n5
+expect 5 S1 blue
+
+> The phone asks with e1 and 900. e1 is not e2, so the server refuses it.
+quote if epoch != self.epoch or seq < horizon or seq > head
+send q1 q0 "e1, 900"
+then send a0 a1 "e2: start anew" red
+then paint M red
+dim A1+A2
+set mt "bookmark refused"
+
+> The phone gets a full copy with the 50 new items, and the bookmark e2, 900.
+quote A new epoch forces a clean start.
+hide A1+A2
+show P1 from S1
+show P2 from n3
+then paint M gold
+set mt "bookmark: e2, 900"
+then set r2 "new epoch e2: a full copy brings the new 851 to 900"
+expect 5 P1 blue
+expect 5 P2 green

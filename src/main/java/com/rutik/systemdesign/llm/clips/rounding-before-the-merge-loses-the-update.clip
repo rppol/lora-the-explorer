@@ -1,0 +1,59 @@
+# LoRA merge: why does the training get lost in an INT8 model?
+writer llm3-01
+page llm/fine_tuning/fine_tuning.md
+stage 3.6 4.02 100
+example 0 1 0.49 0.98 0.5 a grid with the step 1, a weight and an update for the viewer
+math 0.49 + 0.49 = 0.98
+t1 text 0.62,0.66 left "round, add, round again"
+u1 cells 2.937,1.07 orange hidden "_" side=122 tall=10 "update +0.49"
+x1 cells 2.35,1.47 grey "_" side=300 tall=2
+a0 cells 1.1,1.52 grey "_" side=5 tall=20 below "0"
+a5 cells 2.35,1.52 grey "_" side=3 tall=20 below "0.5"
+a1 cells 3.6,1.52 grey "_" side=5 tall=20 below "1"
+w1 dot 2.325,1.47 blue "weight"
+n1 text 0.62,1.98 left "0.49"
+t2 text 0.62,2.4 left "add, then round once"
+u2 cells 2.937,2.81 orange hidden "_" side=122 tall=10 "update +0.49"
+x2 cells 2.35,3.21 grey "_" side=300 tall=2
+b0 cells 1.1,3.26 grey "_" side=5 tall=20 below "0"
+b5 cells 2.35,3.26 grey "_" side=3 tall=20 below "0.5"
+b1 cells 3.6,3.26 grey "_" side=5 tall=20 below "1"
+w2 dot 2.325,3.21 blue "weight"
+n2 text 0.62,3.72 left "0.49"
+l1 text 0.62,4.06 left "example grid with the step 1: levels 0 and 1"
+l2 text 0.62,4.28 left ""
+
+> LoRA trains a small update for each weight. A merge must add it to the weight.
+quote W_merged = W_frozen + (B × A) × (alpha / r)
+show u1+u2
+expect 2 u1+u2 orange
+
+> Upper line: the model became INT8 first. So 0.49 went to the nearest level, 0.
+quote the merge was performed on a quantized (INT8) checkpoint
+move w1 1.1,1.47
+then set n1 "0.49, rounded: 0"
+
+> The merge adds 0.49 to the stored 0 and rounds again. Back to 0: it is lost.
+quote merges into INT8 weights
+move u1 1.712,1.07
+then move w1 2.325,1.47
+then set n1 "0.49, rounded: 0, plus 0.49: 0.49"
+dim u1
+then move w1 1.1,1.47
+then set n1 "0.49, rounded: 0, plus 0.49: 0.49, rounded: 0"
+paint w1 red
+set l2 "red: the update is lost"
+
+> Lower line, one fix: merge into the exact weight first. 0.49 and 0.49 make 0.98.
+quote always merge in BF16, quantize after merge
+move w2 3.55,3.21
+then set n2 "0.49 plus 0.49: 0.98"
+dim u2
+
+> Then round once. 0.98 goes to 1, so the update still counts.
+quote Then quantize the merged model separately
+move w2 3.6,3.21
+then set n2 "0.49 plus 0.49: 0.98, rounded: 1"
+paint w2 green
+set l1 "red: the update is lost, green: it counts"
+set l2 "example: exact 0.98, round first: 0, round last: 1"

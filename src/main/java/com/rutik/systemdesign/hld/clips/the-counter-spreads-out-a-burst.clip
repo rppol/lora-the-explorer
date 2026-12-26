@@ -1,0 +1,91 @@
+# Rate limit with two counters: how does request 121 get in when the limit is 100?
+writer hld2-02
+page hld/rate_limiting/rate_limiting.md
+stage 36 40.2 10
+la text 1.1,2 left "what really came"
+ca text 34.8,2 right ""
+FA cells 14.6,9.7 grey "_" side=240 tall=130
+A cells 25.74,9.7 blue hidden "_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _|_ _" side=4.57 tall=3.4
+NA cells 29.6,13.4 purple hidden "_ _ _ _|_ _ _ _|_ _ _ _" side=9 tall=9
+lb text 1.1,19.2 left "what the two counters show"
+cb text 34.8,19.2 right ""
+FB cells 14.6,23.2 grey "_" side=240 tall=50
+B cells 14.6,23.2 blue hidden "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _" side=4.57 tall=26
+NB cells 29.6,23.2 purple hidden "_ _ _ _|_ _ _ _|_ _ _ _" side=9 tall=9
+S0 text 25.74,0.8 ""
+S1 text 29.6,5.4 ""
+V value 25.4,9.7 gold hidden "84"
+k0 text 2.9,27 "00:00"
+k1 text 26.6,27 "01:00"
+k2 text 32.6,27 "01:15"
+U user 18,31.4 blue hidden h=32 beside
+GA cells 7.6,30.4 grey hidden "_" side=112 tall=22
+GB cells 27.4,30.4 grey hidden "_" side=112 tall=22
+sa text 7.6,32.9 ""
+sb text 27.4,32.9 ""
+xa dot 15.4,30.4 blue hidden
+xb dot 20.4,30.4 blue hidden
+l1 text 1.1,36.3 left "grey frame: the last 60 s, one block: 3 requests"
+l2 text 1.1,38.3 left "blue: the old minute, purple: the new, gold: a counter"
+example 0 1 15 60 the clock times of the page: windows of 60 seconds, seen at 01:15
+math 84 / 3 = 28
+math 36 / 3 = 12
+math 84 + 36 = 120
+math 120 + 1 = 121
+math 28 * 0.75 = 21
+
+> 84 requests come together, just before 01:00. The limit is 100 in 60 s.
+quote who crammed all `84` previous requests into the final second of that window
+quote Reproducing the chart's numbers at t = 01:15, `limit = 100`
+then show A from S0
+set ca "84 in the frame"
+expect 28 A blue
+
+> The counters keep no times. For the old minute they have only the number 84.
+quote using two integers instead of a timestamp per request
+show V
+then move V 22,19.2
+then move V 14.6,23.2
+expect 1 V gold
+
+> So the formula acts as if the 84 had come evenly, spread over the old minute.
+quote pretend the previous window's requests were spread out evenly
+hide V
+show B
+set cb "84 in the frame"
+expect 28 B blue
+
+> 15 s later the frame has moved. A quarter of the spread-out 84 has left it.
+quote the 75% of the previous window that still overlaps the sliding view contributes 75% of them (63)
+move FA 20.6,9.7
+move FB 20.6,23.2
+then dim B[0..6]
+set cb "63 in the frame"
+expect 21 B blue
+expect 28 A blue
+
+> In these 15 s, 36 new requests came. The real sum is 120, the formula says 99.
+quote 36 + 63 = 99
+show NA from S1
+then show NB from NA
+then set ca "84 + 36 = 120 in the frame"
+set cb "63 + 36 = 99 in the frame"
+expect 12 NA purple
+expect 12 NB purple
+
+> By the real sum the next request is refused. By the formula, 99, it gets in.
+quote 99 < 100 -> request ALLOWED
+show U+GA+GB
+set GA[0] "real sum: 120"
+set GB[0] "formula: 99"
+then show xa+xb
+then move xa 14.4,30.4
+move xb 21,30.4
+then paint xa+GA[0] red
+set sa "limit 100: refused"
+paint GB[0] green
+then move xb 34.6,30.4
+paint xb green
+set sb "limit 100: let in"
+expect 1 xb green
+expect 1 xa red

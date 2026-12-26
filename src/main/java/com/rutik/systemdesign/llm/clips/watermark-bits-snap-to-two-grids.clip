@@ -1,0 +1,102 @@
+# Watermark in a voice file: how can a detector read it without the original?
+writer llm3-01
+page llm/case_studies/design_voice_cloning_tts_platform.md
+stage 3.6 4.62 100
+example 0 1 2 the two bits and the two tones of this example
+V speaker-high 1.0,1.0 grey h=36 beside "sound"
+B cells 3.0,1.0 grey hidden "0 1" side=32 tall=28 "2 of the 64 bits of the ID hash"
+A cells 2.3,1.95 grey "_" side=290 tall=2
+at text 2.3,2.44 "at the platform: phase of a tone"
+a0 cells 0.9,2.01 blue hidden "_" side=5 tall=20 below "0"
+a1 cells 1.6,2.01 orange hidden "_" side=5 tall=20 below "1"
+a2 cells 2.3,2.01 blue hidden "_" side=5 tall=20 below "0"
+a3 cells 3.0,2.01 orange hidden "_" side=5 tall=20 below "1"
+a4 cells 3.7,2.01 blue hidden "_" side=5 tall=20 below "0"
+o1 dot 1.83,1.95 grey hidden
+o2 dot 3.47,1.95 grey hidden
+d1 dot 1.83,1.95 purple hidden "tone 1"
+d2 dot 3.47,1.95 purple hidden "tone 2"
+b1 value 1.83,1.44 blue hidden "0"
+b2 value 3.47,1.44 orange hidden "1"
+D cells 2.3,3.3 grey "_" side=290 tall=2
+dt text 2.3,3.79 "at the detector"
+e0 cells 0.9,3.36 blue hidden "_" side=5 tall=20 below "0"
+e1 cells 1.6,3.36 orange hidden "_" side=5 tall=20 below "1"
+e2 cells 2.3,3.36 blue hidden "_" side=5 tall=20 below "0"
+e3 cells 3.0,3.36 orange hidden "_" side=5 tall=20 below "1"
+e4 cells 3.7,3.36 blue hidden "_" side=5 tall=20 below "0"
+c1 dot 2.3,3.3 purple hidden "tone 1"
+c2 dot 3.0,3.3 purple hidden "tone 2"
+R cells 2.3,4.16 grey "_ _" side=32 tall=28
+rt text 2.78,4.16 left "bits read"
+r1 value 2.12,4.16 blue hidden "0"
+r2 value 2.48,4.16 orange hidden "1"
+l1 text 2.3,4.62 ""
+l2 text 2.3,4.86 ""
+
+> A sound is many tones. Each has a phase: where its wave starts. Here are two.
+quote spectrum = np.fft.rfft(audio)
+quote current_phase = np.angle(spectrum[bin_idx])
+show d1 from V
+set l1 "purple: a tone with no bit yet"
+then show d2 from V
+expect 2 d1+d2 purple
+
+> The platform hides a 64-bit hash of the file ID, one bit in each of 64 tones.
+quote Embeds a 64-bit payload (generation_id hash) across 64 pseudo-randomly selected frequency bins, one bit per bin.
+show B
+then show b1 from B[0]
+then show b2 from B[1]
+expect 2 b1+b2
+
+> Blue ticks mean 0, orange 1. A tone snaps to the nearest tick of its bit.
+quote bit 0 snaps the phase to a multiple of STEP, bit 1 to a multiple offset by STEP/2
+quote Snap to the nearest lattice point for this bit: displacement <= STEP/2.
+quote STEP/2 = 0.098 rad
+show a0+a1+a2+a3+a4
+set l1 "blue tick: 0, orange tick: 1"
+then show o1
+set l1 "blue tick: 0, orange tick: 1, grey: the old phase"
+paint d1 blue
+move d1 2.3,1.95
+move b1 2.3,1.44
+then show o2
+paint d2 orange
+move d2 3.0,1.95
+move b2 3.0,1.44
+then set l2 "a shift is 0.098 rad at most"
+expect 1 d1 blue
+expect 1 d2 orange
+
+> The file goes out, and noise pushes each tone a little. The old phases stay.
+quote a detector never has the original audio
+quote re-encoding at a high bitrate and light noise
+hide b1+b2
+set l2 ""
+show c1 from d1
+show c2 from d2
+then move c1 2.17,3.3
+move c2 3.12,3.3
+set l2 "purple: not read yet, noise pushed it a little"
+expect 2 c1+c2 purple
+
+> The detector has the same ticks. The nearest one tells the bit.
+quote The detector reads the residue modulo STEP.
+quote recovered_bits.append(0 if d0 <= d1 else 1)
+set l2 ""
+show e0+e1+e2+e3+e4
+then move c1 2.3,3.3
+then paint c1 blue
+show r1 from e2
+then hide r1
+set R[0] "0"
+paint R[0] blue
+then move c2 3.0,3.3
+then paint c2 orange
+show r2 from e3
+then hide r2
+set R[1] "1"
+paint R[1] orange
+then set l2 "sent 0 1, read 0 1, with no original at hand"
+expect 1 R blue "0"
+expect 1 R orange "1"

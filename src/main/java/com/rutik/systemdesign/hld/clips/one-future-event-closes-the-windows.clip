@@ -1,0 +1,98 @@
+# One phone has a wrong date. Why are the clicks of all other phones thrown away?
+writer hld2-02
+page hld/time_clocks_and_ordering/time_clocks_and_ordering.md
+stage 36 41.6 10
+A device-mobile 4,3.6 blue h=36 beside
+an text 6.2,3.6 left "phone A"
+B device-mobile 32,3.6 orange h=36 beside
+bn text 29.8,2.6 right "phone B:"
+bm text 29.8,4.6 right "wrong date"
+I cells 18,9.4 grey "_" side=92 tall=30 "intake"
+it text 1.1,11 left ""
+nw text 23.2,11 left ""
+kn text 7.5,20.9 "10:00"
+kp text 13.5,20.9 "10:01"
+kq text 19.5,20.9 "10:02"
+ks text 31.3,20.9 "10 years on"
+K1 cells 7.5,17 grey "_" side=52 tall=50
+K2 cells 13.5,17 grey "_" side=52 tall=50
+K3 cells 19.5,17 grey "_" side=52 tall=50
+K4 cells 31.3,17 grey "_" side=52 tall=50
+W mark 2.2,20 purple ""
+L cells 25.4,26 grey "_" side=100 tall=28
+ln text 19.6,26 right "late, not counted"
+c1 cells 4,7 blue hidden "10:00" side=44 tall=18
+c2 cells 4,7 blue hidden "10:01" side=44 tall=18
+c3 cells 4,7 blue hidden "10:02" side=44 tall=18
+b cells 32,7 orange hidden "2036" side=44 tall=18
+l1 text 1.1,29.8 left "a box: the clicks of one minute, faded: closed"
+l2 text 1.1,31.7 left "purple: the watermark, 2 min behind the newest click"
+l3 text 1.1,33.6 left "blue: correct, orange: wrong, green: new, red: late"
+r1 text 1.1,36.8 left ""
+r2 text 1.1,38.9 left ""
+example 10 0 1 2 4 2036 the minutes of this drawing, a watermark 2 minutes behind, and a stamp 10 years ahead of 2026
+
+> Each click has a stamp from its phone. It goes into the box of that minute.
+quote Business windows ("clicks per minute") should use event time
+show c1
+then move c1 18,9.4
+then move c1 7.5,17
+show c2
+then move c2 18,9.4
+then move c2 13.5,17
+then move W 3.2,20
+expect 2 c1+c2 blue
+
+> Phone B sends a click with a stamp 10 years ahead. A box far away takes it.
+quote A phone with a wrong date sends events stamped years in the future
+show b
+then move b 18,9.4
+then move b 31.3,17
+expect 1 b orange "2036"
+
+> The watermark follows the newest stamp: it jumps and closes each box it passes.
+quote a watermark based on the maximum event time seen jumps forward
+move W 28.4,20
+then dim K1+K2+K3
+
+> The next click of phone A is correct: 10:02. But its box is closed: too late.
+quote drops every real event as late
+show c3
+then move c3 18,9.4
+then move c3 19.5,17
+then paint c3[0] red
+then move c3 25.4,17
+then move c3 25.4,26
+then set r1 "no check: for 10 years each correct click is late"
+expect 1 c3 red "10:02"
+
+> Start again. Now the intake compares each stamp with its own clock: 10:02.
+quote clamp device time to a window around ingest time
+hide b+c3+W
+show K1+K2+K3
+set nw "now: 10:02"
+set it "limit: 5 min ahead"
+then move b 32,7
+move c3 4,7
+move W 3.2,20
+paint c3[0] blue
+then show b+W
+then move b 18,9.4
+expect 1 b orange "2036"
+
+> 10 years is over the limit. The intake puts 10:02, the time of arrival, on it.
+quote 5 minutes ahead of receipt, else use ingest time
+set b[0] "10:02"
+then paint b[0] green
+then move b 19.5,15.9
+expect 1 b green "10:02"
+
+> The watermark stays near the present. The next correct click finds its box open.
+quote let windows and watermarks work on the clamped value
+move W 4.9,20
+then show c3
+then move c3 18,9.4
+then move c3 19.5,18.1
+then set r2 "with a check: all 4 clicks land in open boxes"
+expect 3 c1+c2+c3 blue
+expect 1 b green "10:02"

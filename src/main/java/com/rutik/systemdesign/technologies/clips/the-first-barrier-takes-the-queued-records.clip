@@ -14,7 +14,8 @@ N gear 32.8,10 grey h=34
 nn text 32.4,11.2 "next task"
 kt text 1.1,15.6 left ""
 k bar 27,15.6 gold hidden w=150 0
-C cells 18,21.8 grey "_" side=330 tall=44 below "checkpoint, saved in storage"
+C cells 18,21.8 grey "_" side=330 tall=44
+cl text 18,25 "checkpoint storage"
 b1 cells 17.6,11.9 blue "1" side=22 tall=22
 b2 cells 14.6,11.9 blue "2" side=22 tall=22
 b3 cells 11.6,11.9 blue "3" side=22 tall=22
@@ -32,10 +33,12 @@ d1 cells 21,21.8 green hidden "1" side=22 tall=22
 d2 cells 18,21.8 green hidden "2" side=22 tall=22
 d3 cells 15,21.8 green hidden "3" side=22 tall=22
 c3 cells 11.6,11.9 green hidden "3" side=22 tall=22
+X text 31,16.2 ""
+n1 value 28.8,21.8 green hidden "next task"
 r1 text 1.1,28.2 left ""
 r2 text 1.1,30.2 left ""
 l1 text 1.1,33.4 left "blue: a record. Purple: a barrier, it starts a save"
-l2 text 1.1,35.4 left "gold: must wait. Green: saved"
+l2 text 1.1,35.4 left "gold: must wait. Green: saved. Red cross: a crash"
 example 0 1 2 3 4 5 6 7 the numbers of the records and a count of them in this drawing
 
 > Flink sends a barrier into each input. It tells the task to save its count.
@@ -86,17 +89,17 @@ fill k 1
 set kt "it waits: 3 of 3 done"
 set nb "2 of 2 barriers"
 
-> Now it saves its count, 7, sends the barrier on and opens input 1 again.
+> Now it sends the barrier on, opens input 1 again and saves its count, 7.
 quote it asynchronously snapshots its own local state to the configured checkpoint storage and forwards the barrier downstream
-show s7
-then move s7 7,21.8
-then hide B1+B2
+hide B1+B2
 set nb ""
 set kt "it waited for 3 records"
-show O
+show O+s7
 then move O 32,5
-paint L1[0] grey
+move s7 22,21.8
+then paint L1[0] grey
 paint a1[0]+a2[0] blue
+move s7 7,21.8
 then set r1 "aligned: waits for 3 records, saves count 7"
 expect 1 s7 green
 
@@ -117,31 +120,39 @@ fill k 0
 set kt ""
 then show B1+B2+b1+b2+b3
 then move B1 16.3,5
-show a1
+show a1+a2
 then move a1 11.4,5
+move a2 8.6,5
 then set nb "1 of 2 barriers"
 hide B1
 show O
 then move O 32,5
 expect 3 b1+b2+b3 blue
 
-> It saves its count, 4, and a copy of the 3 records in front of barrier 2.
+> It saves its count, 4, and a copy of the 3 records that barrier 2 jumps over.
 quote records still in front of the barriers on the other channels
 show s4
 then move s4 7,21.8
-then show c1+c2+c3
+then move B2 8.4,8.9
+then move B2 17,8.9
+then move B2 25.4,8.9
+then hide B2
+set nb "2 of 2 barriers"
+show c1+c2+c3
 then move c1 21,21.8
 move c2 18,21.8
 move c3 15,21.8
-then set r2 "unaligned: waits for none, saves count 4 and 3 records"
+then set r2 "unaligned: saves at barrier 1, count 4 and 3 records"
 expect 3 c1+c2+c3 green
 
-> The task crashes. All that was in its memory and its inputs is gone.
+> The next task saves too: the checkpoint is complete. Then the task crashes.
 quote restarts from the last completed checkpoint
-fail T
+show n1 from X
+then set cl "checkpoint: complete"
+then fail T
 set T2 "count: lost"
 set nb ""
-then hide a1+b1+b2+b3+B2+O
+then hide a1+a2+b1+b2+b3+O
 expect 4 s4+c1+c2+c3 green
 
 > It takes the saved count, 4, and then does the 3 saved records: 7 again.

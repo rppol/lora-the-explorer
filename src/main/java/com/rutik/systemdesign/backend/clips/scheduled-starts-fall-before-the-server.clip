@@ -1,0 +1,245 @@
+# Load test: which requests never reach the server?
+writer backend2-01
+page backend/workload_characterization_and_load_modelling/workload_characterization_and_load_modelling.md
+stage 36 25.8 10
+G cells 16.5,10.3 grey "_" side=160 tall=152 "load generator"
+K clock 3.3,10.3 blue h=30 beside
+kt text 3.5,12.9 "start 0"
+S server 32.7,10.3 blue h=32 beside
+st text 32.7,12.9 "server"
+rt text 31.9,15.5 "replies: 0"
+W0 gear 10.7,7.7 blue h=20 beside
+B0 bar 17.9,7.7 gold w=96 0
+W1 gear 10.7,10.3 blue h=20 beside
+B1 bar 17.9,10.3 gold w=96 0
+W2 gear 10.7,12.9 blue h=20 beside
+B2 bar 17.9,12.9 gold w=96 0
+W3 gear 10.7,15.5 blue h=20 beside
+B3 bar 17.9,15.5 gold w=96 0
+ot text 16.5,4.1 "a table for each start"
+T bar 17.9,5.5 purple hidden w=96 0
+X trash 5.1,19.5 grey h=24 beside
+xt text 6.7,19.5 left "dropped: 0"
+s0 dot 5.7,10.3 blue hidden
+s1 dot 5.7,10.3 blue hidden
+s2 dot 5.7,10.3 blue hidden
+s3 dot 5.7,10.3 blue hidden
+s4 dot 5.7,10.3 blue hidden
+s5 dot 5.7,10.3 blue hidden
+s6 dot 5.7,10.3 blue hidden
+lg text 18.5,21.6 "gold: a worker builds a key table. red: dropped"
+ta text 18.5,23.3 ""
+tb text 18.5,24.9 ""
+example 99 100 the meaning of p99 in words
+example 0 1 2 3 4 5 6 7 the starts and the workers of this example
+
+> A clock gives the starts. A free worker takes one and first builds a key table.
+quote it ran out of VUs building a per-iteration Zipf CDF
+show s0
+set kt "start 1"
+then move s0 9.5,7.7
+then hide s0
+paint W0 gold
+then show s1
+set kt "start 2"
+fill B0 1/7
+then move s1 9.5,10.3
+then hide s1
+paint W1 gold
+then show s2
+set kt "start 3"
+fill B0 2/7
+fill B1 1/7
+then move s2 9.5,12.9
+then hide s2
+paint W2 gold
+then show s3
+set kt "start 4"
+fill B0 3/7
+fill B1 2/7
+fill B2 1/7
+then move s3 9.5,15.5
+then hide s3
+paint W3 gold
+expect 4 W0+W1+W2+W3 gold
+
+> That takes long. All 4 workers are busy, so the next 3 starts are dropped.
+quote A start that finds no free VU is dropped.
+move s0 23.7,7.7
+move s1 23.7,10.3
+move s2 23.7,12.9
+move s3 23.7,15.5
+then show s4
+set kt "start 5"
+fill B0 4/7
+fill B1 3/7
+fill B2 2/7
+fill B3 1/7
+then move s4 7.5,10.3
+then paint s4 red
+move s4 5.1,18.1
+then hide s4
+set xt "dropped: 1"
+then show s5
+set kt "start 6"
+fill B0 5/7
+fill B1 4/7
+fill B2 3/7
+fill B3 2/7
+then move s5 7.5,10.3
+then paint s5 red
+move s5 5.1,18.1
+then hide s5
+set xt "dropped: 2"
+then show s6
+set kt "start 7"
+fill B0 6/7
+fill B1 5/7
+fill B2 4/7
+fill B3 3/7
+then move s6 7.5,10.3
+then paint s6 red
+move s6 5.1,18.1
+then hide s6
+set xt "dropped: 3"
+expect 4 W0+W1+W2+W3 gold
+
+> Only 4 requests reach the server. It answers them fast: the report looks good.
+quote constant-arrival-rate run reported a clean p99 of 95ms
+quote It never becomes a request, so no latency number shows it.
+fill B0 7/7
+fill B1 6/7
+fill B2 5/7
+fill B3 4/7
+then show s0
+fill B0 0
+paint W0 blue
+then move s0 30.5,9.3
+then paint s0 green
+move s0 25.7,7.7
+then hide s0
+set rt "replies: 1"
+then fill B1 7/7
+fill B2 6/7
+fill B3 5/7
+then show s1
+fill B1 0
+paint W1 blue
+then move s1 30.5,10
+then paint s1 green
+move s1 25.7,10.3
+then hide s1
+set rt "replies: 2"
+then fill B2 7/7
+fill B3 6/7
+then show s2
+fill B2 0
+paint W2 blue
+then move s2 30.5,10.7
+then paint s2 green
+move s2 25.7,12.9
+then hide s2
+set rt "replies: 3"
+then fill B3 7/7
+then show s3
+fill B3 0
+paint W3 blue
+then move s3 30.5,11.4
+then paint s3 green
+move s3 25.7,15.5
+then hide s3
+set rt "replies: 4"
+then set ta "99 of 100 within 95 ms. this number leaves out the 3"
+expect 4 W0+W1+W2+W3 blue
+
+> Start again. Now the table is built once, before the test. All workers share it.
+quote precomputed once for all VUs rather than per request
+hide B0+B1+B2+B3
+set ot ""
+set xt "dropped: 0"
+set rt "replies: 0"
+set kt "start 0"
+set ta ""
+set lg "purple: one key table for all workers"
+move s0 5.7,10.3
+move s1 5.7,10.3
+move s2 5.7,10.3
+move s3 5.7,10.3
+move s4 5.7,10.3
+move s5 5.7,10.3
+move s6 5.7,10.3
+paint s0+s1+s2+s3+s4+s5+s6 blue
+then show T
+set ot "one shared table"
+then fill T 1
+
+> The same 7 starts. A worker is free again at once, so all 7 reach the server.
+quote Always assert achieved rate against configured rate
+quote The generator had achieved 6,850 RPS, not 12,000
+math 4 / 7 * 100 = 57
+quote system at 57% of the intended load
+show s0
+set kt "start 1"
+then move s0 9.5,7.7
+then show s1
+set kt "start 2"
+move s0 20.5,6.3
+then move s1 9.5,10.3
+move s0 30.7,10.3
+then paint s0 green
+move s0 25.7,10.3
+set rt "replies: 1"
+then show s2
+set kt "start 3"
+hide s0
+move s1 20.5,6.3
+then move s2 9.5,12.9
+move s1 30.7,10.3
+then paint s1 green
+move s1 25.7,10.3
+set rt "replies: 2"
+then show s3
+set kt "start 4"
+hide s1
+move s2 20.5,6.3
+then move s3 9.5,15.5
+move s2 30.7,10.3
+then paint s2 green
+move s2 25.7,10.3
+set rt "replies: 3"
+then show s4
+set kt "start 5"
+hide s2
+move s3 20.5,6.3
+then move s4 9.5,7.7
+move s3 30.7,10.3
+then paint s3 green
+move s3 25.7,10.3
+set rt "replies: 4"
+then show s5
+set kt "start 6"
+hide s3
+move s4 20.5,6.3
+then move s5 9.5,10.3
+move s4 30.7,10.3
+then paint s4 green
+move s4 25.7,10.3
+set rt "replies: 5"
+then show s6
+set kt "start 7"
+hide s4
+move s5 20.5,6.3
+then move s6 9.5,12.9
+move s5 30.7,10.3
+then paint s5 green
+move s5 25.7,10.3
+set rt "replies: 6"
+then hide s5
+move s6 20.5,6.3
+then move s6 30.7,10.3
+then paint s6 green
+move s6 25.7,10.3
+set rt "replies: 7"
+then hide s6
+then set ta "own table: 4 of 7 (6,850 of 12,000 a second)"
+set tb "shared table: 7 of 7. compare planned and reached rate"

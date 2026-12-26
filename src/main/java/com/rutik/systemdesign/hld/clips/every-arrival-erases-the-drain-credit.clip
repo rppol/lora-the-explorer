@@ -1,0 +1,151 @@
+# A full queue should send out 5 requests each second. Why does none leave?
+writer hld2-02
+page hld/rate_limiting/rate_limiting.md
+stage 36 40.3 10
+tt text 18,2.2 "time: 0 s"
+C laptop 3.6,5.8 blue h=36 beside
+cn text 3.6,8.8 "clients"
+q1 text 1.1,12.4 left "queue:"
+q2 text 1.1,14.4 left "20 places"
+K cells 18,13 grey "_" side=162 tall=106
+Q cells 18,13 blue hidden "_ _ _ _ _|_ _ _ _ _|_ _ _ _ _|_ _ _ _ _" side=26 tall=20
+zt text 31,8.4 "refused"
+a1 dot 6.4,5.8 blue hidden
+a2 dot 6.4,5.8 blue hidden
+a3 dot 6.4,5.8 blue hidden
+a4 dot 6.4,5.8 blue hidden
+Z server 32.6,20.6 blue h=34 beside
+zn text 32.6,23.4 "backend"
+d1 dot 24,9.4 green hidden
+d2 dot 24,9.4 green hidden
+gt text 1.1,24.2 left "credit"
+g bar 11.6,24.2 orange w=120 0
+gv text 18.6,24.2 left "0 of 1"
+gn text 1.1,26.4 left ""
+l1 text 1.1,29.4 left "orange: credit, 1 is enough to let one request leave"
+l2 text 1.1,31.3 left "blue: waits, red: refused, green: has left the queue"
+r1 text 1.1,34.2 left ""
+r2 text 1.1,36.3 left ""
+r3 text 1.1,38.4 left ""
+example 0.1 0.2 0.3 0.4 0.5 1 2 4 one arrival each 0.1 s and the credit that it finds
+math 0.1 * 5 = 0.5
+math 1 / 5 = 0.2
+quote capacity / leak_rate = 20 / 5 = 4.0 s
+
+> 20 requests come at once and fill the queue. 5 a second should leave it.
+quote 20 requests arrive at once
+quote Requests drained per second, `5/s`
+show Q from C
+expect 20 Q blue
+
+> One more request comes 0.1 s later. The credit has grown to half of 1.
+quote int(0.1 x 5) = 0
+fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.1 s"
+then show a1
+then move a1 18,5.8
+expect 1 a1 blue
+
+> The code rounds 0.5 down to 0 and drops the rest. The queue is still full.
+quote the `int()` rounds the credit down and `last_leak = now` then drops the rest
+set gn "rounded down: 0 requests may leave"
+then fill g 0
+set gv "0 of 1"
+then paint a1 red
+move a1 28,5.8
+expect 1 a1 red
+expect 20 Q blue
+
+> Each new request does the same. 4 of 4 are refused, and the 20 never move.
+quote a full queue never drains and every new request is refused
+set gn ""
+fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.2 s"
+then show a2
+then move a2 18,5.8
+then fill g 0
+set gv "0 of 1"
+paint a2 red
+move a2 30,5.8
+then fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.3 s"
+then show a3
+then move a3 18,5.8
+then fill g 0
+set gv "0 of 1"
+paint a3 red
+move a3 32,5.8
+then fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.4 s"
+then show a4
+then move a4 18,5.8
+then fill g 0
+set gv "0 of 1"
+paint a4 red
+move a4 34,5.8
+then set r1 "each arrival drops the credit: 0 leave, 4 of 4 refused"
+expect 4 a1+a2+a3+a4 red
+expect 20 Q blue
+
+> Start again with a timer. The first is refused too, but the half credit stays.
+quote A traffic shaper drains on a timer that no arrival touches
+hide a1+a2+a3+a4
+set tt "time: 0 s"
+paint a1+a2+a3+a4 blue
+then move a1+a2+a3+a4 6.4,5.8
+then fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.1 s"
+then show a1
+then move a1 18,5.8
+then paint a1 red
+move a1 28,5.8
+expect 1 a1 red
+
+> At 0.2 s the credit is 1. One request leaves first, then the next has a place.
+quote sleep(1 / self.leak_rate)
+fill g 1
+set gv "1 of 1"
+set tt "time: 0.2 s"
+then hide Q[0,4]
+show d1
+fill g 0
+set gv "0 of 1"
+then move d1 30,19.6
+then show a2
+then move a2 18,5.8
+then move a2 24,9.4
+then show Q[0,4]
+hide a2
+expect 20 Q blue
+
+> The same again at 0.4 s. In 4 s all of the first 20 are out.
+quote capacity / leak_rate = 20 / 5 = 4.0 s
+fill g 0.5
+set gv "0.5 of 1"
+set tt "time: 0.3 s"
+then show a3
+then move a3 18,5.8
+then paint a3 red
+move a3 30,5.8
+then fill g 1
+set gv "1 of 1"
+set tt "time: 0.4 s"
+then hide Q[0,4]
+show d2
+fill g 0
+set gv "0 of 1"
+then move d2 30,21.4
+then show a4
+then move a4 18,5.8
+then move a4 24,9.4
+then show Q[0,4]
+hide a4
+then set r2 "with a timer: 2 leave, 2 of 4 refused"
+then set r3 "in 4 s the first 20 are out"
+expect 2 d1+d2 green
+expect 2 a1+a3 red

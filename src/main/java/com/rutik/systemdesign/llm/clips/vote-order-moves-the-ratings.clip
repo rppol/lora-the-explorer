@@ -1,0 +1,91 @@
+# Elo from votes: can the order of two votes decide who leads?
+writer llm3-01
+page llm/evaluation_and_benchmarks/evaluation_and_benchmarks.md
+stage 3.6 4.86 100
+example 1,300 1 2 0 the start rating and the two votes of this example
+pl cells 2.63,1.30 grey "_" side=250 tall=2
+pt cells 2.63,1.30 grey "_" side=3 tall=14
+ps cells 0.97,1.30 grey "_" side=80 tall=36
+pA dot 2.63,1.20 blue "A"
+pB mark 2.63,1.15 orange "B"
+pn text 1.48,1.76 left "A 1,300, B 1,300"
+pr text 2.34,0.74 left ""
+p1 value 0.97,0.74 blue hidden "1: A wins"
+p2 value 1.83,0.74 orange hidden "2: B wins"
+ql cells 2.63,2.78 grey "_" side=250 tall=2
+qt cells 2.63,2.78 grey "_" side=3 tall=14
+qs cells 0.97,2.78 grey "_" side=80 tall=36
+qA dot 2.63,2.68 blue "A"
+qB mark 2.63,2.63 orange "B"
+qn text 1.48,3.24 left "A 1,300, B 1,300"
+qr text 2.34,2.22 left ""
+q1 value 0.97,2.22 orange hidden "1: B wins"
+q2 value 1.83,2.22 blue hidden "2: A wins"
+fl cells 2.63,4.40 grey hidden "_" side=250 tall=2
+ft cells 2.63,4.40 grey hidden "_" side=3 tall=14
+fs cells 0.97,4.40 grey hidden "_" side=80 tall=74
+fA dot 2.63,4.30 blue hidden "A"
+fB mark 2.63,4.25 orange hidden "B"
+fn text 1.48,4.86 left ""
+fr text 2.34,3.84 left ""
+f1 value 1.95,3.84 blue hidden "A wins"
+f2 value 2.67,3.84 orange hidden "B wins"
+l1 text 2.3,5.14 "example. Tick: 1,300, further right: a higher rating"
+> Models A and B start equal, at 1,300. One user votes for A, another one for B.
+quote User votes: A is better / B is better / Tie
+show p1+q1
+then show p2+q2
+expect 4 p1+p2+q1+q2
+
+> The vote for A comes first. Nobody was ahead, so B gives 16 points to A.
+quote R_A' = R_A + K x (S_A - E_A)
+quote whatever A gains, B loses
+math 32 * 0.5 = 16
+math 1300 + 16 = 1316
+math 1300 - 16 = 1284
+example 50 the chance of each model at equal ratings, in percent
+move p1 ps
+then set pr "each had 50%: 16 points"
+move pA 3.75,1.20
+move pB 1.51,1.15
+set pn "A 1,316, B 1,284"
+
+> Now a win of B is a bigger surprise, so it moves 17.5 points. B leads.
+quote move each rating by how much the real result surprised you
+math 1284 + 17.5 = 1301.5
+math 1316 - 17.5 = 1298.5
+example 45 the chance of B at 32 points less, in percent: 1 / (1 + 10^(32/400)) = 0.454
+hide p1
+then move p2 ps
+then set pr "B had 45%: 17.5 points"
+move pA 2.52,1.20
+move pB 2.74,1.15
+set pn "A 1,298.5, B 1,301.5: B leads"
+
+> The same two votes in the other order. This time A leads at the end.
+quote the dependence on vote *order* that the sequential K-update introduces
+example 45 the chance of A at 32 points less, in percent
+move q1 qs
+then set qr "each had 50%: 16 points"
+move qA 1.51,2.68
+move qB 3.75,2.63
+set qn "A 1,284, B 1,316"
+then
+then hide q1
+then move q2 qs
+then set qr "A had 45%: 17.5 points"
+move qA 2.74,2.68
+move qB 2.52,2.63
+set qn "A 1,301.5, B 1,298.5: A leads"
+
+> A fit takes all votes at once. No vote is first, so A and B are equal.
+quote it refits all votes at once with maximum likelihood under the Bradley-Terry model
+math 1300 - 1300 = 0
+show fl+ft+fs+f1+f2
+then move f1 0.97,4.22
+move f2 0.97,4.58
+then set fr "both votes at once"
+set pr "votes: A, then B"
+set qr "votes: B, then A"
+show fA+fB
+set fn "A 1,300, B 1,300: equal"

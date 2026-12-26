@@ -1,0 +1,105 @@
+# You tick a box in an app. Why does the tick go away and come back?
+writer hld2-02
+page hld/sync_and_conflict_resolution/sync_and_conflict_resolution.md
+stage 36 36.4 10
+vt text 1.1,1.4 left "phone: screen"
+V cells 10.6,4 blue "_" side=108 tall=30
+cn text 1.1,8.3 left "own edits"
+C cells 10.6,11 grey "_" side=108 tall=30
+ct text 3.6,13.6 left ""
+dn text 1.1,15.3 left "from server"
+D cells 10.6,18 blue "_" side=108 tall=30
+pt text 1.1,21.4 left "pages in:"
+P cells 10.6,21.4 grey "1 2 3" side=22 tall=20
+S server 29.6,3.4 purple h=30 beside
+sn text 29.6,5.8 "server"
+F1 cells 29.6,9 blue "_" side=108 tall=26
+F2 cells 29.6,13.5 blue "_" side=108 tall=26
+F3 cells 29.6,18 blue hidden "_" side=108 tall=26
+l1 text 1.1,25.2 left "gold: edit A, kept on the phone, blue: from the server"
+l2 text 1.1,27.1 left "red: wrong value on the screen"
+r1 text 1.1,30.4 left ""
+r2 text 1.1,32.5 left ""
+r3 text 1.1,34.6 left ""
+example 1 2 3 the pages of this drawing: two with the edits of others, and page 3 with the new value
+
+> You tick milk. Edit A waits with your own edits, and the screen shows it.
+quote confirmed state with the pending mutations replayed on top
+set V[0] "milk: open"
+set D[0] "milk: open"
+set F1[0] "1: other edits"
+set F2[0] "2: other edits"
+then send V C gold
+then set C[0] "A: milk done"
+paint C[0] gold
+then send C V
+then set V[0] "milk: done"
+paint V[0] gold
+expect 1 C gold "A: milk done"
+
+> The phone sends A, and the server saves it. The new value stands on page 3.
+quote Page 1 can hold the new version of one item while the related item is on page 3
+send C S "A" gold
+then show F3
+set F3[0] "3: milk done"
+expect 1 F3 blue "3: milk done"
+
+> Too early: page 1 comes with "A is saved", and the phone drops A at once.
+quote If it ran on the first page
+send F1 D "page 1"
+send F1 C "A is saved" green
+then paint P[0] blue
+set C[0] ""
+paint C[0] grey
+
+> Now nothing on the phone has the tick. The screen says open again.
+quote a pending edit could disappear from the screen
+send D C
+then send C V
+then set V[0] "milk: open"
+paint V[0] red
+expect 1 V red "milk: open"
+
+> Pages 2 and 3 come. Page 3 has the new value, and the tick is back.
+quote until the page with its result arrives
+send F2 D "page 2"
+then paint P[1] blue
+then send F3 D "page 3"
+then paint P[2] blue
+set D[0] "milk: done"
+then send D C
+then send C V
+then set V[0] "milk: done"
+paint V[0] blue
+then set r1 "A dropped at page 1: the tick goes and comes back"
+expect 3 P blue
+
+> Go back. The phone hears "A is saved" with page 1, but it keeps A until page 3.
+quote `_ack` runs only when the client reaches the head
+paint P[0..2] grey
+set D[0] "milk: open"
+set C[0] "A: milk done"
+paint C[0] gold
+paint V[0] gold
+then send F1 D "page 1"
+send F1 C "A is saved" green
+then paint P[0] blue
+set ct "keep A until page 3"
+expect 1 C gold "A: milk done"
+expect 1 V gold "milk: done"
+
+> Pages 2 and 3 come. Page 3 has the new value, and only then A goes: no gap.
+quote drop pending changes
+send F2 D "page 2"
+then paint P[1] blue
+then send F3 D "page 3"
+then paint P[2] blue
+set D[0] "milk: done"
+then set C[0] ""
+paint C[0] grey
+set ct ""
+then send D C
+then send C V
+then paint V[0] blue
+then set r2 "A dropped after the last page: the tick stays"
+expect 1 V blue "milk: done"

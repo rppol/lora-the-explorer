@@ -1,0 +1,161 @@
+# Five interviewers meet. Why must each score be in before anyone talks?
+writer softskills-01
+page soft_skills/interviewing_as_the_interviewer/interviewing_as_the_interviewer.md
+stage 3.6 4.55 100
+quote five independent assessments
+example 1 2 3 4 5 the interviewers of this example, 1 is the most junior and 5 the most senior
+P1 user 0.94,1.12 grey h=34 "1" "junior"
+P2 user 1.62,1.12 grey h=34 "2"
+P3 user 2.3,1.12 grey h=34 "3"
+P4 user 2.98,1.12 grey h=34 "4"
+P5 user 3.66,1.12 grey h=34 "5" "senior"
+hd text 2.3,0.68 "an example: five interviewers, one has an objection"
+B cells 2.3,2.6 grey hidden "_ _ _ _ _" side=64 tall=40 below "closed box: nobody sees the scores"
+T cells 2.3,3.6 grey "_ _ _ _ _" side=64 tall=40 below "the table: what the group can use"
+n1 value 0.94,1.93 orange hidden "score"
+n2 value 1.62,1.93 blue hidden "score"
+n3 value 2.3,1.93 blue hidden "score"
+n4 value 2.98,1.93 blue hidden "score"
+n5 value 3.66,1.93 blue hidden "score"
+lg text 0.57,4.25 left "orange: has an objection. blue: hire. gold: speaks now"
+l2 text 0.57,4.43 left "purple: a score with notes that nobody else can see"
+al text 0.57,3.02 left ""
+o1 text 0.57,4.7 left ""
+o2 text 0.57,4.88 left ""
+
+> Five people interviewed one candidate. Number 1, a junior, has an objection.
+set n1 "no"
+set n2 "hire"
+set n3 "hire"
+set n4 "hire"
+set n5 "hire"
+then show n1 from P1
+show n2 from P2
+show n3 from P3
+show n4 from P4
+show n5 from P5
+quote A junior interviewer with a strong, specific, well-evidenced objection
+expect 1 n1+n2+n3+n4+n5 orange
+expect 4 n1+n2+n3+n4+n5 blue
+
+> The most senior one speaks first: "strong hire". Everyone else hears it.
+quote once a staff engineer has already said "strong hire" in a confident tone
+paint P5 gold
+move n5 T[4]
+then send T[4] n1+n2+n3+n4 blue
+
+> Now an objection has a social cost, so the junior keeps it back.
+quote disagreement after that point carries real social cost
+quote will frequently just not raise it
+paint P5 grey
+paint P4 gold
+move n4 T[3]
+then paint P4 grey
+paint P3 gold
+move n3 T[2]
+then paint P3 grey
+paint P2 gold
+move n2 T[1]
+then paint P2 grey
+move n1 0.94,2.75
+then set al "alone against 4"
+then
+then move n1 0.94,1.93
+then dim n1
+set o1 "senior talks first: 4 of 5 scores, no objection"
+expect 4 n1+n2+n3+n4+n5
+
+> Go back. Now each one first puts a score with notes into a closed box.
+quote Every interviewer writes and submits an independent score with supporting notes before the debrief meeting starts
+hide n2+n3+n4+n5
+set al ""
+show n1
+then move n2 1.62,1.93
+move n3 2.3,1.93
+move n4 2.98,1.93
+move n5 3.66,1.93
+show B
+then show n2+n3+n4+n5
+then set n3 "score"
+paint n3 purple
+then move n3 B[2]
+then hide n3
+set B[2] "in"
+paint B[2] purple
+set B "closed box: 1 of 5 in"
+then set n5 "score"
+paint n5 purple
+then move n5 B[4]
+then hide n5
+set B[4] "in"
+paint B[4] purple
+set B "closed box: 2 of 5 in"
+then set n1 "score"
+paint n1 purple
+then move n1 B[0]
+then hide n1
+set B[0] "in"
+paint B[0] purple
+set B "closed box: 3 of 5 in"
+then set n2 "score"
+paint n2 purple
+then move n2 B[1]
+then hide n2
+set B[1] "in"
+paint B[1] purple
+set B "closed box: 4 of 5 in"
+then set n4 "score"
+paint n4 purple
+then move n4 B[3]
+then hide n4
+set B[3] "in"
+paint B[3] purple
+set B "closed box: 5 of 5 in"
+expect 5 B purple "in"
+
+> All five are in, so the meeting starts. The box opens, with the objection in it.
+quote so no one's read is contaminated by hearing anyone else's first
+set B[0..4] ""
+paint B[0..4] grey
+set B "open box"
+set n1 "no"
+paint n1 orange
+set n2 "hire"
+paint n2 blue
+set n3 "hire"
+paint n3 blue
+set n4 "hire"
+paint n4 blue
+set n5 "hire"
+paint n5 blue
+then show n1+n2+n3+n4+n5
+then move n1 T[0]
+set B ""
+move n2 T[1]
+move n3 T[2]
+move n4 T[3]
+move n5 T[4]
+then hide B
+expect 1 n1 orange
+expect 4 n2+n3+n4+n5 blue
+
+> The most junior one speaks first, the most senior one last.
+quote speaks in *ascending* order of seniority
+quote the newest or most junior interviewer presents their evidence first
+paint P1 gold
+send P1 T[0] "first"
+then paint P1 grey
+set o2 "scores first: 5 of 5 scores, the objection is heard first"
+paint P2 gold
+send P2 T[1] "2nd"
+then paint P2 grey
+paint P3 gold
+send P3 T[2] "3rd"
+then paint P3 grey
+paint P4 gold
+send P4 T[3] "4th"
+then paint P4 grey
+paint P5 gold
+send P5 T[4] "last"
+then paint P5 grey
+expect 5 n1+n2+n3+n4+n5

@@ -1,0 +1,67 @@
+# Driving tests with a world model: how to crash a car that never crashed
+writer llm3-02
+page llm/vla_and_robotics_foundation_models/world_models.md
+stage 36 31 10
+t1 text 1.1,1.6 left "real recording"
+A cells 18.5,5.9 grey "_|_" side=336 tall=26
+B cells 18.5,15.9 grey hidden "_|_" side=336 tall=26
+V cells 21,9.4 gold hidden "_" side=4 tall=76
+TA cells 32,4.4 orange "truck" side=50 tall=20
+CA cells 5,7.4 blue "_" side=60 tall=20
+t2 text 1.1,11.6 left ""
+TB cells 32,14.4 orange hidden "truck" side=50 tall=20
+CB cells 5,17.4 blue hidden "_" side=60 tall=20
+r1 text 1.1,21.2 left ""
+r2 text 1.1,23.2 left ""
+r3 text 1.1,25.2 left ""
+l1 text 1.1,27.8 left "orange: on the recorded path. Gold: the same place"
+l2 text 1.1,29.7 left "blue: the car under test. Red: crash"
+set CA[0] "test car"
+set CB[0] "test car"
+
+> A real recording: a truck comes the other way, and both pass with no crash.
+quote re-drives a real recorded scene
+move TA 24,4.4
+move CA 12.6,7.4
+then move TA 16,4.4
+move CA 20.6,7.4
+then move TA 8,4.4
+move CA 28.6,7.4
+then set r1 "recording: no crash"
+
+> Go back to the start. The world model makes a second copy of the same scene.
+quote The scene is a real recording with an oncoming truck.
+move TA 32,4.4
+move CA 5,7.4
+then show B from A
+show TB from TA
+show CB from CA
+then set t2 "new run by the world model"
+expect 2 TA+TB orange
+
+> Both copies start together. So far, both are the same.
+quote Only the path of the ego vehicle changes
+move TA 28,4.4
+move TB 28,14.4
+move CA 8.3,7.4 trail
+move CB 8.3,17.4 trail
+then move TA 24.6,4.4
+move TB 24.6,14.4
+move CA 11.6,7.4 trail
+move CB 11.6,17.4 trail
+
+> Now the test car gets a new path in the copy. The truck keeps the recorded one.
+quote with a changed ego trajectory to create a collision while the other agents stay on rails.
+move TA 21,4.4
+move TB 21,14.4
+move CA 15.3,7.4 trail
+move CB 15.3,14.4 trail
+then paint CB[0] red
+set r2 "new run: crash"
+
+> The trucks stand at the same place. So only the new path made the crash.
+quote The truck keeps the path of the original video.
+quote Counterfactual variants of real scenes
+show V
+then set r3 "a crash test, and nobody was in danger"
+expect 2 TA+TB orange

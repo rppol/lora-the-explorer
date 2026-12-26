@@ -1,0 +1,96 @@
+# Three workers share one Kafka batch. How far may the program commit?
+writer lld3-01
+page lld/system_design_problems/PubSub.md
+stage 36 28.8 10
+example 0 1 2 3 the first messages of one partition, and the commit after three of them
+l1 text 1.1,3 left "partition"
+l2 text 1.1,9.8 left "workers"
+l3 text 1.1,12.7 left "work"
+l4 text 1.1,18.4 left "done"
+L cells 22.25,3 grey "0 1 2 3" side=57 tall=32
+T cells 22.25,18.4 grey "_ _ _ _" side=57 tall=36
+g0 gear 10.8,9.8 grey h=26 beside
+g1 gear 17.3,9.8 grey h=26 beside
+g2 gear 23.8,9.8 grey h=26 beside
+B0 bar 12.5,12.7 blue hidden w=52 0
+B1 bar 19,12.7 blue hidden w=52 0
+B2 bar 25.5,12.7 blue hidden w=52 0
+a cells 14,9.8 blue hidden "0" side=28 tall=26
+b cells 20.5,9.8 blue hidden "1" side=28 tall=26
+c cells 27,9.8 blue hidden "2" side=28 tall=26
+d cells 27,9.8 blue hidden "3" side=28 tall=26
+M mark T[0] gold "commit: 0"
+r text 18,25.4 "gold mark: read on here after a restart"
+lg text 18,27.4 "blue: a message at work. green: done"
+
+> One read brings three messages of a partition. Each worker takes one.
+quote What breaks if a consumer processes one poll batch on several threads?
+show a from L[0]
+show b from L[1]
+show c from L[2]
+then show B0+B1+B2
+expect 3 a+b+c blue
+
+> Messages 1 and 2 are done soon. Message 0 is slow, so it is still at work.
+quote Messages from the same partition may finish out of order
+fill B0 1/4
+fill B1 1
+fill B2 1/2
+then hide B1
+paint b[0] green
+move b T[1]
+fill B0 2/4
+fill B2 1
+then hide B2
+paint c[0] green
+move c T[2]
+expect 2 b+c green
+
+> Commit 3 now? Then the program crashes, and message 0 was not done yet.
+quote claims messages that have not been processed; a crash then loses them
+set M ""
+move M T[3]
+then set M "commit: 3"
+then fail g0+g1+g2
+paint a[0] red
+hide B0
+then hide a
+expect 0 a+b+c blue
+
+> After the restart it reads on at the mark, at 3. So message 0 is lost.
+quote can mark unfinished messages as done, losing them on a crash
+heal g0 grey
+heal g1 grey
+heal g2 grey
+then show d from L[3]
+then paint T[0] red
+set T[0] "lost"
+
+> Go back. Message 0 is not done, so now the mark must wait below its place.
+quote commit only up to the lowest unfinished one
+hide d
+paint T[0] grey
+set T[0] ""
+set M ""
+paint a[0] blue
+then move M T[0]
+then set M "commit: 0"
+show a+B0
+then set T[0] "not yet"
+fill B0 3/4
+expect 1 a blue
+
+> Message 0 is done. The mark walks past 0, 1 and 2, and one commit says 3.
+quote track completion per offset and commit only up to the lowest unfinished one
+fill B0 1
+then hide B0
+paint a[0] green
+set T[0] ""
+move a T[0]
+then set M ""
+move M T[1]
+then move M T[2]
+then move M T[3]
+then set M "commit: 3"
+set r "commit up to the first message that is not done"
+expect 3 a+b+c green

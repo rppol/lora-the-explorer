@@ -1,0 +1,107 @@
+# Longformer: how does one special token shorten the way of a far fact?
+writer llm3-01
+page llm/context_windows_and_long_context/context_windows_and_long_context.md
+stage 3.6 4.9 100
+example 1 2 3 4 5 6 7 8 9 the tokens and layers of this small example
+r0 cells 2.44,0.98 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24 "window only"
+r0t text 0.62,0.98 left "input"
+r1 cells 2.44,1.64 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24
+r1t text 0.62,1.64 left "layer 1"
+r2 cells 2.44,2.3 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24
+r2t text 0.62,2.3 left "layer 2"
+g0 cells 2.44,3.18 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24 "window, and token 5 is global"
+g0t text 0.62,3.18 left "input"
+g1 cells 2.44,3.84 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24
+g1t text 0.62,3.84 left "layer 1"
+g2 cells 2.44,4.5 grey "1 2 3 4 5 6 7 8 9" side=27 tall=24
+g2t text 0.62,4.5 left "layer 2"
+l1 text 2.3,4.88 ""
+l2 text 2.3,5.1 "example: 9 tokens, 1 neighbor on each side"
+// Empty texts at the edges of the cells, so that an arrow does not cross a neighbor cell.
+r0b1 text 1.20,1.08 ""
+r0b8 text 3.37,1.08 ""
+r1a1 text 1.20,1.54 ""
+r1a2 text 1.51,1.54 ""
+r1a9 text 3.68,1.54 ""
+r1b1 text 1.20,1.74 ""
+r1b2 text 1.51,1.74 ""
+r2a1 text 1.20,2.20 ""
+r2a2 text 1.51,2.20 ""
+r2a3 text 1.82,2.20 ""
+g0b1 text 1.20,3.28 ""
+g2a1 text 1.20,4.40 ""
+g0b2 text 1.51,3.28 ""
+g2a2 text 1.51,4.40 ""
+g0b3 text 1.82,3.28 ""
+g2a3 text 1.82,4.40 ""
+g0b4 text 2.13,3.28 ""
+g2a4 text 2.13,4.40 ""
+g0b5 text 2.44,3.28 ""
+g2a5 text 2.44,4.40 ""
+g0b6 text 2.75,3.28 ""
+g2a6 text 2.75,4.40 ""
+g0b7 text 3.06,3.28 ""
+g2a7 text 3.06,4.40 ""
+g0b8 text 3.37,3.28 ""
+g2a8 text 3.37,4.40 ""
+g0b9 text 3.68,3.28 ""
+g2a9 text 3.68,4.40 ""
+g1a1 text 1.20,3.74 ""
+g1a2 text 1.51,3.74 ""
+g1a5 text 2.44,3.74 ""
+g1b5 text 2.44,3.94 ""
+r0b9 text 3.68,1.08 ""
+paint r0[0]+g0[0] gold
+paint r0[8]+r1[8]+r2[8]+g0[8]+g1[8]+g2[8] purple
+
+> Token 9 needs a fact that stands in token 1. But it reads only its neighbors.
+quote Each token attends to: w/2 neighbors on each side + a few global tokens
+send r0b8 r1a9 purple
+send r0b9 r1a9 purple
+then set l1 "gold: has the fact, purple: needs it"
+expect 1 r0 gold "1"
+
+> With a window only, the fact moves on by one neighbor in each layer.
+quote it recovers long-range reach only indirectly by stacking layers
+math 9 - 1 = 8
+send r0b1 r1a1+r1a2 gold
+then paint r1[0..1] gold
+then send r1b1 r2a1+r2a2 gold
+send r1b2 r2a3 gold
+then paint r2[0..2] gold
+then set l2 "example, window only: 8 layers to token 9"
+expect 3 r2 gold
+
+> Now token 5 is global: it reads all tokens. So it has the fact after layer 1.
+quote A global token attends to all tokens, and all tokens attend to it
+set l2 ""
+link g0b1 g1a5 gold
+link g0b2 g1a5 grey
+link g0b3 g1a5 grey
+link g0b4 g1a5 grey
+link g0b5 g1a5 grey
+link g0b6 g1a5 grey
+link g0b7 g1a5 grey
+link g0b8 g1a5 grey
+link g0b9 g1a5 grey
+then send g0b1 g1a5 gold
+send g0b1 g1a1+g1a2 gold
+then paint g1[0..1]+g1[4] gold
+expect 3 g1 gold
+
+> All tokens read token 5. So in layer 2 the fact is at token 9 and at all others.
+quote a distant fact goes to a global token in one layer and from there to any other token in the next
+link g1b5 g2a1 gold
+link g1b5 g2a2 gold
+link g1b5 g2a3 gold
+link g1b5 g2a4 gold
+link g1b5 g2a5 gold
+link g1b5 g2a6 gold
+link g1b5 g2a7 gold
+link g1b5 g2a8 gold
+link g1b5 g2a9 gold
+then send g1b5 g2a9 gold
+then paint g2[0..8] gold
+then set l2 "example: 8 layers with a window only, 2 with token 5"
+expect 9 g2 gold
+expect 3 r2 gold

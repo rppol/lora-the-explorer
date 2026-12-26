@@ -1,0 +1,129 @@
+# Text chunks with overlap: why does this loop never end?
+writer llm3-02
+page llm/rag_fundamentals/chunking_strategies.md
+stage 36 33.5 10
+h text 1.1,1.6 left "the last 1,000 of 10,000 tokens of a text"
+C cells 7,5.9 gold "_" side=110 tall=10
+D cells 12.5,7.8 grey "_" side=220 tall=22
+o1 cells 11.95,7.8 purple hidden "_" side=11 tall=22
+o3 cells 22.95,7.8 red hidden "_" side=11 tall=22
+o2 cells 21.85,7.8 purple hidden "_" side=11 tall=22
+d1 text 24.6,7.8 left "end: 10,000"
+q text 1.1,3.7 left ""
+p1 cells 7,7.8 blue hidden "_" side=110 tall=18
+p2 cells 16.9,7.8 blue hidden "_" side=110 tall=18
+p3 cells 22.4,7.8 blue hidden "_" side=22 tall=18
+p4 cells 22.95,7.8 red hidden "_" side=11 tall=18
+p5 cells 22.95,7.8 red hidden "_" side=11 tall=18
+p6 cells 22.95,7.8 red hidden "_" side=11 tall=18
+n1 text 16.4,11.6 left ""
+n2 text 16.4,13.9 left ""
+n3 text 16.4,16.2 left ""
+n4 text 16.4,18.5 left ""
+n5 text 16.4,20.8 left ""
+n6 text 16.4,23.1 left ""
+r1 text 1.1,26.2 left ""
+r2 text 1.1,28.1 left ""
+l1 text 1.1,30.8 left "gold: the cutter. Purple: 50 tokens, cut two times"
+l2 text 1.1,32.7 left "blue: new text is in it. Red: old text only"
+math 20 * 450 = 9000
+math 20 + 1 = 21
+math 21 + 1 = 22
+math 22 + 1 = 23
+math 23 + 1 = 24
+math 24 + 1 = 25
+math 25 + 1 = 26
+math 10000 - 9000 = 1000
+
+> A cutter takes 500 tokens. Then it starts 50 tokens before the last cut ended.
+quote the window advances by `chunk_size - overlap`, not by `chunk_size`.
+quote chunk_size = 500    overlap = 50
+show p1
+then move p1 7,11.6
+then set n1 "chunk 21: 500 tokens"
+then move C 16.9,5.9
+show o1
+then show p2
+then move p2 7,13.9
+then set n2 "chunk 22: 500 tokens"
+expect 2 p1+p2 blue
+
+> The next cut reaches the end. It has only 100 tokens. Now all text is cut.
+quote stored  = 22 x 500 + 100         = 11100 tokens
+move C 26.8,5.9
+show o2
+then show p3
+then move p3 14.2,9.9
+then move p3 14.2,16.2
+then move p3 2.6,16.2
+then set n3 "chunk 23: 100 tokens"
+expect 3 p1+p2+p3 blue
+
+> But the loop asks only this: is the start before the end? So it cuts again.
+quote Without the stop, `start` becomes 10,000 - 50 = 9,950.
+quote That is still below 10,000, so the loop cuts tokens 9,950 to 10,000.
+move C 27.9,5.9
+then set q "start 9,950, before the end? yes, cut again"
+then show p4
+show o3
+then move p4 14.2,9.9
+then move p4 14.2,18.5
+then move p4 2.05,18.5
+then set n4 "chunk 24: 50 old tokens"
+expect 1 p4 red
+
+> The next start is 9,950 again. The same 50 tokens come out, without end.
+quote The next `start` is 9,950 again.
+quote The same 50-token chunk goes into the list until the memory is full.
+set q ""
+move C 27.9,5.3
+then move C 27.9,5.9
+then set q "start 9,950, before the end? yes, cut again"
+then show p5
+then move p5 14.2,9.9
+then move p5 14.2,20.8
+then move p5 2.05,20.8
+then set n5 "chunk 25: the same 50"
+set q ""
+move C 27.9,5.3
+then move C 27.9,5.9
+then set q "start 9,950, before the end? yes, cut again"
+then show p6
+then move p6 14.2,9.9
+then move p6 14.2,23.1
+then move p6 2.05,23.1
+then set n6 "chunk 26: the same, and so on"
+then set r1 "without a stop: it never ends"
+expect 3 p4+p5+p6 red
+
+> Start again with one more check: stop when a cut reaches the end.
+quote if end == len(tokens):  # without this stop the loop never ends
+hide p1+p2+p3+p4+p5+p6+o1+o2+o3
+set n1+n2+n3+n4+n5+n6 ""
+set q ""
+move C 7,5.9
+then move p1 7,7.8
+move p2 16.9,7.8
+move p3 22.4,7.8
+then show p1
+then move p1 7,11.6
+then set q "is the cut at the end? no"
+set n1 "chunk 21: 500 tokens"
+move C 16.9,5.9
+show o1
+then show p2
+then move p2 7,13.9
+then set n2 "chunk 22: 500 tokens"
+then set q ""
+move C 26.8,5.9
+show o2
+then show p3
+then move p3 14.2,9.9
+then move p3 14.2,16.2
+then move p3 2.6,16.2
+then set q "is the cut at the end? yes, stop"
+set n3 "chunk 23: 100 tokens"
+paint C[0] grey
+then set r2 "with the stop: 23 chunks, all text is in"
+expect 3 p1+p2+p3 blue
+expect 0 p4+p5+p6

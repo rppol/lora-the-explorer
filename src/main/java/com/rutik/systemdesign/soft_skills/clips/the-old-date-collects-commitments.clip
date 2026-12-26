@@ -1,0 +1,115 @@
+# A launch slips by 2 weeks. What does it cost to say so late?
+writer softskills-01
+page soft_skills/upward_and_async_communication/upward_and_async_communication.md
+stage 3.6 4.75 100
+example 0 1 2 3 4 5 6 7 8 9 10 an 8-week plan, three teams that plan in weeks 3, 4 and 5, news in week 7 or in week 2
+la text 0.57,0.65 left "you tell them in week 7"
+ra text 4.0,0.65 right "example, numbers: weeks"
+F flag 3.125,1.08 gold h=22
+N dot 0.815,0.92 purple
+W cells 2.3,1.19 grey "1 2 3 4 5 6 7 8 9 10" side=29 tall=24
+a1 text 0.57,1.5 left "ads"
+u1 user 1.02,1.66 grey h=16
+p1 dot 1.24,1.5 blue hidden
+a2 text 0.57,1.71 left "sales"
+u2 user 1.02,1.87 grey h=16
+p2 dot 1.24,1.71 blue hidden
+a3 text 0.57,1.92 left "app"
+u3 user 1.02,2.08 grey h=16
+p3 dot 1.24,1.92 blue hidden
+r1 dot 3.125,1.5 red hidden
+r2 dot 3.125,1.71 red hidden
+r3 dot 3.125,1.92 red hidden
+Y user 2.3,2.35 grey h=30 beside "you" "status: on track"
+b1 text 0.57,2.78 left hidden "ads"
+v1 user 1.02,2.94 grey hidden h=16
+q1 dot 1.24,2.78 blue hidden
+b2 text 0.57,2.99 left hidden "sales"
+v2 user 1.02,3.15 grey hidden h=16
+q2 dot 1.24,2.99 blue hidden
+b3 text 0.57,3.2 left hidden "app"
+v3 user 1.02,3.36 grey hidden h=16
+q3 dot 1.24,3.2 blue hidden
+V cells 2.3,3.48 grey hidden "1 2 3 4 5 6 7 8 9 10" side=29 tall=24
+G flag 3.125,3.89 gold hidden h=22
+M dot 0.815,3.73 purple hidden
+lb text 0.57,4.0 left ""
+l1 text 0.57,4.3 left "flag: launch. purple: now. orange: knows it is late"
+l2 text 0.57,4.48 left "blue dot: a plan. red: wrong date, faded: thrown away"
+o1 text 0.57,4.8 left ""
+o2 text 0.57,4.98 left ""
+
+> The launch is planned for week 8. In week 2 you see: it will be 2 weeks late.
+quote Take a real shape: an 8-week project slips by 2 weeks.
+move N 1.145,0.92
+then paint Y orange
+expect 1 Y orange
+
+> You say "on track". Week by week, three teams build their plans on week 8.
+quote every commitment made against the old date (marketing, sales, dependent teams who built their own plans on top of yours)
+quote the credibility of every status report that said "on track" in between
+move N 1.475,0.92
+then show p1
+then move p1 3.125,1.5
+then move N 1.805,0.92
+then show p2
+then move p2 3.125,1.71
+then move N 2.135,0.92
+then show p3
+then move p3 3.125,1.92
+then move N 2.465,0.92
+expect 3 p1+p2+p3 blue
+
+> In week 7 you tell them. The launch moves to week 10, so three plans are wrong.
+quote Disclosed the week before launch, the same 2-week slip now also costs
+move N 2.795,0.92
+then set Y "status: 2 weeks late"
+then send Y u1+u2+u3 orange
+then paint u1+u2+u3 orange
+move F 3.785,1.08
+then paint p1+p2+p3 red
+expect 3 p1+p2+p3 red
+
+> Each plan goes back to its team, which makes it again for week 10.
+quote every commitment made against the old date
+move p1 1.24,1.5
+dim r1
+then paint p1 blue
+then move p1 3.785,1.5
+then move p2 1.24,1.71
+dim r2
+then paint p2 blue
+then move p2 3.785,1.71
+then move p3 1.24,1.92
+dim r3
+then paint p3 blue
+then move p3 3.785,1.92
+then set o1 "told in week 7: 3 plans made twice"
+expect 3 p1+p2+p3 blue
+
+> Go back to week 2. Now you tell them at once, so the launch date moves first.
+quote Disclosed in week 2, the fix is a plan change
+set Y "status: on track"
+set lb "you tell them in week 2"
+show V+G+M+b1+b2+b3+v1+v2+v3
+then move M 1.145,3.73
+then set Y "status: 2 weeks late"
+then send Y v1+v2+v3 orange
+then paint v1+v2+v3 orange
+move G 3.785,3.89
+expect 3 b1+b2+b3
+expect 0 q1+q2+q3
+
+> Then the same teams build their plans on week 10. No plan is made twice.
+quote move the date, tell the handful of downstream teams
+move M 1.475,3.73
+then show q1
+then move q1 3.785,2.78
+then move M 1.805,3.73
+then show q2
+then move q2 3.785,2.99
+then move M 2.135,3.73
+then show q3
+then move q3 3.785,3.2
+then set o2 "told in week 2: 0 plans made twice, for the same slip"
+expect 3 q1+q2+q3 blue

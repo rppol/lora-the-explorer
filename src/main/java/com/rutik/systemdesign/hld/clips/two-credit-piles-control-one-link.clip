@@ -1,0 +1,139 @@
+# HTTP/2: one stream stops. When do the others on the same line stop too?
+writer hld2-02
+page hld/resilience_patterns/backpressure_and_load_shedding.md
+stage 36 31.4 10
+n7 text 1.1,7.6 left "stream 7"
+n9 text 1.1,12 left "stream 9"
+n1 text 1.1,16.4 left "stream 11"
+E7 cells 12.2,7.6 grey "_ _ _ _" side=18 tall=18
+E9 cells 12.2,12 grey "_ _ _ _" side=18 tall=18
+E1 cells 12.2,16.4 grey "_ _ _ _" side=18 tall=18
+EG cells 22,12 grey "_|_|_|_" side=24 tall=18
+S7 cells 12.2,7.6 blue hidden "_ _ _ _" side=18 tall=18
+S9 cells 12.2,12 purple hidden "_ _ _ _" side=18 tall=18
+S1 cells 12.2,16.4 teal hidden "_ _ _ _" side=18 tall=18
+t1 text 12.2,4.6 "own credit"
+G cells 22,12 gold hidden "_|_|_|_" side=24 tall=18
+t2 text 22,4.6 "shared credit"
+Z server 32,12 grey h=36 beside
+zn text 32,15.2 "receiver"
+K cells 31,5.4 grey "_" side=82 tall=22
+kn text 31,3 "7: not read yet"
+p0 dot 18,7.6 blue hidden
+p1 dot 18,7.6 blue hidden
+p2 dot 18,7.6 blue hidden
+p3 dot 18,7.6 blue hidden
+q0 dot 18,12 purple hidden
+s0 dot 18,16.4 teal hidden
+q1 dot 18,12 purple hidden
+s1 dot 18,16.4 teal hidden
+q2 dot 18,12 purple hidden
+s2 dot 18,16.4 teal hidden
+w dot 18,7.6 blue hidden
+l1 text 1.1,20.6 left "square: 16 KB of credit, grey: empty. Dot: 16 KB sent"
+l2 text 1.1,22.5 left "orange: must wait. 64 KB stands for 65,535 bytes"
+r1 text 1.1,25.6 left ""
+r2 text 1.1,27.7 left ""
+r3 text 1.1,29.8 left ""
+math 4 * 16 = 64
+math 2 * 16 = 32
+example 7 9 11 16 64 65535 the stream numbers and the 65,535 bytes of the page in four parts, rounded to KB
+quote both starting at 65,535 bytes
+
+> The receiver gives credit: 64 KB for each stream, and 64 KB for all together.
+quote a **per-stream** window and a **per-connection** window
+show S7+S9+S1 from Z
+show G from Z
+expect 4 S7 blue
+expect 4 G gold
+
+> Stream 7, a large file, sends 64 KB. Each part takes a square from both piles.
+quote stream 7, a large file download
+show p0
+hide S7[3]
+then move p0 24.4,7.6
+hide G[0,0]
+then move p0 33.7,5.4
+then show p1
+hide S7[2]
+then move p1 24.4,7.6
+hide G[1,0]
+then move p1 31.9,5.4
+then show p2
+hide S7[1]
+then move p2 24.4,7.6
+hide G[2,0]
+then move p2 30.1,5.4
+then show p3
+hide S7[0]
+then move p3 24.4,7.6
+hide G[3,0]
+then move p3 28.3,5.4
+expect 4 p0+p1+p2+p3 blue
+
+> The receiver holds the file unread. It gives back only the shared credit.
+quote the receiver must give that part back
+send Z G "+64 KB" gold
+then show G[0,0]+G[1,0]+G[2,0]+G[3,0]
+expect 4 G gold
+
+> Stream 7 has no credit of its own and waits. Streams 9 and 11 send 32 KB each.
+quote Window reaches 0 -> sender MUST stop sending on that stream
+show w
+then paint w orange
+then show q0
+hide S9[3]
+then move q0 24.4,12
+hide G[0,0]
+then move q0 28.6,12
+then hide q0
+then show s0
+hide S1[3]
+then move s0 24.4,16.4
+hide G[1,0]
+then move s0 28.6,13
+then hide s0
+then show q1
+hide S9[2]
+then move q1 24.4,12
+hide G[2,0]
+then move q1 28.6,12
+then hide q1
+then show s1
+hide S1[2]
+then move s1 24.4,16.4
+hide G[3,0]
+then move s1 28.6,13
+then hide s1
+expect 1 w orange
+expect 2 S9 purple
+expect 2 S1 teal
+
+> The shared pile is empty. Now 9 and 11 stop too, though both have 32 KB left.
+quote the per-connection window still caps total in-flight bytes across every stream combined
+show q2+s2
+then move q2 19.6,12
+move s2 19.6,16.4
+then paint q2+s2 orange
+then set r1 "own credit gone: this stream stops"
+set r2 "shared credit gone: no stream sends data"
+expect 3 w+q2+s2 orange
+expect 2 S9 purple
+expect 2 S1 teal
+
+> The receiver has read 9 and 11 and gives shared credit. They go on, 7 waits.
+quote restoring however many bytes were just freed
+send Z G "+64 KB" gold
+then show G[0,0]+G[1,0]+G[2,0]+G[3,0]
+then paint q2 purple
+paint s2 teal
+hide S9[1]+S1[1]
+then move q2 24.4,13.4
+move s2 24.4,16.4
+hide G[0,0]+G[1,0]
+then move q2 28.4,13.2
+move s2 28.4,14.7
+then hide q2+s2
+then set r3 "new shared credit: 9 and 11 send, 7 waits"
+expect 1 w orange
+expect 2 G gold

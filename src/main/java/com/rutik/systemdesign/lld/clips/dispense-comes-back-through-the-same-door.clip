@@ -1,0 +1,72 @@
+# State pattern: how can one press ask the vending machine twice?
+writer lld3-01
+page lld/system_design_problems/VendingMachine.md
+stage 36 30.4 10
+math 2.00 - 1.50 = 0.50
+math 0.50 - 0.50 = 0.00
+example 1 2 one press of the button and the two calls that it causes
+P user 12,2.7 grey h=28 beside "you"
+M cells 12,12.5 grey "_" side=100 tall=46 below "vending machine"
+I cells 30,5.1 grey "_" side=116 tall=42 "idle"
+S cells 30,12.5 grey "_" side=116 tall=42 "product selected"
+D cells 30,20.5 grey "_" side=116 tall=42 below "dispensing"
+Y cells 11.5,22.7 grey "_" side=156 tall=42 below "tray"
+m text 12,17.5 "money: $2.00"
+x text 30,12.5 ""
+y text 30,20.5 ""
+a value 12,6.9 blue hidden "dispense()"
+b value 12,12.5 blue hidden "dispense()"
+j dot 23.2,12.5 gold hidden ""
+k dot 23.2,20.5 gold hidden ""
+C value 21,21.5 green hidden "Coke"
+E value 21,21.5 green hidden "$0.50"
+l1 text 18,28 "gold arrow: the state that answers now"
+l2 text 18,29.8 "blue: a call"
+link M S gold
+
+> You paid $2.00 and picked a Coke for $1.50. You press the button: one call.
+quote balance = $2.00
+quote Inv-->>HM: Coke, $1.50
+show a
+then move a M[0]
+expect 1 a blue
+
+> The machine has no rule of its own. It hands the call to its state.
+quote just a `currentState` field and delegating every action
+move a S[0]
+
+> This state gives no Coke. It only moves the arrow on to "dispensing".
+quote does not dispense anything itself, it re-invokes `machine.dispense()` after switching the state
+show j
+then move j 17.6,12.5
+then hide j
+unlink M S
+then link M D gold
+
+> Then it calls the machine again with the same call. The first one is still open.
+quote the exact same method name, called a second time in the same logical operation
+show b from S
+expect 2 a+b blue
+
+> The machine does the same as before, but its arrow leads to "dispensing" now.
+quote the second call resolves to `DispensingState.dispense()` instead of looping back into `ProductSelectedState`
+move b D[0]
+
+> This state gives the Coke and $0.50 back. Then it moves the arrow to "idle".
+quote balance = $0.50 (change)
+show C
+set m "money: $0.50"
+then move C 7.5,22.7
+then show E
+set m "money: $0.00"
+then move E 15.3,22.7
+then show k
+then move k 17,14.8
+then hide k
+unlink M D
+then link M I gold
+hide a+b
+then set x "call 1: next state"
+set y "call 2: the Coke"
+set l2 "one press, two equal calls, two answers"
+expect 2 C+E green

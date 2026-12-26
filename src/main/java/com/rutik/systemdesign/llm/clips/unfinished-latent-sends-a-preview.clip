@@ -1,0 +1,144 @@
+# Video generator: how can you see a frame of a video that is not made yet?
+writer llm3-01
+page llm/case_studies/design_video_generation_platform.md
+stage 3.6 4.62 100
+t text 2.2,0.7 "step 0 of 50 (1 box = 5 steps)"
+K cells 2.2,1.0 grey "_ _ _ _ _ _ _ _ _ _" side=22 tall=18
+D cells 1.4,2.15 grey "_" side=130 tall=30
+E cells 3.13,2.15 grey "_" side=162 tall=30
+set D[0] "preview decoder"
+set E[0] "full decoder, checks"
+B cells 1.5,3.0 grey "_" side=150 tall=54 "file storage"
+S logos:aws-s3 1.05,3.0 h=34 beside ""
+P cells 3.45,3.35 grey "_" side=66 tall=76 "phone"
+pt text 3.45,3.92 "is it running?"
+Q cells 1.5,3.98 grey "SSE" side=66 tall=28 below "open connection"
+Z value 0.9,1.42 blue "latent"
+cp value 2.2,1.76 orange hidden "copy"
+f image 1.55,3.0 orange hidden h=22 beside ""
+g image 3.45,3.35 orange hidden h=22 beside ""
+v film-strip 1.95,3.0 green hidden h=30 beside ""
+w film-strip 3.45,3.35 green hidden h=30 beside ""
+b bar 2.1,4.58 gold w=150 0 "time" "0 s"
+l1 text 2.3,4.8 "blue: steps done"
+l2 text 2.3,5.0 ""
+
+> A video starts as noise in a small form, the latent. Each step cleans it a bit.
+quote DiT Denoising Loop (50 steps, DDIM/PNDM)
+quote [t=90,000ms]  step_25_preview_uploaded
+math 50 / 5 = 10
+math 90 / 25 = 3.6
+math 5 * 3.6 = 18
+math 10 * 3.6 = 36
+math 15 * 3.6 = 54
+math 20 * 3.6 = 72
+example 0 1 a clock that starts with the job, and one box of the drawing
+move Z 1.16,1.42
+paint K[0] blue
+fill b 18/196
+set b "18 s"
+set t "step 5 of 50 (1 box = 5 steps)"
+then move Z 1.42,1.42
+paint K[1] blue
+fill b 36/196
+set b "36 s"
+set t "step 10 of 50 (1 box = 5 steps)"
+then move Z 1.68,1.42
+paint K[2] blue
+fill b 54/196
+set b "54 s"
+set t "step 15 of 50 (1 box = 5 steps)"
+then move Z 1.94,1.42
+paint K[3] blue
+fill b 72/196
+set b "72 s"
+set t "step 20 of 50 (1 box = 5 steps)"
+then move Z 2.2,1.42
+paint K[4] blue
+fill b 90/196
+set b "90 s"
+set t "step 25 of 50 (1 box = 5 steps)"
+expect 5 K blue
+
+> Halfway, a copy leaves the loop. A decoder turns it into one small, rough frame.
+quote at denoising step 25 (halfway through), the partially denoised latent is decoded to a low-resolution preview frame (128x72 for 1080p jobs) and uploaded to S3
+show cp from Z
+then move cp D
+then hide cp
+paint D[0] orange
+then show f from D
+set l1 "blue: steps done, orange: rough frame"
+expect 1 Z blue
+
+> Its link goes out on an open connection, and the viewer sees the frame.
+quote This preview is included in the step-25 SSE event
+quote giving users visual feedback that generation is proceeding correctly
+paint D[0] grey
+send B Q "link" orange
+then send Q P "link" orange
+then show g from f
+then set pt "sees a frame"
+expect 1 g orange
+
+> The latent itself never left the loop. It goes on, from step 25 to step 50.
+quote DiT denoise (50 steps, TP=8)
+quote [t=180,000ms] denoising_complete
+math 30 * 3.6 = 108
+math 35 * 3.6 = 126
+math 40 * 3.6 = 144
+math 45 * 3.6 = 162
+math 50 * 3.6 = 180
+move Z 2.46,1.42
+paint K[5] blue
+fill b 108/196
+set b "108 s"
+set t "step 30 of 50 (1 box = 5 steps)"
+then move Z 2.72,1.42
+paint K[6] blue
+fill b 126/196
+set b "126 s"
+set t "step 35 of 50 (1 box = 5 steps)"
+then move Z 2.98,1.42
+paint K[7] blue
+fill b 144/196
+set b "144 s"
+set t "step 40 of 50 (1 box = 5 steps)"
+then move Z 3.24,1.42
+paint K[8] blue
+fill b 162/196
+set b "162 s"
+set t "step 45 of 50 (1 box = 5 steps)"
+then move Z 3.5,1.42
+paint K[9] blue
+fill b 180/196
+set b "180 s"
+set t "step 50 of 50 (1 box = 5 steps)"
+expect 10 K blue
+
+> Now the latent is clean. It becomes the full video and goes to the storage.
+quote [t=185,000ms] h264_encode_complete
+quote Span: consistency_check           (2,400 ms)
+quote Span: content_moderation.post     (3,100 ms)
+quote Span: c2pa_watermark              (800 ms)
+quote Span: s3_upload                   (4,200 ms)
+math 185 + 2.4 + 3.1 + 0.8 + 4.2 = 195.5
+move Z E
+then hide Z
+paint E[0] green
+then show v from E
+set l1 "orange: rough frame, green: full video"
+fill b 1
+set b "196 s"
+expect 1 v green
+
+> The viewer had a first look at about 90 s, and gets the video at about 196 s.
+quote the final event carries a pre-signed URL valid 24 hours
+math 196 - 90 = 106
+paint E[0] grey
+send B Q "link" green
+then send Q P "link" green
+then hide g
+show w from v
+then set pt "has the video"
+set l2 "first look: 90 s, full video: 196 s"
+expect 1 w green

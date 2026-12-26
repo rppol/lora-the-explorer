@@ -1,0 +1,165 @@
+# Three-phase commit: a cut in the network gives two answers
+writer backend2-01
+page backend/distributed_transactions_and_consistency/distributed_transactions_and_consistency.md
+stage 36 30.4 10
+C server 6.1,4.5 blue h=34 beside
+ct text 6.1,1.9 "coordinator"
+yt text 6.1,6.9 ""
+D1 database 6.1,11.7 blue h=32 beside
+D2 database 21.1,11.7 blue h=32 beside
+D3 database 30.9,11.7 blue h=32 beside
+n1t text 6.1,14.1 "database A"
+n2t text 21.1,14.1 "database B"
+n3t text 30.9,14.1 "database C"
+r1 cells 6.1,16.2 grey "_" side=78 tall=22
+r2 cells 21.1,16.2 grey "_" side=78 tall=22
+r3 cells 30.9,16.2 grey "_" side=78 tall=22
+s1 cells 6.1,20.4 grey "_" side=78 tall=22 "notice"
+s2 cells 21.1,20.4 grey "_" side=78 tall=22 "notice"
+s3 cells 30.9,20.4 grey "_" side=78 tall=22 "notice"
+W cells 13.5,12.7 red hidden "_" side=5 tall=196
+wt text 14.7,1.9 left ""
+b1 bar 6.1,22.9 w=78 0 purple
+b2 bar 26,22.9 w=176 0 purple
+bt text 6.1,24.5 ""
+bt2 text 26,24.5 ""
+lg text 18.5,26.6 "gold: on hold. green: saved. orange: thrown away"
+ta text 18.5,28.3 ""
+tb text 18.5,29.9 ""
+p1 cells 8.9,4.5 purple hidden "yes×3" side=54 tall=20
+p2 cells 8.9,4.5 purple hidden "yes×3" side=48 tall=20
+p3 cells 8.9,4.5 purple hidden "yes×3" side=48 tall=20
+q1 dot 6.1,7.1 blue hidden
+q2 dot 8.7,4.5 blue hidden
+q3 dot 8.7,4.5 blue hidden
+y1 cells 6.1,11.7 blue hidden "yes" side=36 tall=20
+y2 cells 21.1,11.7 blue hidden "yes" side=36 tall=20
+y3 cells 30.9,11.7 blue hidden "yes" side=36 tall=20
+a1 dot 8.5,11.7 blue hidden
+a2 dot 18.7,11.7 blue hidden
+a3 dot 23.5,10.9 blue hidden
+a4 dot 28.5,12.5 blue hidden
+k1 dot 6.1,19.5 purple hidden
+k2 dot 21.1,16.2 blue hidden
+k3 dot 30.9,16.2 blue hidden
+h2 cells 21.1,16.2 gold hidden "change" side=66 tall=20
+h3 cells 30.9,16.2 gold hidden "change" side=66 tall=20
+X trash 26,11.7 grey h=26 beside hidden
+example 0 1 2 3 the databases of this example, and how many said yes
+
+> One change must be saved in three databases or in none. All three say yes.
+quote Participant A
+quote Participant B
+quote Participant C
+show q1+q2+q3
+then move q1 6.1,9.5
+move q2 18.9,10.9
+move q3 28.9,10.3
+then hide q1+q2+q3
+set r1[0] "on hold"
+set r2[0] "on hold"
+set r3[0] "on hold"
+paint r1[0]+r2[0]+r3[0] gold
+then show y1+y2+y3
+then move y1 6.1,4.5
+then hide y1
+set yt "yes: 1 of 3"
+then move y2 6.1,4.5
+then hide y2
+set yt "yes: 2 of 3"
+then move y3 6.1,4.5
+then hide y3
+set yt "yes: 3 of 3"
+expect 3 r1+r2+r3 gold
+
+> Before the order to save comes a notice: all said yes. A gets it first.
+quote Adds a `PRE-COMMIT` phase between prepare and commit
+quote ack that coordinator decided COMMIT
+set yt ""
+show p1
+then move p1 13.1,11.3
+then move p1 13.1,20.4
+then move p1 6.1,20.4
+expect 1 p1 purple
+
+> Now the network breaks. The notices for B and C stop at the cut.
+quote during a network partition two groups can time out and decide different outcomes
+show W
+set wt "network cut"
+then show p2
+then move p2 10.5,5.7
+then show p3
+then move p3 10.5,8.1
+then paint p2[0]+p3[0] red
+expect 2 p2+p3 red
+
+> The coordinator crashes. A and B ask across the cut. Only B and C can talk.
+quote determine the coordinator's decision even if it crashes
+hide p2+p3
+fail C
+then set bt "wait time"
+set bt2 "wait time"
+show a1+a2+a3
+fill b1 1/2
+fill b2 1/2
+move p2 8.9,4.5
+move p3 8.9,4.5
+then move a1 12.3,11.7
+move a2 14.7,11.7
+move a3 28.5,10.9
+then paint a1+a2 red
+hide a3
+show a4
+then move a4 23.5,12.5
+then hide a4
+
+> The time is up. A has the notice, so it knows the plan was to save. It saves.
+quote if a participant has received `PRE-COMMIT`, it knows the coordinator decided COMMIT, so it can complete the commit independently.
+quote A group that has the `PRE-COMMIT` message commits when its time is up
+hide a1+a2
+fill b1 1
+fill b2 1
+then set bt "time is up"
+set bt2 "time is up"
+then show k1
+then move k1 6.1,16.2
+then hide k1
+set r1[0] "saved"
+paint r1[0] green
+expect 1 r1 green "saved"
+
+> B and C have no notice. For them nothing is decided, so they throw it away.
+quote a group without it aborts
+show k2+k3
+then move k2 21.1,20.4
+move k3 30.9,20.4
+then
+then move k2 21.1,16.2
+move k3 30.9,16.2
+then hide k2+k3
+show h2+h3+X
+paint r2[0]+r3[0] grey
+set r2[0] ""
+set r3[0] ""
+then move h2 26,11.7
+move h3 26,11.7
+then hide h2+h3
+paint r2[0]+r3[0] orange
+set r2[0] "dropped"
+set r3[0] "dropped"
+expect 2 r2+r3 orange "dropped"
+
+> The network is back, but the answers differ: saved in A, dropped in B and C.
+quote 3PC can end up *inconsistent* where 2PC would merely have stalled
+hide W
+set wt ""
+move a1 11.1,16.2
+paint a1 blue
+hide X
+then show a1
+then move a1 16.1,16.2
+then hide a1
+set ta "with three phases: no wait, but two answers"
+set tb "with two phases: a wait, but one answer"
+expect 1 r1 green
+expect 2 r2+r3 orange

@@ -1,0 +1,168 @@
+# A junior gets stuck. What does it cost to take the keyboard back?
+writer softskills-01
+page soft_skills/mentorship_and_sponsorship/mentorship_and_sponsorship.md
+stage 3.6 5.1 100
+example 1 2 3 4 5 6 one task a month over the six months of the page
+W cells 2.3,0.95 grey "1 2 3 4 5 6" side=44 tall=28 "an example: one task a month, for six months"
+M user 0.95,2.12 grey h=38 "you"
+J student 3.65,2.12 grey h=38 "junior"
+K keyboard 1.55,2.12 gold h=34
+t1 value W[0] blue hidden "task 1"
+t2 value W[1] blue hidden "task 2"
+t3 value W[2] blue hidden "task 3"
+t4 value W[3] blue hidden "task 4"
+t5 value W[4] blue hidden "task 5"
+t6 value W[5] blue hidden "task 6"
+st text 2.3,1.58 ""
+b1 bar 2.5,2.52 grey hidden w=100 0 "task 2, by you" ""
+b2 bar 2.5,2.72 grey hidden w=100 0 "task 2, by the junior" ""
+R cells 0.98,3.45 grey "4|3|2|1" side=30 tall=26
+r4 text 1.3,3 left "junior owns it, you are the backstop"
+r3 text 1.3,3.3 left "junior types, you review the result"
+r2 text 1.3,3.6 left "junior types, you watch"
+r1 text 1.3,3.9 left "you type, junior watches"
+p dot 0.68,3.9 teal
+lg text 0.57,4.33 left "gold: who types. teal: step of the junior. red: stuck"
+l2 text 0.57,4.51 left "month, purple: took your time. green: junior alone"
+o1 text 0.57,4.8 left ""
+o2 text 0.57,4.98 left ""
+
+> Month 1: you type and the junior watches. The task takes your time.
+quote **Pair** — you drive, they watch and ask questions
+show t1
+then move t1 1.55,1.58
+then hide t1
+paint W[0] purple
+expect 1 W purple
+
+> Month 2: the junior gets the keyboard, you watch. Then the junior is stuck.
+quote **They drive, you watch** — they write the code and make the calls
+move K 3.05,2.12
+move p 0.68,3.6
+show t2
+then move t2 3.05,1.58
+then paint t2 red
+set st "stuck"
+expect 1 t2 red
+
+> You take the keyboard back. It is faster this once, but the junior falls a step.
+quote taking the keyboard back because it is faster this once
+quote the ladder resets closer to the bottom than it was
+set st ""
+move K 1.55,2.12
+move t2 1.55,1.58
+then show b1
+then fill b1 0.3
+then set b1 "short time"
+paint t2 blue
+then hide t2
+paint W[1] purple
+move p 0.68,3.9
+expect 2 W purple
+
+> The junior never gets past the hard part, so each later task comes back to you.
+quote every time the keyboard gets taken back
+show t3
+move K 3.05,2.12
+move p 0.68,3.6
+then move t3 3.05,1.58
+then paint t3 red
+then move t3 1.55,1.58
+move K 1.55,2.12
+move p 0.68,3.9
+then hide t3
+paint W[2] purple
+then show t4
+move K 3.05,2.12
+move p 0.68,3.6
+then move t4 3.05,1.58
+then paint t4 red
+then move t4 1.55,1.58
+move K 1.55,2.12
+move p 0.68,3.9
+then hide t4
+paint W[3] purple
+then show t5
+move K 3.05,2.12
+move p 0.68,3.6
+then move t5 3.05,1.58
+then paint t5 red
+then move t5 1.55,1.58
+move K 1.55,2.12
+move p 0.68,3.9
+then hide t5
+paint W[4] purple
+then show t6
+move K 3.05,2.12
+move p 0.68,3.6
+then move t6 3.05,1.58
+then paint t6 red
+then move t6 1.55,1.58
+move K 1.55,2.12
+move p 0.68,3.9
+then hide t6
+paint W[5] purple
+set o1 "keyboard taken back: 6 of 6 tasks took your time"
+expect 6 W purple
+
+> Go back to month 2. The junior is stuck again, but now the keyboard stays.
+quote intervene only when something would genuinely go wrong
+paint W[1..5] grey
+paint t3+t4+t5+t6 blue
+move K 3.05,2.12
+move p 0.68,3.6
+then move t2 W[1]
+then show t2
+then move t2 3.05,1.58
+then paint t2 red
+set st "stuck"
+expect 1 W purple
+
+> The junior finds the way. That takes longer this once, but it is a step up.
+quote than to let someone find a slightly different, still-correct one
+show b2
+then fill b2 0.9
+then set b2 "longer"
+paint t2 blue
+set st "solved"
+then
+then hide t2
+set st ""
+paint W[1] purple
+move p 0.68,3.3
+expect 2 W purple
+
+> Month 3: the junior types without you. You only review the result. One step up.
+quote **They drive, you review** — they work independently and bring you the result
+move t3 W[2]
+then show t3
+then move t3 3.05,1.58
+then move t3 1.55,1.58
+then set st "review"
+then
+then hide t3
+set st ""
+paint W[2] purple
+move p 0.68,3
+expect 3 W purple
+
+> From month 4 the tasks go straight to the junior. You are only the backstop.
+quote the work is theirs; you are the named backstop if something goes seriously wrong
+move t4 W[3]
+move t5 W[4]
+move t6 W[5]
+then show t4
+then move t4 3.05,1.58
+then hide t4
+paint W[3] green
+then show t5
+then move t5 3.05,1.58
+then hide t5
+paint W[4] green
+then show t6
+then move t6 3.05,1.58
+then hide t6
+paint W[5] green
+set o2 "keyboard left with the junior: 3 of 6 took your time"
+expect 3 W purple
+expect 3 W green

@@ -1,0 +1,197 @@
+# Switch loop: why one broadcast never stops
+writer backend2-01
+page backend/osi_model_and_networking/osi_model_and_networking.md
+stage 36 26.4 10
+x dot 4.1,11.5 orange hidden
+y dot 4.1,11.5 orange hidden
+p dot 4.1,11.5 orange hidden
+q dot 4.1,11.5 orange hidden
+r dot 4.1,11.5 orange hidden
+s dot 4.1,11.5 orange hidden
+b1 dot 22.1,5.5 orange hidden
+b2 dot 22.1,5.5 orange hidden
+b3 dot 22.1,5.5 orange hidden
+b4 dot 22.1,5.5 orange hidden
+c1 dot 22.1,17.5 orange hidden
+c2 dot 22.1,17.5 orange hidden
+c3 dot 22.1,17.5 orange hidden
+c4 dot 22.1,17.5 orange hidden
+a1 dot 11.3,11.5 orange hidden
+a2 dot 11.3,11.5 orange hidden
+k dot 11.3,11.5 purple hidden
+l dot 11.3,11.5 purple hidden
+m dot 30.5,5.5 blue hidden
+S1 cells 11.3,11.5 purple "S1" side=36 tall=30
+S2 cells 22.1,5.5 purple "S2" side=36 tall=30
+S3 cells 22.1,17.5 purple "S3" side=36 tall=30
+A cells 4.1,11.5 blue "A" side=34 tall=30
+B cells 30.9,5.5 blue "B" side=34 tall=30
+C cells 30.9,17.5 blue "C" side=34 tall=30
+at text 4.1,14.1 "got: 0"
+bt text 30.9,8.1 "got: 0"
+ct text 30.9,20.1 "got: 0"
+wt text 26.7,2.8 ""
+Z x 22.1,11.5 red hidden h=22 beside
+zt text 23.7,11.5 left ""
+lg text 18.5,22.5 "S: switch. A, B, C: hosts. orange: the broadcast"
+ta text 18.5,24.3 ""
+tb text 18.5,25.8 ""
+example 0 1 2 3 4 5 6 the switches, the copies and the count at each host of this drawing
+link A S1 plain
+link S1 S2 plain
+link S1 S3 plain
+link S2 B plain
+link S3 C plain
+link S2 S3 plain
+
+> Host A sends one frame to everyone. Switch S1 copies it to both other switches.
+quote In a ring of three switches
+quote A switch sends a broadcast out of every port except the one it came in on
+show x+y
+then move x 11.3,11.5
+move y 11.3,11.5
+then move x 19.1,7.2
+move y 19.1,15.8
+expect 2 x+y orange
+
+> S2 and S3 copy it to every link except the one it came from. B and C have it.
+quote A switch sends a broadcast out of every port except the one it came in on
+show b1+c1
+move x 22.1,5.5
+move y 22.1,17.5
+then move b1 30.9,5.5
+move c1 30.9,17.5
+move x 22.7,14.5
+move y 21.5,8.5
+then set bt "got: 1"
+set ct "got: 1"
+hide b1+c1
+expect 2 x+y orange
+
+> But S2 and S3 also sent a copy to each other. So B and C get it a second time.
+quote A switch sends a broadcast out of every port except the one it came in on
+show b2+c2
+move x 22.7,17.5
+move y 21.5,5.5
+then move b2 30.9,5.5
+move c2 30.9,17.5
+move x 14.5,13.3
+move y 14.5,9.7
+then set bt "got: 2"
+set ct "got: 2"
+hide b2+c2
+
+> Both copies are at S1 again. It sends them on. Nothing in a frame ends this.
+quote an Ethernet frame has no TTL that could end the trip
+quote one broadcast leaves two copies that run round in opposite directions
+show a1+a2
+move x 11.3,11.5
+move y 11.3,11.5
+move b1 22.1,5.5
+move c1 22.1,17.5
+then move a1 4.1,11.5
+move a2 4.1,11.5
+move x 22.1,5.5
+move y 22.1,17.5
+show b3+c3
+then set at "got: 2"
+move b3 30.9,5.5
+move c3 30.9,17.5
+move x 22.7,17.5
+move y 21.5,5.5
+show b4+c4
+hide a1+a2
+then set bt "got: 3"
+set ct "got: 3"
+move b4 30.9,5.5
+move c4 30.9,17.5
+move x 14.5,13.3
+move y 14.5,9.7
+move a1 11.3,11.5
+move a2 11.3,11.5
+then set bt "got: 4"
+set ct "got: 4"
+hide b3+c3+b4+c4
+
+> Each new broadcast adds two copies. Soon the links are full, and B has to wait.
+quote each new broadcast adds two more
+quote consuming all bandwidth
+math 3 * 2 = 6
+move x 11.3,11.5
+move y 11.3,11.5
+show p+q+b1+c1+a1+a2
+then move a1 4.1,11.5
+move a2 4.1,11.5
+move x 22.1,5.5
+move y 22.1,17.5
+move p 11.3,11.5
+move q 11.3,11.5
+show r+s
+then set at "got: 4"
+move b1 30.9,5.5
+move c1 30.9,17.5
+move x 22.7,10.1
+move y 21.5,12.9
+move p 16.7,8.6
+move q 16.7,14.4
+move r 11.3,11.5
+move s 11.3,11.5
+then set bt "got: 5"
+set ct "got: 5"
+hide b1+c1+a1+a2
+move x 22.7,13.9
+move y 21.5,9.1
+move p 19.5,7
+move q 19.5,16
+move r 14.5,9.7
+move s 14.5,13.3
+show m
+then move m 24.7,5.5
+then paint m gold
+set wt "waits: the ring is full"
+set ta "3 broadcasts from A: 6 copies on the links"
+expect 6 x+y+p+q+r+s orange
+
+> Start again, with Spanning Tree Protocol: the switches talk, then block a link.
+quote Spanning Tree Protocol (STP) prevents loops by blocking redundant links.
+quote The switches find these links with small messages to each other
+hide x+y+p+q+r+s+m
+set at "got: 0"
+set bt "got: 0"
+set ct "got: 0"
+set wt ""
+set ta "purple dots: messages between the switches"
+show k+l
+then move k 22.1,5.5
+move l 22.1,17.5
+then move k 22.7,17.5
+move l 21.5,5.5
+then hide k+l
+unlink S2 S3
+show Z
+set zt "blocked"
+move x 4.1,11.5
+move y 4.1,11.5
+move b1 22.1,5.5
+move c1 22.1,17.5
+then link S2 Z plain red
+link S3 Z plain red
+expect 1 Z red
+
+> The same broadcast again: B and C get it once, and no copy comes back.
+quote Spanning Tree Protocol (STP) prevents loops by blocking redundant links.
+set ta ""
+show x+y
+then move x 11.3,11.5
+move y 11.3,11.5
+show b1+c1
+then move x 22.1,5.5
+move y 22.1,17.5
+then hide x+y
+move b1 30.9,5.5
+move c1 30.9,17.5
+then set bt "got: 1"
+set ct "got: 1"
+hide b1+c1
+then set ta "ring: B got one frame again and again"
+set tb "one link blocked: B got it once"

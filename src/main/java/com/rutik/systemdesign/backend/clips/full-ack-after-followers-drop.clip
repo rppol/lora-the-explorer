@@ -1,0 +1,154 @@
+# Kafka acks=all: when "all" is only one broker
+writer backend2-01
+page backend/kafka_deep_dive/kafka_deep_dive.md
+stage 36 28.6 10
+I cells 16.5,11.8 grey "_" side=138 tall=166 "in-sync set"
+P gear 2.9,6.1 blue h=32 beside
+pt text 3.5,8.9 "producer"
+L server 19.9,6.1 blue h=28 beside
+F1 server 19.9,11.3 blue h=28 beside
+F2 server 19.9,16.5 blue h=28 beside
+lt text 20.1,8.4 "leader"
+f1t text 19.5,13.6 "follower A"
+f2t text 19.5,18.8 "follower B"
+a cells 13.9,6.1 grey "_ _ _" side=22 tall=26
+b cells 13.9,11.3 grey "_ _ _" side=22 tall=26
+c cells 13.9,16.5 grey "_ _ _" side=22 tall=26
+T bar 30.3,5.5 orange hidden w=90 0
+tt text 30.3,7.3 ""
+nt text 5.9,21.9 "in the set now"
+N cells 11.7,21.9 grey "3" side=24 tall=20
+mt text 22.7,21.9 "needed at least"
+M cells 28.9,21.9 grey "1" side=24 tall=20
+a1 cells 6.3,3.7 blue hidden "r1" side=20 tall=20
+b1 cells 11.3,6.1 blue hidden "r1" side=20 tall=20
+c1 cells 11.3,6.1 blue hidden "r1" side=20 tall=20
+d2 cells 6.3,3.7 blue hidden "r2" side=20 tall=20
+e2 cells 13.9,6.1 blue hidden "r2" side=20 tall=20
+a2 cells 6.3,3.7 orange hidden "r3" side=20 tall=20
+b2 cells 16.5,6.1 orange hidden "r3" side=20 tall=20
+k1 dot 18.05,10.5 green hidden
+k2 dot 18.05,15.7 green hidden
+ok cells 7.8,6.1 green hidden "ok" side=30 tall=20
+no cells 7.8,6.1 red hidden "no" side=30 tall=20
+lg text 18.5,24.3 "r1, r2, r3: records. orange: the record to watch"
+ta text 18.5,26 ""
+tb text 18.5,27.6 ""
+example 0 1 2 3 15 the brokers of this example and the half of the 30 s
+
+> acks=all: the leader says ok when each broker in the in-sync set has the record.
+quote the leader waits for the full current ISR to acknowledge
+quote With a 3-broker cluster
+show a1
+then move a1 11.3,6.1
+then show b1+c1
+then move b1 11.3,11.3
+move c1 11.3,16.5
+then show k1+k2
+then move k1 18.05,7.1
+move k2 18.05,7.5
+then hide k1+k2
+show ok
+then move ok 6.4,6.1
+expect 3 a1+b1+c1 blue
+
+> Slow followers do not copy r2. After 30 s behind they fall out of the set.
+quote `replica.lag.time.max.ms` (default 30 seconds)
+quote During a slow-follower episode both followers dropped out of the ISR
+hide ok
+move k1 18.05,10.5
+move k2 18.05,15.7
+show d2
+then move d2 13.9,4.1
+then move d2 13.9,6.1
+then show T
+set tt "0 of 30 s behind"
+then fill T 1/2
+set tt "15 of 30 s behind"
+then fill T 1
+set tt "30 of 30 s behind"
+then move F1 33.1,11.3
+move f1t 32.4,13.6
+move b 27.7,11.3
+move b1 25.1,11.3
+move F2 33.1,16.5
+move f2t 32.4,18.8
+move c 27.7,16.5
+move c1 25.1,16.5
+set N[0] "1"
+move ok 7.8,6.1
+expect 1 N "1"
+
+> r2 and then r3 get their ok from the leader alone. "All" is one broker now.
+quote `min.insync.replicas=1` lets the ISR shrink to the leader alone without rejecting writes
+quote `acks=all` behaved exactly like `acks=1`
+hide T
+set tt ""
+paint N[0]+M[0] green
+then show ok
+then move ok 6.4,6.1
+then hide ok
+show a2
+then move a2 16.5,4.1
+move ok 7.8,6.1
+then move a2 16.5,6.1
+then show ok
+then move ok 6.4,6.1
+expect 1 a2 orange
+
+> Then the disk of the leader dies. r2 and r3 are gone: no other broker has them.
+quote When the disk of the leader then failed, the writes it alone held were lost.
+hide ok
+paint N[0]+M[0] grey
+fail L
+then paint a1[0]+d2[0]+a2[0] red
+then hide a1+d2+a2
+move ok 7.8,6.1
+then set ta "r2 and r3 had an ok, and they are lost"
+expect 1 b1 blue
+
+> Go back to the two slow followers. This time at least 2 brokers are needed.
+quote Fix: set `min.insync.replicas=2` for a 3-replica topic
+quote it rejects the write with `NotEnoughReplicasException` when the ISR has fewer members than the floor
+heal L
+set ta ""
+paint a1[0]+d2[0] blue
+paint a2[0] orange
+set M[0] "2"
+move a2 6.3,3.7
+then show a1+d2+a2
+then move a2 8.4,4.5
+then paint N[0] red
+then move a2 6.3,3.7
+then show no
+then move no 6.4,6.1
+expect 1 N red "1"
+expect 1 M "2"
+
+> The producer keeps r3 and tries again. Follower A caught up: 2 brokers save it.
+quote the producer keeps the record and sends it again
+quote This ensures data is on at least 2 brokers before the producer receives an acknowledgement
+hide no
+show e2
+then move e2 13.9,11.3
+then move e2 27.7,11.3
+then move F1 19.9,11.3
+move f1t 19.5,13.6
+move b 13.9,11.3
+move b1 11.3,11.3
+move e2 13.9,11.3
+then set N[0] "2"
+paint N[0] green
+paint M[0] green
+then move a2 16.5,4.1
+then move a2 16.5,6.1
+then show b2
+then move b2 16.5,11.3
+then show k1
+then move k1 18.05,7.1
+then hide k1
+show ok
+then move ok 6.4,6.1
+then set ta "needed 1: ok with one copy, r2 and r3 were lost"
+set tb "needed 2: ok only with two copies of r3"
+expect 2 a2+b2 orange

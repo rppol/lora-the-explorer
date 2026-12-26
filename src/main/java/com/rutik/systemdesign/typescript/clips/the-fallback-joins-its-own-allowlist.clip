@@ -1,0 +1,109 @@
+# The default theme has a typo. Why does TypeScript not see it?
+writer typescript-01
+page typescript/generics_and_type_parameters/generics_and_type_parameters.md
+stage 3.6 4.85 100
+T cells 2.26,0.98 grey "_ _ _" side=76 tall=34 "T: the names that TypeScript accepts"
+M magnifying-glass 1.02,1.40 purple hidden h=26 "" ""
+A cells 1.84,2.28 blue "light dark" side=70 tall=30 below "allowed"
+F cells 3.02,2.28 orange "sephia" side=70 tall=30
+ft text 3.67,2.28 "fallback"
+a0 value 1.48,2.28 blue hidden "light"
+a1 value 2.21,2.28 blue hidden "dark"
+f1 value 3.02,2.28 orange hidden "sephia"
+W cells 3.02,1.70 red hidden "NoInfer" side=84 tall=22
+K cells 3.02,3.28 purple "check" side=100 tall=34
+kt text 1.90,3.28 "is it in T?"
+R cells 3.02,4.04 grey "_" side=110 tall=34 below "the call compiles"
+o value 3.02,2.28 orange hidden "sephia"
+e text 1.80,3.66 ""
+l1 text 2.30,4.62 "blue: allowed names, orange: the fallback"
+l2 text 2.30,4.84 "purple: the check, green: found, red: stopped"
+l3 text 2.30,5.10 ""
+
+> TypeScript works out T from the call. The allowed names light and dark go in.
+quote withDefault(["light", "dark"], "sephia")
+quote Every argument position is an inference site by default
+show a0
+move a0 T[0]
+then set T[0] "light"
+paint T[0] blue
+hide a0
+show a1
+then move a1 T[1]
+then set T[1] "dark"
+paint T[1] blue
+hide a1
+expect 2 T blue
+
+> The fallback has the type T too. So a copy of the typo sephia joins T.
+quote compiles: T is "light" | "dark" | "sephia"
+quote silently *joins* the set
+move a0 A[0]
+move a1 A[1]
+show f1
+then move f1 T[2]
+then set T[2] "sephia"
+paint T[2] orange
+hide f1
+expect 1 T orange "sephia"
+
+> Now the check: is the fallback in T? It finds its own copy, so the typo passes.
+quote so nothing is ever invalid
+quote The typo ships.
+move f1 3.02,2.28
+show o
+then dim F
+move o 3.02,2.82
+then show M
+then move M 1.50,1.40
+then move M 2.26,1.40
+then move M 3.02,1.40
+then paint T[2] green
+then paint K[0] green
+then move o R
+then set e "no error"
+expect 1 T green "sephia"
+
+> Start again with NoInfer on the fallback type. The copy of sephia is stopped.
+quote fallback: NoInfer<T>
+quote block the second inference site
+hide o+M
+set e ""
+set T[0..2] ""
+paint T[0..2] grey
+paint K[0] purple
+show F
+show W
+then show a0
+move o 3.02,2.28
+move M 1.02,1.40
+then move a0 T[0]
+then set T[0] "light"
+paint T[0] blue
+hide a0
+show a1
+then move a1 T[1]
+then set T[1] "dark"
+paint T[1] blue
+hide a1
+show f1
+then move f1 3.02,1.97
+then
+then
+then hide f1
+expect 2 T blue
+expect 1 W red
+
+> The same check looks through T and finds no sephia. The call is an error now.
+quote Argument of type '"sephia"' is not assignable to parameter of type '"dark" | "light"'. (2345)
+show o
+then dim F
+move o 3.02,2.82
+then show M
+then move M 1.50,1.40
+then move M 2.26,1.40
+then move M 3.02,1.40
+then paint K[0] red
+set e "error 2345"
+set l3 "without NoInfer: no error. With it: error 2345"
+expect 1 K[0] red

@@ -57,7 +57,7 @@ paint Kb[2] blue
 set vb[1] "B1"
 
 > The line is back, and the counts meet. The first has more A, the other more B.
-quote Comparing two vectors tells you exactly one of three things
+quote Comparing two vectors tells you exactly one of four things
 hide X
 then link A B plain
 then show ca from va

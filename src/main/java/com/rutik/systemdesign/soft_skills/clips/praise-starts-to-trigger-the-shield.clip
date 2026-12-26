@@ -1,0 +1,87 @@
+# Praise, correction, praise: why does the praise stop working?
+writer softskills-01
+page soft_skills/giving_and_receiving_feedback/giving_and_receiving_feedback.md
+stage 3.6 4.85 100
+example 1 2 3 the talks of this example: the page names talk 3 as the change
+G user 0.93,1.26 grey h=36 "you"
+Q cells 2.7,1.02 grey "_ _ _" side=84 tall=38 "what you say, in this order"
+L user 0.93,2.46 grey h=36 "listener"
+S shield 0.93,2.3 gold h=34 hidden
+M cells 2.7,3.32 grey "_ _ _|_ _ _|_ _ _" side=84 tall=36 below "what the listener took in"
+r1 text 1.25,2.92 right "talk 1"
+r2 text 1.25,3.32 right "talk 2"
+r3 text 1.25,3.72 right "talk 3"
+et text 2.25,4.4 right "expects right after praise:"
+e0 text 2.7,4.4 ""
+e1 value M[0,1] orange hidden "correction"
+e2 value M[1,1] orange hidden "correction"
+a1 value Q[0] blue "praise"
+a2 value Q[1] orange "correction"
+a3 value Q[2] blue "praise"
+b1 value Q[0] blue hidden "praise"
+b2 value Q[1] orange hidden "correction"
+b3 value Q[2] blue hidden "praise"
+c1 value Q[0] blue hidden "praise"
+d1 value Q[0] blue hidden "praise"
+d2 value Q[0] orange hidden "correction"
+d3 value Q[0] blue hidden "praise"
+lg text 0.57,4.8 left "gold shield: braces. red: heard, but not taken in"
+o1 text 0.57,5.02 left ""
+o2 text 0.57,5.2 left ""
+
+> You wrap a correction in praise. In talk 1 the listener takes in all of it.
+quote Praise-criticism-praise can train the wrong reflex over repeated use
+move a1 M[0,0]
+then move a2 M[0,1]
+then move a3 M[0,2]
+expect 2 a1+a3 blue
+
+> Talk 2 has the same order. Again a correction comes right after the praise.
+quote an opening compliment signals a correction
+show b1+b2+b3
+then move b1 M[1,0]
+then move b2 M[1,1]
+then move b3 M[1,2]
+expect 2 a2+b2 orange
+
+> Both talks taught the listener the same rule: after praise comes a correction.
+quote the recipient learns that an opening compliment signals a correction
+show e1+e2
+then move e1 2.8,4.4
+move e2 2.8,4.4
+then hide e1
+expect 1 e2 orange
+
+> Talk 3 opens with praise, so the listener braces. The praise bounces off.
+quote so they brace at the first positive sentence and stop absorbing it as praise
+quote this happens in the third talk
+show c1
+then move c1 1.8,1.62
+then show S
+then move S 1.8,2.32
+then move c1 1.8,1.9
+then move c1 1.8,1.55
+paint c1 red
+set o1 "praise as a wrapper: blocked in talk 3"
+expect 1 c1 red
+
+> Start again: one thing in each talk. Talk 1 is praise only, talk 2 a correction.
+quote give praise and correction as separate conversations, each specific and complete on its own
+hide a1+a2+a3+b1+b2+b3+c1+e1+e2+S
+hide Q[1]+Q[2]
+set Q "what you say in this talk"
+then show d1
+then move d1 M[0,0]
+then set e0 "nothing"
+then show d2
+then move d2 M[1,0]
+expect 1 d1 blue
+expect 1 d2 orange
+
+> Talk 3: praise again. No talk mixed it with a correction, so it is taken in.
+quote give praise and correction as separate conversations, each specific and complete on its own
+show d3
+then move d3 1.8,1.62
+then move d3 M[2,0]
+then set o2 "praise in a talk of its own: accepted in talk 3"
+expect 2 d1+d3 blue

@@ -1,0 +1,242 @@
+# Token bucket: do not throw away the rest of the time
+writer backend2-01
+page backend/rate_limiting_in_depth/rate_limiting_in_depth.md
+stage 36 27.2 10
+P gear 2.3,12.4 blue h=26 beside
+nt text 4.3,12.4 left "calls come each 99 ms"
+u0 text 4.1,4.5 left "keeps the rest"
+l0 text 4.1,15.9 left "sets its mark to now"
+U bar 12.1,6.7 blue w=160 0 "" ""
+L bar 12.1,18.1 blue w=160 0 "" ""
+um cells 12.1,6.7 grey "_" side=2 tall=20
+lm cells 12.1,18.1 grey "_" side=2 tall=20
+ul text 12.1,8.7 "100 ms: 1 token"
+ll text 12.1,20.1 "100 ms: 1 token"
+us cells 31.3,6.7 grey "_ _ _ _ _|_ _ _ _ _" side=14 tall=14
+ls cells 31.3,18.1 grey "_ _ _ _ _|_ _ _ _ _" side=14 tall=14
+ut text 31.3,9.7 "earned: 0"
+lt text 31.3,21.1 "earned: 0"
+T trash 23.1,21.5 grey h=22 beside
+xt text 16.5,21.7 ""
+k1 dot 2.3,10.3 purple
+k2 dot 2.3,14.5 purple
+r dot 8.5,18.1 red hidden
+a0 dot 12.1,6.7 gold hidden
+a1 dot 12.1,6.7 gold hidden
+a2 dot 12.1,6.7 gold hidden
+a3 dot 12.1,6.7 gold hidden
+a4 dot 12.1,6.7 gold hidden
+a5 dot 12.1,6.7 gold hidden
+a6 dot 12.1,6.7 gold hidden
+a7 dot 12.1,6.7 gold hidden
+a8 dot 12.1,6.7 gold hidden
+b0 dot 12.1,18.1 gold hidden
+b1 dot 12.1,18.1 gold hidden
+b2 dot 12.1,18.1 gold hidden
+b3 dot 12.1,18.1 gold hidden
+b4 dot 12.1,18.1 gold hidden
+ta text 18.5,24.1 "purple: a call. blue bar: time not yet paid out"
+tb text 18.5,25.8 "gold: a token earned. Spending is not drawn"
+example 0 1 2 3 4 5 6 7 8 9 10 the calls and the tokens of this example
+quote a 10 tokens/s bucket polled every 99 ms
+math 99 * 2 = 198
+
+> 10 tokens a second: 1 for each 100 ms. The bucket is refilled only at a call.
+quote a 10 tokens/s bucket polled every 99 ms
+quote Tokens are computed from elapsed time on the next request
+fill U 99/200
+fill L 99/200
+set U "99 ms"
+set L "99 ms"
+then move k1 2.3,7.9
+move k2 2.3,16.9
+then set nt "call 1 at 99 ms: no token yet"
+
+> The second call finds 198 ms: that pays 1 token, and 98 ms are left over.
+quote then throws away the 98 ms already earned toward the next token
+math 198 - 100 = 98
+move k1 2.3,10.3
+move k2 2.3,14.5
+fill U 198/200
+fill L 198/200
+set U "198 ms"
+set L "198 ms"
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 2 at 198 ms"
+then show a0+b0
+fill U 98/200
+fill L 98/200
+set U "98 ms"
+set L "98 ms"
+then move a0 27.7,5.8
+move b0 27.7,17.2
+then set ut "earned: 1"
+set lt "earned: 1"
+expect 1 a0+a1 gold
+
+> The upper bucket keeps the 98 ms. The lower one moves its mark to now: all gone.
+quote It advances by the time the whole tokens took, not to `now`.
+quote With `lastRefillTime = now`
+move k1 2.3,10.3
+move k2 2.3,14.5
+show r
+then move r 23.1,21.1
+fill L 0
+set L "0 ms"
+then hide r
+set xt "lost: 98 ms"
+
+> 99 ms later: above 98 + 99 = 197, the next token. Below 99: again no token.
+quote polled every 99 ms earns 0 tokens on one call and 1 token on the next
+math 98 + 99 = 197
+math 197 - 100 = 97
+move r 8.5,18.1
+fill U 197/200
+fill L 99/200
+set U "197 ms"
+set L "99 ms"
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 3 at 297 ms"
+then show a1
+fill U 97/200
+set U "97 ms"
+then move a1 29.5,5.8
+move k1 2.3,10.3
+move k2 2.3,14.5
+then set ut "earned: 2"
+expect 2 a0+a1+a2 gold
+math 99 * 3 = 297
+
+> So it goes on up to 990 ms. The lower bucket throws away 98 ms at each token.
+quote so it refills at about 5/s instead of 10/s
+quote After 10 polls (990 ms) that bucket has earned 5 tokens
+set U ""
+set L ""
+math 99 * 4 = 396
+fill U 196/200
+fill L 198/200
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 4 at 396 ms"
+then show a2
+fill U 96/200
+show b1+r
+fill L 0
+math 99 * 5 = 495
+then fill U 195/200
+fill L 99/200
+move a2 31.3,5.8
+move k1 2.3,10.3
+move k2 2.3,14.5
+move b1 29.5,17.2
+move r 23.1,21.1
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 5 at 495 ms"
+set ut "earned: 3"
+set lt "earned: 2"
+set xt "lost: 196 ms"
+math 98 * 2 = 196
+hide r
+then show a3
+fill U 95/200
+move r 8.5,18.1
+math 99 * 6 = 594
+then fill U 194/200
+fill L 198/200
+move a3 33.1,5.8
+move k1 2.3,10.3
+move k2 2.3,14.5
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 6 at 594 ms"
+set ut "earned: 4"
+then show a4
+fill U 94/200
+show b2+r
+fill L 0
+math 99 * 7 = 693
+then fill U 193/200
+fill L 99/200
+move a4 34.9,5.8
+move k1 2.3,10.3
+move k2 2.3,14.5
+move b2 31.3,17.2
+move r 23.1,21.1
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 7 at 693 ms"
+set ut "earned: 5"
+set lt "earned: 3"
+set xt "lost: 294 ms"
+math 98 * 3 = 294
+hide r
+then show a5
+fill U 93/200
+move r 8.5,18.1
+math 99 * 8 = 792
+then fill U 192/200
+fill L 198/200
+move a5 27.7,7.6
+move k1 2.3,10.3
+move k2 2.3,14.5
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 8 at 792 ms"
+set ut "earned: 6"
+then show a6
+fill U 92/200
+show b3+r
+fill L 0
+math 99 * 9 = 891
+then fill U 191/200
+fill L 99/200
+move a6 29.5,7.6
+move k1 2.3,10.3
+move k2 2.3,14.5
+move b3 33.1,17.2
+move r 23.1,21.1
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 9 at 891 ms"
+set ut "earned: 7"
+set lt "earned: 4"
+set xt "lost: 392 ms"
+math 98 * 4 = 392
+hide r
+then show a7
+fill U 91/200
+move r 8.5,18.1
+math 99 * 10 = 990
+then fill U 190/200
+fill L 198/200
+move a7 31.3,7.6
+move k1 2.3,10.3
+move k2 2.3,14.5
+then move k1 2.3,7.9
+move k2 2.3,16.9
+set nt "call 10 at 990 ms"
+set ut "earned: 8"
+then show a8
+fill U 90/200
+show b4+r
+fill L 0
+then move a8 33.1,7.6
+move b4 34.9,17.2
+move r 23.1,21.1
+move k1 2.3,10.3
+move k2 2.3,14.5
+then set ut "earned: 9"
+set lt "earned: 5"
+set xt "lost: 490 ms"
+hide r
+set U "90 ms"
+set L "0 ms"
+math 98 * 5 = 490
+math 990 - 900 = 90
+then set ta "above, after 990 ms: 9 tokens earned, 90 ms kept"
+set tb "below, after 990 ms: 5 tokens earned, 490 ms lost"
+expect 9 a0+a1+a2+a3+a4+a5+a6+a7+a8 gold
+expect 5 b0+b1+b2+b3+b4 gold

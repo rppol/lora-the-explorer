@@ -1,0 +1,106 @@
+# Looped model: a token left early. What does the next token read?
+writer llm3-02
+page llm/reasoning_models/latent_and_looped_reasoning.md
+stage 36 34.4 10
+t1 text 1.1,4.4 left "token A"
+t2 text 1.1,7 left "loop"
+t3 text 1.1,9.5 left "entries of A"
+t4 text 1.1,21.4 left "token B"
+t5 text 1.1,18.9 left "entries of B"
+N cells 22.9,7 grey "1 2 3 4 5 6 7 8" side=28 tall=18
+EA cells 22.9,9.5 grey "_ _ _ _ _ _ _ _" side=28 tall=24
+EB cells 22.9,18.9 grey "_ _ _ _ _ _ _ _" side=28 tall=24
+A cells 11.7,4.4 purple "A" side=28 tall=22
+B cells 11.7,21.4 blue hidden "B" side=28 tall=22
+b3 text 21.3,17.5 ""
+b4 text 24.5,17.5 ""
+b5 text 27.7,17.5 ""
+b6 text 30.9,17.5 ""
+b7 text 34.1,17.5 ""
+ao text 20.1,2 left ""
+r1 text 1.1,25 left ""
+r2 text 1.1,26.9 left ""
+r3 text 1.1,28.8 left ""
+l1 text 1.1,31.7 left "KV: a saved entry, one for each loop of a token"
+l2 text 1.1,33.6 left "purple: from A. Gold: the last entry of A. Blue: from B"
+example 1 2 3 4 5 6 7 8 loops of the two tokens in this drawing, exits at 3 and 8 as in the batching example
+
+> One block runs again and again. Each loop of token A saves one cache entry.
+quote All recurrent cache entries come from the same K and V projections
+quote Six sequences, tokens exit at these recurrent steps:   3   8   5  12   4  32
+paint EA[0] purple
+set EA[0] "KV"
+then move A 14.9,4.4
+then paint EA[1] purple
+set EA[1] "KV"
+then move A 18.1,4.4
+then paint EA[2] purple
+set EA[2] "KV"
+expect 3 EA purple "KV"
+
+> After loop 3 the answer for A is stable, so A leaves. Slots 4 to 8 stay empty.
+quote Stop iterating when KL between successive output distributions is below `5e-4`
+move A 18.1,2
+then paint A[0] green
+set ao "leaves after loop 3"
+expect 3 EA purple "KV"
+
+> Token B is next. In each loop it reads the entry of A from the same loop.
+quote Stop iterating when KL between successive output distributions is below `5e-4`, sample the token, move on
+show B
+then send EA[0] EB[0]
+then paint EB[0] blue
+set EB[0] "KV"
+then move B 14.9,21.4
+then send EA[1] EB[1]
+then paint EB[1] blue
+set EB[1] "KV"
+then move B 18.1,21.4
+then send EA[2] EB[2]
+then paint EB[2] blue
+set EB[2] "KV"
+expect 3 EB blue "KV"
+
+> In loop 4 it asks for entry 4 of A. But A never wrote that one.
+quote **Missing KV entries after early exit**
+move B 21.3,21.4
+then send EB[3] EA[3] "4?" red
+then paint EA[3] red
+expect 1 EA red
+
+> All entries come from the same K and V matrices. So the last one of A fits too.
+quote Attend to the deepest available KV entry of earlier tokens (all entries come from the same K and V projections)
+paint EA[3] grey
+paint EA[2] gold
+link EA[2] b3 gold
+send EA[2] b3 gold
+then paint EB[3] blue
+set EB[3] "KV"
+set r1 "loop 4 of B reads entry 3 of A"
+expect 1 EA gold "KV"
+expect 4 EB blue "KV"
+
+> Loops 5 to 8 read the same entry. So A does not have to run more loops.
+quote Avoids recomputing skipped states
+move B 24.5,21.4
+then send EA[2] b4 gold
+then paint EB[4] blue
+set EB[4] "KV"
+then move B 27.7,21.4
+then send EA[2] b5 gold
+then paint EB[5] blue
+set EB[5] "KV"
+then move B 30.9,21.4
+then send EA[2] b6 gold
+then paint EB[6] blue
+set EB[6] "KV"
+then move B 34.1,21.4
+then send EA[2] b7 gold
+then paint EB[7] blue
+set EB[7] "KV"
+then paint B[0] green
+set r1 "loops 4 to 8 of B read entry 3 of A"
+set r2 "loops of A: 3, and no more"
+set r3 "loops of B: 8, then it leaves"
+expect 8 EB blue "KV"
+expect 1 EA gold "KV"
