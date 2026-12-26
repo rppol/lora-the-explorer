@@ -72,9 +72,9 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    reg["Step 1 -- Registration phase\nbind(Interface, Implementation, scope)\nbind(Interface).toInstance(existingObject)\nbind(Interface).toProvider(Supplier)"] --> bindings[("bindings: Map of Class to Binding\ne.g. Interface to Implementation, SINGLETON")]
+    reg["Step 1 -- Registration phase\nbind(Interface).to(Implementation)\nbind(Interface).toInstance(existingObject)\nbind(Interface).toProvider(Supplier)"] --> bindings[("bindings: Map of 'type:name' to Binding\ne.g. Interface to Implementation, SINGLETON")]
     bindings --> resolve["Step 2 -- Eager startup resolve (Injector.build())\nfor each singleton binding:\nresolve(type) recursively resolves dependencies\ndetect cycles (inProgressSet)\ncache in singletonCache"]
-    resolve --> cache[("singletonCache: Map of Class to Object\ne.g. PaymentService, OrderService instances")]
+    resolve --> cache[("singletonCache: Map of 'type:name' to Object\ne.g. PaymentService, OrderService instances")]
     cache --> lookup["Step 3 -- Runtime getBean(Class)\nO(1) cache lookup"]
 
     class reg train
@@ -86,11 +86,10 @@ flowchart TD
 *Registration builds a `bindings` map, `Injector.build()` eagerly resolves every singleton (recursively, with cycle detection) into `singletonCache`, and `getBean()` is then a pure O(1) lookup.*
 
 **Component inventory:**
-- `Binding<T>` — records: implementation class, instance (for `toInstance()`), provider, scope
+- `Binding<T>` — records: implementation class, instance (for `toInstance()`), provider, singleton flag (the builder always sets it)
 - `ContainerBuilder` — fluent DSL for registrations before container is built
 - `Injector` — the built (immutable) container; `getBean(Class)` and `getBean(String)` API
-- `DependencyResolver` — recursive constructor-parameter resolution + cycle detection
-- `LifecycleManager` — calls `@PostConstruct` after each instance is created
+- `DependencyResolver` — recursive constructor-parameter resolution + cycle detection; calls `@PostConstruct` after each instance is created
 
 ---
 
@@ -671,16 +670,18 @@ principle is identical to our container: register bindings → resolve graph →
 **Incident (2020, healthcare startup):** The mini-container created one instance of `ReportGenerator`
 (mutable state: `StringBuilder currentReport`). Multiple request threads shared the singleton
 and wrote to `currentReport` concurrently — producing corrupted reports that combined data from
-different patients. **Fix:** Either make singletons truly stateless (no mutable fields), or use
-scope = prototype (new instance per `getBean()` call) for stateful components. **Cost:** 12
+different patients. **Fix:** Make singletons truly stateless (no mutable fields) and create the
+report builder inside each request. This container has no prototype scope; in Spring, scope =
+prototype (new instance per `getBean()` call) also works for stateful components. **Cost:** 12
 corrupted medical reports; HIPAA compliance review.
 
 ### Pitfall 2 — Circular dependency handled by Spring but not by a simple container
 
-A team migrated from a custom container to Spring and discovered Spring's circular dependency
-handling (via `ObjectProvider` / setter injection) was masking a real design flaw. The original
+A team migrated from a custom container to Spring and discovered that Spring's ways around a
+circular dependency (`@Lazy`, `ObjectProvider`) were masking a real design flaw. The original
 container's `CircularDependencyException` was the correct signal — two services were too tightly
-coupled. Spring's `@Lazy` workaround hid the smell. **Lesson:** Fail-fast on circular dependencies
+coupled. Spring Boot gives the same signal by default (2.6 and above refuse circular references),
+but the `@Lazy` workaround hid the smell. **Lesson:** Fail-fast on circular dependencies
 in a DI container; don't add workarounds that mask architectural problems.
 
 ### Pitfall 3 — Reflection performance at startup for 2,000-class graphs
@@ -805,7 +806,8 @@ visible constructor parameters.
 Singleton scope means the container creates exactly one instance per binding and returns the
 same instance on every `getBean()` call — the container owns the object's lifecycle.
 Prototype scope (or "transient" in other frameworks) creates a new instance on every `getBean()`
-call — the caller owns the lifecycle. Spring Boot defaults to singleton for all beans. Use prototype
+call — the caller owns the lifecycle. Spring Boot defaults to singleton for all beans, and our
+mini-container has singletons only. Use prototype
 for: stateful components that must not be shared across threads (request-specific context,
 builders), objects with mutable state that differs per use site. The pitfall: injecting a
 prototype bean into a singleton — the singleton gets one instance at construction time and reuses
@@ -848,7 +850,9 @@ is ensuring `end()` is always called — a leaked request scope accumulates obje
 garbage collected until the thread is retired.
 
 **Q8. How does Spring handle circular dependencies for singleton beans?**
-Spring allows certain circular dependencies among singletons by using a three-level cache:
+Spring Boot (2.6 and above) refuses them at startup by default. The core container can still resolve
+certain circular dependencies among singletons, and Boot allows it with
+`spring.main.allow-circular-references=true`. It uses a three-level cache:
 (1) `singletonObjects` (fully created), (2) `earlySingletonObjects` (created but not yet populated),
 (3) `singletonFactories` (lambdas that can produce an early reference). When constructing bean A
 that needs bean B (which needs A back), Spring puts A's `ObjectFactory` in level 3 during

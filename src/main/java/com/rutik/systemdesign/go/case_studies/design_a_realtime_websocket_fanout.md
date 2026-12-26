@@ -157,7 +157,7 @@ flowchart LR
     pubapi(["Publish API<br/>8k messages/sec"])
     enc(["Encoder<br/>frame built ONCE per message"])
     topics(["Topic index<br/>topic to conn slot refs"])
-    sh(["256 registry shards<br/>slice-backed, swap-remove<br/>own RWMutex each"])
+    sh(["256 registry shards<br/>slice-backed, free-slot list<br/>own RWMutex each"])
     sq(["Per-conn send queue<br/>8 slots of frame pointer"])
     wp(["Writer<br/>pooled write buffer<br/>net.Buffers writev"])
     evict(["Slow-consumer policy<br/>drop or close, never block"])
@@ -197,7 +197,7 @@ Five ceilings, one component each:
 
 ### 4.1 One goroutine per connection, or none: the cost ladder
 
-Three models, priced. All numbers are for 1,000,000 connections on the reference box (32 vCPU, 64 GiB, Linux 6.8, Go 1.27.1), TLS terminated at the L4 tier so `tls.Conn` is out of the process.
+Three models, priced. All numbers are for 1,000,000 connections on the reference box (32 vCPU, 64 GiB, Linux 6.8, Go 1.27.1), TLS terminated in a sidecar on the node so `tls.Conn` is out of the process.
 
 | | Naive (2 goroutines/conn) | Tuned (1 goroutine/conn) | Reactor (epoll, ~128 goroutines) |
 |---|---:|---:|---:|
@@ -215,7 +215,7 @@ Three models, priced. All numbers are for 1,000,000 connections on the reference
 
 Three observations that decide the design:
 
-**The tuned goroutine-per-connection model gets 82% of the memory win of the reactor** and keeps `net.Conn`, `io.Reader`, `context` cancellation of a blocked read, readable stack traces, and every stdlib idiom. Most of that win comes from three configuration lines, not from a rewrite.
+**The tuned goroutine-per-connection model gets 77% of the memory win of the reactor** and keeps `net.Conn`, `io.Reader`, `context` cancellation of a blocked read, readable stack traces, and every stdlib idiom. Most of that win comes from three configuration lines, not from a rewrite.
 
 **Below about 15 GiB, kernel socket memory dominates and the reactor's advantage collapses.** Going from 15.4 GiB to 10.1 GiB is a 34% saving that costs a hand-written event loop; going from 33.5 GiB to 15.4 GiB is a 54% saving that costs three struct fields. Do the cheap one first, always, and measure before considering the expensive one.
 
@@ -231,7 +231,7 @@ type conn struct {
     ws     *websocket.Conn
     send   chan *frame // 8 slots of POINTER, shared frames, 64 bytes total
     wmu    sync.Mutex  // serialises writes; the ws lib requires one writer
-    slot   int32       // index in its shard's slice, for O(1) swap-remove
+    slot   int32       // index in its shard's slice, for O(1) removal
     shard  uint16
     topics []uint32    // topic ids, sorted; median 3 entries
     closed atomic.Bool
@@ -317,6 +317,7 @@ func (h *hub) remove(c *conn) {
     if c.slot >= 0 && int(c.slot) < len(s.conns) && s.conns[c.slot] == c {
         s.conns[c.slot] = nil
         s.free = append(s.free, c.slot)
+        close(c.send) // ends the write pump; broadcasters send under RLock
     }
     s.mu.Unlock()
 }
@@ -374,10 +375,9 @@ func (h *hub) publish(topic uint32, payload []byte) {
         s := &h.shards[i]
         g.Go(func() error {
             s.mu.RLock()
-            conns := s.conns // slice header copy; the backing array is stable
-            s.mu.RUnlock()   // released BEFORE the sends -- see below
-
-            for _, c := range conns {
+            // Held across the walk: add and remove write into this same array.
+            defer s.mu.RUnlock()
+            for _, c := range s.conns {
                 if c != nil && c.subscribed(topic) {
                     c.trySend(f)
                 }
@@ -389,7 +389,7 @@ func (h *hub) publish(topic uint32, payload []byte) {
 }
 ```
 
-Releasing the `RLock` before doing the sends is deliberate and slightly subtle. Holding it across the fan-out would block `add`/`remove` for the whole 7.4 microseconds of iteration, which is survivable — but it would also mean a `trySend` that ever blocks (a bug, see §4.4) holds the registry lock while blocked. Copying the slice header out and iterating the stable backing array outside the lock means the worst a concurrent `remove` can do is leave a `nil` or a just-closed connection in the array, and `trySend` on a closed connection is already a no-op. **Trading a rare wasted send for never holding a lock across a send is the right trade every time.**
+Holding the `RLock` across the sends is deliberate. Copying the slice header out and releasing the lock early looks better, but the copy still points at the same backing array, so the walk would race with every `add` and `remove`. The price is that churn on this one shard waits for one walk of 3,906 slots. The condition is that `trySend` never blocks (§4.4): a send that waited for a client would hold the registry lock while it waits. The lock buys one more thing. `remove` can close `c.send`, because no broadcaster can be sending on it at that moment.
 
 `gorilla/websocket` ships this as `PreparedMessage`, which additionally caches a compressed variant per compression setting. If compression is off — see §5 — a hand-built frame is simpler and one allocation cheaper.
 
@@ -440,13 +440,14 @@ func (c *conn) closeSlow() {
         return
     }
     // 1008 Policy Violation with a reason the client can log and act on.
-    // Written with a short deadline: if the socket is stalled, do not block
-    // the broadcaster on the close frame either.
-    _ = c.ws.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-    _ = c.ws.WriteControl(websocket.CloseMessage,
-        websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "slow consumer"),
-        time.Now().Add(200*time.Millisecond))
-    _ = c.ws.Close() // unblocks the read pump, which calls hub.remove
+    // On its own goroutine: a stalled socket can hold the close frame for
+    // the full 200 ms, and the broadcaster must not wait for that either.
+    go func() {
+        _ = c.ws.WriteControl(websocket.CloseMessage,
+            websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "slow consumer"),
+            time.Now().Add(200*time.Millisecond))
+        _ = c.ws.Close() // unblocks the read pump, which calls hub.remove
+    }()
 }
 ```
 
@@ -495,7 +496,7 @@ Queue depth is `tolerance x rate`, and the units are the point:
 
 ```
 Send queue holds POINTERS to shared frames, not copies:
-  8 slots x 8 bytes + chan header ~96 bytes = 160 B/conn = 160 MiB at 1M
+  8 slots x 8 bytes + chan header ~96 bytes = 160 B/conn = 160 MB at 1M
 
 If it held 240-byte COPIES instead:
   8 x 240 + slice headers ~= 2 KiB/conn = 2 GiB at 1M
@@ -507,7 +508,7 @@ Depth as a time budget:
   Market feed at 200 messages/sec   -> 8 slots =  40 ms of tolerance
 
 For the market feed, 500 ms of tolerance would need 100 slots = 800 B/conn
-= 800 MiB. That is the moment to stop queueing history and start CONFLATING:
+= 800 MB at 1M. That is the moment to stop queueing history and start CONFLATING:
 keep ONE slot holding the latest value per key. A 100-deep queue of stale
 prices is worse than one fresh price, and it costs 100x the memory.
 ```
@@ -609,7 +610,10 @@ func (c *conn) writePump() {
         // Opportunistic drain: take whatever is already queued, never wait.
         for len(pending) < 4 {
             select {
-            case g := <-c.send:
+            case g, ok := <-c.send:
+                if !ok {
+                    goto flush // closed: send what we have, then the range ends
+                }
                 pending = append(pending, g.bytes)
             default:
                 goto flush
@@ -635,9 +639,9 @@ Three limits, and two of them have defaults that land almost exactly on one mill
 ```
 PROCESS fd limit
   ulimit -n soft default          1024        <-- obviously must be raised
-  fs.nr_open (per-process hard)   1048576     <-- EXACTLY 1M. A millionth
-                                                  connection fails with EMFILE
-                                                  on a completely default box.
+  fs.nr_open (per-process hard)   1048576     <-- only 48,576 above 1M. A
+                                                  default box fails with EMFILE
+                                                  soon after its millionth client.
   Set:  fs.nr_open = 2097152
         systemd unit: LimitNOFILE=2097152
   Need 1M for connections + the listener + outbound + files. 2x is the margin.
@@ -748,9 +752,9 @@ The honest answer to "a million connections in one process" is **you can, and yo
 | 1 proc x 1,000,000 (reactor) | 10.1 GiB | ~0 | 100% | 1M reconnects at once | Technically impressive |
 | 1 proc x 1,000,000 (tuned goroutines) | 15.4 GiB | 2.0 core-sec | 100% | Same | Fits, but see below |
 | 4 procs x 250,000 | 4.2 GiB | 0.5 core-sec | 25% | 250k at a time | Reasonable |
-| **20 procs x 50,000** | **1.1 GiB** | **0.1 core-sec** | **5%** | **50k at a time** | **Chosen** |
+| **20 procs x 50,000** | **1.2 GiB** | **0.2 core-sec** | **5%** | **50k at a time** | **Chosen** |
 
-At 50,000 connections per process the goroutine-per-connection model costs 100,000 goroutines, a 0.1 core-second root scan, and about 1.1 GiB — every runtime problem in §2 simply disappears, and you keep readable stack traces, working `context` cancellation, and a `/debug/pprof/goroutine` snapshot that returns in milliseconds instead of 3.8 seconds. Twenty processes of 4 vCPU and 2 GiB is 80 vCPU and 40 GiB of fleet, against 32 vCPU and 64 GiB for the single-process reactor: **more CPU, less memory, and a twentieth of the blast radius.**
+At 50,000 connections per process the goroutine-per-connection model costs 100,000 goroutines, a 0.2 core-second root scan, and about 1.2 GiB — every runtime problem in §2 simply disappears, and you keep readable stack traces, working `context` cancellation, and a `/debug/pprof/goroutine` snapshot that returns in milliseconds instead of 3.8 seconds. Twenty processes of 4 vCPU and 2 GiB is 80 vCPU and 40 GiB of fleet, against 32 vCPU and 64 GiB for the single-process reactor: **more CPU, less memory, and a twentieth of the blast radius.**
 
 The single-process reactor earns its place in exactly one situation: when connections-per-dollar is the binding business constraint and you have measured that it is. That is true for a handful of companies. It is worth building only after the tuned goroutine version has been measured and found wanting, because the reactor costs you `net.Conn`, blocking `io.Reader` semantics, `context`-cancellable reads, in-process TLS (`crypto/tls` wants a blocking `net.Conn`; the non-blocking libraries ship their own TLS state machines), and every debugging habit you have.
 
@@ -770,14 +774,16 @@ The single-process reactor earns its place in exactly one situation: when connec
 
 ### Decision 3: permessage-deflate off
 
-| | Compression off | Compression on |
-|---|---|---|
-| CPU per message | 0 | ~14 microseconds for 240 bytes |
-| Memory per connection | 0 | **~270 KiB** for the zlib sliding window, both directions |
-| Bandwidth for a 240 B JSON payload | 240 B | ~150 B |
-| Frame sharing across connections | works — same bytes to everyone | breaks — each connection's stream has its own dictionary |
+| | Compression off | On, with context takeover | On, no context takeover (`gorilla/websocket`) |
+|---|---|---|---|
+| CPU to compress 240 bytes | 0 | ~14 microseconds per connection | ~14 microseconds per message |
+| Memory per connection | 0 | **~270 KiB** for the zlib sliding window, both directions | ~0 while idle, the zlib state comes from a pool |
+| Bandwidth for a 240 B JSON payload | 240 B | ~150 B at first, less once the window knows the fields | ~150 B |
+| Frame sharing across connections | works — same bytes to everyone | breaks — each connection's stream has its own dictionary | works, with `PreparedMessage` |
 
-At 1,000,000 connections a 270 KiB per-connection deflate context is **257 GiB**. That single number ends the discussion. `gorilla/websocket` mitigates it by only allocating the context on first use and supporting `SetCompressionLevel`, but the deeper problem is the third row: a compressed stream is stateful per connection, so the encode-once shared frame of §4.3 is impossible and you are back to per-connection encoding — the 0.21 core-seconds you just removed. Compression belongs on a connection count in the thousands, not the millions. Shrink the payload instead: a compact binary encoding gets the same bandwidth win statelessly.
+With context takeover, which is what the protocol does unless one side opts out, 1,000,000 connections need **257 GiB** of deflate contexts. A compressed stream is then stateful per connection, so the encode-once shared frame of §4.3 is impossible and you are back to per-connection encoding, the 0.21 core-seconds you just removed. `gorilla/websocket` avoids both problems: it always negotiates no context takeover, and `PreparedMessage` compresses a message once for every connection with the same settings.
+
+What is left is a small win. Each 240-byte message is compressed alone, which saves about 90 bytes. For that, every client must inflate every message, and the write path needs a second frame for clients that did not negotiate compression. Shrink the payload instead: a compact binary encoding gets the same bandwidth win statelessly.
 
 ### Decision 4: at-most-once with a resume token, not at-least-once
 
@@ -787,7 +793,7 @@ Instead, every message carries a per-topic sequence number, and a reconnecting c
 
 ### Decision 5: L4 balancer in DSR mode
 
-Forced by §4.7: an L7 proxy needs an outbound socket per client and hits the 28,232-ephemeral-port ceiling per backend address. Direct server return also removes the balancer from the *return* path entirely, which matters when the return path is 8,000 messages/second fanned out to a million sockets. The cost is that the balancer cannot do TLS termination, HTTP routing, or per-request policy — so TLS terminates in the Go process (or on a per-node sidecar), and the read-path budget in §4.1 must account for `tls.Conn`'s ~20 KiB record buffers, which is why they appear in the §2 naive table and why the per-node sidecar option is worth pricing.
+Forced by §4.7: an L7 proxy needs an outbound socket per client and hits the 28,232-ephemeral-port ceiling per backend address. Direct server return also removes the balancer from the *return* path entirely, which matters when the return path is 8,000 messages/second fanned out to a million sockets. The cost is that the balancer cannot do TLS termination, HTTP routing, or per-request policy — so TLS terminates in a sidecar on each node. That keeps `tls.Conn`'s ~20 KiB record buffers, which appear in the §2 naive table, out of the Go process, but the node still pays for them. §10 charges them there.
 
 ---
 
@@ -896,7 +902,7 @@ A plateau with no error in the application log and rising client-side timeouts i
 
 **`WriteBufferSize` left at its default.** A 4 KiB write buffer per connection, held for the life of the connection, for connections that write a 240-byte frame ten times a second. **Impact: 3.8 GiB of resident memory doing nothing**, which pushed a 16 GiB node into swap during a reconnect wave and turned a 40-second drain into a 20-minute one. `WriteBufferPool` reduced it to 40 MiB. It is one struct field.
 
-**Compression enabled "because bandwidth is expensive".** `EnableCompression: true` allocated a zlib context on first use per connection. **Impact: the node OOMed at 61,000 connections instead of the projected 1,000,000**, because 270 KiB per connection is 257 GiB at target scale. The bandwidth saving was 37%; the memory cost was 43x the entire rest of the process.
+**Compression enabled "because bandwidth is expensive".** The library in use kept context takeover on, so every connection held its own zlib context. **Impact: the node OOMed at 61,000 connections instead of the projected 1,000,000**, because 270 KiB per connection is 257 GiB at target scale. The bandwidth saving was 37%; the memory cost was more than ten times the whole chosen design.
 
 **A rolling restart that took the fleet down.** Twenty nodes restarted with a 30-second grace period and no drain stagger. Each node dropped 50,000 connections at once; every client retried after exactly 1 second with no jitter. **Impact: a synchronised 1,000,000-connection reconnect wave that overflowed the accept backlog, caused retries, and extended a 90-second rolling deploy into 26 minutes of partial outage.** Full jitter on the client and a 240-second staggered drain reduced the same deploy to a non-event, and the client change was the one that mattered.
 
@@ -904,7 +910,7 @@ A plateau with no error in the application log and rising client-side timeouts i
 
 ## 10. Capacity Planning
 
-### Per-connection budget, chosen design (20 procs x 50,000, tuned goroutines, TLS in-process via sidecar)
+### Per-connection budget, chosen design (20 procs x 50,000, tuned goroutines, TLS in a per-node sidecar)
 
 | Item | Bytes/conn | At 50,000/proc | At 1,000,000 fleet |
 |---|---:|---:|---:|
@@ -913,22 +919,22 @@ A plateau with no error in the application log and rising client-side timeouts i
 | Two `runtime.g` structs | 800 | 38 MiB | 0.74 GiB |
 | Read buffer (1 KiB) | 1,024 | 49 MiB | 0.95 GiB |
 | Write buffer (pooled, 1% concurrent) | ~41 | 2 MiB | 40 MiB |
-| Send queue (8 pointers + chan header) | 160 | 8 MiB | 160 MiB |
+| Send queue (8 pointers + chan header) | 160 | 8 MiB | 153 MiB |
 | Conn struct, topics slice, registry slot | 600 | 29 MiB | 0.56 GiB |
-| **Go heap** | **~10.8 KiB** | **~516 MiB** | **~10.1 GiB** |
+| **Go heap** | **~10.6 KiB** | **~516 MiB** | **~10.1 GiB** |
 | Runtime metadata, stacks free list, GC bitmaps | | ~90 MiB | 1.8 GiB |
 | RSS-vs-heap gap | | ~120 MiB | 2.3 GiB |
-| **Process RSS** | | **~0.73 GiB** | **14.2 GiB** |
+| **Process RSS** | | **~0.71 GiB** | **14.2 GiB** |
 | Kernel sockets (tuned `tcp_rmem`/`tcp_wmem`) | ~10 KiB | 0.48 GiB | 9.5 GiB |
 
 The write pump is kept in this layout even though §4.1 shows it can be removed. At 50,000 connections per process it costs 195 MiB, and it buys a clean `close(c.send)` shutdown path and a single writer per connection with no mutex on the hot path. **At 50,000 connections that is a good trade; at 1,000,000 in one process it is 3.8 GiB and it is not.** The same code makes opposite decisions at the two scales, which is the whole point of writing the budget down.
 
 ```mermaid
 xychart-beta
-    title "Memory per 1M connections by model, GiB"
+    title "Memory per 1M connections by model, GiB, without TLS"
     x-axis ["naive 2 goroutines", "tuned 1 goroutine", "epoll reactor", "20 procs x 50k"]
-    y-axis "GiB total (heap + kernel)" 0 --> 60
-    bar [53.0, 15.4, 10.1, 23.7]
+    y-axis "GiB total (heap + kernel)" 0 --> 40
+    bar [33.5, 15.4, 10.1, 23.7]
 ```
 
 The chosen layout is *not* the cheapest in total bytes — twenty processes carry twenty copies of the runtime's fixed overhead, and it lands at 23.7 GiB against the reactor's 10.1 GiB. It is chosen anyway, because the 13.6 GiB difference costs about $60/month and the blast-radius difference is 5% against 100%.
@@ -937,7 +943,6 @@ The chosen layout is *not* the cheapest in total bytes — twenty processes carr
 
 ```
 Component                                  core-sec/sec   % of 4 vCPU
-  TLS record processing (in-process)           0.31          7.8%
   Frame build, encode-once, amortised          0.02          0.5%
   Fan-out iteration (slice walk)               0.09          2.3%
   write(2) syscalls, coalesced 4x              0.31          7.8%
@@ -946,9 +951,9 @@ Component                                  core-sec/sec   % of 4 vCPU
   Garbage collection                           0.11          2.8%
   Runtime, netpoll, scheduler                  0.18          4.5%
                                              --------      -------
-  Total                                        1.09         27.3%
+  Total                                        0.78         19.5%
 
-  Headroom: 72.7%. CPU is not the binding constraint; memory and
+  Headroom: 80.5%. CPU is not the binding constraint; memory and
   connection count are, which is why the box is sized 4 vCPU / 2 GiB.
 ```
 
@@ -958,7 +963,9 @@ Component                                  core-sec/sec   % of 4 vCPU
 20 processes x (4 vCPU, 2 GiB)              = 80 vCPU, 40 GiB
 Spread across 5 nodes of (16 vCPU, 16 GiB), 4 processes each
 Kernel socket memory per node               = 200,000 x 10 KiB = 1.9 GiB
-Node memory: 4 x 0.73 GiB + 1.9 GiB + OS    = 5.7 GiB of 16 GiB. Comfortable.
+TLS sidecar per node: record buffers        = 200,000 x 20 KiB = 3.8 GiB
+                      record processing     = 4 x 0.31 = 1.24 cores
+Node memory: 4 x 0.71 + 1.9 + 3.8 GiB + OS  = 9.5 GiB of 16 GiB. Comfortable.
 
 At a typical cloud rate for 5 x (16 vCPU, 16 GiB): ~$1,450/month
 Plus the L4 balancer and cross-AZ traffic for 8,000 msg/s x 240 B fan-out.
@@ -994,11 +1001,11 @@ Its TCP receive window closes, the writer's `write(2)` blocks, and the send queu
 
 **Q: How deep should the per-connection send queue be?**
 
-Depth is a time budget, not a memory budget: `depth = tolerance x message rate`. At 10 messages per second, 8 slots is 800 milliseconds of network tolerance, which comfortably covers a mobile hiccup. At 200 messages per second, the same 8 slots is 40 milliseconds, which covers nothing. The instinct is then to go to 100 slots, and the arithmetic says stop: 100 slots is 800 bytes per connection, 800 MiB at a million, and it is buying you a queue of *stale* values. Above roughly 25 messages per second per connection the right move is conflation — one slot holding the latest value per key — because a hundred-deep queue of stale prices is strictly worse than one fresh price at a hundredth of the memory. The second half of the answer is that the queue must hold *pointers to shared frames*, not copies. Eight pointers is 160 bytes per connection; eight 240-byte copies is 2 KiB, a 12x difference, and the sharing is what makes any depth affordable.
+Depth is a time budget, not a memory budget: `depth = tolerance x message rate`. At 10 messages per second, 8 slots is 800 milliseconds of network tolerance, which comfortably covers a mobile hiccup. At 200 messages per second, the same 8 slots is 40 milliseconds, which covers nothing. The instinct is then to go to 100 slots, and the arithmetic says stop: 100 slots is 800 bytes per connection, 800 MB at a million, and it is buying you a queue of *stale* values. Above roughly 25 messages per second per connection the right move is conflation — one slot holding the latest value per key — because a hundred-deep queue of stale prices is strictly worse than one fresh price at a hundredth of the memory. The second half of the answer is that the queue must hold *pointers to shared frames*, not copies. Eight pointers is 160 bytes per connection; eight 240-byte copies is 2 KiB, a 12x difference, and the sharing is what makes any depth affordable.
 
 **Q: Design the connection registry. Why not one map behind one RWMutex?**
 
-Because broadcast and churn are independent workloads that the single lock forces to interact. A broadcast to a 400,000-subscriber topic holds the read lock for the iteration; churn at 30-minute sessions is 1,112 registry writes per second, one every 0.9 milliseconds; and Go's `RWMutex` blocks new readers once a writer is waiting, so broadcasts queue behind churn which queues behind broadcasts. Shard it: 256 shards at 8x `GOMAXPROCS` gives the scheduler enough units for balanced parallel fan-out, costs 136 bytes per shard, and reduces each shard's write-lock duty cycle to about 0.00003%. Two further details matter. Use a *slice* with an O(1) swap-remove rather than a map — iterating 3,906 slice entries measured 7.4 microseconds against 31 for a Swiss-table map, purely from cache locality, and broadcast is iteration-dominated. And pad the shard struct past the cache-line pair, or 256 distinct mutexes will behave like 128 through false sharing.
+Because broadcast and churn are independent workloads that the single lock forces to interact. A broadcast to a 400,000-subscriber topic holds the read lock for the iteration; churn at 30-minute sessions is 1,112 registry writes per second, one every 0.9 milliseconds; and Go's `RWMutex` blocks new readers once a writer is waiting, so broadcasts queue behind churn which queues behind broadcasts. Shard it: 256 shards at 8x `GOMAXPROCS` gives the scheduler enough units for balanced parallel fan-out, costs 136 bytes per shard, and reduces each shard's write-lock duty cycle to about 0.00003%. Two further details matter. Use a *slice* with an O(1) removal through a free list rather than a map — iterating 3,906 slice entries measured 7.4 microseconds against 31 for a Swiss-table map, purely from cache locality, and broadcast is iteration-dominated. And pad the shard struct past the cache-line pair, or 256 distinct mutexes will behave like 128 through false sharing.
 
 **Q: You need to broadcast to 400,000 subscribers with a 150 ms p99. What is the cost breakdown and what do you fix?**
 
@@ -1006,7 +1013,7 @@ Serially, the naive version is 0.81 core-seconds per message: 0.16 encoding once
 
 **Q: What are the kernel-level limits, and which ones bite silently?**
 
-Four, and three of them are silent. `fs.nr_open` defaults to exactly 1,048,576, so a million-connection target hits the per-process ceiling with the listener and log files consuming the remainder — this one at least gives you `EMFILE`. `net.ipv4.tcp_rmem`'s middle value is the *default* starting receive buffer, commonly 131,072 bytes, which is 122 GiB at a million sockets for connections that send almost nothing; tune it to 4096 and the kernel floor drops to about 9.5 GiB. `net.netfilter.nf_conntrack_max` is often 262,144, and when the table fills the kernel drops packets with no log, no ICMP, and no application error — clients just time out, and it is the answer roughly every time a connection count plateaus mysteriously. And `net.core.somaxconn` only matters during a reconnect storm, at which point it matters enormously. Check the drop counters before you read any Go code.
+Four, and three of them are silent. `fs.nr_open` defaults to exactly 1,048,576, so a million-connection target has less than 5% to spare for growth, the listener and log files — this one at least gives you `EMFILE`. `net.ipv4.tcp_rmem`'s middle value is the *default* starting receive buffer, commonly 131,072 bytes, which is 122 GiB at a million sockets for connections that send almost nothing; tune it to 4096 and the kernel floor drops to about 9.5 GiB. `net.netfilter.nf_conntrack_max` is often 262,144, and when the table fills the kernel drops packets with no log, no ICMP, and no application error — clients just time out, and it is the answer roughly every time a connection count plateaus mysteriously. And `net.core.somaxconn` only matters during a reconnect storm, at which point it matters enormously. Check the drop counters before you read any Go code.
 
 **Q: Is the 65,535-connection limit real?**
 
@@ -1022,7 +1029,7 @@ The problem is the reconnect storm: a million full TLS handshakes at roughly 1 m
 
 **Q: Why is permessage-deflate off?**
 
-Three reasons, and the first is arithmetic. A zlib sliding-window context is roughly 270 KiB per connection in both directions, which is 257 GiB at a million — 43x the entire rest of the process. The second is that compression is *stateful per connection*: each stream has its own dictionary, so the encode-once shared frame becomes impossible and you are back to per-connection encoding, giving up the 0.21 core-seconds you just saved. The third is that the win is small for the payloads involved: 37% on a 240-byte JSON message, which a compact binary encoding gets statelessly. Compression on WebSockets is a good idea at connection counts in the thousands and a fatal one at a million.
+Because the version that saves real bandwidth does not fit, and the version that fits saves little. With context takeover, a zlib sliding-window context is roughly 270 KiB per connection in both directions, which is 257 GiB at a million — more than ten times the memory of the whole chosen design. That mode is also *stateful per connection*: each stream has its own dictionary, so the encode-once shared frame becomes impossible and you are back to per-connection encoding, giving up the 0.21 core-seconds you just saved. Without context takeover, which is the only mode `gorilla/websocket` negotiates, a `PreparedMessage` is compressed once and shared, but each message is compressed alone: 37% on a 240-byte JSON message, which a compact binary encoding gets statelessly. Compression with context takeover is a good idea at connection counts in the thousands and a fatal one at a million.
 
 **Q: The p99 delivery latency doubled with no change in publish rate. How do you diagnose it?**
 

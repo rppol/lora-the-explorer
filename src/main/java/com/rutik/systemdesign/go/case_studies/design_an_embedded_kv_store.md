@@ -120,7 +120,7 @@ Classic leveled LSM, no value separation, fanout 10, 6 levels:
 
   The drive is 3.84 TB rated 1 DWPD = 3.84 TB/day = 44 MB/s of sustained
   writes within warranty. At 1.33 GB/s the engine writes 30x its endurance
-  budget and the drive is consumed in roughly four months.
+  budget, and a drive rated for 5 years is consumed in roughly two months.
 ```
 
 Write amplification is not a performance number here. It is a hardware-lifetime number, and it is what forces key-value separation before any latency argument is made.
@@ -147,7 +147,7 @@ it is the only way to meet the requirement at all.
 | Metric | Naive | Target | Measured after |
 |---|---|---|---|
 | Live pointers in the index | 400,000,000 | under 100,000 | ~11,000 |
-| Scannable live heap | 8.2 GB | under 500 MB | 380 MB |
+| Scannable live heap | 8.2 GB | under 500 MB | ~110 MB |
 | GC mark CPU per cycle | 8.2 core-sec | under 20 ms | 4.1 ms |
 | GC CPU fraction | 22% | under 5% | 1.1% |
 | p99 read latency | 4.2 s (during mark) | under 2 ms | 0.9 ms |
@@ -230,7 +230,7 @@ go tool pprof -sample_index=inuse_objects http://localhost:6060/debug/pprof/heap
 Two properties of the Go collector make the whole design possible, and both are worth stating precisely:
 
 1. **Pointer-free allocations are never scanned.** The runtime tracks, per size class, whether a type contains pointers. A `[]byte`, a `[]uint32`, or a `[]struct{ off, size uint32 }` lands in a *noscan* span, and the collector marks the span without looking inside it. A 30 GiB `[]byte` costs the same to mark as a 30-byte one.
-2. **Freeing an arena is one object becoming unreachable, not N.** When a 64 MiB memtable is flushed and dropped, the sweeper reclaims a single span. The equivalent pointer-based memtable makes 500,000 objects unreachable, and the sweep cost is proportional to that count.
+2. **Freeing an arena is one object becoming unreachable, not N.** When a 64 MiB memtable is flushed and dropped, the sweeper reclaims a single span. The equivalent pointer-based memtable makes 1.5 million objects unreachable, and the sweep cost is proportional to that count.
 
 Both are the same underlying rule — **the collector's cost is a function of the shape of your memory, not its size** — and the entire engine is built around exploiting it.
 
@@ -260,7 +260,7 @@ func (m *memtable) Put(key, val []byte) {
 }
 ```
 
-Three allocations per key and up to 22 pointers per node. At 500,000 keys in a 64 MiB memtable that is 11 million live pointers *per memtable*, five memtables live at once, and the sweep at flush time frees 1.5 million objects. This is the C++ design transliterated into Go, and it is where every naive Go storage engine dies.
+Three allocations per key and up to 22 pointers per node. At the 500,000 keys of one memtable that is 11 million live pointers *per memtable*, five memtables live at once, and the sweep at flush time frees 1.5 million objects. This is the C++ design transliterated into Go, and it is where every naive Go storage engine dies.
 
 #### FIX — one `[]byte`, and offsets instead of pointers
 
@@ -270,6 +270,12 @@ Three allocations per key and up to 22 pointers per node. At 500,000 keys in a 6
 type arena struct {
     buf []byte   // 64 MiB, allocated once, noscan
     n   atomic.Uint32
+}
+
+func newArena() *arena {
+    a := &arena{buf: make([]byte, 64<<20)}
+    a.n.Store(1)   // offset 0 means "no node", so never hand it out
+    return a
 }
 
 // alloc bump-allocates aligned space and returns its OFFSET, never a pointer.
@@ -307,15 +313,15 @@ Two properties make the arena safe under `unsafe`. The backing slice is allocate
 
 The tower entries are `atomic.Uint32` because the skiplist is lock-free for readers: a writer CAS-splices a new node into each level bottom-up, and a concurrent reader either sees the old link or the new one, never a torn value. This is why the arena is the *only* practical shape — a lock-free skiplist over ordinary pointers would need atomic pointer stores, which trip the write barrier on every splice and hand the collector exactly the work you are trying to avoid.
 
-The accounting, per 64 MiB memtable holding ~500,000 entries:
+One entry is a 96-byte node (16 B of fields plus 20 tower slots of 4 B), a 24-byte key and a 12-byte value pointer, because §4.3 keeps the value itself out of the memtable. That is 132 bytes, so 500,000 entries fit in 64 MiB. The accounting for one such memtable:
 
 | | Pointer skiplist | Arena skiplist |
 |---|---|---|
 | Heap objects | 1,500,000 | 1 |
 | Live pointers | 11,000,000 | 1 |
-| Bytes scanned per GC cycle | 64 MiB | 0 |
+| Bytes scanned per GC cycle | 99 MiB | 0 |
 | Sweep cost at flush | 1.5M objects | 1 span |
-| Node size | 48 B + 160 B tower + malloc headers | 16 B + tower, packed |
+| Node size | 48 B + 160 B tower + malloc headers | 16 B + 80 B tower, packed |
 
 This is precisely the design in Badger's `skl` package and in Pebble's `arenaskl`, which was derived from it. Neither invented arena allocation — LevelDB has used one since 2011 — but in C++ the arena buys allocator throughput and locality, while in Go it buys the collector's silence, and the second is worth far more.
 
@@ -379,8 +385,8 @@ The self-tuning property is the elegant part: **the batch is simply whatever arr
 
 ```go
 type request struct {
-    rec  []byte
-    ptr  valPtr
+    rec  []byte    // the whole encoded batch, so one checksum covers all of it
+    ptr  valPtr    // where the batch starts; each value adds its own offset
     err  error
     done chan struct{}
 }
@@ -399,7 +405,10 @@ func (w *vlog) committer() {
     drain:
         for len(batch) < maxBatch {
             select {
-            case r := <-w.reqs:
+            case r, ok := <-w.reqs:
+                if !ok {
+                    break drain
+                }
                 batch = append(batch, r)
             default:
                 break drain
@@ -445,9 +454,10 @@ committers over two log files, or raise maxBatch and accept the latency:
   Write latency: a writer waits at most one in-flight fsync
                  p50 = 0.5 ms, p99 = 2.1 ms   (against a 5 ms requirement)
 
-On enterprise NVMe with power-loss protection (40 us fsync) the same code
-needs no batching at all to hit 50,000/sec -- which is why the storage
-class is a design input and not a deployment detail.
+On enterprise NVMe with power-loss protection (40 us fsync), one fsync per
+write still stops a single committer at 25,000/sec, but a batch of two or
+three is enough to pass 50,000/sec -- which is why the storage class is a
+design input and not a deployment detail.
 ```
 
 One buffer, reused, holds the whole batch: `buf = buf[:0]` keeps the capacity and the allocation count per batch at zero. Writing each record with its own `w.f.Write` would issue 50 syscalls instead of one; copying into a shared buffer costs 51 KB of `memmove` at roughly 10 GB/s, which is 5 microseconds against 50 syscalls at 1-2 microseconds each. The copy wins, and it wins by more on kernels with speculative-execution mitigations enabled.
@@ -492,7 +502,7 @@ Four more costs, each real:
 
 ```go
 // The block cache stores blocks as raw bytes and parses on access.
-// One allocation per block, noscan, and the map holds slice headers only.
+// One off-heap allocation per block; only this small index is on the Go heap.
 type blockCache struct {
     shards [64]struct {
         mu sync.Mutex
@@ -502,7 +512,7 @@ type blockCache struct {
 }
 
 type cacheEntry struct {
-    data []byte        // ONE pointer, into one noscan allocation
+    data []byte        // points at one off-heap allocation
     refs atomic.Int32
     // Parsed keys and values are computed on access and never retained.
     // Retaining them is how a 4 GiB cache becomes 200 million live pointers.
@@ -648,7 +658,7 @@ Three more truths that are not optional:
 
 **Plain `fsync(2)` on macOS does not flush the drive's volatile write cache** — `F_FULLFSYNC` does. Any `fsync` benchmark run on a laptop measures the wrong thing by one to two orders of magnitude, and any durability *test* run there proves nothing. Test crash consistency on the hardware you deploy on, or in a VM you can hard-reset.
 
-**Torn writes are real above the device's atomic write unit.** A 4 KiB sector-aligned write is atomic on essentially every modern SSD. A 32 KiB block is not: a power cut can leave the first 12 KiB new and the rest old, with no error anywhere. Hence a checksum on every block and every log record:
+**Torn writes are real above the device's atomic write unit.** An NVMe drive promises atomicity across a power cut only up to its `AWUPF` value, which can be a single 512-byte sector. So a power cut can leave the first 12 KiB of a 32 KiB block new and the rest old, with no error anywhere. Hence a checksum on every block and every log record:
 
 ```go
 var castagnoli = crc32.MakeTable(crc32.Castagnoli)
@@ -664,7 +674,7 @@ func appendRecord(dst, payload []byte) []byte {
 
 Use **Castagnoli, not IEEE.** `crc32.ChecksumIEEE` takes the software path at roughly 1 GB/s; `crc32.Checksum` with the Castagnoli table takes the hardware path (SSE 4.2 on amd64, the CRC32 instructions on arm64) at 15 to 20 GB/s. At 178 MB/s of writes that is the difference between 0.012 and 0.18 core-seconds per second — a 15x cost difference for a one-token change, and one that a benchmark on a tiny input will not reveal.
 
-Recovery replays the value log from the last checkpointed offset, **stopping at the first record whose checksum fails**. That record is the torn tail the crash produced, everything after it is unreachable by definition, and the log is truncated there. A recovery that tries to skip a bad record and continue is reading uninitialised disk.
+Recovery replays the value log from the last checkpointed offset, **stopping at the first record whose checksum fails**. That record is the torn tail the crash produced, everything after it is unreachable by definition, and the log is truncated there. A batch is one record with one checksum (§4.4), so a torn batch fails as a whole and none of it is replayed. A recovery that tries to skip a bad record and continue is reading uninitialised disk.
 
 bbolt's approach to the same problem is worth knowing because it is so economical: two meta pages, each carrying a transaction id and a checksum. A commit writes the meta page that is *not* currently authoritative. On open, both are read, invalid ones discarded, and the valid one with the higher txid wins. A torn meta write costs you the last transaction and nothing else, with no log and no recovery scan.
 
@@ -761,7 +771,7 @@ The range-over-func form is more pleasant and slightly more dangerous, because t
 
 ### Decision 1: arena skiplist over a pointer skiplist
 
-Not close. One heap object instead of 1.5 million per memtable, one live pointer instead of 11 million, zero bytes scanned instead of 64 MiB, and an O(1) sweep instead of an O(entries) one. The cost is `unsafe.Pointer` arithmetic over a `[]byte`, which is a real maintenance burden and a real hazard — but it is a *bounded* one, confined to about 200 lines with a fixed invariant (the arena is allocated once and never grows) that a test can assert.
+Not close. One heap object instead of 1.5 million per memtable, one live pointer instead of 11 million, zero bytes scanned instead of 99 MiB, and an O(1) sweep instead of an O(entries) one. The cost is `unsafe.Pointer` arithmetic over a `[]byte`, which is a real maintenance burden and a real hazard — but it is a *bounded* one, confined to about 200 lines with a fixed invariant (the arena is allocated once and never grows) that a test can assert.
 
 ### Decision 2: key-value separation, above a threshold
 
@@ -782,7 +792,7 @@ The value log is append-mostly and read sequentially by the GC scan, so faults a
 
 ### Decision 4: off-heap block cache, at the cost of manual memory management
 
-A 4 GiB Go-heap block cache holding parsed structures is millions of live pointers, which reintroduces exactly the problem the rest of the design solves. Holding blocks as raw `[]byte` and parsing on access is enough for most engines and is what this design does. Pebble goes further and allocates outside the Go heap entirely, with reference counting and finalizer-based leak detection — worth the complexity above roughly 8 GiB of cache, where even slice headers and map buckets start to matter, and not worth it below.
+A 4 GiB Go-heap block cache holding parsed structures is millions of live pointers, which reintroduces exactly the problem the rest of the design solves. Holding blocks as raw `[]byte` on the Go heap and parsing on access fixes the pointer count, and that is enough for most engines. It does not fix the size: pointer-free bytes still count as live heap, so with 4 GiB of blocks `GOGC=100` would let the heap grow by about another 4 GiB before each cycle. So this design does what Pebble does and allocates the blocks outside the Go heap entirely, with reference counting and finalizer-based leak detection. The price is a class of bug that Go code normally cannot have, a read of a block that was already freed.
 
 ### Decision 5: pure Go rather than cgo to RocksDB
 
@@ -815,7 +825,7 @@ CockroachDB replaced cgo-wrapped RocksDB with Pebble, and the reasoning generali
 | **`go tool trace`** | The only tool that shows a parked P during a page fault, and mark-assist on request goroutines. |
 | **`GODEBUG=gctrace=1`** | Per-cycle mark duration and live-heap size. The fastest confirmation that the index shape is wrong. |
 | **`runtime/metrics`** | `/gc/heap/live:bytes`, `/gc/cycles/total:gc-cycles`, `/cpu/classes/gc/total:cpu-seconds` for the dashboards in §8. |
-| **`runtime/debug.SetMemoryLimit`** | `GOMEMLIMIT` for the Go heap only — it does not see mmap or off-heap memory, which §9 makes expensive to forget. |
+| **`runtime/debug.SetMemoryLimit`** | `GOMEMLIMIT` for the memory the Go runtime manages — it does not see mmap or off-heap memory, which §9 makes expensive to forget. |
 | **`testing/synctest`** `[1.25]` | Deterministic tests of the group-commit pipeline and timeout paths, with a fake clock. |
 | **Native fuzzing** `[1.18]` | The record decoder against corrupt input. A length prefix from disk is untrusted. |
 | **`klauspost/compress`** | Snappy and Zstd for SSTable blocks, with assembly paths that beat the reference implementations. |
@@ -859,8 +869,8 @@ CockroachDB replaced cgo-wrapped RocksDB with Pebble, and the reasoning generali
 
 | Setting | Why |
 |---|---|
-| `GOMEMLIMIT` | Set to (container limit) minus (off-heap cache) minus (page-cache working set). It governs the **Go heap only** and cannot see mmap or manual allocations. Getting this wrong is the §9 war story. |
-| `GOGC=100` | Left at default. With the live set at 380 MB the pacer has an easy job, which is the point of the whole design. |
+| `GOMEMLIMIT` | Set to (container limit) minus (off-heap cache) minus (page-cache working set). It governs **the Go runtime's own memory only** and cannot see mmap or manual allocations. Getting this wrong is the §9 war story. |
+| `GOGC=100` | Left at default. With the live heap at 547 MiB the pacer has an easy job, which is the point of the whole design. |
 | `GODEBUG=gctrace=1` | Confirms live-heap size and mark duration during an incident faster than any dashboard. |
 | `GOMAXPROCS` | Unset: container-aware since `[1.25]`. Compaction concurrency is a separate dial and should not be derived from it blindly. |
 | `GOEXPERIMENT=nogreenteagc` | Only to bisect a suspected regression. Green Tea is on by default since `[1.26]` and reduced GC overhead 10-40% here. |
@@ -871,7 +881,7 @@ CockroachDB replaced cgo-wrapped RocksDB with Pebble, and the reasoning generali
 
 **The obvious index.** The first version used `map[string]*entry` and ran beautifully in testing with 2 million keys — 8 million live pointers, 41 ms of mark per cycle, invisible. Production loaded 100 million. Mark time went to 4.1 seconds of wall clock with two of eight cores gone for the duration, and p99 read latency went from 300 microseconds to 4.2 seconds. **Cost: eleven days of "the disk must be slow" before anyone looked at `gctrace`, and a rewrite of the memtable.** The lesson is that GC problems scale super-linearly with dataset size and a test dataset two orders of magnitude too small will not show them at all.
 
-**`GOMEMLIMIT` set to the container limit.** The container was 16 GiB, so `GOMEMLIMIT` was set to 14 GiB — reasonable-looking, and it ignored the 4 GiB off-heap block cache and the value-log mapping entirely. `GOMEMLIMIT` governs the Go heap and nothing else, so the runtime cheerfully let the heap grow toward 14 GiB while the cgroup counted heap plus cache plus dirty mapped pages. **Cost: `OOMKilled` twice a day for three weeks, with the Go heap sitting at 30% of its limit on every dashboard, which is exactly the shape that makes an OOM look like a kernel bug.** The rule: `GOMEMLIMIT` = container limit − off-heap − page-cache working set − margin.
+**`GOMEMLIMIT` set to the container limit.** The container was 16 GiB, so `GOMEMLIMIT` was set to 14 GiB — reasonable-looking, and it ignored the 4 GiB off-heap block cache and the value-log mapping entirely. `GOMEMLIMIT` governs the Go runtime's own memory and nothing else, so the runtime cheerfully let the heap grow toward 14 GiB while the cgroup counted heap plus cache plus dirty mapped pages. **Cost: `OOMKilled` twice a day for three weeks, with the Go heap sitting at 30% of its limit on every dashboard, which is exactly the shape that makes an OOM look like a kernel bug.** The rule: `GOMEMLIMIT` = container limit − off-heap − page-cache working set − margin.
 
 **`crc32.ChecksumIEEE`.** One token, and it selects the software path at ~1 GB/s instead of the hardware path at 15-20 GB/s. Compaction throughput capped at 340 MB/s instead of 1.9 GB/s, compaction fell behind the write rate, L0 file count climbed past the stall threshold, and the write path began sleeping. **Cost: sustained write throughput collapsed from 50,000/second to 11,000/second under a load test, and the CPU profile blamed "compaction" without naming the checksum, because it was inlined.** Found with `benchstat` on a checksum microbenchmark sized to a real block.
 
@@ -888,31 +898,33 @@ CockroachDB replaced cgo-wrapped RocksDB with Pebble, and the reasoning generali
 ### Memory budget, 16 GiB container
 
 ```
-Go heap (the part the collector scans and GOMEMLIMIT governs):
+Go heap (the part the collector manages):
   Active memtable arena           1 x  64 MiB = 64 MiB   (noscan, 1 object)
   Immutable memtables             4 x  64 MiB = 256 MiB  (noscan, 4 objects)
-  Table metadata, 1,600 tables    1,600 x 40 KiB = 64 MiB
-  Bloom filters, 10 bits/key      100M x 10 bits = 125 MiB (noscan)
+  Table metadata, 1,600 tables    1,600 x 40 KiB = 63 MiB
+  Bloom filters, 10 bits/key      100M x 10 bits = 119 MiB (noscan)
   Manifest, version set, iterators, request structs  = 45 MiB
   ---------------------------------------------------------
-  Live heap                                            554 MiB
-  Scannable portion (metadata and structs only)        380 MiB
-  GOGC=100 headroom (2x live)                        1,108 MiB
+  Live heap                                            547 MiB
+  Scannable portion (metadata and structs only)        108 MiB
+  GOGC=100 headroom (2x live)                        1,094 MiB
   Go heap RSS                                          1.3 GiB
 
-Outside the Go heap (invisible to GOMEMLIMIT):
+Go runtime outside the heap (GOMEMLIMIT counts it too):
+  Stacks, allocator metadata, GC bitmaps               0.4 GiB
+
+Outside the Go runtime (invisible to GOMEMLIMIT):
   Block cache, off-heap, refcounted                    4.0 GiB
   Value-log mmap, page-cache resident working set      6.0 GiB (evictable)
-  Runtime, stacks, allocator metadata                  0.4 GiB
 
 GOMEMLIMIT = 16 GiB - 4.0 (cache) - 6.0 (page cache) - 1.0 (margin) = 5 GiB
-  The Go heap at 1.3 GiB sits comfortably under it, and the limit exists
-  to catch a leak rather than to shape steady state.
+  The Go runtime at 1.7 GiB sits comfortably under it, and the limit
+  exists to catch a leak rather than to shape steady state.
 
 Total RSS: ~11.7 GiB, of which 6 GiB is clean, evictable page cache.
 ```
 
-The line to watch is bloom filters: 10 bits per key is 125 MiB at 100 million keys and 1.25 GiB at a billion. Bloom sizing is a capacity decision at scale, not a constant.
+The line to watch is bloom filters: 10 bits per key is 119 MiB at 100 million keys and 1.2 GiB at a billion. Bloom sizing is a capacity decision at scale, not a constant.
 
 ### Write and space amplification
 
@@ -929,8 +941,8 @@ Device writes:
 
 Drive endurance check:
   3.84 TB NVMe at 1 DWPD = 3.84 TB/day = 44 MB/s within warranty
-  178 MB/s is 4.0x the endurance budget -> the drive lasts ~15 months.
-  Against the naive 1.33 GB/s (25x amplification) it lasted 4 months.
+  178 MB/s is 4.0x the endurance budget -> a 5-year rating is used up in
+  ~15 months. The naive 1.33 GB/s (30x) used it up in 2 months.
   If 15 months is not enough, the levers are a larger memtable (fewer
   flushes), a higher discard ratio (more space, less rewriting), or
   tiered rather than leveled compaction below L3.
@@ -962,7 +974,8 @@ Get(key), measured:
                                                              --------
   p50  (both cached)                                          2.4 us
   p90  (value log read only)                                   95 us
-  p99  (index miss + value read)                              190 us
+  p99  (index miss + value read), quiet drive                 190 us
+       the same read under the full write load of §2          0.9 ms
   p99.9 (queued behind compaction I/O)                        1.8 ms
 
   Against a 2 ms p99 requirement, the binding term at p99.9 is
@@ -974,8 +987,8 @@ Get(key), measured:
 
 | Dataset | Keys | What binds first |
 |---|---|---|
-| 100 GB | 100M | nothing: 1.3 GiB heap, 3.4x write amplification, 190 us p99 |
-| 500 GB | 500M | bloom filters at 625 MiB, and 8,000 tables of metadata at 320 MiB. Still fine |
+| 100 GB | 100M | nothing: 1.3 GiB heap, 3.4x write amplification, 0.9 ms p99 |
+| 500 GB | 500M | bloom filters at 596 MiB, and 8,000 tables of metadata at 313 MiB. Still fine |
 | 2 TB | 2B | Go heap approaches 4 GiB on metadata alone. Move bloom filters and the table index off-heap or into partitioned filters loaded on demand |
 | 10 TB | 10B | Single-process metadata no longer fits. This is where an embedded store stops being the right answer and the problem becomes a sharding problem, which is `hld/` territory |
 
@@ -995,7 +1008,7 @@ The arena is a single `[]byte` — 64 MiB, allocated once — and every node liv
 
 **Q: Give me the write-amplification case for key-value separation, and then the case against it.**
 
-At 50,000 writes/second of 1 KiB values, an ordinary leveled LSM rewrites every byte roughly 25 times across the WAL, the flush, and six levels — 53 MB/s of user writes becoming 1.33 GB/s of device writes. On a 3.84 TB drive rated 1 DWPD, whose endurance budget is 44 MB/s, that consumes the drive in about four months. Separation writes the value once to an append-only log, puts a 12-byte pointer in the LSM, and folds the WAL into that same log: 53 MB/s for values, 70 MB/s for the amplified 56-byte keyed records, and about 55 MB/s of value-log GC, for 178 MB/s total and 3.4x amplification. The case against is read amplification and space. A point read on a cache miss now needs two random reads instead of one, and a range scan of a thousand sequential keys becomes a thousand random reads into the value log instead of a handful of sequential block reads. Space amplification rises from about 1.1x to 1.46x because the log holds garbage until the discard ratio triggers a rewrite. The resolution is a per-record threshold rather than a per-database mode: inline below roughly 256 bytes, separate above roughly 1 KiB.
+At 50,000 writes/second of 1 KiB values, an ordinary leveled LSM rewrites every byte roughly 25 times across the WAL, the flush, and six levels — 53 MB/s of user writes becoming 1.33 GB/s of device writes. On a 3.84 TB drive rated 1 DWPD, whose endurance budget is 44 MB/s, that uses up a 5-year rating in about two months. Separation writes the value once to an append-only log, puts a 12-byte pointer in the LSM, and folds the WAL into that same log: 53 MB/s for values, 70 MB/s for the amplified 56-byte keyed records, and about 55 MB/s of value-log GC, for 178 MB/s total and 3.4x amplification. The case against is read amplification and space. A point read on a cache miss now needs two random reads instead of one, and a range scan of a thousand sequential keys becomes a thousand random reads into the value log instead of a handful of sequential block reads. Space amplification rises from about 1.1x to 1.46x because the log holds garbage until the discard ratio triggers a rewrite. The resolution is a per-record threshold rather than a per-database mode: inline below roughly 256 bytes, separate above roughly 1 KiB.
 
 **Q: mmap or explicit reads, and what makes the answer different in Go?**
 
@@ -1003,11 +1016,11 @@ The Go-specific term is the scheduler, and it dominates. A major page fault is i
 
 **Q: You choose `pread`, so now you need a block cache. How do you keep it from recreating the GC problem?**
 
-By storing bytes, not objects. A 4 GiB cache as `map[blockID][]byte` is around 130,000 entries of a couple of pointers each — trivial. The same 4 GiB as `map[blockID]*Block` where `Block` holds parsed key and value slices is millions of live pointers and you are back where you started. Cache the raw block and parse on access; the parse is a few hundred nanoseconds against a 90-microsecond read you just avoided. Above roughly 8 GiB of cache even slice headers and map buckets start to matter, and that is the point at which Pebble's approach becomes worth its complexity: allocate the cache memory outside the Go heap entirely with manual allocation, hand-rolled reference counting and sharding, so the collector neither scans it nor counts it. That is not premature optimisation, it is the same reasoning as the arena applied one layer up.
+By storing bytes, not objects. A 4 GiB cache as `map[blockID][]byte` is around 130,000 entries of a couple of pointers each — trivial. The same 4 GiB as `map[blockID]*Block` where `Block` holds parsed key and value slices is millions of live pointers and you are back where you started. Cache the raw block and parse on access; the parse is a few hundred nanoseconds against a 90-microsecond read you just avoided. That fixes the pointer count but not the size: 4 GiB of pointer-free blocks still counts as live heap, so `GOGC=100` would let the heap grow by about another 4 GiB before each cycle. The second step is Pebble's approach, which this design copies: allocate the cache memory outside the Go heap entirely with manual allocation, hand-rolled reference counting and sharding, so the collector neither scans it nor counts it. That is not premature optimisation, it is the same reasoning as the arena applied one layer up.
 
 **Q: Design the group-commit path and tell me why it needs no tuning knob.**
 
-One committer goroutine reads a request from a channel, then drains everything else already queued with a non-blocking `select` in a loop, copies all the records into one reused buffer, issues one `Write` and one `fsync`, and closes every waiter's done channel. The elegance is that the batch is *definitionally* whatever arrived while the previous `fsync` was in flight, so batch size equals arrival rate times `fsync` latency by Little's Law and adapts on its own — light load gives small batches and low latency, heavy load gives large batches and high throughput, and there is no timer to guess. On EBS gp3 with a 1 ms `fsync` and 50,000 arrivals per second the steady batch is 50 records and the ceiling is exactly 50,000/second, so you pipeline two committers over two log files for headroom. On enterprise NVMe with a 40-microsecond `fsync` the same code needs no batching at all, which is why the storage class is a design input rather than a deployment detail. One reused buffer keeps allocations per batch at zero, and the 51 KB copy at 10 GB/s costs 5 microseconds against 50 individual syscalls.
+One committer goroutine reads a request from a channel, then drains everything else already queued with a non-blocking `select` in a loop, copies all the records into one reused buffer, issues one `Write` and one `fsync`, and closes every waiter's done channel. The elegance is that the batch is *definitionally* whatever arrived while the previous `fsync` was in flight, so batch size equals arrival rate times `fsync` latency by Little's Law and adapts on its own — light load gives small batches and low latency, heavy load gives large batches and high throughput, and there is no timer to guess. On EBS gp3 with a 1 ms `fsync` and 50,000 arrivals per second the steady batch is 50 records and the ceiling is exactly 50,000/second, so you pipeline two committers over two log files for headroom. On enterprise NVMe with a 40-microsecond `fsync`, one `fsync` per write stops at 25,000 per second, so a batch of two or three is enough, which is why the storage class is a design input rather than a deployment detail. One reused buffer keeps allocations per batch at zero, and the 51 KB copy at 10 GB/s costs 5 microseconds against 50 individual syscalls.
 
 **Q: What does `fsync` actually guarantee, and name three things people get wrong?**
 
@@ -1015,7 +1028,7 @@ It guarantees the file's data and the metadata needed to read it back are on sta
 
 **Q: What is a torn write and what does it cost you to defend against?**
 
-A write larger than the device's atomic unit can be partially applied by a power cut: a 32 KiB block can land with the first 12 KiB new and the rest old, with no error reported anywhere. A 4 KiB sector-aligned write is atomic on essentially every modern SSD, so the exposure is exactly the blocks and log records above that size. The defence is a checksum on every block and every record, verified on read, and it is nearly free — Castagnoli CRC32 with `crc32.MakeTable(crc32.Castagnoli)` takes the hardware path at 15 to 20 GB/s, so at 178 MB/s of writes it costs 0.012 core-seconds per second. The trap is `crc32.ChecksumIEEE`, which takes the software path at about 1 GB/s: a 15x cost difference from one token, invisible in a microbenchmark on a small input, and it shows up as compaction falling behind and the write path stalling. Recovery replays the log and stops at the first record whose checksum fails, because that is the torn tail and everything past it is unreachable by definition.
+A write larger than the device's atomic unit can be partially applied by a power cut: a 32 KiB block can land with the first 12 KiB new and the rest old, with no error reported anywhere. An NVMe drive promises atomicity across a power cut only up to its `AWUPF` value, which can be a single 512-byte sector, so almost every block and log record is exposed. The defence is a checksum on every block and every record, verified on read, and it is nearly free — Castagnoli CRC32 with `crc32.MakeTable(crc32.Castagnoli)` takes the hardware path at 15 to 20 GB/s, so at 178 MB/s of writes it costs 0.012 core-seconds per second. The trap is `crc32.ChecksumIEEE`, which takes the software path at about 1 GB/s: a 15x cost difference from one token, invisible in a microbenchmark on a small input, and it shows up as compaction falling behind and the write path stalling. Recovery replays the log and stops at the first record whose checksum fails, because that is the torn tail and everything past it is unreachable by definition.
 
 **Q: How do snapshots work, and what is the Go-specific way they go wrong?**
 
@@ -1027,7 +1040,7 @@ Three, and the constraint that shapes them is that **Go has no goroutine priorit
 
 **Q: `GOMEMLIMIT` is set to the container limit and the process is `OOMKilled` with the heap at 30%. Explain.**
 
-`GOMEMLIMIT` governs the **Go heap** and only the Go heap. It does not see mmap'd files, it does not see memory allocated outside the runtime, and it does not see the page cache the kernel charges to the cgroup on your behalf. A storage engine holds three large things the limit is blind to: an off-heap block cache, a value-log mapping, and dirty mapped pages that cannot be reclaimed until writeback completes. Set the limit to the container size and the runtime will let the heap grow toward it while the cgroup counts everything together, so the kernel kills you with every Go dashboard looking healthy — which is exactly the shape that makes an OOM look like a kernel problem. The correct sizing is container limit minus off-heap allocations minus the page-cache working set minus a margin. Here that is 16 GiB minus 4 for the cache, minus 6 for page cache, minus 1 for margin, giving 5 GiB against a live heap of 554 MiB — a limit that exists to catch a leak, not to shape steady state.
+`GOMEMLIMIT` governs the memory the **Go runtime** manages, mostly the heap, and only that. It does not see mmap'd files, it does not see memory allocated outside the runtime, and it does not see the page cache the kernel charges to the cgroup on your behalf. A storage engine holds three large things the limit is blind to: an off-heap block cache, a value-log mapping, and dirty mapped pages that cannot be reclaimed until writeback completes. Set the limit to the container size and the runtime will let the heap grow toward it while the cgroup counts everything together, so the kernel kills you with every Go dashboard looking healthy — which is exactly the shape that makes an OOM look like a kernel problem. The correct sizing is container limit minus off-heap allocations minus the page-cache working set minus a margin. Here that is 16 GiB minus 4 for the cache, minus 6 for page cache, minus 1 for margin, giving 5 GiB against a live heap of 547 MiB — a limit that exists to catch a leak, not to shape steady state.
 
 **Q: Why write this in Go at all rather than wrapping RocksDB with cgo?**
 

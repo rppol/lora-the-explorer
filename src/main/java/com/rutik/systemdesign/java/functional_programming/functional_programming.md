@@ -128,8 +128,7 @@ IMMUTABLE (correct):
           this.hosts = List.copyOf(hosts);  // defensive copy on input
       }
       List<String> getHosts() {
-          return Collections.unmodifiableList(hosts);  // defensive copy on output
-          // OR: return hosts; (already unmodifiable via List.copyOf)
+          return hosts;  // already unmodifiable via List.copyOf
       }
   }
 ```
@@ -236,7 +235,7 @@ IntStream.range(0, 100).parallel()
 // Key characteristics: SIZED, SUBSIZED, ORDERED, SORTED, DISTINCT, NONNULL, IMMUTABLE, CONCURRENT
 
 // ArrayList has SIZED + SUBSIZED -> perfect binary splitting
-// LinkedList has no SIZED -> poor splitting performance
+// LinkedList is SIZED too, but each split walks the links and copies a batch -> poor splitting performance
 // Stream.of() -> array-backed -> efficient
 
 // Custom Spliterator:
@@ -307,7 +306,7 @@ int result = add5.apply(3);  // 8
 
 // Practical partial application: pre-fill a validator
 BiFunction<Integer, Integer, Boolean> between = (min, val) -> val >= min;
-Function<Integer, Boolean> positiveCheck = between.apply(0);  // partial: min=0
+Function<Integer, Boolean> positiveCheck = val -> between.apply(0, val);  // partial: min=0
 
 // Method reference as partial application
 // String::startsWith is BiFunction<String, String, Boolean>
@@ -392,7 +391,7 @@ Both compose two functions, but the order differs. `f.andThen(g)` applies `f` fi
 **Q2: What is a Spliterator and why does it matter for parallel streams?**
 **Short:** A Spliterator describes how to split a stream's source into balanced sub-ranges for parallel processing.
 
-A `Spliterator` (splittable iterator) describes how a stream's source can be split into sub-ranges for parallel processing. It has `tryAdvance()` (process one element), `trySplit()` (split into two halves), `estimateSize()`, and `characteristics()` (SIZED, ORDERED, etc.). ArrayList has a `Spliterator` that supports balanced binary splitting (SIZED+SUBSIZED), making parallel streams very efficient. LinkedList cannot be efficiently split — `trySplit()` returns null early — so parallel streams over LinkedList fall back to nearly sequential execution.
+A `Spliterator` (splittable iterator) describes how a stream's source can be split into sub-ranges for parallel processing. It has `tryAdvance()` (process one element), `trySplit()` (split into two halves), `estimateSize()`, and `characteristics()` (SIZED, ORDERED, etc.). ArrayList has a `Spliterator` that supports balanced binary splitting (SIZED+SUBSIZED), making parallel streams very efficient. LinkedList splits poorly: it has no index to cut at, so each `trySplit()` walks the links and copies a batch of elements into an array, and parallel streams over a LinkedList gain little.
 
 **Q3: How does a custom `Collector` work? Implement one.**
 **Short:** A custom Collector defines a supplier, accumulator, combiner, and finisher to control single-pass aggregation.
@@ -402,7 +401,7 @@ A `Collector<T, A, R>` has four functions: `Supplier<A>` creates an empty accumu
 **Q4: When should you NOT use parallel streams?**
 **Short:** Parallel streams hurt performance on small collections, I/O-bound work, and non-associative or ordered operations.
 
-(1) I/O-bound operations — block ForkJoinPool.commonPool() carrier threads. (2) Small collections (<100 elements) — overhead of splitting and combining exceeds gains. (3) Non-associative reduce — `reduce((a,b) -> a-b)` is wrong in parallel (subtraction isn't associative). (4) Ordered operations with side effects — `forEach` ordering is non-deterministic in parallel. (5) When ordering matters — `findFirst()` in parallel may degrade to `findAny()` behavior. (6) When collection is not efficiently splittable (LinkedList, iterators).
+(1) I/O-bound operations — block ForkJoinPool.commonPool() carrier threads. (2) Small collections (<100 elements) — overhead of splitting and combining exceeds gains. (3) Non-associative reduce — `reduce((a,b) -> a-b)` is wrong in parallel (subtraction isn't associative). (4) Ordered operations with side effects — `forEach` ordering is non-deterministic in parallel. (5) When ordering matters — `findFirst()` must still return the first element in encounter order, so the threads have to coordinate; use `findAny()` when any match will do. (6) When collection is not efficiently splittable (LinkedList, iterators).
 
 **Q5: What makes a stream operation stateful vs stateless, and why does it matter?**
 **Short:** Stateless stream operations process each element independently, while stateful ones must see multiple elements first.
@@ -459,7 +458,7 @@ public BigDecimal rate(String currency) {
 }
 ```
 
-`ConcurrentHashMap.computeIfAbsent` holds a bin-level lock so the mapping function is called at most once per key (unless two keys hash to the same bin — use `putIfAbsent` for strict once-only semantics). Critical caveat: never call `computeIfAbsent` recursively on the same map inside the mapping function — it deadlocks because the bin lock is not reentrant [Effective Java Item 83: "Use lazy initialization judiciously"].
+`ConcurrentHashMap.computeIfAbsent` holds a bin-level lock, so the mapping function is called at most once per key, even when two keys hash to the same bin. Other updates to that bin wait while it runs, so keep it short. Critical caveat: never call `computeIfAbsent` recursively on the same map inside the mapping function: a nested call that lands in the same bin throws `IllegalStateException: Recursive update`, and two threads that nest into each other's bins deadlock [Effective Java Item 83: "Use lazy initialization judiciously"].
 
 **Q13: What is the difference between `Supplier<T>` and `Callable<T>`, and when does the distinction matter?**
 **Short:** Callable declares throws Exception and integrates with ExecutorService, while Supplier is for pure lazy evaluation.
@@ -509,7 +508,7 @@ Practical guidance: treat functional interfaces as trusted contracts; in code re
 
 ### A Composable Report-Generation Pipeline
 
-**Scenario.** A finance team runs a nightly report job over ~5M transactions. The pipeline has five stages: load from DB, filter (settled, non-test), transform (normalize currency), aggregate (total/avg/min/max/top-10 merchants), and format to CSV. The original code was one monolithic method that was impossible to unit-test or reorder. The rewrite models each stage as a `Function<T, R>` composed with `andThen()`, computes all aggregates in a single pass via a custom `Collector`, and memoizes an expensive pure FX-rate lookup with `ConcurrentHashMap.computeIfAbsent()`. The composed pipeline is testable stage-by-stage and the single-pass collector touches 5M rows once instead of five times.
+**Scenario.** A finance team runs a nightly report job over ~5M transactions. The pipeline has five stages: load from DB, filter (settled, non-test), transform (normalize currency), aggregate (total/avg/min/max/top-10 merchants), and format to CSV. The original code was one monolithic method that was impossible to unit-test or reorder. The rewrite models each stage as a `Function<T, R>` composed with `andThen()`, computes all aggregates in a single pass via a custom `Collector`, and memoizes an expensive pure FX-rate lookup with `ConcurrentHashMap.computeIfAbsent()`. The composed pipeline is testable stage-by-stage and the single-pass collector touches 5M rows once instead of four times.
 
 ```mermaid
 flowchart LR
@@ -639,11 +638,11 @@ Note the shape of the result: 4x fewer reads buys 3.33x less time, not 4x. The p
 
 ### Common Pitfalls (production war stories)
 
-**1. `compose()` vs `andThen()` reversed the pipeline.** A refactor swapped `andThen` for `compose` to "tidy" the chain, silently reversing stage order: `f.compose(g)` runs `g` *then* `f`, the opposite of `f.andThen(g)`. The report formatted *before* normalizing, producing garbage currency values. Rule: `andThen` = same order as written; `compose` = reverse order.
+**1. `compose()` vs `andThen()` reversed the pipeline.** A refactor swapped `andThen` for `compose` to "tidy" the chain inside the normalize stage, silently reversing its two steps: `f.compose(g)` runs `g` *then* `f`, the opposite of `f.andThen(g)`. Both steps were a `Function<BigDecimal, BigDecimal>`, so it compiled, and amounts were rounded *before* the currency conversion. (Steps with different types, such as `load` and `filter`, do not compile in the wrong order.) Rule: `andThen` = same order as written; `compose` = reverse order.
 
 ```java
-load.compose(filter).compose(normalize);   // BROKEN: runs normalize, filter, load (reversed)
-load.andThen(filter).andThen(normalize);    // FIX: runs load, filter, normalize
+convert.compose(round);    // BROKEN: runs round, then convert (reversed): 10.555 -> 11.443872
+convert.andThen(round);    // FIX: runs convert, then round:               10.555 -> 11.44
 ```
 
 **2. Capturing mutable state in a lambda.** Someone summed with `double[] total = {0}; list.forEach(t -> total[0] += t.amount());` to dodge the effectively-final rule. It compiled, but under a parallel stream the unsynchronized array write produced lost updates and a wrong total. Use a `Collector` or `reduce`, not captured mutable state.
@@ -663,7 +662,7 @@ load.andThen(filter).andThen(normalize);    // FIX: runs load, filter, normalize
 
 **Why must lambdas capture only effectively-final variables?** Captured variables are copied into the lambda's closure; allowing reassignment would create ambiguity about which value is seen, and would be unsafe across threads. The restriction pushes you toward immutable data or proper accumulators, which are parallel-safe.
 
-**Why is a single-pass custom Collector preferable to five separate stream passes?** It touches each element once (O(n) vs O(5n)) with better cache locality and a single traversal of a 5M-row dataset, and its combiner makes it parallel-safe. Separate passes re-iterate the source each time.
+**Why is a single-pass custom Collector preferable to four separate stream passes?** It touches each element once (O(n) vs O(4n)) with better cache locality and a single traversal of a 5M-row dataset, and its combiner makes it parallel-safe. Separate passes re-iterate the source each time.
 
 **How does `computeIfAbsent` give you memoization for free?** It atomically checks the cache and, only on a miss, runs the mapping function and stores the result — so a pure function is evaluated at most once per key even under concurrency, which is exactly memoization.
 

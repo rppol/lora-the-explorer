@@ -201,7 +201,7 @@ flowchart LR
 `mvn package` does not run only the `package` phase — it runs `validate`,
 `compile`, and `test` first, in order, because each phase in the default
 lifecycle implies everything before it; `mvn deploy` runs every phase up to
-and including `deploy` (the full 22-phase list is in §6.2).
+and including `deploy` (the full 23-phase list is in §6.2).
 
 ### Gradle: the configuration phase builds the graph, execution runs it
 
@@ -212,6 +212,7 @@ flowchart TD
     s3 --> e1["compileJava"]
     s3 --> e1b["compileTestJava"]
     e1 --> e2["classes"] --> e3["jar"] --> e4["assemble"]
+    e1 --> e1b
     e1b --> e2b["testClasses"] --> e3b["test"] --> e4b["check"]
     e4 --> build["build"]
     e4b --> build
@@ -309,7 +310,7 @@ A wall-clock number is only meaningful once you know which bar it came from. The
 | 1 file changed, 9 s | Incremental, not a cache — same workspace, only stale tasks rerun |
 | local cache hit, 2.1 s | Outputs fetched from this machine's cache directory by input hash |
 | remote cache hit, 3.4 s | Same fetch, plus network transfer from the shared HTTP cache |
-| `h` | Cache hit rate — the fraction of task executions served from the cache |
+| `h` | Cache hit rate — the fraction of builds served from the cache |
 
 **Walk one example.** Push the four measured times through the reduction formula:
 
@@ -330,7 +331,7 @@ A wall-clock number is only meaningful once you know which bar it came from. The
   entire local-vs-remote difference (1.3 s) is worth arguing about.
 ```
 
-That blend is why hit rate is the health signal (§13) and average build time is not. The misses dominate: at `h = 0.90` a single missing build already contributes 4.8 s of the 6.7 s average, so one non-cacheable task — one that reads a timestamp, an absolute path, or an undeclared environment variable — can erase most of the cache's value while every dashboard still shows the cache as "enabled."
+That blend is why hit rate is the health signal (§13) and average build time is not. The misses dominate: at `h = 0.90` the one build in ten that misses already contributes 4.8 s of the 6.7 s average, so one non-cacheable task — one that reads a timestamp, an absolute path, or an undeclared environment variable — can erase most of the cache's value while every dashboard still shows the cache as "enabled."
 
 ---
 
@@ -417,18 +418,19 @@ different lifecycle: `mvn install` never runs `clean` first, which is why
 | 11 | `generate-test-resources` | Generate test resources |
 | 12 | `process-test-resources` | Copy/filter test resources |
 | 13 | `test-compile` | Compile test sources to `target/test-classes` |
-| 14 | `test` | Run unit tests (surefire) |
-| 15 | `prepare-package` | Perform operations needed before packaging |
-| 16 | `package` | Assemble the JAR/WAR/etc. |
-| 17 | `pre-integration-test` | Set up the integration-test environment |
-| 18 | `integration-test` | Run integration tests (failsafe) against the package |
-| 19 | `post-integration-test` | Tear down the integration-test environment |
-| 20 | `verify` | Run checks to validate the package is valid and meets quality criteria |
-| 21 | `install` | Install the package into the local repository (`~/.m2`) |
-| 22 | `deploy` | Copy the package to a remote repository, for sharing |
+| 14 | `process-test-classes` | Process compiled test classes |
+| 15 | `test` | Run unit tests (surefire) |
+| 16 | `prepare-package` | Perform operations needed before packaging |
+| 17 | `package` | Assemble the JAR/WAR/etc. |
+| 18 | `pre-integration-test` | Set up the integration-test environment |
+| 19 | `integration-test` | Run integration tests (failsafe) against the package |
+| 20 | `post-integration-test` | Tear down the integration-test environment |
+| 21 | `verify` | Run checks to validate the package is valid and meets quality criteria |
+| 22 | `install` | Install the package into the local repository (`~/.m2`) |
+| 23 | `deploy` | Copy the package to a remote repository, for sharing |
 
-This is why a failing unit test fails `mvn package` too: `test` (14) runs
-*before* `package` (16) in the same lifecycle, so `package` never gets a
+This is why a failing unit test fails `mvn package` too: `test` (15) runs
+*before* `package` (17) in the same lifecycle, so `package` never gets a
 chance to execute.
 
 ### 6.3 Dependency mediation: nearest wins, and how to read `dependency:tree`
@@ -439,7 +441,7 @@ the root wins; if two paths reach the same depth, the dependency declared
 *first* in the POM wins the tie. Running the diamond from §5 through Maven:
 
 ```
-$ mvn dependency:tree
+$ mvn dependency:tree -Dverbose
 [INFO] com.rutik.app:order-service:jar:1.4.2
 [INFO] +- com.rutik.app:lib-a:jar:3.1.0:compile
 [INFO] |  \- com.rutik.common:common-utils:jar:1.0.0:compile
@@ -511,14 +513,14 @@ the relocated classes, so `com.google.common.collect.ImmutableList` becomes
 `com.rutik.shaded.guava.com.google.common.collect.ImmutableList` *only inside
 this JAR*, letting a second, unrelocated copy of the same library coexist
 without colliding. Without relocation, shading is just merging: if two JARs
-both contain `com/google/common/collect/ImmutableList.class`, the last one the
-plugin processes silently overwrites the other, and which JAR that is depends
-on filesystem/build-order details you do not control.
+both contain `com/google/common/collect/ImmutableList.class`, the plugin keeps
+the first copy it processes, drops the other, and only prints a warning about
+overlapping classes.
 
 The `ServicesResourceTransformer` fixes a related, easy-to-miss failure: a
 naive merge of two JARs that each ship a
 `META-INF/services/com.example.SomeService` file keeps only one of them (the
-same last-one-wins problem, applied to `ServiceLoader` provider-registration
+same first-one-wins problem, applied to `ServiceLoader` provider-registration
 files) — see
 [Annotation Processing & Compile-Time Code Generation](../annotation_processing/annotation_processing.md)
 for how those files register a `Processor`. The transformer instead
@@ -623,7 +625,7 @@ against `common-utils:2.4.0`, calling `Formatter.baz()`, which `1.0.0` does
 not have). Nobody declares `common-utils` directly, so mediation decides:
 
 ```
-$ mvn dependency:tree
+$ mvn dependency:tree -Dverbose
 [INFO] com.rutik.app:order-service:jar:1.4.2
 [INFO] +- com.rutik.app:lib-a:jar:3.1.0:compile
 [INFO] |  \- com.rutik.common:common-utils:jar:1.0.0:compile
@@ -678,15 +680,15 @@ drift again:
 ```
 
 ```
-$ mvn dependency:tree
+$ mvn dependency:tree -Dverbose
 [INFO] com.rutik.app:order-service:jar:1.4.2
 [INFO] +- com.rutik.app:lib-a:jar:3.2.0:compile
 [INFO] |  \- com.rutik.common:common-utils:jar:2.4.1:compile
 [INFO] \- com.rutik.app:lib-b:jar:2.0.0:compile
-[INFO]    \- com.rutik.common:common-utils:jar:2.4.1:compile
+[INFO]    \- (com.rutik.common:common-utils:jar:2.4.1:compile - version managed from 2.4.0; omitted for duplicate)
 ```
 
-No `(conflict)` marker: both branches now converge on the same version, and
+No `omitted for conflict` line: both branches now converge on the same version, and
 that version has been verified to satisfy every caller.
 
 **Fixed — Gradle.** The same idea, expressed as a constraint plus the same
@@ -1048,11 +1050,11 @@ one side of the conflicting graph at all (§6.5, §14).
    cut an immutable release version before anything outside the owning team
    depends on it; never let `-SNAPSHOT` reach a deploy artifact.
 
-3. **A naive shaded jar silently overwrites `META-INF/services` files.** Two
+3. **A naive shaded jar silently drops `META-INF/services` files.** Two
    merged JARs both ship
    `META-INF/services/com.fasterxml.jackson.databind.Module`; without a
    `ServicesResourceTransformer`, the shade plugin keeps only one of them
-   (last-processed wins), and every `ServiceLoader`-registered provider from
+   (first-processed wins), and every `ServiceLoader`-registered provider from
    the other JAR silently stops being discovered. *Impact observed:* a
    shaded service quietly dropped 2 of 3 Jackson module registrations for
    three weeks, causing `java.time` types to serialize as raw numeric arrays
@@ -1073,9 +1075,10 @@ one side of the conflicting graph at all (§6.5, §14).
    fine in the main module but a *test* module that also needs it at test
    time was never given it, so tests fail to compile only in the module that
    forgot to add it, often only surfacing in CI's separate module build.
-   *Fix:* remember `provided`/`compileOnly` do not propagate to sibling
-   modules or even to your own test sources automatically in every setup —
-   declare it explicitly wherever it is used.
+   *Fix:* remember neither one propagates to sibling modules, so declare it
+   in each module that uses it. Within one module, Maven's `provided` does
+   reach the tests, but Gradle's `compileOnly` does not: add the dependency
+   to `testCompileOnly` or `testImplementation` too.
 
 6. **Multi-module builds trust a stale local-repository SNAPSHOT.** Running
    `mvn install` on a single downstream module resolves its sibling
@@ -1194,8 +1197,8 @@ Relocation rewrites the package names of a shaded dependency's classes, and
 every bytecode reference to them, inside the merged jar, so two versions of
 the same library can coexist without colliding on the classpath. A naive
 merge with no relocation just copies class files into one JAR; if the same
-fully-qualified class name exists in two source JARs, the last one the
-plugin processes silently overwrites the other. Reach for relocation whenever
+fully-qualified class name exists in two source JARs, the plugin keeps the
+first copy it processes and drops the other. Reach for relocation whenever
 you embed a library whose transitive dependency version you cannot control or
 unify with your own.
 
@@ -1236,7 +1239,7 @@ usual source of "why didn't my old build artifacts get removed" confusion.
 **Short:** It runs every phase from validate through package in order, not just the package phase alone.
 
 It executes every phase in the default lifecycle from `validate` through
-`package`, in order, not just the `package` phase itself (the full 22-phase
+`package`, in order, not just the `package` phase itself (the full 23-phase
 list is in §6.2). This is exactly why a failing unit test fails `mvn package`
 too: `test` runs before `package` in the same lifecycle, so a red test never
 lets execution reach the packaging step. Reason about "which phase am I
@@ -1492,11 +1495,10 @@ already produced directly.
 (`java -jar report-cli.jar`) built with `maven-shade-plugin`. It embeds an
 internal HTTP client library depending on Guava 33.2.1, while `report-cli`
 itself depends on a legacy parsing library still pinned to Guava 19.0, whose
-internals had since changed incompatibly. The naive shaded jar (no
-relocation) merged both Guava class trees into one; whichever JAR the shade
-plugin happened to process last "won" per class name, and which JAR that was
-depended on filesystem ordering — so the identical source produced a working
-JAR on some build agents and a `NoSuchMethodError` on others.
+internals had since changed incompatibly. Maven resolves one version per
+artifact, and mediation picked Guava 19.0. The shaded jar therefore held only
+that version, and the HTTP client failed with a `NoSuchMethodError` as soon as
+it called a method that exists only in the newer Guava.
 
 **Requirements.**
 - Both Guava versions must coexist inside one executable JAR.
@@ -1508,10 +1510,13 @@ JAR on some build agents and a `NoSuchMethodError` on others.
   classpath to manage at deploy time.
 
 **Design.**
-1. **Relocate, don't just merge.** Configure `maven-shade-plugin` to relocate
-   the HTTP client's Guava into a private package
-   (`com.rutik.shaded.guava33`), rewriting both the class files and every
-   bytecode reference to them.
+1. **Relocate in a separate module, don't just merge.** One module resolves
+   one Guava, so a new module `http-client-shaded` depends on the HTTP client
+   alone and resolves Guava 33.2.1. Its `maven-shade-plugin` relocates that
+   Guava into a private package (`com.rutik.shaded.guava33`), rewriting both
+   the class files and every bytecode reference to them. `report-cli` then
+   depends on `http-client-shaded` in place of the HTTP client, and merges it
+   with the legacy parser and Guava 19.0, with no relocation of its own.
 2. **Preserve ServiceLoader providers.** Add `ServicesResourceTransformer` so
    the merge combines, rather than overwrites, any `META-INF/services/*`
    provider files either Guava tree or its dependents ship — the same
@@ -1519,8 +1524,9 @@ JAR on some build agents and a `NoSuchMethodError` on others.
    [Annotation Processing & Compile-Time Code Generation](../annotation_processing/annotation_processing.md)
    for compiler `Processor` registration.
 3. **Pin for determinism.** Fix the shade-plugin version, the relocation
-   pattern list, and both Guava versions in `dependencyManagement`, so a
-   rebuild six months later relocates exactly the same classes.
+   pattern list, and the Guava version of each module (33.2.1 in
+   `http-client-shaded`, 19.0 in `report-cli`), so a rebuild six months later
+   relocates exactly the same classes.
 4. **Make the build reproducible.** Set `project.build.outputTimestamp` to
    the last commit's timestamp so the JAR's ZIP entries stop varying by
    wall-clock build time — a precondition for comparing artifacts
@@ -1529,7 +1535,7 @@ JAR on some build agents and a `NoSuchMethodError` on others.
 **Broken → fixed.**
 
 ```xml
-<!-- BROKEN: naive shade, no relocation -> two Guava trees collide in one jar -->
+<!-- BROKEN: report-cli depends on the HTTP client directly -> one Guava for both callers -->
 <plugin>
   <artifactId>maven-shade-plugin</artifactId>
   <version>3.5.1</version>
@@ -1537,17 +1543,16 @@ JAR on some build agents and a `NoSuchMethodError` on others.
     <execution>
       <phase>package</phase>
       <goals><goal>shade</goal></goals>
-      <!-- no <relocations>, no <transformers> -> last-jar-processed wins per class name -->
     </execution>
   </executions>
 </plugin>
 ```
 ```
 Exception in thread "main" java.lang.NoSuchMethodError:
-  'com.google.common.collect.ImmutableList com.google.common.collect.ImmutableList.of()'
+  'java.util.stream.Collector com.google.common.collect.ImmutableList.toImmutableList()'
 ```
 ```xml
-<!-- FIXED: relocate the HTTP client's (newer) Guava into a private namespace -->
+<!-- FIXED: in http-client-shaded, relocate the HTTP client's (newer) Guava into a private namespace -->
 <plugin>
   <artifactId>maven-shade-plugin</artifactId>
   <version>3.5.1</version>
@@ -1579,9 +1584,8 @@ $ jar tf report-cli.jar | grep -c '^com/rutik/shaded/guava33/com/google/common/'
 ```
 
 **Outcomes (measured).**
-- The `NoSuchMethodError` disappeared on every build agent — there was only
-  ever one reachable copy of each Guava's classes per caller, never a silent
-  overwrite.
+- The `NoSuchMethodError` disappeared: each caller now reaches the one Guava
+  it was compiled against.
 - `jar tf` plus a grep for duplicate unmarked `com/google/common/` entries
   became a CI assertion that fails the build if two competing unrelocated
   Guava trees ever reappear.

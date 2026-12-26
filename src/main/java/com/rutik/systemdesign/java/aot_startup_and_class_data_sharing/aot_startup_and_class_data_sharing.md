@@ -73,7 +73,7 @@ Rung 1 is already on in every JDK 12+ installation: the JDK ships a prebuilt `cl
 | + JEP 544 (JDK 28) | ✓ | ✓ | ✓ | ✓ | **✓** (same CPU features and GC as training, else skipped) |
 | Native image | n/a — done at build time | n/a | n/a | via PGO | **✓** |
 
-The single most useful row to internalise is the last column. **On JDK 25 to 27, no rung short of native image caches compiled code.** JEP 544 (Ahead-of-Time Code Compilation, integrated for JDK 28) changes that: the same `-XX:AOTCacheOutput` training run now stores C1/C2 code for hot methods by default, with no new flag. The code loads only when the production run uses the same CPU architecture and feature set (AVX-512 code does not load on a CPU without AVX-512) and the same GC, because the code embeds GC barriers; otherwise HotSpot warns, skips the code, and still uses the cached classes and profiles. JEP 544 measures startup cut by 65 to 80% with AOT code, against 50 to 70% for the cache without it, on five framework benchmarks on a two-core x64 box.
+The single most useful column to internalise is the last one. **On JDK 25 to 27, no rung short of native image caches compiled code.** JEP 544 (Ahead-of-Time Code Compilation, integrated for JDK 28) changes that: the same `-XX:AOTCacheOutput` training run now stores C1/C2 code for hot methods by default, with no new flag. The code loads only when the production run uses the same CPU architecture and feature set (AVX-512 code does not load on a CPU without AVX-512) and the same GC, because the code embeds GC barriers; otherwise HotSpot warns, skips the code, and still uses the cached classes and profiles. JEP 544 measures startup cut by 65 to 80% with AOT code, against 50 to 70% for the cache without it, on five framework benchmarks on a two-core x64 box.
 
 The JEP 516 row is the one that changes an operational decision. Before JDK 26, heap-object caching worked by mapping archive bytes straight into the GC-managed heap in a GC-specific binary layout, which **did not work with ZGC**. JEP 516 replaces that with a GC-neutral primordial heap whose objects are allocated and linked individually through the Access API, so object caching now works under any collector. A team on ZGC for pause reasons no longer has to choose between their collector and their startup cache.
 
@@ -243,14 +243,14 @@ An agent is a subtler case. Agents that **retransform** classes at load time are
 **Broken.** A team wired the AOT cache into CI. The Dockerfile did this:
 
 ```dockerfile
-# BROKEN: the cache is baked in an earlier layer than the dependencies it was trained against.
+# BROKEN: the cache comes from another job, so nothing ties it to the jars copied below.
 COPY app.aot /opt/app/app.aot
 COPY target/dependency/ /opt/app/lib/
 COPY target/app.jar /opt/app/app.jar
 ENTRYPOINT ["java", "-XX:AOTCache=/opt/app/app.aot", "-cp", "/opt/app/app.jar:/opt/app/lib/*", "com.example.App"]
 ```
 
-The cache was generated in a nightly job. Ten weeks later a routine dependency bump changed `jackson-databind` from 2.17.2 to 2.18.1. The classpath no longer matched what the cache was recorded against, so the cache was rejected. Startup went from 2.6 s back to 6.1 s. Nothing failed. No alert fired — the liveness probe's threshold was 30 s, so 6.1 s was still comfortably healthy. The regression was found four months later, by someone reading a startup-duration graph for an unrelated reason.
+The cache was generated in a nightly job and saved as one file that every image build copied. Ten weeks later a routine dependency bump changed `jackson-databind` from 2.17.2 to 2.18.1. The classpath no longer matched what the cache was recorded against, so the cache was rejected. Startup went from 2.6 s back to 6.1 s. Nothing failed. No alert fired — the liveness probe's threshold was 30 s, so 6.1 s was still comfortably healthy. The regression was found four months later, by someone reading a startup-duration graph for an unrelated reason.
 
 **Diagnosis.** The evidence was always available and nobody had asked for it:
 
@@ -270,9 +270,8 @@ COPY target/app.jar /opt/app/app.jar
 RUN java -XX:AOTCacheOutput=/opt/app/app.aot \
          -cp "/opt/app/app.jar:/opt/app/lib/*" com.example.TrainingHarness
 # Fail the BUILD if the cache does not load, rather than discovering it in six months.
-RUN java -Xlog:aot -XX:AOTCache=/opt/app/app.aot \
-         -cp "/opt/app/app.jar:/opt/app/lib/*" com.example.App --version 2>&1 \
-    | grep -q 'Loaded .* classes from AOT cache' || (echo "AOT cache rejected" && exit 1)
+RUN java -XX:AOTMode=on -XX:AOTCache=/opt/app/app.aot \
+         -cp "/opt/app/app.jar:/opt/app/lib/*" com.example.App --version
 ENTRYPOINT ["java", "-XX:AOTCache=/opt/app/app.aot", "-cp", "/opt/app/app.jar:/opt/app/lib/*", "com.example.App"]
 ```
 
@@ -287,7 +286,7 @@ The general lesson: **because the fallback is silent, the only way to know a cac
 | Classpath **order** changed | ✓ | Resolution can pick a different class for the same name |
 | Module path changed | ✓ | Same reason |
 | Application code recompiled | ✓ | The classes themselves differ |
-| **CPU/ISA mismatch between training and runtime host** | ✓ | Cached state can encode ISA assumptions — e.g. trained on an AVX-512 build agent, run on a node without it |
+| CPU architecture (a cache made on x64, run on arm64) | ✓ | The cache names the exact HotSpot build it came from, and each architecture has its own build |
 | GC choice (heap-object caching, pre-JDK-26) | ✓ | Object layout was GC-specific until JEP 516 |
 | CPU features or GC differ from training (JDK 28 AOT code) | AOT code only | HotSpot warns and skips the cached native code, since it embeds CPU-specific instructions and GC barriers; classes and profiles still load |
 | Heap size, thread count, JVM tuning flags | ✗ | These do not affect what was loaded and linked |
@@ -310,7 +309,7 @@ The general lesson: **because the fallback is silent, the only way to know a cac
 
 ## 7. Real-World Examples
 
-- **Spring Boot ships first-class support.** Per Spring's own documentation, Spring "supports the AOT cache for **Java 25 and above**" — the cache shipped in Spring Boot 4.0, and 4.1.1 is only the docs-site version selector, not a stated minimum; CDS is supported in earlier Spring Boot versions and remains the path on Java below 25. The training run is made to terminate after context refresh rather than serving traffic:
+- **Spring Boot 4.0 supports the AOT cache on Java 25 and above.** Use CDS on earlier Java versions. The training run is made to terminate after context refresh rather than serving traffic:
 
   ```bash
   java -Djarmode=tools -jar my-app.jar extract --destination application
@@ -378,7 +377,7 @@ The column that decides most real arguments is the reflection/agents/classloader
 
 ### War Story 1: The cache that drifted and reported nothing
 
-Covered in full in §6. Ten weeks after a `jackson-databind` bump, a service's startup had regressed from 2.6 s to 6.1 s and stayed there for four months. The cache was produced in a nightly job and the jar was built per-commit, so the two were always going to diverge; the only question was when. **The silent fallback is the defining hazard of this entire module — if you take one operational habit from it, take the build-time assertion.**
+Covered in full in §6. A `jackson-databind` bump pushed a service's startup from 2.6 s to 6.1 s, and it stayed there for four months. The cache was a saved file from a nightly job and the jar was built per-commit, so the two were always going to diverge; the only question was when. **The silent fallback is the defining hazard of this entire module — if you take one operational habit from it, take the build-time assertion.**
 
 ### War Story 2: The training run against an empty database
 
@@ -386,7 +385,7 @@ A payments service trained its cache in CI against a container with a freshly-mi
 
 ### War Story 3: The build agent with a different CPU
 
-A team's CI ran on newer instances than their production node pool. The cache was produced on a host with AVX-512 available and deployed onto nodes without it. The cache was rejected on every production launch and accepted on every staging launch — staging happened to run on the newer pool. The result was a startup improvement that was real in staging, absent in production, and reproducible nowhere in between. Fix: produce the cache on an image matching the production instance family, and assert loading in a smoke test that runs on the production node pool.
+A team's CI and staging ran on x64, and their production node pool was arm64. The multi-arch image build trained the cache once, on the x64 build agent, and copied it into both images. The cache was rejected on every production launch and accepted on every staging launch. The result was a startup improvement that was real in staging, absent in production, and reproducible nowhere in between. Fix: train the cache on the architecture that production runs, and assert loading in a smoke test that runs on the production node pool.
 
 ### War Story 4: The cache regenerated on every pod start
 
@@ -438,7 +437,7 @@ Under the default modes it silently ignores the cache and loads classes normally
 **Q: Why does an AOT cache built in a nightly job stop working, and what is the fix?**
 **Short:** Any classpath change invalidates it, so a cache built on a different schedule than the jar will inevitably drift out of sync.
 
-The cache records a fingerprint of the exact classpath it was trained against. Adding, removing, reordering, or version-bumping any jar invalidates it, as does recompiling the application or upgrading the JDK. A cache produced nightly against a jar produced per-commit is guaranteed to diverge the first time a dependency moves — and because rejection is silent, nobody notices. The fix is structural rather than procedural: generate the cache in the **same CI stage that assembles the classpath**, so they cannot drift, and add a build step that runs the app with `-Xlog:aot` and fails if the cache was not loaded.
+The cache records a fingerprint of the exact classpath it was trained against. Adding, removing, reordering, or version-bumping any jar invalidates it, as does recompiling the application or upgrading the JDK. A cache produced nightly against a jar produced per-commit is guaranteed to diverge the first time a dependency moves — and because rejection is silent, nobody notices. The fix is structural rather than procedural: generate the cache in the **same CI stage that assembles the classpath**, so they cannot drift, and add a build step that runs the app with `-XX:AOTMode=on`, which exits with an error if the cache was not loaded.
 
 **Q: Does the AOT cache store compiled native code?**
 **Short:** Not through JDK 27, which caches only linked classes and profiles; JDK 28 (JEP 544) adds C1/C2 native code, used only if the CPU features and GC match the training run.
@@ -461,9 +460,9 @@ Three things, in order. First, confirm the cache is being used at all — `-Xlog
 The training run executes the application while the JVM records which classes were loaded and linked and which methods got hot; the production run maps that record instead of recomputing it. "Representative" means the training run touches the paths a real request touches. The classic failure is training against an empty database: with no rows, no result set is ever mapped, so several hundred ORM and driver classes are never loaded and their cost stays on every production launch. A training harness should execute at least one representative read and one representative write against seeded data. For a Spring application, `-Dspring.context.exit=onRefresh` makes the run terminate after context refresh so a cache is actually written.
 
 **Q: A cache works in staging and is rejected in production, with identical jars and an identical JDK. What is left?**
-**Short:** The hardware — a CPU/ISA mismatch between the host that produced the cache and the host that runs it invalidates it.
+**Short:** The CPU architecture: a cache produced on an x64 host is rejected on an arm64 host, even with the same jars and the same JDK version.
 
-The host. Cached state can encode instruction-set assumptions, so a cache produced on a build agent with AVX-512 available and deployed onto nodes without it is rejected — while staging, running on the same newer instance family as the build agents, accepts it happily. The symptom is maddening precisely because it is invisible in every environment that could reproduce it. Produce the cache on an image matching the production instance family, and run the load assertion as a smoke test on the production node pool rather than on the build agent.
+The CPU architecture. A cache is tied to the exact HotSpot build that wrote it, and x64 and arm64 are different builds of the same JDK version. So a cache trained on an x64 build agent and copied into an arm64 image is rejected in production, while staging, running on x64 like the build agents, accepts it happily. The symptom is maddening precisely because it is invisible in every environment that could reproduce it. Train the cache on the architecture that production runs, and run the load assertion as a smoke test on the production node pool rather than on the build agent.
 
 **Q: Is the AOT cache an alternative to GraalVM native image, or a step toward it?**
 **Short:** An alternative with a completely different contract — it keeps the open world, native image trades it away for a 15 ms start.
@@ -503,7 +502,7 @@ Two categories. Classes loaded through a **custom `ClassLoader`** are not archiv
 **Q: How do you prove a cache is actually being used, rather than assuming it?**
 **Short:** Run with `-Xlog:aot` and `-Xlog:class+load` and look for classes whose source is the shared objects file.
 
-Ask the JVM directly. `-Xlog:aot` prints why the cache was accepted or rejected, and `-Xlog:aot,class+path=info` adds the classpath comparison that produced the verdict. `-Xlog:class+load` shows each class's origin, where `source: shared objects file` means it came from the cache rather than from disk. For classic CDS the equivalent tags are `-Xlog:cds` and `-Xlog:cds+lambda=debug`. Because rejection is silent by design, this check belongs in the build as a gate rather than in a runbook as a suggestion: run the app once with the cache, grep the log for a successful load, and fail the build otherwise.
+Ask the JVM directly. `-Xlog:aot` prints why the cache was accepted or rejected, and `-Xlog:aot,class+path=info` adds the classpath comparison that produced the verdict. `-Xlog:class+load` shows each class's origin, where `source: shared objects file` means it came from the cache rather than from disk. For classic CDS the equivalent tags are `-Xlog:cds` and `-Xlog:cds+lambda=debug`. Because rejection is silent by design, this check belongs in the build as a gate rather than in a runbook as a suggestion: run the app once with `-XX:AOTMode=on`, which exits with an error when the cache is rejected.
 
 **Q: Does using an AOT cache change how your application behaves?**
 **Short:** No — it is a speed artifact, and the JVM guarantees identical semantics with the cache, without it, and with a stale one.
@@ -525,11 +524,11 @@ Look at where the eight seconds actually go. If `-Xlog:class+load` shows twelve 
 ## 13. Best Practices
 
 1. **Produce the cache in the CI stage that assembles the classpath.** Not nightly, not on a schedule, not by hand — in the same stage, from the same inputs, so drift is impossible by construction.
-2. **Assert the cache loads, and fail the build if it does not.** Run the app once with `-Xlog:aot` and grep for a successful load. Silent fallback means this is the only thing standing between you and a four-month invisible regression.
+2. **Assert the cache loads, and fail the build if it does not.** Run the app once with `-XX:AOTMode=on` (`required` on JDK 27 and above). Silent fallback means this is the only thing standing between you and a four-month invisible regression.
 3. **Make the training run representative.** At minimum one real read and one real write against seeded data. A health check is not a training run.
-4. **Train on a host matching production's instance family.** An ISA mismatch rejects the cache in production while staging accepts it.
-5. **Ship the cache in the image, in the same layer as the jar it was trained against.** Never in an earlier layer than its dependencies.
-6. **Deploy with `-XX:AOTMode=auto` (or the plain `-XX:AOTCache=`), never `-Xshare:on`.** Reserve `-Xshare:on` for CI assertions.
+4. **Train on the CPU architecture that production runs.** A cache made on x64 is rejected on arm64, while an x64 staging accepts it.
+5. **Ship the cache in the image, next to the jars it was trained against.** Never copy it in from another build.
+6. **Deploy with `-XX:AOTMode=auto` (or the plain `-XX:AOTCache=`), never `-XX:AOTMode=on`.** Reserve `on` for CI assertions.
 7. **Regenerate on every dependency change.** Which is automatic if you followed rule 1.
 8. **Measure time to first served request**, from process launch — not `java -version` startup, which the default archive already optimises.
 9. **Check that startup is class-loading-bound before building any of this.** One `-Xlog:class+load` run answers it.
@@ -546,10 +545,7 @@ CP="/opt/app/app.jar:/opt/app/lib/*"
 java -XX:AOTCacheOutput=/opt/app/app.aot -cp "$CP" com.example.TrainingHarness
 
 # 2. Assert. A rejected cache fails the BUILD, not a graph six months from now.
-java -Xlog:aot -XX:AOTCache=/opt/app/app.aot -cp "$CP" com.example.App --selftest 2>&1 \
-  | tee /tmp/aot.log
-grep -q 'shared objects file\|Loaded .* from AOT cache' /tmp/aot.log \
-  || { echo "FATAL: AOT cache was rejected"; grep -i 'aot' /tmp/aot.log; exit 1; }
+java -XX:AOTMode=on -Xlog:aot -XX:AOTCache=/opt/app/app.aot -cp "$CP" com.example.App --selftest
 ```
 
 ---
@@ -587,18 +583,18 @@ Disappointing against the 40–50% the published measurements suggested. `-Xlog:
 **Step 4 — a representative training run.** A dedicated harness was written: start the context, process one seeded batch end-to-end against a Testcontainers PostgreSQL instance, exit.
 
 ```
-AOT cache, representative training:     3.94 s   (-53%)
+AOT cache, representative training:     3.14 s   (-63%)
 ```
 
 Classes loading from disk on a production run fell from ~3,100 to ~240.
 
-**Step 5 — the ISA trap, caught in staging.** The first deploy showed 8.3 s in production against 3.9 s in CI. `-Xlog:aot` on a production pod:
+**Step 5 — the ISA trap, caught in staging.** The first deploy showed 8.3 s in production against 3.1 s in CI. `-Xlog:aot` on a production pod:
 
 ```
-[0.006s][warning][aot] Unable to use AOT cache: incompatible CPU features
+[0.006s][warning][aot] The AOT cache was created by a different version or build of HotSpot
 ```
 
-CI ran on a newer instance family than the production node pool. The build image was pinned to match production, and the assertion from §13 was added as a smoke test running **on the production node pool**, not on the build agent — which is the only place that particular failure is visible.
+CI ran on x64 and the production node pool on arm64. The training step was moved to an arm64 build agent, and the assertion from §13 was added as a smoke test running **on the production node pool**, not on the build agent — which is the only place that particular failure is visible.
 
 **Step 6 — final numbers, 20 cold runs each, production node pool.**
 

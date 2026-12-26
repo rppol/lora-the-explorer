@@ -30,8 +30,8 @@ GC-free hot path so none of it is undone by a stop-the-world pause.
 - Ingest decoded market-data ticks (already demultiplexed from UDP multicast by a
   network-layer component — out of scope here) and publish them from a **single producer**
   thread to a **single consumer** thread running the trading/risk strategy
-- Each tick is a fixed-size record: instrument ID, price, quantity, side, exchange timestamp,
-  local receive timestamp
+- Each tick is a fixed-size record: exchange timestamp, instrument ID, quantity, price, side,
+  flags, venue ID
 - The consumer must observe every published tick **exactly once**, **in publish order**, with
   no torn reads (a consumer must never see half of one record and half of the next)
 - The handoff mechanism must not require the producer to block on the consumer under normal
@@ -79,9 +79,9 @@ Ring buffer memory footprint:
 
 Time to wrap the buffer at peak rate:
   65,536 slots / 500,000 ticks/sec    = 131 ms per full lap
-  -> the consumer has 131ms of slack before a lapped write would overtake it;
+  -> the consumer has 131ms of slack before the producer finds the ring full;
      this is the number that sizes how far behind the consumer is allowed to fall
-     before data is silently overwritten (S8 alerts on this directly)
+     before the producer must block or drop (S4.6; S8 alerts on this directly)
 
 Bytes/sec at peak, and what that says about producer decode cost:
   500,000 ticks/sec x 32 bytes        = 16 MB/sec written into the ring
@@ -210,7 +210,7 @@ static final long MASK = CAPACITY - 1;
 // so a confined arena (S9 pitfall 5) would be the wrong choice here -- it is
 // scoped to its OWNING thread only.
 final Arena ringArena = Arena.ofShared();
-final MemorySegment ring = ringArena.allocate(SLOT_BYTES * CAPACITY, 8);   // 8-byte aligned
+final MemorySegment ring = ringArena.allocate(SLOT_BYTES * CAPACITY, 32);  // 32-byte aligned
 
 long slotOffset(long seq) {
     return (seq & MASK) * SLOT_BYTES;
@@ -236,6 +236,8 @@ static final class UnpaddedCursors {
 // FIXED: 15 filler longs (120 bytes) between the two fields. 120 bytes clears
 // BOTH a 64-byte x86 line and a 128-byte Apple Silicon line, so writeSeq and
 // readSeq can never share one regardless of the deployment target's architecture.
+// HotSpot keeps fields of one size in declaration order; the JVM spec does not
+// promise that, so check the offsets with JOL (writeSeq 16, readSeq 144 on JDK 25).
 static final class PaddedCursors {
     volatile long writeSeq = -1;
     long p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15;
@@ -363,11 +365,13 @@ service cannot get to zero.
 // The producer must not overwrite a slot the consumer has not read yet.
 // With CAPACITY=65,536 and readSeq available, the producer checks headroom
 // before writing:
-void publish(long seq, /* decoded fields */ ...) {
+void publish(/* decoded fields */ ...) {
+    long seq = cursors.writeSeq + 1;                    // only this thread writes writeSeq
     long minReadSeq = cursors.readSeq;                  // volatile read
-    if (seq - minReadSeq >= CAPACITY) {
-        // consumer is more than one full lap behind -- design decision (S5):
-        // block (backpressure) or drop-oldest (overwrite anyway, accept loss)
+    if (seq - minReadSeq > CAPACITY) {
+        // consumer is one full lap behind -- design decision (S5): block (backpressure)
+        // or, as here, drop the NEW tick. writeSeq stays put, so the next tick that is
+        // accepted takes this sequence number and the consumer never sees a gap.
         onBackpressure(seq, minReadSeq);
         return;
     }
@@ -384,7 +388,8 @@ This check is why the ring buffer's capacity (§2, §10) is a latency-budget dec
 a memory-footprint one: a consumer that is 65,536 ticks behind at 500,000 ticks/sec is 131 ms
 behind wall-clock reality, at which point every tick it is still processing is already stale
 for a trading decision — the backpressure policy chosen here (block vs. drop) is a business
-decision this component surfaces but does not make unilaterally.
+decision this component surfaces but does not make unilaterally. Overwriting the oldest slot is
+not an option in this code: the consumer may be reading that slot at the same moment.
 
 ### 4.7 The full consumer loop
 
@@ -547,7 +552,7 @@ this repository has verified, albeit not a market-data system.
 | Any GC pause on this JVM, however short | `-Xlog:gc` or a GC JFR event | A correctness-adjacent incident, not routine noise — every millisecond of pause is thousands of ticks' worth of the §2 budget |
 | `jdk.ObjectAllocationSample` hits attributed to the decode/publish/consume call stack | JFR | A regression in §4.5's GC-free guarantee — likely a refactor that reintroduced boxing, a collection, or an object escaping the JIT's scalar-replacement window |
 | `seq - readSeq` approaching `CAPACITY` | Application gauge, computed from the two cursors | The consumer is falling behind the producer; per §4.6, this is the backpressure/drop decision point, and it should alert well before the ring actually wraps |
-| Consumer-side per-tick latency (receive timestamp to processed timestamp) | Application histogram, using the record's own embedded timestamp | The direct measurement of the §1 P99 requirement; a slow creep here often precedes a wraparound event, not the other way around |
+| Consumer-side per-tick latency (receive to processed) | Application histogram; the record holds only the exchange timestamp, so take both samples from the local clock | The direct measurement of the §1 P99 requirement; a slow creep here often precedes a wraparound event, not the other way around |
 
 **Runbook: "consumer is falling behind and ticks are being dropped."**
 1. Check whether the *consumer's own* processing got slower (a strategy computation
@@ -559,8 +564,8 @@ this repository has verified, albeit not a market-data system.
    ticks/sec.
 3. If the consumer is genuinely CPU-bound and correctly implemented, the fix is capacity
    (§10), not code: either shard by instrument across multiple producer/consumer pairs, or
-   accept drop-oldest as the documented behavior under sustained overload and confirm
-   downstream risk logic tolerates gaps in sequence numbers.
+   accept dropped ticks as the documented behavior under sustained overload and confirm
+   downstream risk logic tolerates gaps in the feed.
 
 **Testing this design without a live exchange feed.** Three shapes of test are needed beyond
 a normal unit test of the decode logic: (1) an **allocation regression test** — run
@@ -694,7 +699,7 @@ Ring buffer sizing (from S2, restated with the decision criteria):
     -> negligible; the driving constraint is (b), not memory footprint
 
 Cache-line budget for the cursor pair:
-  2 padded cursor objects x 128 bytes (Apple Silicon; also covers 64B x86)
+  2 padded cursors x 128 bytes (Apple Silicon; also covers 64B x86)
                                                            = 256 bytes total
   -> irrelevant next to the 2 MiB ring; padding costs are never a capacity
      concern, only a correctness-of-isolation concern (S4.3)

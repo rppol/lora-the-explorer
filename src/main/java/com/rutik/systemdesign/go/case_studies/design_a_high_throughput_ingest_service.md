@@ -33,7 +33,7 @@ and [Sync Primitives and the Memory Model](../sync_primitives_and_memory_model/s
 ### Non-Functional Requirements
 
 - **Sustained 500,000 events/second** into a single process, 750,000/second for 60-second bursts.
-- **p99 ingest acknowledgement latency under 15 ms** (the HTTP response returns once the event is durably enqueued in-process, not once Kafka acks — this is an at-least-once, ack-on-enqueue contract and §5 defends it).
+- **p99 ingest acknowledgement latency under 15 ms** (the HTTP response returns once the event is in the in-process queue, not once Kafka acks — this is an at-least-once, ack-on-enqueue contract and §5 defends it).
 - **End-to-end freshness p99 under 250 ms** from accept to Kafka ack.
 - Container limit **4 GiB memory, 16 vCPU**. Steady-state RSS must stay under 2.5 GiB so a burst has room.
 - **GC CPU fraction under 5%** of the container's CPU budget in steady state.
@@ -60,7 +60,8 @@ Gzip on the wire (~6x):      ~32 MB/s = 253 Mbps actual NIC traffic
 Daily volume:                500,000 x 86,400 = 43.2 billion events/day
                              43.2e9 x 380 B    = 16.4 TB/day uncompressed
 
-Burst (750k/s for 60s):      45 million extra events, 17 GB of decoded bytes
+Burst (750k/s for 60s):      45 million events, 17 GB of decoded bytes
+                             (15 million and 5.7 GB above the sustained rate)
 ```
 
 ### The CPU budget per event — the number that governs everything
@@ -72,16 +73,16 @@ Events per second:           500,000
 
 Total core-time per event:   16 / 500,000 = 32 microseconds
 
-Reserve for GC (5%):         1.6 core-sec/s
+Reserve for GC (5%):         0.8 core-sec/s
 Reserve for runtime, TLS,
 gzip, metrics, headroom:     6.4 core-sec/s  (40%)
-Left for the hot path:       8.0 core-sec/s
+Left for the hot path:       8.8 core-sec/s
 
-Hot-path budget per event:   8.0 / 500,000 = 16 microseconds
+Hot-path budget per event:   8.8 / 500,000 = 17.6 microseconds
 Design target (2x margin):    8 microseconds of core time per event
 ```
 
-Sixteen microseconds sounds generous until you price the naive implementation. `json.Unmarshal` into a `map[string]any` for a 380-byte object measures **4.18 microseconds and 47 allocations** on the reference box. That single call is a quarter of the entire budget, and the 47 allocations are the part that actually kills you.
+Seventeen microseconds sounds generous until you price the naive implementation. `json.Unmarshal` into a `map[string]any` for a 380-byte object measures **4.18 microseconds and 47 allocations** on the reference box. That single call is a quarter of the entire budget, and the 47 allocations are the part that actually kills you.
 
 ### The allocation budget — where the naive design dies
 
@@ -124,10 +125,11 @@ Batches needed:              500,000 / 5,000 = 100 batches/sec
 Measured produce p99:        40 ms (compression + network + broker ack, acks=all)
 
 Concurrency by Little's Law: L = lambda x W = 100/s x 0.040 s = 4 in flight
-Flush pool size:             4 x 2 (headroom for p99.9 = 90 ms) = 8 goroutines
+                             (W is the p99, so the average is below 4)
+Flush pool size:             4 x 2 = 8 goroutines, enough for W up to 80 ms
 ```
 
-That is the whole justification for the flush pool size. It is not `runtime.NumCPU()`, it is not 100, it is 8 — and it came from a measured p99 and Little's Law, not from a rule of thumb. §5 revisits what happens when the measured p99 changes.
+That is the whole justification for the flush pool size. It is not `runtime.NumCPU()`, it is not 100, it is 8 — and it came from a measured p99 and Little's Law, not from a rule of thumb. The rare 90 ms produce at p99.9 needs a ninth goroutine for a moment, and the sealed-batch channels absorb that. §5 revisits what happens when the measured p99 changes.
 
 ---
 
@@ -328,7 +330,7 @@ BenchmarkDecode/jsonv2_reused-16   1953102       610 ns/op       96 B/op     3 a
 BenchmarkDecode/scanner_unsafe-16  6382914       188 ns/op        0 B/op     0 allocs/op
 ```
 
-`jsonv2_reused` is `encoding/json/v2` `[1.27]` with a reused `jsontext.Decoder` over a pooled buffer, decoding into a typed struct. It is 3 allocations and 610 ns for a *stdlib* solution with no `unsafe` at all, and for most services that is where the work should stop. The hand-rolled scanner is worth its complexity only because 500,000/s multiplies the 422 ns difference into 0.21 core-seconds per second — an eighth of a vCPU, permanently.
+`jsonv2_reused` is `encoding/json/v2` `[1.27]` with a reused `jsontext.Decoder` over a pooled buffer, decoding into a typed struct. It is 3 allocations and 610 ns for a *stdlib* solution with no `unsafe` at all, and for most services that is where the work should stop. The hand-rolled scanner is worth its complexity only because 500,000/s multiplies the 422 ns difference into 0.21 core-seconds per second — a fifth of a vCPU, permanently.
 
 ### 4.2 The bounded worker pool, sized from measurement
 
@@ -344,7 +346,7 @@ decodeWorkers := runtime.GOMAXPROCS(0) // 16 in a 16-vCPU cgroup
 // The flush pool is I/O-bound. Its size comes from Little's Law over the
 // MEASURED downstream latency, not from NumCPU:
 //   L = lambda x W = 100 batches/sec x 0.040 s p99 = 4 concurrent
-//   x2 for the p99.9 of 90 ms                      = 8
+//   x2, so produces of up to 80 ms still keep up   = 8
 flushWorkers := 8
 ```
 
@@ -352,19 +354,16 @@ Running the decode pool at 64 workers instead of 16 was measured on the referenc
 
 The flush pool is the opposite: it is *not* CPU work, it is a goroutine parked in `netpoll` waiting for a broker ack, and sizing it by `NumCPU` would be a coincidence. The only correct input is the measured service time, and the only correct model is Little's Law. When the Kafka p99 doubles during a broker restart, `L` doubles, and 8 workers become the bottleneck — which is a *feature*: it back-pressures into the shards, which back-pressure into the queue, which trips admission control. §4.5 follows that chain.
 
+Each flusher has its own channel, and shard `i` always seals into channel `i % flushWorkers`. That keeps a tenant's events in order: one tenant lives on one shard, and one flusher produces that shard's batches one after the other. With a single shared channel, two batches of the same shard could reach Kafka in the wrong order.
+
 ```go
 func (s *Service) runFlushers(ctx context.Context) {
     var wg sync.WaitGroup
-    for i := 0; i < flushWorkers; i++ {
+    for _, sealed := range s.sealed { // one channel per flusher, cap 1
         wg.Go(func() { // [1.25] WaitGroup.Go -- Add/Done are implicit
-            for {
-                select {
-                case <-ctx.Done():
-                    return
-                case b := <-s.sealed: // sealed batches, cap == flushWorkers*2
-                    s.produce(ctx, b)
-                    s.recycle(b) // slab returns to the shard's free list
-                }
+            for b := range sealed { // ends when shutdown closes the channel
+                s.produce(ctx, b) // waits for the ack
+                s.recycle(b)      // slab returns to the shard's free list
             }
         })
     }
@@ -527,7 +526,7 @@ But look at the LATENCY first. By Little's Law, after 60 seconds:
   Wait W = L/lambda = 6,000,000 / 400,000 = 15 seconds
 ```
 
-At the 60-second mark, every event entering the queue will be written to Kafka **15 seconds later**, against a 250 ms freshness requirement. The service is already failing its contract a full 17 seconds before it OOMs, and it is failing it *silently* — the accept latency is still fast, because accepting into an unbounded channel is always fast. That is the trap: an unbounded channel does not remove the backpressure, it hides it, converting a visible rejection into an invisible staleness and then a crash.
+At the 60-second mark, every event entering the queue will be written to Kafka **15 seconds later**, against a 250 ms freshness requirement. The service is already failing its contract a full 17 seconds before it reaches its memory limit, and it is failing it *silently* — the accept latency is still fast, because accepting into an unbounded channel is always fast. That is the trap: an unbounded channel does not remove the backpressure, it hides it, converting a visible rejection into an invisible staleness and then a crash.
 
 #### Sizing the bounded queue from the latency you will tolerate
 
@@ -536,7 +535,8 @@ Target p99 in-process queueing delay:   50 ms
 Drain rate (steady):                    500,000 events/sec
 
   L = lambda x W = 500,000 x 0.050 = 25,000 events
-  Round to a power of two:               32,768
+  Round up to a power of two:            32,768
+  (a full queue waits 66 ms at 500k/s, 82 ms at 400k/s)
 
 Memory cost: 32,768 x 400 B = 13.1 MB. Trivial.
 ```
@@ -647,10 +647,12 @@ func (s *Service) Run() error {
     // the step the naive shutdown omits.
     for i := range s.shards {
         if b := s.shards[i].sealForce(); b != nil {
-            s.sealed <- b
+            s.sealed[i%flushWorkers] <- b
         }
     }
-    close(s.sealed)
+    for _, sealed := range s.sealed {
+        close(sealed)
+    }
     s.flushWG.Wait() // flushers drain sealed batches and produce them
 
     // PHASE 4: only now does the Kafka writer's own flush+close run.
@@ -661,7 +663,7 @@ func (s *Service) Run() error {
 The three orderings that are not negotiable:
 
 1. **Stop accepting before closing the queue.** `close()` on a channel with a live sender panics. `Shutdown` returning is the proof that no sender remains.
-2. **Seal partial batches before closing `sealed`.** `http.Shutdown` returning means handlers are done; it says nothing about batches. A shutdown that ends at phase 2 loses every partial batch, and at 500k/s with a 200 ms timer that averages 40,000 events.
+2. **Seal partial batches before closing the `sealed` channels.** `http.Shutdown` returning means handlers are done; it says nothing about batches. A shutdown that ends at phase 2 loses every partial batch, and at 500k/s with a 200 ms timer that averages 40,000 events.
 3. **Close the Kafka writer last.** Its internal flush is the durability point. Returning from `Run` before it completes means the process exits with acknowledged events still in the client's buffer.
 
 And one operational number: Kubernetes sends SIGTERM and waits `terminationGracePeriodSeconds` (default **30**) before SIGKILL. The four phases above have a worst case of 10 s (HTTP drain) + queue drain (32,768 events at 500k/s = 66 ms) + a full flush round (~2 s). That fits in 30 s with room, but the grace period must be set explicitly, because a `preStop` sleep for endpoint propagation eats into the same budget.
@@ -728,7 +730,7 @@ go tool trace -http=localhost:6060 trace.out   # [1.27] binds localhost only
 | Ack on in-process enqueue | 9.2 ms | Loses up to the in-flight window on `SIGKILL` | **Chosen** |
 | Ack after a local WAL fsync | 14-25 ms (NVMe) | No loss, at the cost of owning a WAL | Reserved for billing-class data |
 
-The chosen contract is **at-least-once with a bounded loss window on ungraceful termination**. The window is exactly the queue plus the shards: 32,768 + (16 x 5,000) = 112,768 events, about 225 ms of traffic. That is an explicit, quantified, written-down number in the service's contract, and it is why §4.6 exists — a *graceful* shutdown loses zero, and `SIGKILL` loses at most 225 ms. Producers that cannot accept that use `policySpill`.
+The chosen contract is **at-least-once with a bounded loss window on ungraceful termination**. The window is everything that Kafka has not acked yet. At worst that is a full queue (32,768), 16 open batches and 16 sealed ones (8 waiting, 8 being produced): 32,768 + (32 x 5,000) = 192,768 events, about 385 ms of traffic. That is an explicit, quantified, written-down number in the service's contract, and it is why §4.6 exists — a *graceful* shutdown loses zero, and `SIGKILL` loses at most 385 ms. Producers that cannot accept that use `policySpill`.
 
 ### Decision 2: hand-rolled scanner versus `encoding/json/v2`
 
@@ -739,7 +741,7 @@ The chosen contract is **at-least-once with a bounded loss window on ungraceful 
 | `encoding/json/v2` + reused `jsontext.Decoder` `[1.27]` | 610 | 3 | ~20 | Low |
 | Hand-rolled scanner with `unsafe.String` | 188 | 0 | ~240 | **High** |
 
-The honest tradeoff: the hand-rolled scanner saves **0.21 core-seconds per second** — one eighth of a vCPU — in exchange for 240 lines of pointer arithmetic that carries the aliasing bug from §4.1 as a permanent hazard. At 500,000/s it earns its place. **At 50,000/s it does not**, and the correct answer at that scale is `encoding/json/v2`, which gets 85% of the win for 20 lines and no `unsafe`. Stating the crossover point is more useful than stating the winner.
+The honest tradeoff: the hand-rolled scanner saves **0.21 core-seconds per second** — one fifth of a vCPU — in exchange for 240 lines of pointer arithmetic that carries the aliasing bug from §4.1 as a permanent hazard. At 500,000/s it earns its place. **At 50,000/s it does not**, and the correct answer at that scale is `encoding/json/v2`, which gets 85% of the win for 20 lines and no `unsafe`. Stating the crossover point is more useful than stating the winner.
 
 The mitigation that makes the scanner acceptable: it is fuzzed (`go test -fuzz`) against `encoding/json/v2` as the oracle, and every parse boundary carries a `unsafe.String` lifetime comment naming the slab copy in §4.1 as the ownership transfer.
 
@@ -747,7 +749,7 @@ The mitigation that makes the scanner acceptable: it is fuzzed (`go test -fuzz`)
 
 | Configuration | Steady GC CPU | Behaviour on downstream stall | Verdict |
 |---|---|---|---|
-| `GOGC=100`, no limit | 0.6% | OOMKilled at ~77 s (§4.5) | Unacceptable |
+| `GOGC=100`, no limit | 0.6% | OOMKilled: after ~46 s the live heap is over 2 GiB, so the goal is over the 4 GiB limit (§4.4) | Unacceptable |
 | `GOGC=100`, `GOMEMLIMIT=3.3GiB` | 0.6% | Degrades, survives, sheds | **Chosen** |
 | `GOGC=off`, `GOMEMLIMIT=3.3GiB` | 0.1% | Heap fills to 3.3 GiB in normal operation, leaving no burst headroom | Rejected |
 | `GOGC=400`, `GOMEMLIMIT=3.3GiB` | 0.2% | Same headroom problem, less extreme | Rejected |
@@ -760,7 +762,7 @@ Covered in §4.3. The tradeoff is stated as a range rather than a point because 
 
 ### Decision 5: shard by tenant hash, accepting skew
 
-Round-robin sharding is uniform and wrong: it breaks per-tenant ordering. Tenant-hash sharding preserves ordering and accepts skew. The alternative that gets both — a per-tenant batch keyed by a map — was rejected because 500 tenants means 500 partially filled slabs (500 x 2 MiB = 1 GiB of live heap) and 500 flush timers. Sixteen shards with skew is the cheaper correct answer. The bound to watch is a single tenant exceeding ~40% of volume, at which point that shard's batches fill faster than the flush pool can drain them and the correct fix is a dedicated shard for that tenant, not more shards for everyone.
+Round-robin sharding is uniform and wrong: it breaks per-tenant ordering. Tenant-hash sharding, with each shard tied to one flusher (§4.2), preserves ordering and accepts skew. The alternative that gets both — a per-tenant batch keyed by a map — was rejected because 500 tenants means 500 partially filled slabs (500 x 2 MiB = 1 GiB of live heap) and 500 flush timers. Sixteen shards with skew is the cheaper correct answer. The bound to watch is a single tenant exceeding ~40% of volume, at which point that shard's batches fill faster than its flusher can drain them and the correct fix is a dedicated shard for that tenant, not more shards for everyone.
 
 ---
 
@@ -818,7 +820,7 @@ Queue depth is the leading indicator and everything else is confirmation. It ris
 ### Runbook: queue depth climbing
 
 1. Is the drain rate down or the arrival rate up? Compare `events_accepted_total` rate against `batches_produced_total` x batch size. If arrival is up, this is a capacity event; if drain is down, it is a downstream event.
-2. If drain is down: check Kafka produce p99. The flush pool is 8 goroutines sized for a 40 ms p99 (§2). At a 200 ms p99 the pool's effective capacity is 8/0.200 = 40 batches/s against the 100 needed. **Raising `flushWorkers` is the correct temporary mitigation and is a flag, not a redeploy** — but each extra flusher holds a 2 MiB batch, so 64 flushers is 128 MiB of live heap.
+2. If drain is down: check Kafka produce p99. The flush pool is 8 goroutines sized for a 40 ms p99 (§2). At a 200 ms p99 the pool's effective capacity is 8/0.200 = 40 batches/s against the 100 needed. **Raising `flushWorkers` is the correct temporary mitigation and is a flag, not a redeploy** — but only up to 16, one flusher per shard. That gives 16/0.200 = 80 batches/s and adds 32 MiB of slabs to the live heap.
 3. If arrival is up: confirm the admission gate is shedding, and confirm it is shedding the *right* tenant. A single tenant at 40% of volume with a hot shard is the §4.3 skew failure.
 
 ### Runbook: GC CPU fraction over 15%
@@ -846,7 +848,7 @@ GODEBUG=madvdontneed=1       # return freed pages to the OS eagerly; makes RSS
 
 **The `sync.Pool` that only ever grew.** Read buffers were pooled with `bufPool.Put(&b)` and no size check. Bodies were normally 4 KiB, but a nightly bulk import sent 6 MiB bodies. Each of those grew a pooled buffer to 8 MiB, and the pool retained them (a `sync.Pool` clears on GC, but with the zero-allocation hot path the collector ran 0.31 times a second, so retention was seconds). RSS climbed from 1.7 GiB to 3.4 GiB every night at 02:00 and fell back by 02:30. **Impact: three weeks of a nightly RSS alert diagnosed as a leak.** The fix is the four-line cap in §4.1 — refuse to pool anything above 128 KiB — and it dropped peak RSS by 1.7 GiB.
 
-**The `unsafe.String` corruption in §4.1.** Shipped, passed CI, passed `-race`, ran clean in staging at 2,000 events/second. At 500,000/second in production, roughly 1 event in 12,000 arrived with a `tenant_id` composed of fragments of a later event. **Impact: 3.5 million misattributed events over 9 hours, a billing reconciliation that took two engineers four days, and a customer-visible credit.** `-race` does not help — this is not a data race, it is a lifetime bug, and Go has no tool that finds it. The only defence is the named ownership boundary.
+**The `unsafe.String` corruption in §4.1.** Shipped, passed CI, passed `-race`, ran clean in staging at 2,000 events/second. At 500,000/second in production, roughly 1 event in 12,000 arrived with a `tenant_id` composed of fragments of a later event. **Impact: 1.35 million misattributed events over 9 hours, a billing reconciliation that took two engineers four days, and a customer-visible credit.** `-race` does not help — this is not a data race, it is a lifetime bug, and Go has no tool that finds it. The only defence is the named ownership boundary.
 
 **The unbounded channel that was "just a buffer".** An early version used `make(chan frameRef, 0)` and someone replaced it with an unbuffered-to-unbounded slice-backed queue to "smooth out spikes". During a 4-minute Kafka leader election the queue grew to 41 million events. The process did not OOM — `GOMEMLIMIT` held — but every event written during those 4 minutes reached Kafka **82 seconds** after it was accepted, and the downstream alerting pipeline fired 11 false pages for metrics that were merely late. **Impact: 4 minutes of downstream degradation turned into 90 minutes of alert noise.** The bounded queue in §4.5 turns the same incident into 340,000 counted 429s and zero staleness.
 
@@ -871,7 +873,7 @@ GODEBUG=madvdontneed=1       # return freed pages to the OS eagerly; makes RSS
 | Decoded event (stack) | 0 | 0 | Reused `scratch`, never escapes |
 | Ingest queue slot | 400 | 13 MiB | 32,768 slots |
 | Shard slab | 400 | 32 MiB | 16 x 2 MiB |
-| Sealed batches in flight | 400 | 32 MiB | 16 slabs, one per in-flight flush |
+| Sealed batches in flight | 400 | 32 MiB | 16 slabs: 8 waiting, 8 being produced |
 | Kafka client internal buffers | - | ~180 MiB | `franz-go` producer, lz4 |
 | Tenant intern table | - | under 1 MiB | 500 handles |
 | **Live heap total** | | **~260 MiB** | |
@@ -886,18 +888,18 @@ The gap between a 260 MiB live heap and a 1.7 GiB RSS is the part that surprises
 ```
 Component                          core-sec/sec   % of 16 vCPU
   TLS + HTTP + gzip                    2.10          13.1%
-  Decode + validate (188 ns/event)     0.094          0.6%
-  Full hot path (1,410 ns/event)       0.705          4.4%
+  Hot path to the shard (1,410 ns)     0.705          4.4%
+    of which decode + validate (188)  (0.094)        (0.6%)
   Shard append + routing               0.30           1.9%
   Kafka produce (compression, syscall) 1.85          11.6%
   Metrics, logging, pprof              0.22           1.4%
   Garbage collection                   0.096          0.6%
   Runtime, netpoll, scheduler          0.51           3.2%
                                      --------       -------
-  Total                                5.79          36.2%
+  Total                                5.78          36.1%
 
-  Headroom at 500k/s: 63.8%
-  Extrapolated ceiling: 500k / 0.362 = 1.38 M events/sec (CPU-bound)
+  Headroom at 500k/s: 63.9%
+  Extrapolated ceiling: 500k / 0.361 = 1.38 M events/sec (CPU-bound)
 ```
 
 CPU is not the binding constraint; the ceiling is elsewhere. At 750k/s the burst target, CPU reaches 54%, queue depth's steady state rises to about 4,500, and the binding constraint becomes the Kafka produce path, which is why the flush pool's sizing is the number that gets re-derived when the SLO changes.
@@ -930,7 +932,7 @@ At mark assist, not at GC CPU. GC CPU fraction measures what the dedicated mark 
 
 **Q: Walk me through why an unbounded channel is worse than a bounded one that rejects, using numbers.**
 
-With ingress at 500k/s and a downstream absorbing 400k/s, the deficit is 100k events/s. At ~420 bytes retained per event that is 42 MB/s of heap growth, so from a 200 MiB baseline you reach a 3.3 GiB `GOMEMLIMIT` in 77 seconds. But the latency fails first: by Little's Law, after 60 seconds the queue holds 6 million events and the wait is 6,000,000 / 400,000 = 15 seconds against a 250 ms freshness SLO. So the service is silently violating its contract 17 seconds before it visibly dies, and the accept latency stays fast the whole time because accepting into an unbounded queue is always fast. A bounded queue at 32,768 — sized as `lambda x W` for a 50 ms tolerance — converts the same incident into counted, attributed 429s with no staleness. The unbounded channel does not remove backpressure; it hides it and then converts it into a crash.
+With ingress at 500k/s and a downstream absorbing 400k/s, the deficit is 100k events/s. At ~420 bytes retained per event that is 42 MB/s of heap growth, so from a 200 MiB baseline you reach a 3.3 GiB `GOMEMLIMIT` in 77 seconds. But the latency fails first: by Little's Law, after 60 seconds the queue holds 6 million events and the wait is 6,000,000 / 400,000 = 15 seconds against a 250 ms freshness SLO. So the service is silently violating its contract 17 seconds before it reaches its memory limit, and the accept latency stays fast the whole time because accepting into an unbounded queue is always fast. A bounded queue at 32,768 — `lambda x W` for a 50 ms tolerance, rounded up — converts the same incident into counted, attributed 429s with no staleness. The unbounded channel does not remove backpressure; it hides it and then converts it into a crash.
 
 **Q: How do you choose the number of shards for a sharded batcher? Give me the arithmetic in both directions.**
 
@@ -950,7 +952,7 @@ No, and treating it as such is the most common `GOMEMLIMIT` mistake. It clamps t
 
 **Q: How do you size a worker pool in Go?**
 
-By asking what the pool is bounded by, which is two different questions. For CPU-bound work the ceiling is `GOMAXPROCS` — more runnable goroutines than Ps adds scheduler churn, stack memory and GC root-scan work for zero parallelism, and since 1.25 `GOMAXPROCS` already respects the cgroup CPU limit so it is the right ceiling in a container. For I/O-bound work `GOMAXPROCS` is a coincidence; the size comes from Little's Law over the measured service time: `L = lambda x W`. Here that is 100 batches/s times a 40 ms measured Kafka p99 = 4 concurrent, doubled to 8 for the p99.9. And the pool being a bottleneck when the downstream slows is a feature, not a bug — it is the link in the backpressure chain that reaches the admission gate.
+By asking what the pool is bounded by, which is two different questions. For CPU-bound work the ceiling is `GOMAXPROCS` — more runnable goroutines than Ps adds scheduler churn, stack memory and GC root-scan work for zero parallelism, and since 1.25 `GOMAXPROCS` already respects the cgroup CPU limit so it is the right ceiling in a container. For I/O-bound work `GOMAXPROCS` is a coincidence; the size comes from Little's Law over the measured service time: `L = lambda x W`. Here that is 100 batches/s times a 40 ms measured Kafka p99 = 4 concurrent, doubled to 8 so that slower produces still keep up. And the pool being a bottleneck when the downstream slows is a feature, not a bug — it is the link in the backpressure chain that reaches the admission gate.
 
 **Q: Design the shutdown sequence and tell me what each ordering constraint protects against.**
 
@@ -958,11 +960,11 @@ Four phases. Stop accepting (`http.Shutdown`), which closes listeners and waits 
 
 **Q: When is a hand-rolled JSON scanner with `unsafe` the right call, and when is it malpractice?**
 
-Price it. The scanner is 188 ns/op and 0 allocations against `encoding/json/v2`'s 610 ns and 3 allocations. The difference is 422 ns per event, which at 500,000/s is 0.21 core-seconds per second — an eighth of a vCPU, permanently — in exchange for 240 lines of pointer arithmetic carrying a lifetime hazard that no tool detects. At 500k/s that trade is defensible if the code is fuzzed against the stdlib as an oracle and every parse boundary documents its aliasing lifetime. At 50,000/s the same trade buys 0.021 core-seconds and it is malpractice. Stating the crossover is the answer; naming a winner is not.
+Price it. The scanner is 188 ns/op and 0 allocations against `encoding/json/v2`'s 610 ns and 3 allocations. The difference is 422 ns per event, which at 500,000/s is 0.21 core-seconds per second — a fifth of a vCPU, permanently — in exchange for 240 lines of pointer arithmetic carrying a lifetime hazard that no tool detects. At 500k/s that trade is defensible if the code is fuzzed against the stdlib as an oracle and every parse boundary documents its aliasing lifetime. At 50,000/s the same trade buys 0.021 core-seconds and it is malpractice. Stating the crossover is the answer; naming a winner is not.
 
 **Q: Your service must survive a 60-second downstream stall. Enumerate every mechanism that has to be right.**
 
-Five, and they are a chain. The bounded queue caps in-flight events at 32,768 so the heap cannot grow without limit. The admission gate sheds with a counted per-tenant 429 once the queue is full, so overload is attributed rather than smeared across every tenant. `GOMEMLIMIT` at 80% of the cgroup limit means that even if something upstream of those two is wrong, the process degrades instead of being `OOMKilled`. The flush pool being a fixed 8 means a slow downstream propagates back into the shards rather than spawning unbounded goroutines each holding a 2 MiB batch. And liveness must be a cheap separate handler with a generous timeout, because a service correctly degrading under a stall will fail a tight probe and get restarted into the same stall — which is how a 6-minute broker problem becomes a 40-minute crash loop.
+Five, and they are a chain. The bounded queue caps in-flight events at 32,768 so the heap cannot grow without limit. The admission gate sheds with a counted per-tenant 429 once the queue is full, so overload is attributed rather than smeared across every tenant. `GOMEMLIMIT` at 80% of the cgroup limit means that even if something upstream of those two is wrong, the process degrades instead of being `OOMKilled`. The flush pool being a fixed 8 with short channels means a slow downstream propagates back into the shards rather than spawning unbounded goroutines each holding a 2 MiB batch. And liveness must be a cheap separate handler with a generous timeout, because a service correctly degrading under a stall will fail a tight probe and get restarted into the same stall — which is how a 6-minute broker problem becomes a 40-minute crash loop.
 
 **Q: What does the profiling loop look like, concretely, and which tool answers which question?**
 

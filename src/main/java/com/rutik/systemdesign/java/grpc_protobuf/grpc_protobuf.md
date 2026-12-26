@@ -225,7 +225,7 @@ sequenceDiagram
         Client->>Server: message
         Server-->>Client: message
     end
-    Note over Client,Server: no head-of-line blocking between streams, each has its own flow-control window
+    Note over Client,Server: no HTTP-level head-of-line blocking between streams, each has its own flow-control window
 ```
 Three independent gRPC calls — unary, server-streaming, bidirectional — multiplex
 over one HTTP/2 connection as separate streams with independent flow control.
@@ -437,8 +437,8 @@ ids and auth tokens ride, analogous to HTTP headers.
 | Add a new field with a new number | Yes | Old code ignores unknown fields; new code reads default if absent |
 | Rename a field (same number) | Yes | Name is not on the wire |
 | Remove a field | Yes if you `reserve` the number | Prevents future reuse |
-| **Reuse a deleted field's number** | **No** | Old data decodes new field as garbage |
-| Change a field's type (e.g. int32→string) | No (mostly) | Wire type differs → decode error/garbage |
+| **Reuse a deleted field's number** | **No** | Old data decodes the new field as garbage (same wire type), or the value silently goes missing (different wire type) |
+| Change a field's type (e.g. int32→string) | No (mostly) | Wire type differs → the old value is skipped as an unknown field and the new field reads as its default |
 | int32 ↔ int64 ↔ bool ↔ uint32 (all varint) | Sometimes | Same varint wire type, but value truncation risk |
 | Change field number | No | It is a different field |
 
@@ -594,7 +594,7 @@ Server server = NettyServerBuilder.forPort(50051)
 - **Netflix** — moved much internal service-to-service communication to gRPC for the
   typed contracts and bidi streaming; ties into their service mesh.
 - **Kubernetes / etcd** — the entire etcd API and many K8s components speak gRPC;
-  `kubectl`'s watch is a server-streaming RPC.
+  an etcd watch is a streaming RPC (`kubectl`'s own watch is plain HTTP streaming).
 - **CockroachDB / TiKV** — node-to-node communication is gRPC streaming.
 - **gRPC-Web + Envoy** — because browsers cannot speak raw HTTP/2 trailers, Envoy
   translates gRPC-Web (over HTTP/1.1/2) to backend gRPC — the standard answer to
@@ -662,8 +662,9 @@ independent of the RPC layer.
    when you must distinguish unset from default.
 
 6. **Giant unary instead of streaming.** Returning a 200 MB list in one unary
-   message blew past the default 4 MB max message size and OOM'd. *Fix:* server
-   streaming pages results instead of one huge message.
+   message blew past the default 4 MB max message size, and OOM'd once the limit was
+   raised. *Fix:* server streaming pages results instead of one huge message, as long
+   as the server only writes while `isReady()` is true (pitfall 9).
 
 7. **Forgetting blocking stubs can't stream client/bidi.** Reaching for the blocking
    stub then discovering it cannot do client-streaming. *Fix:* use the async stub for
@@ -719,7 +720,8 @@ obvious. Raising the limit does not remove the memory; it just moves the failure
 
   server streaming, 1 MB chunks
     messages       = ceil(200 MB / 1 MB) = 200 messages
-    peak memory    = 1 MB per call, regardless of the 200 MB total
+    peak memory    = ~1 MB per call, regardless of the 200 MB total
+                     (if the server writes only while isReady() is true)
     10 concurrent callers = 10 x 1 MB = 10 MB
     -> 200x less peak memory, and the client can start processing message 1
        before message 200 exists
@@ -778,11 +780,12 @@ connection — e.g. chat). All four are HTTP/2 streams differing only in how man
 messages flow in each direction.
 
 **Q: How does gRPC use HTTP/2, and why does that matter?**
-**Short:** Each gRPC call is an HTTP/2 stream, letting many calls multiplex over one TCP connection without head-of-line blocking.
+**Short:** Each gRPC call is an HTTP/2 stream, so many calls share one TCP connection and a slow call does not block the others.
 
 Each gRPC call is an HTTP/2 stream, and many streams multiplex over a single TCP
-connection with independent flow-control windows and no head-of-line blocking
-between them. This is what makes streaming and high concurrency cheap — you do not
+connection with independent flow-control windows and no HTTP-level head-of-line
+blocking between them (a lost TCP packet still stalls every stream on the
+connection). This is what makes streaming and high concurrency cheap — you do not
 need a connection per concurrent call as you effectively do with HTTP/1.1. It also
 means gRPC requires end-to-end HTTP/2 support, which is why browsers (no raw HTTP/2
 trailer access) need gRPC-Web via a proxy.
@@ -1003,7 +1006,7 @@ maximum bytes.
 **Problem.** A catalog service served three internal consumers over REST/JSON. At
 peak, JSON (de)serialization dominated CPU, payloads were large, and a new
 recommendations team needed a *live stream* of price changes — awkward over REST
-(they were polling every 2s, hammering the service). The team migrated to gRPC.
+(they were polling every 2s, so a price could be 2s old). The team migrated to gRPC.
 
 **Requirements.**
 - Cut serialization CPU and payload size for the high-volume `GetProduct` path.
@@ -1043,8 +1046,9 @@ message Product {
   int64 id = 1; string name = 2; int64 price_cents = 3;
   bool on_sale = 4;            // <- number 4 was once 'currency' (a string)
 }
-// Old Go clients still sent a string into field 4; new Java servers read it
-// as a bool -> garbage decode, intermittent wrong "on_sale" flags.
+// Old Go clients still sent a string into field 4; new Java servers expect a
+// bool there. The wire type differs, so the parser sets the value aside as an
+// unknown field: on_sale reads false, with no error -> wrong "on_sale" flags.
 
 // FIXED: reserve the retired number, give the new field a fresh number
 message Product {
@@ -1059,14 +1063,13 @@ message Product {
 - Serialization CPU on the hot path dropped enough to remove **2 of 8** service
   instances at the same traffic.
 - Recommendations polling (every 2s from 12 workers) was replaced by a single
-  `WatchPrices` stream per worker — peak request rate on the catalog service fell by
-  an order of magnitude, and price-change propagation latency went from up-to-2s to
-  sub-100ms.
+  `WatchPrices` stream per worker: the 6 polls per second are gone, and
+  price-change propagation latency went from up-to-2s to sub-100ms.
 - The reserved-number discipline (enforced by `buf breaking` in CI) prevented any
   repeat of the staging corruption after it was caught.
 
 **What the formula is telling you.** "Two independent wins are stacked here — each request
-got ~4.5x smaller, and the number of requests collapsed because polling was replaced by a
+got ~4.5x smaller, and the poll requests disappeared because polling was replaced by a
 push stream — so the bandwidth reduction is the product of the two, not the sum."
 
 Separating them matters when you argue the migration. The payload win is protobuf; the

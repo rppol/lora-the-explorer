@@ -652,7 +652,7 @@ A team was surprised to find their singleton getting duplicated after cache seri
 A payment service logged only `e.getMessage()` (no stack trace) to save log volume. On JDK 11 every NPE appeared as the useless line `NPE: null`. After the move to JDK 17 the same log line read `Cannot invoke "com.acme.Card.getToken()" because the return value of "com.acme.Wallet.primaryCard()" is null`, which pinned a week-old intermittent failure to wallets with no primary card in one deploy. The same upgrade exposed the flip side: a REST error mapper that echoed `e.getMessage()` to clients started returning internal class and method names. **Fix**: log the full exception server-side, return a generic error body, and never forward `getMessage()` of an unexpected exception to a caller.
 
 ### War Story 5: `serialVersionUID` mismatch
-After adding a field to a serialized class without updating `serialVersionUID`, the deserialization of stored data threw `InvalidClassException`. **Fix**: Always declare `private static final long serialVersionUID = 1L;` (or IDE-generated UID) and follow versioning discipline when changing serialized classes.
+A serialized class declared no `serialVersionUID`, so the JVM computed one from the class itself. After a field was added the computed value changed, and the deserialization of stored data threw `InvalidClassException`. **Fix**: Always declare `private static final long serialVersionUID = 1L;` (or IDE-generated UID) and follow versioning discipline when changing serialized classes: keep the UID for a compatible change such as an added field (old data gives it the default value), and change it only when old data must be refused.
 
 ---
 
@@ -740,9 +740,9 @@ After an object is deserialized, if it defines a `readResolve()` method, the JVM
 The Decorator pattern adds behavior to objects by wrapping them in objects with the same interface. Java I/O is built on it: `InputStream` is the component; `FileInputStream` is the concrete component; `BufferedInputStream`, `DataInputStream`, `CipherInputStream` are decorators that each wrap an `InputStream` and add a capability (buffering, primitive reading, encryption). Example: `new BufferedReader(new InputStreamReader(new FileInputStream("file.txt"), "UTF-8"))` — 3 decorators stacked to give buffered, charset-decoded, file-backed character reading.
 
 **Q12: When would you use NIO.2 `WatchService`?**
-**Short:** WatchService gives OS-level filesystem change notifications, avoiding the overhead of polling for changes.
+**Short:** WatchService gives OS-level filesystem change notifications on Linux and Windows, so your code needs no polling loop.
 
-`WatchService` provides OS-level filesystem change notifications (inotify on Linux, FSEvents on macOS, ReadDirectoryChangesW on Windows) — more efficient than polling. Use it for: hot-reloading configuration files without restart; monitoring upload directories for new files; log rotation detection; build tool file watchers (IDE hot reload). Example: `path.register(watcher, ENTRY_CREATE, ENTRY_MODIFY)` then `watcher.take()` blocks until a change, processes events, resets the key, and loops.
+`WatchService` provides OS-level filesystem change notifications (inotify on Linux, ReadDirectoryChangesW on Windows) — more efficient than polling. On macOS the JDK itself polls the directory every 2 seconds, so events arrive late there. Use it for: hot-reloading configuration files without restart; monitoring upload directories for new files; log rotation detection; build tool file watchers (IDE hot reload). Example: `path.register(watcher, ENTRY_CREATE, ENTRY_MODIFY)` then `watcher.take()` blocks until a change, processes events, resets the key, and loops.
 
 **Q13: What is the difference between `Files.copy()` and manually copying with streams?**
 **Short:** Files.copy() uses a kernel-space copy on Linux, avoiding the user-space buffering of manual stream copying.
@@ -831,10 +831,10 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     OP(["operator updates config.properties\n(atomic rename)"]) --> TAKE["WatchService.take()\nper instance"]
-    TAKE --> DEBOUNCE["debounce 200ms\ncoalesces N MODIFY events into 1 reload"]
+    TAKE --> DEBOUNCE["debounce 200ms\ncoalesces N events into 1 reload"]
     DEBOUNCE --> RELOAD["reload + parse"]
     RELOAD -->|success| SWAP["volatile swap of\nProperties reference"]
-    RELOAD -->|ConfigParseException| KEEP["keep old config, alarm,\ndo NOT swap"]
+    RELOAD -->|ConfigException| KEEP["keep old config, alarm,\ndo NOT swap"]
 
     class OP io
     class TAKE,DEBOUNCE mathOp
@@ -880,7 +880,9 @@ public final class ConfigWatcher implements AutoCloseable {
         this.file = file;
         this.config = load(file);
         this.watcher = FileSystems.getDefault().newWatchService();
-        file.getParent().register(watcher, StandardWatchEventKinds.ENTRY_MODIFY);
+        file.getParent().register(watcher,
+                StandardWatchEventKinds.ENTRY_CREATE,          // an atomic rename arrives as CREATE
+                StandardWatchEventKinds.ENTRY_MODIFY);
         this.loop = Thread.ofVirtual().start(this::watchLoop);
     }
 
@@ -895,8 +897,8 @@ public final class ConfigWatcher implements AutoCloseable {
                         .anyMatch(ev -> file.getFileName().equals(ev.context()));
                 if (changed) {
                     try { config = load(file); }               // atomic reference swap on success
-                    catch (ConfigParseException pe) {
-                        log.error("Reload {} failed; keeping previous config", pe.code(), pe);
+                    catch (ConfigException ce) {               // not found OR not parseable
+                        log.error("Reload {} failed; keeping previous config", ce.code(), ce);
                         // do NOT swap: a bad file must not blank out live config
                     }
                 }
@@ -911,7 +913,7 @@ public final class ConfigWatcher implements AutoCloseable {
             p.load(in);
         } catch (NoSuchFileException e) {
             throw new ConfigNotFoundException(path.toString());
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {   // IAE: malformed Unicode escape
             throw new ConfigParseException("Cannot read " + path, e);  // chain the cause
         }
         return p;
@@ -944,7 +946,7 @@ throw new ConfigParseException("load failed", e);  // FIX: cause preserved, full
 
 ### Interview Discussion Points
 
-**Why does saving a file fire multiple `MODIFY` events, and how do you handle it?** Editors and OS buffers flush in chunks, and an atomic save (write temp + rename) can produce several `ENTRY_MODIFY`/`ENTRY_CREATE` events. Debouncing (coalesce events within a short window, e.g. 200ms, then reload once) prevents reloading mid-write and avoids redundant parses.
+**Why does saving a file fire multiple `MODIFY` events, and how do you handle it?** Editors and OS buffers flush in chunks, and an atomic save (write temp + rename) can produce several `ENTRY_MODIFY`/`ENTRY_CREATE` events. Debouncing (coalesce events within a short window, e.g. 200ms, then reload once) avoids redundant parses and makes a reload in the middle of a write unlikely. Only the atomic save rules it out: a half-written properties file usually parses without an error.
 
 **When should an exception be checked vs unchecked?** Checked for recoverable conditions the caller is expected to handle (e.g. `IOException`); unchecked for programming errors or unrecoverable domain failures. Here `ConfigException` is unchecked because a misconfigured file is not something each call site can sensibly recover from — it is logged and the old config is retained.
 

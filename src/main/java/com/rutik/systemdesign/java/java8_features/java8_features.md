@@ -536,7 +536,7 @@ Intermediate operations are lazy, return a new `Stream`, and don't trigger compu
 **Q8: When should you avoid streams and prefer a regular for-loop?**
 **Short:** Prefer a for-loop over streams for hot paths with tiny collections or complex control flow like break and continue.
 
-(1) Hot paths with very small collections — stream pipeline overhead (lambda dispatch, boxing for primitives) can dominate. (2) Complex control flow requiring `break`, `continue`, or checked exception propagation. (3) Multiple side effects or mutations needed per element. (4) Code that's clearer as imperative (sometimes a for-loop is simply more readable). Rule of thumb: for collections under ~50 elements in hot paths, measure with JMH — streams are often comparable but occasionally slower.
+(1) Hot paths with very small collections — stream pipeline overhead (lambda dispatch, boxing for primitives) can dominate. (2) Complex control flow requiring `break`, `continue`, or checked exception propagation. (3) Multiple side effects or mutations needed per element. (4) Code that's clearer as imperative (sometimes a for-loop is simply more readable). Rule of thumb: for collections under ~100 elements in hot paths, measure with JMH — streams are often comparable but occasionally slower.
 
 **Q9: What is the difference between `orElse()` and `orElseGet()`?**
 **Short:** orElse() always evaluates its argument, while orElseGet() only invokes its supplier when the Optional is empty.
@@ -672,7 +672,7 @@ record Profile(String userId, Address address, String country) {}
 String zip;
 if (profile != null && profile.address() != null
         && profile.address().city() != null) {
-    zip = profile.address().zipCode();      // still NPE if address present but zip null
+    zip = profile.address().zipCode();      // no NPE here, but zip is null if the address has none
 } else {
     zip = "UNKNOWN";
 }

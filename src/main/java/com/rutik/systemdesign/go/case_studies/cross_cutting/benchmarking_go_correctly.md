@@ -190,10 +190,10 @@ b.SetBytes(n)     // adds an MB/s column, for throughput-shaped work
 b.ReportMetric(v, "frames/op")  // any custom unit
 ```
 
-**`StopTimer` and `StartTimer` each call `runtime.ReadMemStats`, which stops the world.** That is not a figure of speech: the pair exists to keep the allocation counters accurate across the paused region, and `ReadMemStats` requires a stop-the-world to get a consistent view of the heap. Calling them once per benchmark is free. Calling them *inside the loop* performs a stop-the-world per iteration, which typically costs far more than whatever you were trying to exclude and produces a number that is mostly `ReadMemStats`.
+**`StopTimer` and `StartTimer` each call `runtime.ReadMemStats`, which stops the world.** That is not a figure of speech: the pair exists to keep the allocation counters accurate across the paused region, and `ReadMemStats` requires a stop-the-world to get a consistent view of the heap. Calling them once per benchmark is free. Calling them *inside the loop* performs two stop-the-worlds per iteration. The clock is off during the reads, so they do not show in `ns/op`, but they show on your watch: on an Apple M5 a 5 ns function took about 44 us of real time per iteration, so a default 1-second benchmark would run for many minutes. The number suffers too. Reading the clock around every call, on caches the pause has just disturbed, turned those 5 ns into 32 ns/op.
 
 ```go
-// BROKEN -- a stop-the-world on every one of a million iterations.
+// BROKEN -- two stop-the-worlds on every one of a million iterations.
 for i := 0; i < b.N; i++ {
     b.StopTimer()
     input := makeInput(i)
@@ -270,9 +270,9 @@ Parse-16          688.0 ± 0%      96.00 ± 0%  -86.05% (p=0.000 n=10)
 Parse-16          12.00 ± 0%    3.000 ± 0%  -75.00% (p=0.000 n=10)
 ```
 
-Read it in this order. The **`± %`** is the run-to-run variation within each group — anything above about 5% means the machine was noisy and the comparison is weak regardless of the p-value. The **delta** is the median-to-median change. The **p-value** comes from a Mann-Whitney U test, a rank-based test that makes no normality assumption, which suits benchmark data because timing distributions are right-skewed. **`~` means benchstat could not distinguish the two groups**, which is a result, not a missing result: `ParseSmall` genuinely did not change.
+Read it in this order. The **`± %`** is the run-to-run variation within each group — anything above about 5% means the machine was noisy and the comparison is weak regardless of the p-value. The **delta** is the median-to-median change. The **p-value** comes from a Mann-Whitney U test, a rank-based test that makes no normality assumption, which suits benchmark data because timing distributions are right-skewed. **`~` means benchstat could not distinguish the two groups**, which is a result, not a missing result: these runs show no change in `ParseSmall`.
 
-`-count=10` is the working minimum. benchstat warns below six samples because the U test cannot reach p < 0.05 with fewer, no matter how large the difference. For a change you expect to be small, `-count=20` and `-benchtime=5s` is a cheap way to buy resolution.
+`-count=10` is the working minimum. Below six samples benchstat warns that it cannot give a 95% confidence interval, and below four the U test cannot reach p < 0.05, no matter how large the difference. For a change you expect to be small, `-count=20` and `-benchtime=5s` is a cheap way to buy resolution.
 
 The statistical machinery — why a rank test, what a p-value is and is not, why you should run an A/A comparison of the baseline against itself before trusting any A/B — is covered in [Backend: Benchmarking Methodology](../../../backend/benchmarking_methodology/benchmarking_methodology.md). The one Go-specific thing worth adding: **run the A/A test.** Save two baselines from the unchanged code and `benchstat` them against each other. If that comparison shows a significant difference, your machine is lying and no A/B on it will mean anything.
 
@@ -450,7 +450,7 @@ func BenchmarkParse(b *testing.B) {
 
 Production calls `Parse` and uses the result locally, where escape analysis keeps it on the stack. The benchmark reports an allocation, someone spends a day removing it, and the service does not change. Confirm with `go test -bench=Parse -gcflags=-m 2>&1 | grep escapes` and compare against the same output for the real call site — details in [Escape Analysis and Performance](../../escape_analysis_and_performance/escape_analysis_and_performance.md). `b.Loop` avoids this entirely: it keeps results alive without forcing them to the heap.
 
-**`StopTimer` inside the loop.** Covered in §6.3. Each call is a stop-the-world `runtime.ReadMemStats`. A benchmark structured this way was measured at 340 ns/op where the function itself took 12 ns; the other 328 ns was the timer API. It looks like careful methodology and it is the opposite.
+**`StopTimer` inside the loop.** Covered in §6.3. Each call is a stop-the-world `runtime.ReadMemStats`. A benchmark structured this way read 32 ns/op where the function itself took 5 ns, and it spent about 44 us of real time on each iteration. It looks like careful methodology and it is the opposite.
 
 **A single run treated as a result.** A 6% improvement from one `go test -bench` on a laptop is indistinguishable from the laptop having warmed up. The A/A test in §6.5 is the cheap way to find out how much your machine lies before you trust it about anything.
 
@@ -502,11 +502,11 @@ Three things. It prevents dead-code elimination of the value under test, which p
 
 **Q: Why is a single benchmark run meaningless, and what do you do instead?**
 
-Run-to-run variance on ordinary hardware is routinely 5-15%, which is larger than most changes worth shipping, so a single run cannot distinguish a genuine 4% improvement from the CPU having warmed up. Run with `-count=10` on both sides and compare with `benchstat`, which reports the median for each group, a `± %` variation, the delta, and a p-value from a Mann-Whitney U test — a rank-based test, chosen because benchmark timing distributions are right-skewed and not normal. When benchstat prints `~` it means it could not distinguish the two groups, and that is a result rather than a missing one. Ten is the working minimum because the U test cannot reach p below 0.05 with fewer than about six samples regardless of effect size. Before trusting any A/B, run an A/A: save two baselines from unchanged code and compare them. If that shows a significant difference, the machine is lying and nothing measured on it means anything.
+Run-to-run variance on ordinary hardware is routinely 5-15%, which is larger than most changes worth shipping, so a single run cannot distinguish a genuine 4% improvement from the CPU having warmed up. Run with `-count=10` on both sides and compare with `benchstat`, which reports the median for each group, a `± %` variation, the delta, and a p-value from a Mann-Whitney U test — a rank-based test, chosen because benchmark timing distributions are right-skewed and not normal. When benchstat prints `~` it means it could not distinguish the two groups, and that is a result rather than a missing one. Ten is the working minimum because benchstat needs six samples for its 95% confidence interval, and the U test cannot reach p below 0.05 with fewer than four, regardless of effect size. Before trusting any A/B, run an A/A: save two baselines from unchanged code and compare them. If that shows a significant difference, the machine is lying and nothing measured on it means anything.
 
 **Q: Explain why `b.StopTimer` inside a loop is a serious mistake.**
 
-Because `StopTimer` and `StartTimer` each call `runtime.ReadMemStats`, which stops the world. They do that so the allocation counters stay accurate across the paused region, which is correct behaviour and is free when called once per benchmark. Called once per iteration, it performs a stop-the-world per iteration, and the measurement becomes mostly `ReadMemStats` — one case measured 340 ns/op for a function that takes 12 ns. The shape it looks like careful methodology and is not. The fix is structural: whatever you wanted to exclude belongs outside the loop. Pre-generate a ring of a few hundred inputs before the loop and cycle through them, which also defeats the perfect branch prediction a single repeated input would otherwise give you.
+Because `StopTimer` and `StartTimer` each call `runtime.ReadMemStats`, which stops the world. They do that so the allocation counters stay accurate across the paused region, which is correct behaviour and is free when called once per benchmark. Called inside the loop, the pair performs two stop-the-worlds per iteration. The clock is off during those reads, so the run takes minutes of real time for one second of measured time, and the clock reads and cold caches still inflate the result: a function that takes 5 ns measured 32 ns/op. The shape it looks like careful methodology and is not. The fix is structural: whatever you wanted to exclude belongs outside the loop. Pre-generate a ring of a few hundred inputs before the loop and cycle through them, which also defeats the perfect branch prediction a single repeated input would otherwise give you.
 
 **Q: Your benchmark shows one allocation per operation and the production call site shows zero. How is that possible?**
 
@@ -687,7 +687,7 @@ At 500,000 events/second, core-seconds per second of decode:
   scanner_unsafe  500,000 x   188 ns = 0.094   ( 0.6%)
 
 The scanner saves 0.211 core-seconds/second over encoding/json/v2 --
-one eighth of a vCPU, permanently -- in exchange for ~240 lines of pointer
+one fifth of a vCPU, permanently -- in exchange for ~240 lines of pointer
 arithmetic carrying a lifetime hazard no Go tool can detect.
 
 At 50,000 events/second the same choice saves 0.021 core-seconds/second.

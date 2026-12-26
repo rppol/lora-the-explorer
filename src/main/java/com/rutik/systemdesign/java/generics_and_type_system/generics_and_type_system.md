@@ -20,7 +20,7 @@ The type system also includes annotations (retention, processors), reflection, a
 
 > **One-line analogy**: Generics are like a labeled container — the label (type parameter) tells the compiler what goes in and comes out, but at runtime the label is erased and it's just a plain box.
 
-**Mental model**: The compiler uses type parameters as a lens that makes the code type-safe at the call site. At runtime (after erasure), there is no `ArrayList<String>` — there is only `ArrayList`. The `<String>` constraint was enforced by the compiler, then stripped from the bytecode. This is why you can't do `new T[]`, `instanceof List<String>`, or get the generic type argument of a field at runtime without extra tricks.
+**Mental model**: The compiler uses type parameters as a lens that makes the code type-safe at the call site. At runtime (after erasure), there is no `ArrayList<String>` — there is only `ArrayList`. The `<String>` constraint was enforced by the compiler, then stripped from the bytecode. This is why you can't do `new T[]`, `instanceof List<String>`, or ask a list object for its element type at runtime. Only declarations keep their types: `Field.getGenericType()` can still read `List<String>` from a field.
 
 **Why it matters**: Wildcards and PECS confuse even experienced Java developers. Type erasure causes real bugs (heap pollution, unchecked cast warnings). Bridge methods explain surprising method dispatch behavior. Dynamic proxies power every major Java framework.
 
@@ -208,7 +208,8 @@ static <T> List<T> asList(T... elements) {
     return Arrays.asList(elements);
 }
 // @SafeVarargs: "I promise not to write to the varargs array"
-// Varargs T... creates T[] (actually Object[] due to erasure)
+// Varargs T...: the CALLER creates the array, with the erased T of that call
+//   (asList(1, 2) -> Integer[]; a call from generic code with an unknown T -> Object[])
 // If we stored non-T into elements: heap pollution
 // @SafeVarargs suppresses the unchecked warning
 
@@ -328,7 +329,7 @@ Object[] objects = strings;  // OK — String[] is an Object[]
 objects[0] = "hello";    // OK
 objects[1] = 42;         // ArrayStoreException at RUNTIME
                          // The actual array is String[], but we stored an int through Object[]
-                         // JVM checks the actual component type at runtime via checkcast
+                         // JVM checks the actual component type at runtime, in the aastore instruction
 
 // Generics are INVARIANT: List<String> is NOT a subtype of List<Object>
 List<String> stringList = new ArrayList<>();
@@ -517,7 +518,7 @@ public class BuilderProcessor extends AbstractProcessor {
 - **PECS in Collections API**: `Collections.copy(List<? super T> dest, List<? extends T> src)` — dest is consumer (super), src is producer (extends). You can copy `List<Integer>` into `List<Number>` without a new API.
 - **TypeToken in Gson**: `new TypeToken<List<User>>(){}` tells Gson the concrete generic type for deserialization — works around erasure.
 - **@SafeVarargs in Stream.of()**: `Stream.of(T... values)` — safe because it only reads the array.
-- **Dynamic proxy in Spring AOP**: Every `@Transactional` bean method goes through a JDK proxy that starts/commits/rolls back transactions.
+- **Dynamic proxy in Spring AOP**: Every outside call to a `@Transactional` bean method goes through a proxy (a JDK proxy or a CGLIB subclass) that starts/commits/rolls back transactions.
 - **Lombok**: An annotation processor (`RetentionPolicy.SOURCE`) that generates constructors, getters, builders at compile time — no runtime overhead.
 
 ---
@@ -749,7 +750,7 @@ flowchart LR
 
     OE(["OrderEvent (E)\nOrderPlaced, OrderCancelled"]) --> PUB
     PUB["publish()\nList&lt;? extends E&gt;\nreads: PECS producer"] --> BUS
-    BUS["EventBus&lt;E&gt;\nE extends Event\none CopyOnWriteList\nof consumers per class"] --> SUB
+    BUS["EventBus&lt;E&gt;\nE extends Event\none CopyOnWriteArrayList\nof consumers per bus"] --> SUB
     SUB["subscribe()\nConsumer&lt;? super E&gt;\nwrites: PECS consumer"]
     SUB --> CE(["Consumer&lt;Event&gt;\naccepts OrderEvent: OK"])
     SUB --> CO(["Consumer&lt;Object&gt;\naccepts OrderEvent: OK"])
@@ -853,9 +854,12 @@ class UnsafeBus {
         if (h != null) h.accept(event);   // ClassCastException erupts INSIDE the handler
     }
 }
-// Consumer<String> registered under String.class, then someone publishes
-// a subclass mismatch -> the cast inside the lambda throws, with a stack trace
-// pointing at user code, not at the bus. Hours lost.
+UnsafeBus bus = new UnsafeBus();
+Consumer<String> printLength = s -> System.out.println(s.length());
+bus.subscribe(Integer.class, printLength);   // wrong key for this handler, and it compiles
+bus.publish(1);
+// -> ClassCastException, and the stack trace points at h.accept(event) in publish(),
+// not at the wrong subscribe() call. Hours lost.
 ```
 
 ```java

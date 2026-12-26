@@ -180,7 +180,7 @@ the difference between absorbing a traffic spike and shedding it.
 | Image scanner (Trivy, Grype) on the OS layer | Distro packages | Low on `distroless/static` — there are almost none | Keep it. It is cheap and catches base-image drift |
 | Image scanner on the Go binary | Every module in the buildinfo | **High** — presence, not reachability | Noise. Do not gate a pipeline on it |
 | `govulncheck` on source | Only vulnerable functions reachable from `main` | Very low | The gate. This is the one that blocks a merge |
-| `govulncheck -mode=binary ./app` | Same reachability analysis, from a built binary | Low | For artifacts you did not build yourself |
+| `govulncheck -mode=binary ./app` | Vulnerable functions present in the binary's symbol table, called or not | Low, but higher than source mode | For artifacts you did not build yourself |
 
 ---
 
@@ -223,7 +223,7 @@ xychart-beta
     title "Final image size by runtime base, same 8.9 MB binary"
     x-axis ["golang 1.27", "debian slim", "alpine 3", "distroless static", "scratch"]
     y-axis "Image size in MB" 0 --> 1010
-    bar [1010, 84, 17, 11, 9]
+    bar [1010, 87, 17, 11, 9]
 ```
 
 *The first bar is the mistake — keeping the build image as the runtime image. It is 91x the
@@ -412,9 +412,12 @@ with `git` on `PATH`, the toolchain automatically stamps `vcs.revision`, `vcs.ti
 and the build settings including `-trimpath` and `GOAMD64`.
 
 The failure mode to know: **VCS stamping is silently skipped** if the build directory is not a
-repository, or `git` is absent, or the repo is a shallow clone that the toolchain refuses to
-trust. That last one bites in CI constantly, because `actions/checkout` defaults to depth 1. Set
-`fetch-depth: 0` and `git config --global --add safe.directory` inside the build container.
+repository, or `git` is absent. That bites in CI constantly, because a `.dockerignore` that lists
+`.git` leaves the build container with no repository. The `actions/checkout` default of depth 1
+still stamps the commit, but it fetches no tags, so `git describe --tags` fails until you set
+`fetch-depth: 0`. If another user owns the checkout, the build stops with
+`error obtaining VCS status`, and `git config --global --add safe.directory` inside the build
+container fixes it.
 
 ### 6.5 Reading provenance back out of a shipped binary
 
@@ -446,8 +449,9 @@ external metadata store. It is also what `govulncheck -mode=binary` reads.
 
 A Go build is byte-for-byte reproducible when these are all fixed:
 
-1. **Toolchain version**: pin it with a `toolchain go1.27.2` line in `go.mod`, and let
-   `GOTOOLCHAIN` fetch exactly that. Two different patch releases produce different bytes.
+1. **Toolchain version**: set `GOTOOLCHAIN=go1.27.2` in the build environment. A `toolchain go1.27.2`
+   line in `go.mod` is only a minimum: a newer installed toolchain still wins. Two different patch
+   releases produce different bytes.
 2. **Module content** — `go.sum` guarantees it. This is the part Go gives you for free.
 3. **`-trimpath`** — without it the binary embeds `/home/alice/src/...` and no two machines agree.
 4. **`CGO_ENABLED=0`** — otherwise the host C toolchain leaks into the output.
@@ -583,7 +587,7 @@ produces a perfectly valid `go.sum` entry.
 
 | Variable | Default | What to set it to |
 |----------|---------|-------------------|
-| `GOPROXY` | `https://proxy.golang.org,direct` | Your internal proxy, then `direct`. Never just `direct` in CI |
+| `GOPROXY` | `https://proxy.golang.org,direct` | Your internal proxy, then a fallback. Never just `direct` in CI |
 | `GONOPROXY` | (from `GOPRIVATE`) | Internal module path prefixes that must bypass the proxy |
 | `GONOSUMDB` | (from `GOPRIVATE`) | Internal prefixes that must not be checked against the public log |
 | `GOPRIVATE` | empty | `github.com/acme/*` — sets both of the above in one line |
@@ -641,8 +645,9 @@ and is right every time gets fixed.
     govulncheck ./...
 ```
 
-For binaries you did not build, `govulncheck -mode=binary ./app` runs the same analysis using the
-buildinfo embedded by the toolchain — no source required.
+For binaries you did not build, `govulncheck -mode=binary ./app` needs no source. It looks up
+vulnerable functions in the binary's symbol table, so it cannot show a call path and can flag code
+that is linked but never called. On a binary stripped with `-s` it can only report whole modules.
 
 ### 6.12 SBOM, signing and provenance
 
@@ -909,9 +914,9 @@ query, and a proportional-only knob cannot express "never exceed the container l
 |-----------|------------------------|-------------|
 | Cross-compile | One env var | Full cross toolchain + sysroot |
 | Base image | `scratch` or `distroless/static` (~2 MB) | `distroless/base` (~20 MB) minimum |
-| Binary size | Larger (libc statically included) | Smaller on disk, but the libc is in the image |
+| Binary size | About the same; pure-Go code replaces libc | About the same, but the libc is in the image |
 | DNS | Pure-Go resolver, `/etc/resolv.conf` only | glibc `getaddrinfo`, honours NSS (LDAP, mDNS) |
-| libc CVE | Yours to rebuild for | Patched by a base-image bump |
+| libc CVE | Not affected, there is no libc | Patched by a base-image bump |
 | C libraries | Unavailable | Available |
 | Verdict | The default for services and CLIs | Only when a C dependency is mandatory |
 
@@ -1063,14 +1068,14 @@ flipping readiness to 503 and calling `Shutdown` took the per-rollout 502 count 
 about the shutdown code was wrong in isolation — the ordering against an eventually-consistent
 endpoint controller was.
 
-### 10.6 A dirty or shallow checkout silently losing VCS stamping
+### 10.6 A missing `.git` silently losing VCS stamping
 
 An incident review needed to know which commit was running. `go version -m` on the pulled image
-showed no `vcs.revision` at all, because CI used `actions/checkout` at its default `fetch-depth: 1`
-and the toolchain declined to stamp from a shallow clone. The team had assumed the stamping was
-automatic and had removed their `-X main.commit` flag six months earlier. The failure is silent —
-there is no warning, the field is simply absent. Set `fetch-depth: 0`, and assert the field exists
-in CI rather than trusting it.
+showed no `vcs.revision` at all, because `.dockerignore` listed `.git` and the build container had
+no repository to read. The team had assumed the stamping was automatic and had removed their
+`-X main.commit` flag six months earlier. The failure is silent: there is no warning, the field is
+simply absent. Let `.git` into the build stage, and assert the field exists in CI rather than
+trusting it.
 
 ### 10.7 `GOAMD64=v3` deployed to a heterogeneous fleet
 
@@ -1149,12 +1154,12 @@ Docker invalidates a layer and everything below it when its inputs change. If th
 **Q: How do you stamp a version into a Go binary, and when should you not bother?**
 **Short:** Use `-ldflags="-X main.version=..."` only for the human-facing version string, because `debug.ReadBuildInfo` supplies commit, time and dependencies for free.
 
-`-X importpath.name=value` writes a string into a package-level variable at link time, and it is the only mechanism for a value the toolchain cannot derive — a semantic version from a Git tag, typically. Everything else is already there: when `go build` runs in a Git checkout with `git` on `PATH`, the toolchain stamps `vcs.revision`, `vcs.time` and `vcs.modified`, plus the full module graph and build settings, all readable via `debug.ReadBuildInfo()` in-process or `go version -m ./app` from outside. Never stamp a build timestamp with `-X` — it destroys reproducibility, and `vcs.time` gives you a stable equivalent. The trap is that VCS stamping is silently skipped for a shallow clone, which is the CI default.
+`-X importpath.name=value` writes a string into a package-level variable at link time, and it is the only mechanism for a value the toolchain cannot derive — a semantic version from a Git tag, typically. Everything else is already there: when `go build` runs in a Git checkout with `git` on `PATH`, the toolchain stamps `vcs.revision`, `vcs.time` and `vcs.modified`, plus the full module graph and build settings, all readable via `debug.ReadBuildInfo()` in-process or `go version -m ./app` from outside. Never stamp a build timestamp with `-X` — it destroys reproducibility, and `vcs.time` gives you a stable equivalent. The trap is that VCS stamping is silently skipped when the build has no `.git`, which is common in a Docker build.
 
 **Q: What makes a Go build reproducible, and how do you verify what shipped?**
 **Short:** Fix the toolchain version, keep cgo off, pass `-trimpath`, stamp nothing that varies, and let `go.sum` fix the module graph.
 
-Those five inputs are sufficient: two builds of the same commit on different machines then produce byte-identical output, verifiable with `sha256sum`. `-trimpath` is the one people forget: without it the binary embeds absolute build directories and no two workspaces agree. Pin the toolchain with a `toolchain go1.27.2` line in `go.mod`; a different patch release produces different bytes. To verify what shipped, `go version -m ./app` prints the module path, every dependency with its hash, the build settings including `CGO_ENABLED` and `-trimpath`, and the VCS revision. Reproducibility is a strictly stronger provenance claim than a signature, because a signature proves only that a key-holder produced those bytes, not that the bytes correspond to published source.
+Those five inputs are sufficient: two builds of the same commit on different machines then produce byte-identical output, verifiable with `sha256sum`. `-trimpath` is the one people forget: without it the binary embeds absolute build directories and no two workspaces agree. Pin the toolchain with `GOTOOLCHAIN=go1.27.2`; a different patch release produces different bytes. To verify what shipped, `go version -m ./app` prints the module path, every dependency with its hash, the build settings including `CGO_ENABLED` and `-trimpath`, and the VCS revision. Reproducibility is a strictly stronger provenance claim than a signature, because a signature proves only that a key-holder produced those bytes, not that the bytes correspond to published source.
 
 **Q: Why does `govulncheck` report far fewer findings than a generic image scanner, and which do you believe?**
 **Short:** It reports only vulnerabilities whose vulnerable function is reachable from your `main`, which is why it can be a blocking gate and a generic scanner cannot.
@@ -1207,9 +1212,9 @@ Go cross-compiles by design, so nothing about the builder's hardware leaks into 
 `USER nonroot` requires the runtime to resolve that name, which needs `/etc/passwd`. `distroless` images ship one with UID 65532, so `USER nonroot` and `USER 65532:65532` both work there — prefer the numeric form anyway, because Kubernetes `runAsNonRoot` validation can only verify a numeric UID without starting the container. On `scratch` there is no passwd file at all, so numeric is the only option, and you should also copy `/etc/passwd` from the build stage if anything in your program calls `os/user`. Pair this with a read-only root filesystem and a dropped capability set in the pod spec; a static Go binary needs neither write access nor any capability beyond binding a port above 1024.
 
 **Q: What breaks when your internal module proxy goes down, and how do you avoid it?**
-**Short:** Every build that needs an uncached module fails, unless `GOPROXY` lists a fallback after the internal one.
+**Short:** Every build that needs an uncached module fails, unless `GOPROXY` lists a fallback behind a pipe, because a comma falls back only on a 404 or 410.
 
-`GOPROXY` is a comma-separated fallback chain, and the toolchain tries each entry in order — `https://athens.internal,https://proxy.golang.org,direct` keeps building through an outage of your own proxy, while a bare `https://athens.internal` turns that outage into a full CI stoppage. The counter-consideration is that a fallback partially defeats the audit-log and chokepoint arguments for running a proxy in the first place, so many organisations accept the single point of failure deliberately and make the proxy highly available instead. Either way, private modules need `GOPRIVATE=github.com/acme/*` so they bypass both the public proxy and the public checksum database, and CI should set `GOFLAGS=-mod=readonly` so a build fails loudly rather than silently editing `go.mod`.
+`GOPROXY` is a fallback chain, and the toolchain tries each entry in order. The separator decides when it moves on: after a comma only on a 404 or 410, after a pipe on any error, including a timeout. So `https://athens.internal|https://proxy.golang.org,direct` keeps building through an outage of your own proxy, while a comma there, or a bare `https://athens.internal`, turns that outage into a full CI stoppage. The counter-consideration is that a fallback partially defeats the audit-log and chokepoint arguments for running a proxy in the first place, so many organisations accept the single point of failure deliberately and make the proxy highly available instead. Either way, private modules need `GOPRIVATE=github.com/acme/*` so they bypass both the public proxy and the public checksum database, and CI should set `GOFLAGS=-mod=readonly` so a build fails loudly rather than silently editing `go.mod`.
 
 **Q: Which platforms did recent Go releases drop or change, and why does that reach your CI?**
 **Short:** Go 1.27 raised the macOS minimum to Ventura 13, Go 1.26 removed 32-bit `windows/arm`, and 1.27 moved `linux/ppc64` to the ELFv2 ABI.
@@ -1240,13 +1245,13 @@ Since Go 1.24 the standard library contains its own FIPS 140-3 module under `cry
 3. **Copy `go.mod` and `go.sum` and run `go mod download` before copying source.** This one reordering is typically worth 40–70 s per CI run.
 4. **Add BuildKit cache mounts for `/go/pkg/mod` and `/root/.cache/go-build`.** Incremental compiles drop from roughly 90 s to 15 s on a large service.
 5. **Block CI on `govulncheck ./...`.** Run an image scanner too, but never gate on its Go findings.
-6. **Pin the toolchain with a `toolchain` directive in `go.mod`** so every machine and every CI runner compiles with the same patch release.
+6. **Pin the toolchain with `GOTOOLCHAIN=go1.27.2`** so every machine and every CI runner compiles with the same patch release.
 7. **Set `GOMEMLIMIT` to about 85% of the container memory limit on every deployment.** There is no default that knows about your cgroup.
 8. **Use `debug.ReadBuildInfo()` for commit and dependency data, and `-X` only for the semantic version.** Never stamp a build timestamp.
-9. **Assert in CI that `go version -m` on the artifact shows a non-empty `vcs.revision`.** Shallow clones lose it silently.
+9. **Assert in CI that `go version -m` on the artifact shows a non-empty `vcs.revision`.** A build without `.git` loses it silently.
 10. **Order shutdown as readiness-fail, sleep, `Shutdown`,** and size `terminationGracePeriodSeconds` above the sum of the two waits.
 11. **Pin `--certificate-identity-regexp` and `--certificate-oidc-issuer` in every `cosign verify`.** An unpinned verify is theatre.
-12. **Set `GOPRIVATE` for internal module prefixes and put a fallback after your internal proxy in `GOPROXY`.**
+12. **Set `GOPRIVATE` for internal module prefixes and put a fallback after your internal proxy in `GOPROXY`, behind a pipe.**
 13. **Set `GOFLAGS=-mod=readonly` in CI** so a build fails on an out-of-date `go.mod` instead of quietly rewriting it.
 14. **Keep the runtime filesystem read-only and drop all capabilities.** A static Go binary needs neither.
 15. **Do not reach for `upx`.** It saves a few MB, adds decompression to every cold start, and confuses scanners that read the ELF sections.
@@ -1380,9 +1385,9 @@ func serve(srv *http.Server, ready *atomic.Bool) error {
 **Step 5 — provenance.** `goreleaser` replaced 14 hand-written release scripts. Images are signed
 keylessly with cosign, SBOMs are attached as attestations, and a Kyverno admission policy verifies
 the signature with both `--certificate-identity-regexp` pinned to the org's workflow paths and
-`--certificate-oidc-issuer` pinned to GitHub. `-trimpath` plus the pinned `toolchain go1.27.2`
-directive made builds reproducible, which the team verified in CI by building twice into different
-directories and comparing SHA-256.
+`--certificate-oidc-issuer` pinned to GitHub. `-trimpath` plus a pinned
+`GOTOOLCHAIN=go1.27.2` made builds reproducible, which the team verified in CI by building twice
+into different directories and comparing SHA-256.
 
 **Final numbers.**
 
@@ -1396,7 +1401,7 @@ directories and comparing SHA-256.
 | `OOMKilled` per week | 34 | 0 |
 | Fleet GC CPU | 4.1% | 6.8% |
 
-**What the team would say about it afterwards.** The 91x image reduction is the headline and was
+**What the team would say about it afterwards.** The 106x image reduction is the headline and was
 the least interesting change — it was four hours of Dockerfile editing with an obvious answer. The
 two changes that mattered were replacing a 294-finding scanner gate with a 3-finding reachability
 gate, which turned security review from ritual into work, and adding a ten-second sleep before

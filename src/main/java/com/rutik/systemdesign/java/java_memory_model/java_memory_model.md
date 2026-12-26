@@ -18,14 +18,14 @@ This module covers the complete happens-before rule enumeration, memory barrier 
 
 **Why it matters**: JMM violations are the most insidious bugs in Java. They are non-deterministic, appear only under specific timing conditions, are invisible in testing on x86 (which has a strong memory model), and are catastrophic on ARM and SPARC (weaker memory models). The classic double-checked locking bug is a JMM violation. Understanding the JMM turns "it sometimes fails on the production server but never in tests" from mystifying to diagnosable.
 
-**Key insight**: The JMM guarantees sequential consistency (all threads see a consistent global order of operations) ONLY for data-race-free programs. If your program has a data race, all bets are off — the program is in undefined behavior territory for that race. The guarantee: write DRF (data-race-free) code → JVM guarantees sequential consistency.
+**Key insight**: The JMM guarantees sequential consistency (all threads see a consistent global order of operations) ONLY for data-race-free programs. If your program has a data race, that guarantee is gone for the raced variables: a read may return a stale value or see writes out of order. (The JMM still sets one limit: apart from a split `long` or `double`, no read returns a value that no thread wrote.) The guarantee: write DRF (data-race-free) code → JVM guarantees sequential consistency.
 
 ---
 
 ## 3. Core Principles
 
 - **Happens-before (hb)**: The transitive ordering relation that guarantees memory visibility between actions.
-- **Data race**: Two accesses to the same variable where at least one is a write, and no happens-before orders them. Programs with data races have undefined JMM behavior.
+- **Data race**: Two accesses to the same variable where at least one is a write, and no happens-before orders them. A program with a data race loses the guarantee of sequential consistency.
 - **Race condition**: A correctness bug dependent on timing/ordering — broader than data race; can occur even with synchronization if logic is wrong.
 - **DRF (Data-Race-Free)**: A program has no data races. DRF programs are guaranteed sequentially consistent by the JMM.
 - **Memory visibility**: Whether a read by one thread sees a write by another.
@@ -65,7 +65,7 @@ This module covers the complete happens-before rule enumeration, memory barrier 
 - Volatile write = `StoreStore` + `StoreLoad` (the most expensive barrier)
 - Volatile read = `LoadLoad` + `LoadStore`
 - `synchronized` block entry = `LoadLoad` + `LoadStore` (acquire semantics)
-- `synchronized` block exit = `StoreStore` + `StoreLoad` (release semantics)
+- `synchronized` block exit = `LoadStore` + `StoreStore` (release semantics), plus `StoreLoad` before a later lock or volatile read
 
 **What it means.** "There are only four ways two memory operations can be reordered, so there are only four barriers — and Java's constructs are just named bundles of them, which is why a volatile write costs far more than a volatile read."
 
@@ -79,7 +79,7 @@ The asymmetry is the point. Reads need the two cheap barriers; writes need the o
 | `LoadStore` | A read cannot be moved after a later write — free on x86 |
 | `StoreLoad` | A write must be globally visible before a later read — the only one x86 must enforce |
 | acquire | `LoadLoad + LoadStore` — "from here on I see everything the releaser did" |
-| release | `StoreStore + StoreLoad` — "everything I did is visible before this point" |
+| release | `LoadStore + StoreStore`: "everything I did is visible before this point" |
 
 **Walk one example.** The four Java constructs on x86-64, in terms of what the CPU actually has to emit:
 
@@ -88,7 +88,7 @@ The asymmetry is the point. Reads need the two cheap barriers; writes need the o
   volatile read          LoadLoad + LoadStore         none (TSO already forbids these)
   volatile write         StoreStore + StoreLoad       MFENCE / LOCK-prefixed op
   synchronized entry     LoadLoad + LoadStore         none beyond the lock acquisition
-  synchronized exit      StoreStore + StoreLoad       MFENCE / LOCK-prefixed op
+  synchronized exit      release + StoreLoad          MFENCE / LOCK-prefixed op
 
   Why StoreLoad is the expensive one:
     every other barrier is a constraint the CPU already satisfies on x86
@@ -143,7 +143,7 @@ sequenceDiagram
     B->>B: read ref.y --> guaranteed to see 4
 ```
 
-KEY: if `ref` is published unsafely (via a non-final, non-volatile field with no synchronization), Thread B might see `ref != null` but `x == 0` — a partially constructed object, because the freeze action's happens-before edge only applies once the reference is published after the constructor completes.
+KEY: this holds even if `ref` is published unsafely (via a non-final, non-volatile field with no synchronization): once Thread B sees `ref != null`, it sees `x == 3`. With non-final fields it might see `x == 0`, a partially constructed object. Two limits remain: Thread B may go on seeing `ref == null` for a while, and the guarantee is lost if `this` escapes before the constructor completes.
 
 ### Memory Barrier Placement
 
@@ -173,7 +173,7 @@ flowchart TD
     end
 
     subgraph SX["synchronized exit (monitorexit)"]
-        sx1["StoreStore + StoreLoad\nrelease: flushes all\nwrites before unlock"]
+        sx1["LoadStore + StoreStore\nrelease: keeps all earlier\nreads and writes before unlock"]
     end
 
     class vw1,vr3 io
@@ -338,7 +338,7 @@ class Safe4 {
 // before all fields are initialized
 class Singleton {
     private static Singleton instance;  // NOT volatile
-    private final int[] data;
+    private int[] data;
 
     private Singleton() {
         this.data = new int[1000];  // heap allocation
@@ -360,7 +360,8 @@ class Singleton {
         return instance;  // Thread B: gets ref but data may be partially filled
     }
 }
-// Thread B calls instance.data[500] -> sees 0 instead of 99 -> NPE or wrong result
+// Thread B calls instance.data[500] -> sees 0 instead of 99, or data == null -> wrong result or NPE
+// (a final data field would be safe: the freeze also covers the array filled in the constructor)
 
 // FIXED:
 class Singleton {
@@ -639,7 +640,7 @@ The JMM defines a "freeze action" for `final` fields: when a constructor complet
 **Q3: What is a data race vs a race condition?**
 **Short:** A data race is an unordered concurrent access to the same variable; a race condition is a logic bug.
 
-A data race is a specific JMM-level violation: two concurrent accesses to the same variable where at least one is a write, and there is no happens-before ordering between them. Data races put the program in undefined behavior territory — the JMM makes no guarantees. A race condition is a logical concurrency bug: the program produces incorrect results due to timing dependencies, even though operations may individually be atomic. Example: two threads both check `if (balance > 0)` and both decrement — each decrement is atomic, but the check-then-act as a whole is not. Race conditions can exist even in perfectly synchronized code (though they're harder to create).
+A data race is a specific JMM-level violation: two concurrent accesses to the same variable where at least one is a write, and there is no happens-before ordering between them. With a data race the JMM no longer guarantees sequential consistency: a read may return a stale value. A race condition is a logical concurrency bug: the program produces incorrect results due to timing dependencies, even though operations may individually be atomic. Example: two threads both check `if (balance > 0)` and both decrement — each decrement is atomic, but the check-then-act as a whole is not. Race conditions can exist even in perfectly synchronized code (though they're harder to create).
 
 **Q4: What does "sequentially consistent" mean and when does the JMM guarantee it?**
 **Short:** The JMM guarantees sequential consistency only for programs that are free of data races.

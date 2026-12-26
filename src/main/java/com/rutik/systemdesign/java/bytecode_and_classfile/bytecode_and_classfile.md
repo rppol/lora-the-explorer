@@ -16,7 +16,7 @@ This module is pure Java — no Spring. It pairs with [JVM Internals](../jvm_int
 
 **Mental model**: The JVM is an abstract **stack machine**. Every method call gets a *frame* holding a **local variable array** (arguments and locals, slot 0 = `this` for instance methods) and an **operand stack** (a scratchpad). Instructions push operands onto the stack, an operator pops them and pushes the result — `iadd` pops two ints and pushes their sum. There are no registers in the bytecode model; everything flows through that operand stack. The constant pool is the class's dictionary: instructions never embed strings or type names inline, they carry a 1-based *index* into the pool.
 
-**Why it matters**: When `javap -c` shows `invokedynamic #7` for a one-line lambda, you understand there is no anonymous class — the lambda class is *manufactured at first call*. When an ASM transform throws `java.lang.VerifyError: Expecting a stackmap frame`, you know you changed control flow without recomputing the `StackMapTable`, and the one-line fix is `COMPUTE_FRAMES`. When Metaspace fills up under a mock-heavy test suite, you know each `mock()` may spin a new class.
+**Why it matters**: When `javap -c` shows `invokedynamic #7` for a one-line lambda, you understand there is no anonymous class — the lambda class is *manufactured at first call*. When an ASM transform throws `java.lang.VerifyError: Expecting a stackmap frame`, you know you changed control flow without recomputing the `StackMapTable`, and the one-line fix is `COMPUTE_FRAMES`. When Metaspace fills up under a mock-heavy test suite, you know to look for generated classes that something keeps alive.
 
 **Key insight**: Bytecode is a **verified** contract, not just data. Before a class runs, the verifier proves type-safety and stack consistency using the `StackMapTable` attribute. Any tool that rewrites bytes must keep that contract intact — which is exactly why bytecode-manipulation bugs surface as `VerifyError`/`ClassFormatError` at load time, not as ordinary exceptions at runtime.
 
@@ -150,21 +150,22 @@ Offset  Raw bytes        Field (JVMS ClassFile)     Meaning / example
 0x00    CA FE BA BE      u4 magic                   0xCAFEBABE  "is this a class?"
 0x04    00 00            u2 minor_version           0
 0x06    00 45            u2 major_version           69 = Java 25   (52=8, 61=17, 65=21, 71=27)
-0x08    00 1F            u2 constant_pool_count      31 -> real entries are #1..#30
+0x08    00 0F            u2 constant_pool_count      15 -> real entries are #1..#14
 0x0A    <variable>       cp_info[count-1]           the constant pool (1-INDEXED)
   |     01 00 05 ...     CONSTANT_Utf8       tag 01  u2 length + modified UTF-8 bytes
   |     07 00 04         CONSTANT_Class      tag 07  name_index -> a Utf8 entry
   |     0A 00 02 00 03   CONSTANT_Methodref  tag 0A  class_index + name_and_type
   |     0C 00 05 00 06   CONSTANT_NameAndType tag 0C name_index : descriptor_index
-  |     12 00 00 00 07   CONSTANT_InvokeDynamic 12   bsm_attr_index + name_and_type
+  |     12 ...           CONSTANT_InvokeDynamic 12   bsm_attr_index + name_and_type
+  |                      (only in a class that has an invokedynamic call site)
   |     (CONSTANT_Long / _Double each consume TWO slots -> the index count skips 1)
-        00 21            u2 access_flags            0x0021 = ACC_PUBLIC | ACC_SUPER
+0x85    00 20            u2 access_flags            0x0020 = ACC_SUPER
         00 07            u2 this_class              -> a CONSTANT_Class (this type)
         00 02            u2 super_class             -> a CONSTANT_Class (superclass)
         00 00            u2 interfaces_count        followed by interfaces
         00 00            u2 fields_count            followed by field_info
         00 02            u2 methods_count           followed by method_info (Code)
-        00 01            u2 attributes_count        SourceFile, BootstrapMethods,
+        00 01            u2 attributes_count        SourceFile here; also BootstrapMethods,
                                                     InnerClasses, NestMembers ...
 ```
 
@@ -182,7 +183,7 @@ That framing matters because it explains the format's one real constraint: nothi
 | `constant_pool_count` | The `u2` at offset 8; one MORE than the number of usable indices, because index 0 is reserved |
 | `cp_info[]` | Variable-width entries starting at offset 10; each begins with a `u1` tag that determines its own length |
 
-**Walk one example.** Size the fixed header, then the eight-entry pool from the `javap` dump in section 6:
+**Walk one example.** Size the fixed header, then the fourteen-entry pool from the `javap` dump in section 6:
 
 ```
   fixed header, offset by offset
@@ -196,7 +197,7 @@ That framing matters because it explains the format's one real constraint: nothi
       45 -> Java 1.1     52 -> Java 8      61 -> Java 17     65 -> Java 21     69 -> Java 25
       70 -> Java 26     71 -> Java 27
 
-  the eight pool entries of Adder, each sized from its own tag
+  the fourteen pool entries of Adder, each sized from its own tag
       #1  Methodref     1 tag + 2 + 2                        =  5    5
       #2  Class         1 tag + 2                            =  3    8
       #3  NameAndType   1 tag + 2 + 2                        =  5   13
@@ -205,12 +206,18 @@ That framing matters because it explains the format's one real constraint: nothi
       #6  Utf8          1 tag + 2 len +  3 "()V"             =  6   47
       #7  Class         1 tag + 2                            =  3   50
       #8  Utf8          1 tag + 2 len +  5 "Adder"           =  8   58
+      #9  Utf8          1 tag + 2 len +  4 "Code"            =  7   65
+     #10  Utf8          1 tag + 2 len + 15 "LineNumberTable" = 18   83
+     #11  Utf8          1 tag + 2 len +  3 "add"             =  6   89
+     #12  Utf8          1 tag + 2 len +  5 "(II)I"           =  8   97
+     #13  Utf8          1 tag + 2 len + 10 "SourceFile"      = 13  110
+     #14  Utf8          1 tag + 2 len + 10 "Adder.java"      = 13  123
 
-  constant_pool_count for this class = 9   (8 real entries, plus the reserved 0)
-  access_flags therefore begins at    = 10 + 58 = byte 68
+  constant_pool_count for this class = 15
+  access_flags begins at            = 10 + 123 = byte 133
 ```
 
-Half of this two-line class is the string `java/lang/Object` and its wrappers. That is the constant pool's whole point: those 19 bytes are written once and every `Methodref`, `Class`, and `NameAndType` that needs the name spends only 2 bytes pointing at it.
+The string `java/lang/Object` shows the constant pool's whole point: its 19 bytes are written once and every `Methodref`, `Class`, and `NameAndType` that needs the name spends only 2 bytes pointing at it.
 
 The `+ 44` offset exists purely for history — major 45 was Java 1.1, and the counter simply kept incrementing. It is why `UnsupportedClassVersionError` messages read "class file version 69.0" rather than "Java 25", and subtracting 44 is the whole translation.
 
@@ -286,7 +293,7 @@ sequenceDiagram
     TR-->>JVM: modified byte array (instrumented)
     JVM->>App: define instrumented class
     Agent->>Inst: retransformClasses<br/>(Service.class)
-    Inst->>TR: transform(...) again with current bytes
+    Inst->>TR: transform(...) again, starting from<br/>the original class file bytes
     TR-->>Inst: re-instrumented byte array
     Note over JVM: verifier re-runs, schema (fields/methods) must not change
 ```
@@ -299,13 +306,13 @@ The transformer sees every class's raw bytes at load and can return rewritten by
 
 ### Reading Real Bytecode with `javap`
 
-Compile `class Adder { public int add(int a, int b) { return a + b; } }` with `javac Adder.java`, then run `javap -c -v Adder.class`:
+Compile `class Adder { public int add(int a, int b) { return a + b; } }` with `javac Adder.java`, then run `javap -c -v Adder.class`. This excerpt leaves out the constructor.
 
 ```
-public class Adder
+class Adder
   minor version: 0
   major version: 69                         // Java 25
-  flags: (0x0021) ACC_PUBLIC, ACC_SUPER
+  flags: (0x0020) ACC_SUPER
   this_class: #7                            // Adder
   super_class: #2                           // java/lang/Object
 Constant pool:
@@ -317,6 +324,12 @@ Constant pool:
    #6 = Utf8               ()V
    #7 = Class              #8               // Adder
    #8 = Utf8               Adder
+   #9 = Utf8               Code
+  #10 = Utf8               LineNumberTable
+  #11 = Utf8               add
+  #12 = Utf8               (II)I
+  #13 = Utf8               SourceFile
+  #14 = Utf8               Adder.java
 {
   public int add(int, int);
     descriptor: (II)I
@@ -328,11 +341,11 @@ Constant pool:
          2: iadd                             // pop a,b -> push a+b
          3: ireturn                          // return int on top of stack
       LineNumberTable:
-        line 3: 0
+        line 1: 0
 }
 ```
 
-`(II)I` is the **method descriptor** — two ints in, one int out. Note `locals=3` even though `add` takes two parameters: slot 0 is the implicit `this`. Every reference in `Code` (`#1`, `#7`) is a 1-based constant-pool index; nothing is inlined.
+`(II)I` is the **method descriptor** — two ints in, one int out. Note `locals=3` even though `add` takes two parameters: slot 0 is the implicit `this`. A reference in `Code` is a 1-based constant-pool index, never an inlined name: the constructor left out here calls `Object.<init>` with `invokespecial #1`.
 
 **Read it like this.** "`stack=2, locals=3, args_size=3` is a frame budget measured in 32-bit slots, not in variables — so the count you get depends on the *types*, and `long` and `double` each cost two."
 
@@ -516,7 +529,7 @@ The bridge (`ACC_BRIDGE | ACC_SYNTHETIC`) satisfies the erased `Comparable.compa
 An APM agent was upgraded; a new transform inserted a `try/finally` around JDBC calls but a bug left it computing only `COMPUTE_MAXS`, not `COMPUTE_FRAMES`. On any modern JDK (the type-checking verifier is mandatory) every instrumented class threw `VerifyError: Inconsistent stackmap frames` at load — the app wouldn't boot. **Fix**: recompute frames (`COMPUTE_FRAMES`) whenever control flow changes; test transforms on the target JDK's verifier, not just by eyeballing the bytecode.
 
 ### War Story 2: Metaspace OOM from a mock-heavy test suite
-A large suite created thousands of distinct Mockito mocks; each generated subclass loaded a new class into Metaspace, and a static holder kept references alive across tests. After ~20 minutes CI failed with `OutOfMemoryError: Metaspace`. **Fix**: reuse mocks, close `MockitoSession`/`@ExtendWith(MockitoExtension.class)` scopes so generated classes become collectible, and cap `-XX:MaxMetaspaceSize` to fail fast (see [JVM Internals](../jvm_internals/jvm_internals.md)).
+A large suite ran under PowerMock, which gives each test class its own class loader, so every mocked type was loaded again for each of them. A static holder kept mocks alive across tests, and each mock kept its loader and all its classes alive. After ~20 minutes CI failed with `OutOfMemoryError: Metaspace`. **Fix**: drop the static references so the loaders become collectible, move to Mockito's inline mocks (one retransformed class per type, however many mocks), and cap `-XX:MaxMetaspaceSize` to fail fast (see [JVM Internals](../jvm_internals/jvm_internals.md)).
 
 ### War Story 3: `retransformClasses` failed with `UnsupportedOperationException`
 An engineer tried to hot-add a field to a loaded class via a dynamic agent to store timing state. `retransformClasses` rejected it — **you cannot add/remove methods or fields, change signatures, or alter the class hierarchy** during retransformation; only method bodies may change. **Fix**: store per-invocation state on the operand stack / thread-local inside advice, never by changing the class schema.
@@ -774,6 +787,8 @@ public final class TimingAgent {
 
     private static void install(Instrumentation inst) {
         new AgentBuilder.Default()
+            .disableClassFormatChanges()
+            .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
             // never instrument the JDK, Byte Buddy itself, or our own agent
             .ignore(nameStartsWith("java.")
                     .or(nameStartsWith("jdk."))
@@ -840,11 +855,11 @@ Byte Buddy offers two styles: `MethodDelegation` (call out to an interceptor obj
 
 ### Interview Discussion Points
 
-**Why does `@Advice` avoid runtime reflection while `MethodDelegation` doesn't?** `@Advice` copies the advice method's bytecode directly into each target method at transform time, so at runtime it's just inlined instructions; `MethodDelegation` generates a call to a separate interceptor, which is a genuine (though fast) method invocation. On hot paths, advice-style weaving is the low-overhead choice.
+**How does `@Advice` differ from `MethodDelegation` at run time?** `@Advice` copies the advice method's bytecode directly into each target method at transform time, so at runtime it's just inlined instructions; `MethodDelegation` generates a call to a separate interceptor, which is a genuine (though fast) method invocation. On hot paths, advice-style weaving is the low-overhead choice.
 
 **Why can this agent time a `final` method when a Spring CGLIB proxy can't advise one?** This agent rewrites the method's own bytecode in place (class transformation), so there's nothing to override; CGLIB proxying works by generating a *subclass* that overrides the method, which is impossible for `final` methods. The instrumentation mechanism, not the annotation, decides whether `final` blocks you.
 
-**What breaks if you forget `Can-Retransform-Classes: true`?** Dynamic attach (`agentmain`) can still register a transformer, but it cannot re-instrument classes that were already loaded before attach, so those methods are never timed. For a static `-javaagent` start it matters less because most classes load after `premain`, but keeping it `true` makes one JAR work for both modes.
+**What breaks if you forget `Can-Retransform-Classes: true`?** This agent does not install at all: with `RedefinitionStrategy.RETRANSFORMATION`, Byte Buddy checks for the capability first and throws `IllegalStateException`. Without that strategy a dynamic attach (`agentmain`) still registers a transformer, but it cannot re-instrument classes that were already loaded before attach, so those methods are never timed.
 
 **How would you export these timings to a real backend?** Replace the `System.out.printf` in `exit(...)` with a non-blocking write to a metrics ring buffer drained by a background thread that ships to Prometheus/OTLP — never do network I/O inside the advice, since it runs on the application's own thread and would add its latency to every timed call.
 

@@ -126,9 +126,9 @@ Key: carrier threads scale with CPU core count; virtual threads scale with reque
 
 ### Pattern Matching for Switch (Java 21)
 ```
-Object obj = getShape();
+Shape obj = getShape();   // sealed interface Shape permits Circle, Rectangle, Triangle
 
-// Old (Java 14-):
+// Old (if/else chain with instanceof patterns, Java 16):
 if (obj instanceof Circle c) {
     double area = Math.PI * c.radius() * c.radius();
 } else if (obj instanceof Rectangle r) {
@@ -482,7 +482,7 @@ A text block `"""..."""` is a multi-line string literal. The compiler strips com
 **Q12: What is the difference between a switch expression and a switch statement?**
 **Short:** Switch expressions yield a value with arrow syntax and no fall-through, unlike switch statements.
 
-Switch expression (Java 14+) yields a value, uses arrow labels `->` (no fall-through by default), and is exhaustive for enum/sealed types. Switch statement (traditional) doesn't return a value, uses `case X: ... break`, and has fall-through by default. For `default`-less switch expressions over non-enum types, the compiler requires a `default` branch. Use `yield` inside a block to return from a switch expression: `case X -> { ...; yield value; }`.
+Switch expression (Java 14+) yields a value, uses arrow labels `->` (no fall-through by default), and is exhaustive for enum/sealed types. Switch statement (traditional) doesn't return a value, uses `case X: ... break`, and has fall-through by default. A switch expression must be exhaustive: over an enum or a sealed type the cases can cover everything, and over any other type (`int`, `String`, `Object`) the compiler requires a `default` branch or a pattern that matches every value. Use `yield` inside a block to return from a switch expression: `case X -> { ...; yield value; }`.
 
 **Q13: What does `exports` vs `opens` mean in a `module-info.java`?**
 **Short:** exports grants runtime API access; opens additionally permits deep reflection into a package.
@@ -676,7 +676,7 @@ That is the distinction the CPU graph hides. At 25% utilisation the instinct is 
   The other 270 ms -- 60% of the request -- is waiting for a thread to exist.
 ```
 
-The measured p99 of 800ms sits above this 450ms figure, as it should: this arithmetic gives the average request under steady 500-way load, while p99 is the tail, where queue depth is transiently deeper and downstream calls are themselves slower than 60ms. The point of the calculation is not to predict the tail but to locate the cause — 60% of the latency is queueing for a resource the CPU meter cannot see. Virtual threads delete the queue entirely: every request gets a thread immediately, so the 270 ms vanishes and latency collapses back toward the 180 ms of actual downstream time.
+The measured p99 of 800ms sits above this 450ms figure, as it should: this arithmetic gives the average request under steady 500-way load, while p99 is the tail, where queue depth is transiently deeper and downstream calls are themselves slower than 60ms. The point of the calculation is not to predict the tail but to locate the cause — 60% of the latency is queueing for a resource the CPU meter cannot see. Virtual threads delete the queue entirely: every request gets a thread immediately, so the 270 ms vanishes. The new code also forks the three calls in parallel, so the 180 ms of downstream time falls toward the slowest single call, about 60 ms.
 
 #### Records compress the boilerplate, sealed types make handling total
 

@@ -373,10 +373,13 @@ static int compareInts(MemorySegment a, MemorySegment b) {
 }
 
 try (Arena arena = Arena.ofConfined()) {
-    // Wrap the Java MethodHandle as a native function pointer
+    // Wrap the Java MethodHandle as a native function pointer. withTargetLayout gives each
+    // pointer argument a size; a bare ADDRESS arrives as a zero-length segment and get() throws.
     MemorySegment comparatorStub = LINKER.upcallStub(
         JAVA_COMPARATOR,
-        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT,
+            ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT),
+            ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT)),
         arena   // stub lifetime tied to this arena
     );
 
@@ -452,7 +455,7 @@ try (Arena arena = Arena.ofShared();
      FileChannel fc = FileChannel.open(path, StandardOpenOption.READ)) {
     MemorySegment mapped = fc.map(FileChannel.MapMode.READ_ONLY, 0, fc.size(), arena);
     // Scan all 4 GB directly — OS pages in on demand, GC never touches it
-    for (long i = 0; i < mapped.byteSize() - 4; i += 4) {
+    for (long i = 0; i <= mapped.byteSize() - 4; i += 4) {
         int val = mapped.get(ValueLayout.JAVA_INT_UNALIGNED, i);
         // process val
     }
@@ -517,12 +520,12 @@ MemorySegment cStr = arena.allocateFrom("hello");  // 6 bytes: 5 + '\0'
 
 ### Pitfall 3: Platform-specific struct alignment
 ```java
-// BROKEN: field layout that matches Linux x86-64 but NOT ARM64 due to different alignment
+// BROKEN: no padding, so the int would start at offset 1; C puts it at offset 4
 StructLayout LAYOUT = MemoryLayout.structLayout(
     ValueLayout.JAVA_BYTE.withName("flag"),   // 1 byte
     ValueLayout.JAVA_INT.withName("value")    // 4 bytes
 );
-// On x86-64: int may be at offset 1 (unaligned) — crashes or corrupts on SIMD
+// structLayout throws IllegalArgumentException: Invalid alignment constraint for member layout
 // FIX: add explicit padding to match the native ABI's alignment rules
 StructLayout LAYOUT = MemoryLayout.structLayout(
     ValueLayout.JAVA_BYTE.withName("flag"),
@@ -533,7 +536,7 @@ StructLayout LAYOUT = MemoryLayout.structLayout(
 
 **In plain terms.** "Padding is not a design choice the C compiler made — it is the smallest number of bytes that pushes the next field up to the next multiple of its own alignment, and you can compute it exactly rather than guessing at `paddingLayout(3)`."
 
-That matters because a guessed padding count is a silent wrong answer: the Java layout still compiles, still allocates, and still reads — it just reads a field the native side never wrote there.
+That matters because `structLayout` catches only a misaligned field. A guessed padding count that lands on an aligned offset, such as 7 bytes here in place of 3, is a silent wrong answer: the Java layout still compiles, still allocates, and still reads — it just reads a field the native side never wrote there.
 
 | Symbol | What it is |
 |--------|------------|
@@ -667,7 +670,7 @@ Migration strategy: (1) replace `allocateMemory(n)` with `arena.allocate(n)`; (2
 **Q11: What are `Linker.Option.captureCallState()` and `Linker.Option.critical()` used for?**
 **Short:** captureCallState() safely reads errno after a native call, and critical() skips the GC safepoint for very short calls.
 
-`Linker.Option.captureCallState("errno")` captures the C errno value after a native call into a caller-provided `MemorySegment`, allowing Java to read errno safely in a thread-safe way (errno is thread-local in POSIX; reading it via `Errno.errno()` from another call might see a different value). `Linker.Option.critical()` hints to the JVM that the native call is very short (< 1 microsecond) and safe to call without transitioning the current thread to a "native" GC state. This allows the GC to skip adding a safepoint poll around the call, reducing overhead by ~10–20 ns per call. Use `critical()` only for truly short, pure-computation native calls; long or blocking calls tagged as critical can stall GC safepoints.
+`Linker.Option.captureCallState("errno")` captures the C errno value after a native call into a caller-provided `MemorySegment`, allowing Java to read errno safely in a thread-safe way (errno is thread-local in POSIX, but the JVM can make native calls of its own on that thread before your next call reads it). `Linker.Option.critical()` hints to the JVM that the native call is very short (< 1 microsecond) and safe to call without transitioning the current thread to a "native" GC state. This allows the GC to skip adding a safepoint poll around the call, reducing overhead by ~10–20 ns per call. Use `critical()` only for truly short, pure-computation native calls; long or blocking calls tagged as critical can stall GC safepoints.
 
 **Q12: How do you handle struct padding to ensure Java MemoryLayout matches a C struct?**
 **Short:** C compilers insert alignment padding between struct fields, so Java's MemoryLayout must add matching paddingLayout entries.
@@ -734,7 +737,7 @@ public int jniStrlen(BenchmarkState s) {
 // JNI:    ~60 ns/op (JNI frame setup + C transition + return marshal)
 // Direct Linker.Option.critical() Panama: ~15 ns/op (skip GC safepoint)
 ```
-At 1 million calls/second, JNI costs ~60 µs/sec overhead; Panama with critical() costs ~15 µs/sec. For higher-frequency calls, the gap widens. The benchmark must include arena allocation (real cost) and should be run with JMH's full blackhole/fork methodology to prevent JIT from eliding the native call.
+At 1 million calls/second, JNI costs ~60 ms of CPU time per second; Panama with critical() costs ~15 ms. For higher-frequency calls, the gap widens. The benchmark must include arena allocation (real cost) and should be run with JMH's full blackhole/fork methodology to prevent JIT from eliding the native call.
 
 **Q16: Your FFM code prints a warning on JDK 25 and you want it gone — what do you pass, and what happens if you do nothing?**
 **Short:** Grant --enable-native-access=ALL-UNNAMED; without it JDK 25 only warns, but a future deny default will throw IllegalCallerException.
@@ -777,7 +780,7 @@ typedef struct {
     int8_t   side;          // 1 byte ('B' or 'S')
     uint8_t  flags;         // 1 byte
     int16_t  venue_id;      // 2 bytes
-} TradeRecord;              // Total: 28 bytes, no padding needed
+} TradeRecord;              // Fields: 28 bytes, no padding between them
 ```
 
 **What this actually says.** "This struct was deliberately field-ordered widest-first so that every field already lands on a legal boundary — the 28 is not luck, it is what you get when you sort by descending alignment."
@@ -818,8 +821,10 @@ One caveat on the `28`: a C compiler also applies **trailing** padding to round
 `sizeof` up to the struct's own alignment, which here is 8. That gives
 `(-28) mod 8 = 4` bytes of tail padding and `sizeof(TradeRecord) = 32` on a
 standard x86-64 or AArch64 ABI, while `MemoryLayout.structLayout(...).byteSize()`
-of the seven Java fields returns 28. If the producer writes packed 28-byte
-records the numbers above hold; if it writes plain `TradeRecord[]` the stride is
+of the seven Java fields returns 28. This producer writes packed 28-byte
+records, so the numbers above hold, and the Java layouts below are the
+`_UNALIGNED` ones: record 1 starts at byte 28, which is no legal address for an
+aligned `long`. If a producer writes plain `TradeRecord[]` the stride is
 32 and the Java side must add `MemoryLayout.paddingLayout(4)` at the end. This is
 exactly the `offsetof`/`sizeof` cross-check that best practice 3 asks for, and it
 is the reason to run it rather than trust a comment.
@@ -839,14 +844,15 @@ for each record {
 
 **After (Panama off-heap, zero GC — ~180 ns/record):**
 ```java
+// UNALIGNED: sequenceLayout rejects a 28-byte element that has 8-byte alignment
 static final StructLayout RECORD_LAYOUT = MemoryLayout.structLayout(
-    ValueLayout.JAVA_LONG.withName("timestamp_ns"),
-    ValueLayout.JAVA_INT.withName("instrument_id"),
-    ValueLayout.JAVA_INT.withName("quantity"),
-    ValueLayout.JAVA_DOUBLE.withName("price"),
+    ValueLayout.JAVA_LONG_UNALIGNED.withName("timestamp_ns"),
+    ValueLayout.JAVA_INT_UNALIGNED.withName("instrument_id"),
+    ValueLayout.JAVA_INT_UNALIGNED.withName("quantity"),
+    ValueLayout.JAVA_DOUBLE_UNALIGNED.withName("price"),
     ValueLayout.JAVA_BYTE.withName("side"),
     ValueLayout.JAVA_BYTE.withName("flags"),
-    ValueLayout.JAVA_SHORT.withName("venue_id")
+    ValueLayout.JAVA_SHORT_UNALIGNED.withName("venue_id")
 );
 static final long RECORD_SIZE = RECORD_LAYOUT.byteSize(); // 28
 

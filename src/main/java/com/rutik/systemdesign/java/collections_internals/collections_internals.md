@@ -320,7 +320,7 @@ synchronized (f) {  // f = head node of bucket
 }
 
 // Size tracking: LongAdder-like mechanism
-// No global counter; each segment tracks count; sum() aggregates
+// No single counter to fight over: a base count plus striped counter cells; sumCount() adds them up
 
 // computeIfAbsent atomicity: guaranteed — creates value ONCE even under contention
 // put() with CAS/sync is atomic; size() may be slightly stale (eventually consistent)
@@ -404,7 +404,7 @@ keeps a `null` return meaning exactly one thing, and keeps the code portable to
 ### PriorityQueue — Binary Min-Heap
 
 ```java
-// Internal: Object[] queue (1-indexed, root at index 1... actually 0 in Java)
+// Internal: Object[] queue (0-indexed, root at index 0)
 // Parent of node i: (i-1) >>> 1
 // Left child: 2*i + 1
 // Right child: 2*i + 2
@@ -434,7 +434,7 @@ At α = 0.75:
   P(0 entries) = e^(-0.75) ≈ 0.47  (47% of buckets are empty)
   P(1 entry)   ≈ 0.35               (35% have exactly 1 entry — ideal, O(1) lookup)
   P(2 entries) ≈ 0.13               (13% have 2 entries — O(2) lookup, fast)
-  P(3+ entries) ≈ 0.05              (5% have 3+ — treeification threshold at 8)
+  P(3+ entries) ≈ 0.04              (4% have 3+; treeification threshold at 8)
 
 At α = 0.5 (lower load factor):
   More empty buckets → less collision → faster lookup
@@ -844,7 +844,7 @@ Three pieces make up the footprint: the `Node<K,V>` objects (one `int` hash plus
 
 ### A Bounded LRU HTTP Response Cache at 50k req/sec
 
-**Scenario.** An API gateway caches HTTP responses for hot endpoints, serving **50,000 req/sec** per instance. The cache must be bounded (fixed memory budget, ~200k entries) and evict the least-recently-used entry on overflow. The implementation evolved through three stages as load grew, each fixing the bottleneck of the previous one.
+**Scenario.** An API gateway caches HTTP responses for hot endpoints, serving **50,000 req/sec** per instance. The cache must be bounded (fixed memory budget, ~200k entries) and evict the least-recently-used entry on overflow. The implementation evolved through three stages, and the third one shows why the next step is a library.
 
 ```mermaid
 flowchart LR
@@ -858,14 +858,13 @@ flowchart LR
 
     s1["Stage 1: HashMap"] -->|"no eviction"| oom["unbounded growth -> OOM"]
     s1 -.->|"evolves to"| s2["Stage 2: LinkedHashMap (access-order)"]
-    s2 -->|"correct LRU"| lock["single lock -> 12k ops/sec ceiling"]
+    s2 -->|"correct LRU"| lock["single lock -> millions of ops/sec,<br/>more cores add nothing"]
     s2 -.->|"evolves to"| s3["Stage 3: ConcurrentHashMap +\nConcurrentLinkedDeque"]
-    s3 -->|"sharded, lock-free reads"| fast["85k ops/sec on 8 cores"]
+    s3 -->|"lock-free lookup"| scan["O(n) deque scan on each hit<br/>-> about 400x slower"]
 
     class s1,s2,s3 req
-    class oom lossN
+    class oom,scan lossN
     class lock mathOp
-    class fast train
 ```
 
 #### Stage 2 — `LinkedHashMap` access-ordered with `removeEldestEntry`
@@ -887,15 +886,15 @@ public final class LruCache<K, V> extends LinkedHashMap<K, V> {
 This is correct but **not thread-safe**: even a `get` mutates the access-order linked list, so reads need write-level synchronization.
 
 ```java
-// BROKEN at scale: one global lock serializes every read AND write.
+// Does not scale: one global lock serializes every read AND write.
 Map<K, V> cache = Collections.synchronizedMap(new LruCache<>(200_000));
-// Illustrative: ~12,000 ops/sec ceiling on 8 cores -- threads queue on the monitor.
+// Still millions of hits/sec, but threads queue on the monitor, so more cores add nothing.
 ```
 
 #### Stage 3 — `ConcurrentHashMap` + `ConcurrentLinkedDeque` for ordering
 
 ```java
-// FIX: lock-free reads via ConcurrentHashMap; recency tracked in a concurrent deque.
+// Lock-free lookups via ConcurrentHashMap; recency tracked in a concurrent deque.
 public final class ConcurrentLruCache<K, V> {
     private final int capacity;
     private final ConcurrentHashMap<K, V> map = new ConcurrentHashMap<>();
@@ -905,7 +904,7 @@ public final class ConcurrentLruCache<K, V> {
 
     public V get(K key) {
         V v = map.get(key);                 // lock-free read
-        if (v != null) { recency.remove(key); recency.addLast(key); }  // mark recent
+        if (v != null) { recency.remove(key); recency.addLast(key); }  // mark recent: O(n) scan
         return v;
     }
     public void put(K key, V value) {
@@ -918,16 +917,18 @@ public final class ConcurrentLruCache<K, V> {
 }
 ```
 
-Illustratively **~85,000 ops/sec on 8 cores** — a 7x gain over the synchronized `LinkedHashMap`, because reads no longer contend on a single monitor. (Figures are for this scenario; measure your own with JMH.) (Production systems use Caffeine, which sharded LRU with ring buffers reaches millions of ops/sec; this shows the principle.)
+Reads no longer contend on a single monitor, yet this version is far slower: `recency.remove(key)` walks up to 200,000 nodes on every hit, which made it **about 400 times slower** in the measurement below. It also has a race: a `get()` can add back a key that an eviction just removed, and that key stays in the deque without a map entry. (Production systems use Caffeine, which buffers the recency updates and reaches millions of ops/sec; this shows why.)
 
-#### Throughput across the three stages (8 cores, 200k-entry cache)
+#### Throughput across the three stages (8 threads, 200k-entry cache)
 
 ```
-  Stage                              Reads/sec    Writes/sec   Notes
-  HashMap (unsynchronized)           N/A          N/A          corrupts -> unusable concurrently
-  synchronizedMap(LinkedHashMap)     ~12,000      ~12,000      single monitor = global serialization
-  ConcurrentHashMap + Deque          ~85,000      ~70,000      lock-free reads, per-bin write CAS
+  Stage                              Hits/sec     Notes
+  HashMap (unsynchronized)           N/A          corrupts -> unusable concurrently
+  synchronizedMap(LinkedHashMap)     4M to 9M     single monitor = global serialization
+  ConcurrentHashMap + Deque          10k to 20k   lock-free lookup, O(n) deque scan per hit
 ```
+
+(Two runs of a simple timed loop on one 10-core Apple M5 laptop with other work on it: JDK 25, random `Integer` keys, every read a hit. The two runs differ by a factor of 2, so trust the gap between the rows and not the exact figures. A single thread on the locked map did ~19M, more than 8 threads together. Measure your own with JMH.)
 
 The `recency.remove(key)` on every read is the cost in stage 3 (O(n) on a deque). Caffeine avoids it by buffering access events and replaying them asynchronously, decoupling the read path from LRU bookkeeping entirely — the reason a production cache should use it rather than this hand-rolled version. The hand-rolled one is shown to expose *why* the concurrent structures matter.
 
@@ -982,10 +983,10 @@ Note the shape of that sum: the final resize alone moves 196,608 entries, half t
 
 **1. Poor `hashCode()` degraded the HashMap to O(n).** Cache keys used a custom object whose `hashCode()` returned a constant. All entries collided into one bucket; with Java 8's treeification the bucket became a red-black tree (O(log n)) but still far slower than O(1), and lookups under load spiked p99 to 40ms. The default load factor 0.75 cannot help when every key hashes identically — fix the `hashCode()`.
 
-**2. `ArrayList` resized repeatedly in a tight loop.** A response-assembly loop did `new ArrayList<>()` then added ~10,000 elements. The default capacity 10 grew by 1.5x each time (~30 reallocations + array copies), wasting CPU on GC. Pre-sizing removed it.
+**2. `ArrayList` resized repeatedly in a tight loop.** A response-assembly loop did `new ArrayList<>()` then added ~10,000 elements. The default capacity 10 grew by 1.5x each time (18 reallocations + array copies), wasting CPU on GC. Pre-sizing removed it.
 
 ```java
-List<Chunk> out = new ArrayList<>();             // BROKEN: ~30 grow-and-copy cycles
+List<Chunk> out = new ArrayList<>();             // BROKEN: 18 grow-and-copy cycles
 List<Chunk> out = new ArrayList<>(expectedSize); // FIX: one allocation
 ```
 

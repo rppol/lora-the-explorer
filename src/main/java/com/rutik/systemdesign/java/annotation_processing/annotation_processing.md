@@ -162,7 +162,8 @@ stateDiagram-v2
 
 Each generated file becomes input to the next round, so a processor can generate code
 that itself triggers further generation. Output must converge (eventually no new
-files) or the compiler errors.
+files): `javac` sets no limit on the number of rounds, so a processor that writes a file
+with a new name in every round never finishes.
 
 **In plain terms.** "Keep re-running the processors over whatever they just wrote until
 they stop writing anything, then compile the pile." The round count is not configurable
@@ -175,16 +176,17 @@ searching for a fixed point.
 | Round 1 input | The original hand-written `.java` sources only |
 | Round N input | Only the files written by round N-1 via the `Filer`, not the originals again |
 | `processingOver()` | `false` in every generating round; `true` in the one final round |
-| D | Generation depth — how many times a generated file itself triggers generation |
-| Convergence | The state where a round produces zero new files. Required, or `javac` errors |
+| D | Generation depth: the number of files in the longest chain in which each one triggers the next |
+| Convergence | The state where a round produces zero new files. Without it `javac` never finishes |
 
-**Walk one example.** Count the rounds for three different processor setups:
+**Walk one example.** Count the rounds for four different processor setups:
 
 ```
   setup                                        D    generating   final   total
                                                     rounds       round   rounds
   processor emits nothing at all                0        1         1        2
-  @Builder -> UserBuilder.java (diagram above)  2        3         1        4
+  @Builder -> UserBuilder.java                  1        2         1        3
+  Generated1 -> Generated2 (diagram above)      2        3         1        4
   emits a file that emits a file that emits     3        4         1        5
 
   the diagram: round 1 writes Generated1, round 2 writes Generated2,
@@ -195,8 +197,8 @@ searching for a fixed point.
 The important consequence sits in the "Round N input" row: round 2 does **not** see the
 original sources again, so a processor that assumes it can re-read the whole program on
 every round is wrong. It sees only what round 1 produced. A processor that emits the
-same file on every round never converges — D is unbounded, the fixed point is never
-reached, and `javac` fails rather than looping forever.
+same file on every round fails: the second attempt to create the file throws
+`FilerException`.
 
 ### Compile-time codegen vs runtime reflection: where the work lands
 
@@ -403,8 +405,10 @@ public interface UserMapper {
 //   }
 ```
 
-A field that does not match generates a *compile error* ("Unmapped target property"),
-catching mapping bugs before runtime — the safety dividend of compile-time work.
+A target property with no match generates a compiler *warning* by default ("Unmapped
+target property"). With `unmappedTargetPolicy = ReportingPolicy.ERROR` it is a *compile
+error*, which catches mapping bugs before runtime: the safety dividend of compile-time
+work.
 
 ### 6.5 How Lombok differs (AST mutation)
 
@@ -587,8 +591,9 @@ files a processor writes via the `Filer` become inputs to a new round, where
 processors run again; this repeats until a round produces no new files. Then a final
 round runs with `RoundEnvironment.processingOver()` returning true, giving processors
 a last chance to emit (e.g. aggregate files), after which everything is compiled. The
-rounds let generated code itself trigger further generation, but output must converge
-or the compiler errors.
+rounds let generated code itself trigger further generation, but output must converge:
+`javac` has no round limit, so a processor that writes a new file in every round never
+finishes.
 
 **Q: Why can't you use `Class.forName` on a type you are currently compiling?**
 **Short:** A type being compiled has no loaded Class object yet, so processors use the javax.lang.model mirror API instead of reflection.
@@ -663,15 +668,15 @@ generated code and avoiding the brittle, error-prone string-building that plague
 hand-rolled generators.
 
 **Q: What does MapStruct do at compile time and what is the safety benefit?**
-**Short:** MapStruct generates reflection-free mapping code and fails the build when a target property is left unmapped.
+**Short:** MapStruct generates reflection-free mapping code and reports an unmapped target property at compile time, as a warning or a build error.
 
 MapStruct's processor reads a `@Mapper` interface and generates a concrete
 implementation that copies fields with plain getter/setter calls — no reflection. The
 safety benefit is that mapping mismatches are caught at compile time: if a target
-property has no matching source, MapStruct emits an "Unmapped target property" compile
-error, so mapping bugs surface during the build rather than as nulls or wrong values in
-production. The generated code is also as fast as hand-written mapping and fully
-native-compatible.
+property has no matching source, MapStruct prints an "Unmapped target property" warning,
+and with `unmappedTargetPolicy = ReportingPolicy.ERROR` it fails the build, so mapping
+bugs surface during the build rather than as nulls or wrong values in production. The
+generated code is also as fast as hand-written mapping and fully native-compatible.
 
 **Q: Why is annotation processing important for GraalVM native images?**
 **Short:** It produces plain, statically-analyzable code that GraalVM's closed-world analysis reaches without reflection hints.
@@ -807,8 +812,8 @@ public <S, T> T map(S src, Class<T> target) {
     }
     return dst;
 }
-// Native image: UnsatisfiedLinkError-style failures ->
-//   "DTO field 'amount' not registered for reflection" at first request.
+// Native image: the build succeeds, and an unregistered DTO field fails at first request
+//   (MissingReflectionRegistrationError in exact metadata mode).
 
 // FIXED: a MapStruct interface; the processor GENERATES plain code at build time
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR)

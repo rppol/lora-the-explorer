@@ -28,7 +28,7 @@ For the Rust data-plane counterpart, see [Design a High-Performance L7 Proxy in 
 
 ### What this is, and what Envoy already is
 
-Envoy is the default answer, and choosing to write this in Go needs a defence, not an assumption. The honest industry pattern is **Go control plane, C++ or Rust data plane** — `go-control-plane` serves xDS to Envoy in Contour, Envoy Gateway, Istio's `istiod`, and Kuma. This study is about the cases where the data plane itself is Go: when the proxy's value is a piece of *business* logic (a bespoke auth scheme, a tenant router, a protocol shim) that would otherwise be a WASM filter or an external-processing hop, and when the operational cost of a second language exceeds the ~20% CPU you give up against a hand-tuned C++ data plane. §5 argues both sides with numbers.
+Envoy is the default answer, and choosing to write this in Go needs a defence, not an assumption. The honest industry pattern is **Go control plane, C++ or Rust data plane** — `go-control-plane` serves xDS to Envoy in Contour, Envoy Gateway, Istio's `istiod`, and Kuma. This study is about the cases where the data plane itself is Go: when the proxy's value is a piece of *business* logic (a bespoke auth scheme, a tenant router, a protocol shim) that would otherwise be a WASM filter or an external-processing hop, and when the operational cost of a second language exceeds the CPU and memory you give up against a hand-tuned C++ data plane. §5 argues both sides with numbers.
 
 ### Functional Requirements
 
@@ -68,7 +68,7 @@ Envoy is the default answer, and choosing to write this in Go needs a defence, n
 Rate:                        50,000 RPC/sec
 Median request:              1.2 KiB     ->  60 MB/s ingress
 Median response:             4.0 KiB     -> 200 MB/s egress
-Payload bytes through proxy: 260 MB/s in one logical direction
+Payload bytes through proxy: 260 MB/s, requests plus responses
 
 Each byte crosses the process twice (read from one socket, write to
 the other), so the minimum memcpy traffic is:
@@ -77,9 +77,9 @@ the other), so the minimum memcpy traffic is:
 
 TLS is applied on BOTH legs (terminate downstream, re-originate upstream):
 
-  520 MB/s decrypt + 520 MB/s encrypt = ~1.04 GB/s of AEAD
+  260 MB/s decrypt + 260 MB/s encrypt = 520 MB/s of AEAD
   AES-128-GCM with AES-NI: ~3.0 GB/s per core
-  Crypto cost: 1.04 / 3.0 = 0.35 core-seconds/sec  (4.4% of 8 vCPU)
+  Crypto cost: 0.52 / 3.0 = 0.17 core-seconds/sec  (2.2% of 8 vCPU)
 ```
 
 TLS is not the problem. That surprises people who have not measured it: on any CPU made in the last decade, symmetric AEAD is nearly free and the handshake is the only expensive part of TLS.
@@ -94,12 +94,12 @@ RPCs per second:             50,000
 Total core-time per RPC:     8 / 50,000 = 160 microseconds
 
 Reserve for GC (3%):         0.24 core-sec/s
-Reserve for TLS:             0.35 core-sec/s
+Reserve for TLS:             0.17 core-sec/s
 Reserve for runtime, HTTP/2
 framing, metrics, headroom:  3.20 core-sec/s  (40%)
-Left for proxy logic:        4.21 core-sec/s
+Left for proxy logic:        4.39 core-sec/s
 
-Budget per RPC:              4.21 / 50,000 = 84 microseconds
+Budget per RPC:              4.39 / 50,000 = 88 microseconds
 Design target (2x margin):   42 microseconds of core time per RPC
 ```
 
@@ -167,13 +167,14 @@ grpc-go per-connection buffers default to 32 KiB read + 32 KiB write:
   (800 + 480) x 64 KiB = 80 MiB of long-lived, pointer-free byte buffers
 
 Concurrent streams, by Little's Law:
-  L = lambda x W = 50,000 RPC/s x 8 ms upstream p99 = 400 concurrent streams
+  L = lambda x W = 50,000 RPC/s x 8 ms = 400 concurrent streams
+  (8 ms is the upstream p99, so this is an upper estimate; the average is lower)
   Spread over 800 downstream connections = 0.5 streams/conn average
 
 Per stream in the proxy:
   2 goroutines (the server handler, plus one reverse pump)
   Stack grows from 2 KiB to ~8 KiB through the interceptor chain
-  400 x 2 x 8 KiB = 6.4 MiB of stacks   -- negligible
+  400 x 2 x 8 KiB = 6.25 MiB of stacks   -- negligible
 
 HTTP/2 flow control:
   grpc-go starts at a 64 KiB stream window and grows it by BDP estimation
@@ -576,7 +577,8 @@ func (p *Proxy) applySnapshot(next *xdsSnapshot) error {
         clusters[name] = newCluster(cfg, cc)                 // publish a partial one
     }
     for name, old := range prev.Clusters {
-        if _, kept := clusters[name]; !kept {
+        // Also true for a same-name cluster that got a new connection.
+        if c := clusters[name]; c == nil || c.conn != old.conn {
             retired = append(retired, old)
         }
     }
@@ -597,11 +599,11 @@ func (p *Proxy) applySnapshot(next *xdsSnapshot) error {
 }
 ```
 
-Four properties worth naming:
+Three properties worth naming:
 
 1. **Connection reuse across snapshots.** `SameTransport` compares target, TLS material and credentials only, so a weight, timeout or retry-policy change points the new `Snapshot` at the *same* `*grpc.ClientConn` and re-establishes nothing. Without it, a control plane pushing every 30 seconds re-handshakes 480 mTLS connections every 30 seconds — 480 × 0.15 ms of ECDSA, plus a latency spike on every cluster.
 2. **All-or-nothing.** A snapshot that fails validation is discarded whole. Publishing a partially-applied config is how a routing typo takes down one service instead of failing a push.
-3. **Deferred close.** `retired` clusters are closed after `drainWindow` (the max stream lifetime, 30 minutes here). Closing immediately kills in-flight RPCs that legitimately loaded the old snapshot, and the snapshot itself is not even garbage yet — at 0.17 GC cycles/second it stays reachable for seconds after the last reference drops.
+3. **Deferred close.** `retired` clusters, removed or moved to a new connection, are closed after `drainWindow` (the max stream lifetime, 30 minutes here). Closing immediately kills in-flight RPCs that legitimately loaded the old snapshot, and the snapshot itself is not even garbage yet — at 0.17 GC cycles/second it stays reachable for seconds after the last reference drops.
 
 The xDS stream itself is a long-lived bidirectional RPC with `resource_version` acknowledgement: the proxy NACKs a bad snapshot with its version and the reason, so the control plane sees which instances rejected which push. The wire protocol matters less than the discipline: **versioned, immutable, all-or-nothing, acknowledged.**
 
@@ -633,7 +635,7 @@ The two orderings people get wrong:
 
 Measured cost of the full chain: **3.4 us per RPC**, of which authn is 2.1 us (mTLS path, with the SPIFFE ID cached per connection rather than re-parsed per RPC). Against a 42 us target that is affordable; a naive implementation that re-parses the peer certificate per RPC measures 31 us and eats three-quarters of the budget on work whose answer cannot change within a connection.
 
-Retry budgets sit innermost because they are pure accounting on the forward path. The policy follows gRPC's `retryThrottling` shape — `maxTokens: 100`, `tokenRatio: 0.1`: every upstream failure decrements the bucket by 1, every success adds 0.1, and retries are refused while tokens are below `maxTokens/2`. The property that matters is that a **fully-down upstream cannot be retried at all**: 10 failures drain 10 tokens against 0 successes, and the budget shuts retries off within a second. A fixed "3 attempts" policy instead multiplies the load on a struggling upstream by three at exactly the moment it can least absorb it. See [HTTP Clients and Resilience](../http_clients_and_resilience/http_clients_and_resilience.md).
+Retry budgets sit innermost because they are pure accounting on the forward path. The policy follows gRPC's `retryThrottling` shape — `maxTokens: 100`, `tokenRatio: 0.1`: every upstream failure decrements the bucket by 1, every success adds 0.1, and retries are refused while tokens are at or below `maxTokens/2`. The property that matters is that a **fully-down upstream cannot be retried at all**: 50 failures against 0 successes drain the bucket from 100 to 50, and the budget shuts retries off within a second. A fixed "3 attempts" policy instead multiplies the load on a struggling upstream by three at exactly the moment it can least absorb it. See [HTTP Clients and Resilience](../http_clients_and_resilience/http_clients_and_resilience.md).
 
 ### 4.6 Upstream connections, stream limits and backpressure
 
@@ -660,7 +662,7 @@ Each cluster owns one `*grpc.ClientConn`, which is not one connection — it is 
 
 Two connections per endpoint rather than one, for a reason specific to HTTP/2: all streams on a connection share one TCP congestion window and one `Framer` write loop, so a single 96 KiB response head-of-line blocks the frames behind it. Two connections halve the exposure and cost 128 KiB of buffers each. Four measured no better.
 
-**`MaxConcurrentStreams` is the backpressure primitive, and grpc-go's server default is unlimited.** The `SETTINGS_MAX_CONCURRENT_STREAMS` value the proxy advertises is what stops a client opening 200,000 streams; without it, each stream costs a goroutine pair, a flow-control window, and a slot in the transport's stream map, and one misbehaving client exhausts the proxy for everybody. Setting it to 4096 makes the client's own transport queue the excess — HTTP/2 backpressure applied at the correct layer, with no error and no shed. The arithmetic: 400 expected concurrent streams across 800 connections, so 4096 per connection is roughly a 10× headroom on the *aggregate*, and the cap binds only when a client genuinely concentrates its traffic.
+**`MaxConcurrentStreams` is the backpressure primitive, and grpc-go's server default is unlimited.** The `SETTINGS_MAX_CONCURRENT_STREAMS` value the proxy advertises is what stops a client opening 200,000 streams; without it, each stream costs a goroutine pair, a flow-control window, and a slot in the transport's stream map, and one misbehaving client exhausts the proxy for everybody. Setting it to 4096 makes the client's own transport queue the excess — HTTP/2 backpressure applied at the correct layer, with no error and no shed. The arithmetic: the whole proxy expects 400 concurrent streams across 800 connections, so 4096 on *one* connection is roughly 10× the total, and the cap binds only when a client genuinely concentrates its traffic. It does not limit the sum over all connections: that is the job of `p.inflight` in the interceptor chain.
 
 On the upstream side the mirror image applies. The proxy is a *client*, and if an upstream advertises 100 concurrent streams while the proxy needs 400, `grpc-go` queues the excess in the transport — invisible latency that shows up as upstream time in the trace but has nothing to do with the upstream's work. The detector is `grpc_client_started_total` minus in-flight, against the advertised setting; the fix is more subconnections, not a bigger buffer.
 
@@ -770,9 +772,9 @@ Three levers got it there, in order of impact:
 
 1. **The raw codec** removed 96% of the garbage. Nothing else came close.
 2. **Buffer pooling** via `mem.DefaultBufferPool()`, which `grpc-go` already uses for transport reads — the codec's job was to not defeat it by materialising contiguous slices.
-3. **Span allocation control.** An OTel span with 8 attributes costs 1.2 us and 6 allocations. Two spans per RPC (server and client) at 50k RPS is 600,000 allocations/second — 40% of the remaining garbage. Head-based sampling at 1%, with a tail rule that always samples non-`OK` statuses, cuts it to 6,000/second while keeping every error trace. Sampling here is an allocation-budget decision, not a storage-cost one.
+3. **Span allocation control.** An OTel span with 8 attributes costs 1.2 us and 6 allocations. Two spans per RPC (server and client) at 50k RPS is 600,000 allocations/second — 40% of the remaining garbage. Head-based sampling at 1% cuts it to 6,000/second. The price is that 99% of error traces are never recorded, and no tail rule in the collector can bring them back, so errors are counted in metrics, which are not sampled. Sampling here is an allocation-budget decision, not a storage-cost one.
 
-`GOMEMLIMIT` at 3.4 GiB (85% of the 4 GiB container limit) is a seatbelt, not a tuning knob: it converts an `OOMKilled` under a pathological burst into a survivable degradation. It does not reduce steady-state GC work and it is not backpressure — the concurrency cap in the interceptor chain is the brake. See [The Runtime and Garbage Collector](../the_runtime_and_garbage_collector/the_runtime_and_garbage_collector.md).
+`GOMEMLIMIT` at 3,400 MiB (83% of the 4 GiB container limit) is a seatbelt, not a tuning knob: it converts an `OOMKilled` under a pathological burst into a survivable degradation. It does not reduce steady-state GC work and it is not backpressure — the concurrency cap in the interceptor chain is the brake. See [The Runtime and Garbage Collector](../the_runtime_and_garbage_collector/the_runtime_and_garbage_collector.md).
 
 **Measuring this needs the execution tracer, not pprof.** A CPU profile of a proxy under mark-assist pressure blames the forwarder, because assist time is charged to the stack that triggered the allocation. `go tool trace` answers the question that matters — "why did this goroutine sit runnable for 3 ms" — and shows `runtime.gcAssistAlloc` on request goroutines directly. `go tool trace -http=:6060` binds localhost only `[1.27]`, so port-forward rather than exposing it. The flight recorder `[1.25]` is the production form: keep a rolling in-memory trace window and dump it when a latency SLO burns, so you capture the incident rather than a healthy period afterwards. See [Execution Tracer and Flight Recorder](../profiling_and_tracing/execution_tracer_and_flight_recorder.md).
 
@@ -888,7 +890,7 @@ The honest accounting against Envoy, measured on the same workload and hardware:
 | Custom filter development | ordinary Go, ordinary tests | C++ filter, WASM, or an ext_proc hop |
 | Config surface | whatever you write | xDS, already designed and battle-tested |
 
-Envoy wins on every runtime number, and the margins are 20-40% rather than the order of magnitude people expect. Go wins when the proxy's reason to exist is logic that would otherwise be a WASM filter or an external-processing round trip — an ext_proc hop costs a full gRPC call, which is 8 ms of the budget and dwarfs the entire 20% CPU difference. **Choose Go when the filter is the point. Choose Envoy when the proxy is the point.**
+Envoy wins on every runtime number: about half the CPU on this path, a third less added latency at p99, and under a third of the memory. Those gaps are a factor of 1.5 to 3.5, not the order of magnitude people expect. Go wins when the proxy's reason to exist is logic that would otherwise be a WASM filter or an external-processing round trip — an ext_proc hop costs a full gRPC call, which is 8 ms of the budget and dwarfs the entire 5 us CPU difference. **Choose Go when the filter is the point. Choose Envoy when the proxy is the point.**
 
 ---
 
@@ -958,7 +960,7 @@ Envoy wins on every runtime number, and the margins are 20-40% rather than the o
 
 | Setting | Why |
 |---|---|
-| `GOMEMLIMIT=3400MiB` | 85% of the container limit. Converts OOM-kill into degradation. |
+| `GOMEMLIMIT=3400MiB` | 83% of the container limit. Converts OOM-kill into degradation. |
 | `GOGC=100` | Left at default. Fixing the allocation rate made tuning it unnecessary, which is the correct end state. |
 | `GODEBUG=gctrace=1` | Per-cycle mark duration and live-heap size on stderr. The fastest way to confirm the pacer's inputs during an incident. |
 | `GOMAXPROCS` | Left unset: container-aware since `[1.25]`, so it already reads the cgroup CPU limit. Setting it by hand is now a way to get it wrong. |
@@ -975,7 +977,7 @@ Static `CGO_ENABLED=0` build into a distroless image (~14 MB), `-trimpath` and `
 
 **Registering the raw codec globally.** `encoding.RegisterCodecV2(rawCodec{})` in an `init()` replaced `proto` process-wide. The proxy's own xDS client then received `mem.BufferSlice` where it expected a `DiscoveryResponse` and failed every config push with a type error. Because the last successful snapshot was still serving traffic, the proxy kept working perfectly for six days on stale config while the control plane logged NACKs nobody had alerted on. **Cost: a route added on day one did not take effect until day seven, and the outage was attributed to the control plane.** The fix is two words — `ForceServerCodecV2` instead of `RegisterCodecV2` — and the lesson is that scoping a codec is a correctness property, not a style preference.
 
-**Setting `grpc.InitialWindowSize` to "fix" slow first responses.** Someone measured the extra round trip on a cold connection (§2) and set `InitialWindowSize` to 4 MiB. In `grpc-go`, setting that option **disables BDP-based dynamic flow control** — the window is now fixed at 4 MiB forever instead of adapting. On the fat, low-latency intra-datacentre links it looked like an improvement. On the WAN link to one region's clients it allowed 4 MiB of in-flight data per stream against a 200 ms RTT, buffering 42 concurrent streams' worth of response into memory, and RSS went from 1.4 GiB to 3.9 GiB. **Cost: `OOMKilled` in one region only, twice a day, for eleven days, on a config change that tested clean in three others.** Leave dynamic flow control on unless you have measured a specific window that BDP estimation gets wrong.
+**Setting `grpc.InitialWindowSize` to "fix" slow first responses.** Someone measured the extra round trip on a cold connection (§2) and set `InitialWindowSize` to 4 MiB. In `grpc-go`, setting that option **disables BDP-based dynamic flow control** — the window is now fixed at 4 MiB forever instead of adapting. On the fat, low-latency intra-datacentre links it looked like an improvement. On the WAN link to one region's clients it allowed 4 MiB of in-flight data per stream against a 200 ms RTT, buffering about 640 concurrent streams' worth of response into memory, and RSS went from 1.4 GiB to 3.9 GiB. **Cost: `OOMKilled` in one region only, twice a day, for eleven days, on a config change that tested clean in three others.** Leave dynamic flow control on unless you have measured a specific window that BDP estimation gets wrong.
 
 **Missing `Free()` on the error path.** The pump freed its `rawFrame` after a successful `SendMsg` but returned early on error without freeing. Errors were 0.4% of RPCs, so 200 buffers per second escaped the pool. Nothing broke. Allocation rate rose from 40/RPC to 52/RPC, GC cycles from 0.17/s to 0.22/s, p99 added latency from 0.9 ms to 1.1 ms — every number still inside SLO, drifting for five weeks until a traffic increase pushed p99 past 2 ms and the investigation started from the wrong end. **Cost: three engineer-days looking at the upstream.** `allocs per RPC` as a first-class dashboard panel is what makes this a five-minute finding.
 
@@ -993,16 +995,16 @@ Static `CGO_ENABLED=0` build into a distroless image (~14 MB), `-trimpath` and `
 
 | Component | Core-seconds/sec | % of 8 vCPU |
 |---|---|---|
-| TLS (both legs, AES-128-GCM) | 0.35 | 4.4% |
+| TLS (both legs, AES-128-GCM) | 0.17 | 2.2% |
 | HTTP/2 framing and flow control (grpc-go transport) | 0.61 | 7.6% |
 | Interceptor chain (3.4 us x 50k) | 0.17 | 2.1% |
 | Forwarder: route match, stream setup, two pumps (6.1 us x 50k) | 0.31 | 3.8% |
 | Metrics and span emission (1% sampled) | 0.08 | 1.0% |
 | Garbage collection | 0.10 | 1.3% |
 | Runtime, scheduler, netpoll | 0.24 | 3.0% |
-| **Total** | **1.86** | **23.2%** |
+| **Total** | **1.68** | **21.0%** |
 
-At 23% CPU the extrapolated ceiling is roughly **215,000 RPS** before CPU binds, which means CPU is not the constraint. The constraints that bind first are memory (connection buffers scale with connection count, not request rate) and the p99.9 requirement, which degrades once queueing begins around 60% utilisation.
+At 21% CPU the extrapolated ceiling is roughly **238,000 RPS** before CPU binds, which means CPU is not the constraint. The constraints that bind first are memory (connection buffers scale with connection count, not request rate) and the p99.9 requirement, which degrades once queueing begins around 60% utilisation.
 
 ### Memory budget
 
@@ -1021,8 +1023,8 @@ Live heap subtotal:                                        =  444 MiB
 GC headroom at GOGC=100 (2x live):                         =  888 MiB
 Runtime overhead, spans, fragmentation:                    =  512 MiB
 Measured RSS:                                              = 1.4 GiB
-GOMEMLIMIT (85% of 4 GiB):                                 = 3.4 GiB
-Headroom before the soft limit engages:                    = 2.0 GiB
+GOMEMLIMIT (83% of 4 GiB):                                 = 3.3 GiB
+Headroom before the soft limit engages:                    = 1.9 GiB
 ```
 
 The line that scales with something other than RPS is flow-control windows. A workload with 96 KiB responses at the median rather than the p99 pushes the average window toward 1 MiB and the total toward 400 MiB — which is why the payload distribution is a capacity input, not a detail.
@@ -1045,8 +1047,8 @@ connections minimum. Provisioned: 6 clusters x 40 endpoints x 2 = 480.
 
 | Traffic | Instances | Binding constraint |
 |---|---|---|
-| 50k RPS | 1 (3 for HA) | none: 23% CPU |
-| 150k RPS | 3 | still CPU-comfortable at 70%; queueing starts to show at p99.9 |
+| 50k RPS | 1 (3 for HA) | none: 21% CPU |
+| 150k RPS | 3 | none: 21% CPU each, 32% while one instance is down |
 | 500k RPS | 12 | connection count: 12 instances x 800 connections needs client-side spreading |
 | 1M RPS | 24 + a second tier | control-plane fan-out: 24 ADS streams pushing 240 routes each is fine; 200 instances is not, and needs a per-zone aggregating control plane |
 
@@ -1086,7 +1088,7 @@ Metrics outermost, then panic recovery, then tracing, then a cheap per-IP rate l
 
 **Q: What is `MaxConcurrentStreams` protecting you from, and what is grpc-go's default?**
 
-It is the HTTP/2 backpressure primitive: the `SETTINGS_MAX_CONCURRENT_STREAMS` value you advertise is what makes a client's own transport queue its excess requests rather than opening unbounded streams against you. Each stream on the proxy costs a goroutine pair, a flow-control window, and a slot in the transport's stream map, so without a cap one misbehaving client exhausts the process for everyone. **grpc-go's server default is `math.MaxUint32` — effectively unlimited** — which makes setting it explicitly one of the highest-value one-line changes in any grpc-go server. Size it from Little's Law with headroom: 400 expected concurrent streams here, so 4096 per connection binds only when a single client genuinely concentrates all the traffic. The mirror case matters too: if an upstream advertises 100 and you need 400, grpc-go silently queues in the transport, and the fix is more subconnections rather than a larger buffer.
+It is the HTTP/2 backpressure primitive: the `SETTINGS_MAX_CONCURRENT_STREAMS` value you advertise is what makes a client's own transport queue its excess requests rather than opening unbounded streams against you. Each stream on the proxy costs a goroutine pair, a flow-control window, and a slot in the transport's stream map, so without a cap one misbehaving client exhausts the process for everyone. **grpc-go's server default is `math.MaxUint32` — effectively unlimited** — which makes setting it explicitly one of the highest-value one-line changes in any grpc-go server. Size it from Little's Law with headroom: 400 expected concurrent streams here for the whole proxy, so 4096 per connection binds only when a single client genuinely concentrates all the traffic. The sum over all connections needs its own cap, in an interceptor. The mirror case matters too: if an upstream advertises 100 and you need 400, grpc-go silently queues in the transport, and the fix is more subconnections rather than a larger buffer.
 
 **Q: How do you get per-route metrics out of a proxy that forwards arbitrary methods?**
 
@@ -1098,11 +1100,11 @@ A double `Free()` is worse and a missed one is harder to find, which is an uncom
 
 **Q: Justify writing this in Go rather than deploying Envoy.**
 
-Honestly, and with the numbers pointing the other way. On the same workload Envoy uses roughly 25% less CPU, has a 0.6 ms p99 against 0.9, and runs in 0.4 GiB against 1.4. Those margins are real but they are 20-40%, not the order of magnitude people assume. The case for Go turns entirely on what the proxy is *for*: if the reason it exists is custom logic — a bespoke auth scheme, a tenant router, a protocol shim — then in Envoy that logic is a C++ filter, a WASM module, or an `ext_proc` hop, and an `ext_proc` hop is a full gRPC round trip that costs 8 ms and dwarfs the entire CPU difference. Choose Go when the filter is the point. Choose Envoy when the proxy is the point, and note that even then the control plane you write around it will be Go.
+Honestly, and with the numbers pointing the other way. On the same workload Envoy uses about half the CPU on this path, has a 0.6 ms p99 against 0.9, and runs in 0.4 GiB against 1.4. Those margins are real, but they are a factor of 1.5 to 3.5, not the order of magnitude people assume. The case for Go turns entirely on what the proxy is *for*: if the reason it exists is custom logic — a bespoke auth scheme, a tenant router, a protocol shim — then in Envoy that logic is a C++ filter, a WASM module, or an `ext_proc` hop, and an `ext_proc` hop is a full gRPC round trip that costs 8 ms and dwarfs the entire CPU difference. Choose Go when the filter is the point. Choose Envoy when the proxy is the point, and note that even then the control plane you write around it will be Go.
 
 **Q: Someone sets `grpc.InitialWindowSize` to 4 MiB to fix slow first responses. What happens?**
 
-In grpc-go, setting `InitialWindowSize` explicitly **disables BDP-based dynamic flow control**, so instead of a window that adapts to the measured bandwidth-delay product you now have one pinned at 4 MiB forever. On a fat, low-latency intra-datacentre link that looks like an improvement, which is exactly why it passes review. On a WAN link with a 200 ms round trip it permits 4 MiB of in-flight data per stream, so a few dozen concurrent streams buffer hundreds of megabytes of response into memory, and the process is `OOMKilled` in one region while testing clean in three others. The underlying observation was correct — a cold connection does pay an extra round trip on a response larger than the initial 64 KiB window — but the fix is to let BDP estimation converge, or to keep connections warm, not to defeat the adaptation. Leave dynamic flow control on unless you have measured a specific window that it gets wrong.
+In grpc-go, setting `InitialWindowSize` explicitly **disables BDP-based dynamic flow control**, so instead of a window that adapts to the measured bandwidth-delay product you now have one pinned at 4 MiB forever. On a fat, low-latency intra-datacentre link that looks like an improvement, which is exactly why it passes review. On a WAN link with a 200 ms round trip it permits 4 MiB of in-flight data per stream, so a few hundred concurrent streams buffer gigabytes of response into memory, and the process is `OOMKilled` in one region while testing clean in three others. The underlying observation was correct — a cold connection does pay an extra round trip on a response larger than the initial 64 KiB window — but the fix is to let BDP estimation converge, or to keep connections warm, not to defeat the adaptation. Leave dynamic flow control on unless you have measured a specific window that it gets wrong.
 
 **Q: The proxy forwards metadata transparently. Where must that transparency stop?**
 

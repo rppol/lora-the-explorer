@@ -16,8 +16,8 @@ So this module is organised around status, not chronology. It covers what **fina
 
 **Mental model**: hold two separate tracks in your head, because they move at completely different speeds.
 
-- **The language track** is small, careful, and almost finished for now. Between 22 and 26 exactly three language features finalized — module import declarations, compact source files with instance `main` methods, and flexible constructor bodies — and all three are *subtractive*. Each removes ceremony that was never carrying meaning. Nothing new was added to the type system.
-- **The integrity track** is where the actual disruption lives, and it ships no syntax at all. The Security Manager was permanently disabled. `sun.misc.Unsafe`'s memory-access methods went from warning to denied. Native access outside `--enable-native-access` started warning. `synchronized` stopped pinning virtual threads. None of these appear in a "what's new in Java N" slide with a code sample, and collectively they are far more likely to break your build or your runtime than any of the language changes.
+- **The language track** is small, careful, and almost finished for now. Between 22 and 26 four language features finalized (unnamed variables and patterns in Java 22, then module import declarations, compact source files with instance `main` methods, and flexible constructor bodies in Java 25), and all four are *subtractive*. Each removes ceremony that was never carrying meaning. Nothing new was added to the type system.
+- **The integrity track** is where the actual disruption lives, and it ships no syntax at all. The Security Manager was permanently disabled. `sun.misc.Unsafe`'s memory-access methods started warning, on the way to being denied. Native access outside `--enable-native-access` started warning. `synchronized` stopped pinning virtual threads. None of these appear in a "what's new in Java N" slide with a code sample, and collectively they are far more likely to break your build or your runtime than any of the language changes.
 
 **Why it matters**: the upgrade risk is not where the marketing is. A team reading a "Java 25 features" article will come away excited about `void main()` and unaware that a startup script containing `-Djava.security.manager=allow` now prevents the JVM from booting at all.
 
@@ -31,7 +31,7 @@ So this module is organised around status, not chronology. It covers what **fina
 - **Preview features change, and the changes are not cosmetic.** `StructuredTaskScope` has been in preview for seven rounds and its API was redesigned in JDK 25 and renamed again in 26. That is preview working as designed.
 - **`--enable-preview` is version-pinning.** A class file built with it names the exact release that produced it and is rejected everywhere else. There is no forward or backward compatibility to lean on.
 - **Incubating is not preview.** The Vector API has been incubating for twelve rounds. An incubator module is not enabled by `--enable-preview`; it needs `--add-modules jdk.incubator.vector`, and it carries no promise of ever finalizing.
-- **A default that changes is an upgrade risk with no code change to review.** `--sun-misc-unsafe-memory-access` moved from `allow` to `warn` to `deny` across three releases without a single line of your source changing.
+- **A default that changes is an upgrade risk with no code change to review.** `--sun-misc-unsafe-memory-access` moved from `allow` to `warn` in JDK 24, and JEP 471 names `deny` as the next step, without a single line of your source changing.
 - **Adopt on the LTS, evaluate on the feature releases.** The feature releases are where you find out whether a preview API will suit you; the LTS is where you commit.
 - **A finalized feature is ordinary Java.** Once `--enable-preview` is gone, there is no flag, no caveat, and no reason to hedge in a code review.
 
@@ -43,6 +43,7 @@ So this module is organised around status, not chronology. It covers what **fina
 
 | Feature | JEP | Final in | Preview history |
 |---------|-----|:---:|-----------------|
+| Unnamed Variables & Patterns (`_`) | 456 | **22** | 443 (21) |
 | Markdown Documentation Comments (`///`) | 467 | **23** | — |
 | Module Import Declarations | 511 | **25** | 476 (23), 494 (24) |
 | Compact Source Files & Instance Main Methods | 512 | **25** | multiple rounds from 21 |
@@ -78,7 +79,7 @@ This is the group that breaks upgrades, and none of it announces itself in your 
 
 | Change | JEP | Behaviour by release |
 |--------|-----|----------------------|
-| `sun.misc.Unsafe` memory-access methods deprecated for removal | 471 | `--sun-misc-unsafe-memory-access` default: `allow` (23) → **`warn`** (24, 25) → **`deny`** (26, and `allow` is no longer selectable) |
+| `sun.misc.Unsafe` memory-access methods deprecated for removal | 471 | `--sun-misc-unsafe-memory-access` default: `allow` (23) → **`warn`** (24 through 27); JEP 471 plans **`deny`** for a later release and removal after that |
 | Restricted native access (FFM, JNI) | 472 | `--illegal-native-access` default **`warn`** from 24 through 27; `--enable-native-access=<modules>` lifts it per module |
 | **Security Manager permanently disabled** | 486 | 24 — `System.setSecurityManager()` throws `UnsupportedOperationException`, and **`-Djava.security.manager=allow` makes the JVM refuse to start** |
 | Prepare to Make Final Mean Final | 500 | 26 — prepares to disallow reflective mutation of `final` fields |
@@ -121,11 +122,11 @@ JDK 28 has no published schedule; by the six-month cadence GA falls in March 202
 ```mermaid
 timeline
     title Java 22 to 28 by status
-    JDK 22 : Gatherers preview : Class-File API preview : FFM final
+    JDK 22 : Unnamed variables FINAL : Gatherers preview : Class-File API preview : FFM final
     JDK 23 : Markdown javadoc FINAL : Unsafe memory access deprecated
-    JDK 24 : Gatherers FINAL : Class-File API FINAL : ML-KEM and ML-DSA FINAL : Security Manager disabled : synchronized stops pinning : AOT cache
+    JDK 24 : Gatherers FINAL : Class-File API FINAL : ML-KEM and ML-DSA FINAL : Security Manager disabled : Unsafe memory access warns : synchronized stops pinning : AOT cache
     JDK 25 LTS : Module imports FINAL : Compact source files FINAL : Flexible constructors FINAL : ScopedValue FINAL : KDF FINAL : Compact object headers product
-    JDK 26 : HTTP/3 FINAL : AOT object caching any GC : Unsafe memory access denied : Applet API removed
+    JDK 26 : HTTP/3 FINAL : AOT object caching any GC : Applet API removed
     JDK 27 : G1 default everywhere : PQ hybrid TLS 1.3 key exchange : Compact headers default : JFR redaction
     JDK 28 targeted : Structured Concurrency FINAL : PEM FINAL : Value Objects preview : AOT code compilation
 ```
@@ -415,16 +416,16 @@ java -Djava.security.manager=allow -jar app.jar
 # -> A command line option has attempted to allow or enable the Security Manager.
 #    Enabling a Security Manager is not supported.
 
-# JDK 26: previously-warning Unsafe memory access now throws. The 'allow' value
-# that would have deferred this is no longer selectable.
-java --sun-misc-unsafe-memory-access=warn -jar app.jar    # last resort on 24/25, gone on 26
+# JDK 24+: the first Unsafe memory access prints a warning. 'deny' is the planned later
+# default: run the tests with it now, and every such call throws.
+java --sun-misc-unsafe-memory-access=deny -jar app.jar
 
 # JDK 24+: FFM and JNI calls warn unless the module is named. Default is 'warn'
 # through JDK 27; declare it explicitly rather than relying on the default holding.
 java --enable-native-access=ALL-UNNAMED -jar app.jar
 ```
 
-Any library still using `Unsafe` for memory access — several serialization and off-heap-cache libraries did — must have been updated to the Foreign Function & Memory API before a JDK 26 upgrade. See [Foreign Function & Memory API](../foreign_function_and_memory_api/foreign_function_and_memory_api.md).
+Any library still using `Unsafe` for memory access (several serialization and off-heap-cache libraries did) must be updated to the Foreign Function & Memory API before `deny` becomes the default. `--sun-misc-unsafe-memory-access=debug` prints a stack trace for each call, so it names the library. See [Foreign Function & Memory API](../foreign_function_and_memory_api/foreign_function_and_memory_api.md).
 
 ---
 
@@ -484,7 +485,7 @@ The second table explains why LTS-to-LTS teams get hurt hardest by §4.4. Moving
 **Do NOT believe:**
 - That Valhalla value objects are "in preview". JEP 401 has never appeared in a released JDK; the preview is targeted at JDK 28.
 - That `synchronized` still pins virtual threads. That has been false since JDK 24.
-- That `sun.misc.Unsafe` is entirely gone. The class remains reachable via `jdk.unsupported`; it is the **memory-access methods** specifically that are denied by default from JDK 26.
+- That `sun.misc.Unsafe` is entirely gone. The class remains reachable via `jdk.unsupported`; it is the **memory-access methods** specifically that warn by default since JDK 24 and are due to be denied, then removed.
 
 ---
 
@@ -496,7 +497,7 @@ A trading platform upgraded from Java 21 to Java 24 in a canary. Every pod faile
 
 ### War Story 2: The `Unsafe` deprecation that arrived as a `deny`
 
-A team on Java 23 saw `sun.misc.Unsafe` warnings from an off-heap cache library, filed a ticket, and deprioritised it — warnings had been appearing for years. On JDK 26 the default for `--sun-misc-unsafe-memory-access` became `deny` and every one of those calls began throwing, and the `allow` escape value that would have bought time was no longer selectable. The library had shipped an FFM-based version eighteen months earlier. **A deprecation warning has a deadline even when it does not state one; the state machine here ran `allow` → `warn` → `deny` across three releases.**
+A team on Java 24 saw `sun.misc.Unsafe` warnings from an off-heap cache library, filed a ticket, and deprioritised it — warnings had been appearing for years. A year later the platform team put `--sun-misc-unsafe-memory-access=deny` into the shared launch options, to get ahead of the planned default, and every one of those calls began throwing `UnsupportedOperationException`. The library had shipped an FFM-based version eighteen months earlier. **A deprecation warning has a deadline even when it does not state one; JEP 471 runs `allow` → `warn` → `deny` → removal.**
 
 ### War Story 3: The preview API that renamed a method
 
@@ -525,7 +526,7 @@ A capacity model sized a cache from a per-entry footprint computed with a 12-byt
 | `--add-modules jdk.incubator.vector` | Incubator modules; **not** covered by `--enable-preview` |
 | `jdeprscan` | Scan a jar or class tree for uses of deprecated APIs, with `--release` to ask about a specific target |
 | `jdeps` | Static dependency analysis; finds JDK-internal API usage before it becomes a runtime failure |
-| `--sun-misc-unsafe-memory-access=allow\|warn\|debug\|deny` | Control `Unsafe` memory-access enforcement (`allow` no longer selectable from JDK 26) |
+| `--sun-misc-unsafe-memory-access=allow\|warn\|debug\|deny` | Control `Unsafe` memory-access enforcement |
 | `--enable-native-access=<modules>` / `--illegal-native-access=allow\|warn\|deny` | Restricted native access policy (JEP 472) |
 | `-XX:+UseCompactObjectHeaders` | 8-byte object headers; product feature from JDK 25, default in 27 |
 | `jdk.VirtualThreadPinned` JFR event | Find remaining virtual-thread pinning. On by default at 20 ms. Replaces `jdk.tracePinnedThreads`, which JEP 491 removed in Java 24 |
@@ -557,14 +558,14 @@ It finalized in Java 24 under JEP 484, after previews as JEP 457 in Java 22 and 
 At the launch command, not the source. JEP 486 in Java 24 permanently disabled the Security Manager, and `-Djava.security.manager=allow` no longer merely fails to do anything — the JVM refuses to start, with a message saying enabling a Security Manager is not supported. That flag is very often a fossil from the Java 17 era, sitting in a Helm chart, a Dockerfile, or a systemd unit rather than in any `.java` file, so every code search for `SecurityManager` comes back empty. The related trap is quieter: `System.getSecurityManager()` now always returns `null` and `AccessController.doPrivileged` executes its action with no privilege elevation at all, so code that believed it was sandboxed compiles, runs, and silently is not.
 
 **Q: What is the status of `sun.misc.Unsafe` today?**
-**Short:** The class is still reachable via `jdk.unsupported`, but its memory-access methods are denied by default from Java 26.
+**Short:** The class is still reachable via `jdk.unsupported`, but its memory-access methods warn by default since Java 24 and are due to be denied in a later release.
 
-Narrower than "removed", and that distinction matters. The class remains reachable through the `jdk.unsupported` module. What changed is specifically its **memory-access methods**, deprecated for removal by JEP 471 in Java 23, with enforcement escalating by default across releases: `allow` in 23, `warn` in 24 and 25, and `deny` in Java 26 — where the `allow` value is no longer even selectable, so there is no escape hatch left. The practical consequence is that any dependency still using `Unsafe` for memory access, which included several serialization and off-heap-cache libraries, must be updated to the Foreign Function & Memory API before a Java 26 upgrade. A warning you have been ignoring for three years now throws.
+Narrower than "removed", and that distinction matters. The class remains reachable through the `jdk.unsupported` module. What changed is specifically its **memory-access methods**, deprecated for removal by JEP 471 in Java 23, with enforcement escalating by default across releases: `allow` in 23 and `warn` from 24 through 27, with `deny` planned for a later release and removal after that. The flag `--sun-misc-unsafe-memory-access` still accepts all four values (`allow`, `warn`, `debug`, `deny`). The practical consequence is that any dependency still using `Unsafe` for memory access, which included several serialization and off-heap-cache libraries, must move to the Foreign Function & Memory API. Run your tests with `deny` now: each affected call throws `UnsupportedOperationException`, which is what the later default will do.
 
 **Q: Which language features finalized between Java 22 and Java 26?**
-**Short:** Exactly three, all in Java 25 — module import declarations, compact source files with instance main methods, and flexible constructor bodies.
+**Short:** Four: unnamed variables and patterns in Java 22, then module imports, compact source files, and flexible constructor bodies in Java 25.
 
-Three, all in Java 25: Module Import Declarations (JEP 511), Compact Source Files and Instance Main Methods (JEP 512), and Flexible Constructor Bodies (JEP 513). Markdown documentation comments (JEP 467) finalized earlier, in Java 23. What is striking is that all three Java 25 features are *subtractive* — each removes ceremony rather than adding capability, and nothing was added to the type system across the whole window. The larger changes in this period were API work (Gatherers, the Class-File API, post-quantum crypto) and runtime work (AOT caching, compact object headers, generational Shenandoah), not language work.
+Four. Java 22 finalized Unnamed Variables and Patterns (JEP 456), and Java 25 finalized Module Import Declarations (JEP 511), Compact Source Files and Instance Main Methods (JEP 512), and Flexible Constructor Bodies (JEP 513). Markdown documentation comments (JEP 467) also finalized, in Java 23. What is striking is that all four features are *subtractive* — each removes ceremony rather than adding capability, and nothing was added to the type system across the whole window. The larger changes in this period were API work (Gatherers, the Class-File API, post-quantum crypto) and runtime work (AOT caching, compact object headers, generational Shenandoah), not language work.
 
 **Q: What are Stream Gatherers, and what problem did they solve?**
 **Short:** A supported extension point for custom *intermediate* stream operations, finalized in Java 24 — what Collector already was for terminal ones.
@@ -633,7 +634,7 @@ Split the decision by status. A **finalized** feature is ordinary Java — adopt
 1. **Record status with every version claim.** "JEP `N`, final in Java `M`" or "JEP `N`, `K`th preview in Java `M`". A claim without a status is not usable in a decision.
 2. **Before any LTS-to-LTS upgrade, read the integrity-by-default JEPs for every intervening release** — 471, 472, 486, 500. They are the ones that break you and the only ones your source will not mention.
 3. **Grep deployment artifacts, not just source.** `-Djava.security.manager=allow` lives in Helm charts, Dockerfiles, and systemd units.
-4. **Run `jdeprscan --release <target>` against your jars** before an upgrade, and treat `Unsafe` memory-access hits as a hard blocker for Java 26.
+4. **Run `jdeprscan --release <target>` against your jars** before an upgrade, and run the test suite once with `--sun-misc-unsafe-memory-access=deny` to find `Unsafe` memory access in dependencies.
 5. **Declare `--enable-native-access` explicitly** rather than relying on the default staying `warn`.
 6. **Prefer the Class-File API over ASM** for anything JDK-adjacent; it moves with the JDK and cannot lag its class-file version.
 7. **Enable `-XX:+UseCompactObjectHeaders` on Java 25 and measure**, rather than inheriting it as a surprise in Java 27.
@@ -646,7 +647,7 @@ Split the decision by status. A **finalized** feature is ordinary Java — adopt
 
 ```
 [ ] Remove -Djava.security.manager=* from ALL launch paths        (JEP 486, breaks boot)
-[ ] jdeprscan every jar; find sun.misc.Unsafe memory access       (JEP 471, deny in 26)
+[ ] jdeprscan every jar; find sun.misc.Unsafe memory access       (JEP 471, warns from 24)
 [ ] Add --enable-native-access=<modules> for FFM/JNI code         (JEP 472, warns from 24)
 [ ] Remove -XX:+ZGenerational / -XX:-ZGenerational                (JEP 490, obsolete in 24)
 [ ] Check jdk.VirtualThreadPinned JFR events; delete synchronized->Lock
@@ -682,7 +683,7 @@ WARNING: Please consider reporting this to the maintainers of com.acme.offheap
 WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
 ```
 
-An internal off-heap cache library, unmaintained for three years, was doing direct memory access. On Java 25 this warns. On Java 26 the default for `--sun-misc-unsafe-memory-access` is `deny` and it throws, with no `allow` value left to defer it. Since the whole point of the upgrade was to stop being stuck on an old release, deferring would have recreated the problem one release later. The library's 400-line memory-access layer was rewritten against the Foreign Function & Memory API — two days, and the largest single item in the migration.
+An internal off-heap cache library, unmaintained for three years, was doing direct memory access. On Java 25 this warns. JEP 471 plans to make `deny` the default in a later release, and a test run with `--sun-misc-unsafe-memory-access=deny` showed what that means: the first call threw. Since the whole point of the upgrade was to stop being stuck on an old release, deferring would have recreated the problem a few releases later. The library's 400-line memory-access layer was rewritten against the Foreign Function & Memory API — two days, and the largest single item in the migration.
 
 **Week 2 — the cleanups the upgrade unlocked.**
 

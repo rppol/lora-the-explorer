@@ -121,14 +121,14 @@ The box on the right is the one that surprises people. **`GOMEMLIMIT` accounts f
 ```mermaid
 xychart-beta
     title "Heap over time: same workload, three configurations"
-    x-axis "seconds" [0, 5, 10, 15, 20, 25, 30, 35, 40]
+    x-axis "seconds" [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32]
     y-axis "MB" 0 --> 800
-    line "GOGC=100" [221, 442, 221, 442, 221, 442, 221, 442, 221]
-    line "GOGC=off, GOMEMLIMIT=630MiB" [221, 442, 630, 221, 442, 630, 221, 442, 630]
-    line "GOGC=50" [221, 330, 221, 330, 221, 330, 221, 330, 221]
+    line "GOGC=100" [221, 276, 332, 387, 442, 276, 332, 387, 442, 276, 332, 387, 442, 276, 332, 387, 442]
+    line "GOGC=off, GOMEMLIMIT=630MiB" [221, 276, 332, 387, 442, 497, 553, 608, 630, 276, 332, 387, 442, 497, 553, 608, 630]
+    line "GOGC=50" [221, 276, 332, 276, 332, 276, 332, 276, 332, 276, 332, 276, 332, 276, 332, 276, 332]
 ```
 
-Three lines, all with a live heap of 221 MB. The first is `GOGC=100` with no limit: a clean sawtooth peaking at 442 MB, one collection per tooth. The second is `GOGC=off, GOMEMLIMIT=630MiB`: the heap climbs past 442 MB to about 630 MB. That is just under the 661 MB limit, because stacks, runtime metadata and 3% headroom take the rest. One collection then brings it back to 221 MB, so there are fewer cycles than with `GOGC=100`. The collector runs back-to-back only when the live heap itself comes near the limit. The third is `GOGC=50`: teeth half as tall, peak 330 MB. In a real run they also come twice as often, which a chart with one point every 5 seconds cannot show.
+Three lines, all with a live heap of 221 MB. The first is `GOGC=100` with no limit: a clean sawtooth peaking at 442 MB, one collection per tooth. The second is `GOGC=off, GOMEMLIMIT=630MiB`: the heap climbs past 442 MB to about 630 MB. That is just under the 661 MB limit, because stacks, runtime metadata and 3% headroom take the rest. One collection then brings it back to 221 MB, so there are fewer cycles than with `GOGC=100`. The collector runs back-to-back only when the live heap itself comes near the limit. The third is `GOGC=50`: teeth half as tall, peak 332 MB, and twice as many of them. The chart has one point every 2 seconds, so the low point it draws is 276 MB, just after the drop to 221 MB.
 
 Read the picture as a budget, not a performance graph. The area under a tooth is memory you are renting; the number of teeth is CPU you are spending. `GOGC` moves you along that trade, and `GOMEMLIMIT` is the wall you are not allowed to hit.
 
@@ -170,6 +170,8 @@ The transition that matters is `Tightening → Thrashing`. `GOMEMLIMIT` is soft,
 
 The rule is one line: **the next collection targets `live_heap × (1 + GOGC/100)`.**
 
+The runtime also adds goroutine stacks and globals to the part that `GOGC` multiplies. That is 4 MB in the trace of §6.3, so this file leaves it out. With 100,000 goroutines, count it. The target is where the cycle should *end*: the collector starts a little earlier, so that marking finishes in time.
+
 | `GOGC` | Target multiple | Peak heap at 221 MB live | GC cycles per unit of allocation | Notes |
 |---|---|---|---|---|
 | `25` | 1.25 x | 276 MB | 4.0 x baseline | Memory-desperate. GC CPU usually unacceptable |
@@ -181,7 +183,7 @@ The rule is one line: **the next collection targets `live_heap × (1 + GOGC/100)
 
 Two properties fall out of the ratio that people repeatedly get wrong:
 
-**The cycle count scales inversely, not the CPU.** Going from `GOGC=100` to `GOGC=200` halves the *number* of cycles, but each cycle marks the same live heap, so mark cost per cycle is unchanged. Total GC CPU roughly halves. Going to `GOGC=400` halves it again — and you have now spent 442 MB of extra memory for the second halving versus 221 MB for the first. Diminishing returns arrive fast; past `GOGC=300` you are usually buying very little.
+**Each halving of the cycle count costs more memory than the one before.** Going from `GOGC=100` to `GOGC=200` halves the *number* of cycles, but each cycle marks the same live heap, so mark cost per cycle is unchanged. Total GC CPU roughly halves. Going to `GOGC=400` halves it again — and you have now spent 442 MB of extra memory for the second halving versus 221 MB for the first. Diminishing returns arrive fast; past `GOGC=300` you are usually buying very little.
 
 **It is a ratio, so it amplifies growth.** If a traffic spike doubles your live heap from 221 MB to 442 MB, `GOGC=100` doubles your peak from 442 MB to 884 MB. The margin you thought you had disappears at exactly twice the rate you expected. This is the single strongest argument for always pairing `GOGC` with `GOMEMLIMIT`.
 
@@ -216,7 +218,7 @@ gc 47 @18.412s 3%: 0.089+12.4+0.014 ms clock, 0.71+2.1/11.9/0.31+0.11 ms cpu, 42
 | `0.089+12.4+0.014 ms clock` | | STW sweep termination + concurrent mark + STW mark termination. Both STW phases sub-millisecond, always |
 | `0.71+2.1/11.9/0.31+0.11 ms cpu` | | Same three phases in CPU-time: assist / background / idle for the mark phase |
 | `428->441->221 MB` | | Heap **at start** of GC, **at end** of GC, and **live** after. That last number is what you want |
-| `442 MB goal` | 442 | The target this cycle was pacing toward — `221 x 2` at `GOGC=100` |
+| `442 MB goal` | 442 | The target this cycle was pacing toward: 2 x the live heap of the cycle before, at `GOGC=100` |
 | `3 MB stacks` | 3 | Goroutine stacks. 1,500 goroutines at 2 KB each |
 | `1 MB globals` | 1 | Package-level variables |
 | `8 P` | 8 | `GOMAXPROCS` at the time |
@@ -241,7 +243,7 @@ var liveHeapDesc = []metrics.Sample{
     {Name: "/memory/classes/total:bytes"},          // all memory mapped by the runtime
     {Name: "/memory/classes/heap/free:bytes"},      // free spans, not yet returned
     {Name: "/memory/classes/heap/released:bytes"},  // returned to the OS
-    {Name: "/memory/classes/os-stacks:bytes"},      // goroutine stacks
+    {Name: "/memory/classes/heap/stacks:bytes"},    // goroutine stacks
     {Name: "/cpu/classes/gc/total:cpu-seconds"},    // cumulative GC CPU
 }
 
@@ -249,11 +251,11 @@ func sampleMemory() {
     s := append([]metrics.Sample(nil), liveHeapDesc...)
     metrics.Read(s)
     live := s[0].Value.Uint64()
-    total := s[1].Value.Uint64()
-    // Export both. Alerting on `live` catches a leak; alerting on `total`
+    managed := s[1].Value.Uint64() - s[3].Value.Uint64() // what GOMEMLIMIT is compared with
+    // Export both. Alerting on `live` catches a leak; alerting on `managed`
     // against the container limit catches everything else.
     liveHeapGauge.Set(float64(live))
-    runtimeTotalGauge.Set(float64(total))
+    runtimeManagedGauge.Set(float64(managed))
 }
 ```
 
@@ -274,7 +276,7 @@ Given a measured peak live heap `L` and a container limit `C`:
 Step 1 — measure the non-heap terms.  From /memory/classes/*:
            stacks S, runtime metadata M, and any cgo/mmap amount X
            (X is NOT visible to the runtime -- measure it as
-            RSS minus /memory/classes/total:bytes)
+            RSS minus managed from §6.4)
 
 Step 2 — GOMEMLIMIT = 0.9 x C  -  X
            The 10% covers the binary's text and data, the allocator's
@@ -374,7 +376,7 @@ It interacts with memory through **GC assist**. When a goroutine allocates while
 
 **Cortex and Thanos** made `GOMEMLIMIT` adoption visible at scale, and both surfaced the same second-order lesson: once the limit is set, the OOM disappears and is replaced by a latency regression under the same conditions. That is a strictly better failure — it is gradual, it is observable, and it can be autoscaled on — but a team that alerts only on restarts will not notice the service degrading. Alert on GC CPU fraction, not on pod restarts.
 
-**Any service using cgo** — a Go binary wrapping a C library for image decoding, compression, or crypto — has the §5 problem in its sharpest form: the C heap is entirely invisible to the Go runtime and to `GOMEMLIMIT`, and it is entirely visible to the cgroup. These services need `GOMEMLIMIT` set well below the limit, with the gap sized by measuring `RSS − /memory/classes/total:bytes` under load. There is no shortcut; the runtime cannot see that memory.
+**Any service using cgo** — a Go binary wrapping a C library for image decoding, compression, or crypto — has the §5 problem in its sharpest form: the C heap is entirely invisible to the Go runtime and to `GOMEMLIMIT`, and it is entirely visible to the cgroup. These services need `GOMEMLIMIT` set well below the limit, with the gap sized by measuring `RSS − managed` (§6.4) under load. There is no shortcut; the runtime cannot see that memory.
 
 ---
 
@@ -478,12 +480,12 @@ Then a feature adds per-tenant state and live heap grows to 3.4 GB across a quar
 
 A service embedding a C image decoder set `GOMEMLIMIT` to 90% of its 2 GiB limit and still OOMKilled under load. The Go heap peaked at 900 MB — comfortably inside — while the C library held 1.3 GB of decode buffers on the C heap. The runtime saw 900 MB, was satisfied, and never collected harder; the cgroup saw 2.2 GB and killed it.
 
-**Detection.** Compare RSS against what the runtime thinks it has mapped:
+**Detection.** Compare RSS against what the runtime thinks it holds:
 
 ```go
 // If this gap is large and grows with load, the memory is not the Go
 // runtime's and no GOGC or GOMEMLIMIT setting will control it.
-gap := processRSS() - metricsTotal() // /memory/classes/total:bytes
+gap := processRSS() - managed // total minus released, from §6.4
 ```
 
 **Fix.** Size `GOMEMLIMIT` as `0.9 × limit − peak_unmanaged`, and bound the unmanaged part in its own terms — a semaphore over concurrent decodes, an explicit buffer pool with a fixed cap. The Go runtime cannot help you here; this is manual accounting.
@@ -575,7 +577,7 @@ It is right when peak live heap is known, measured, and stable — a fixed-size 
 
 **Q: Walk me through a `gctrace` line.**
 
-Take `gc 47 @18.412s 3%: 0.089+12.4+0.014 ms clock, ..., 428->441->221 MB, 442 MB goal, 3 MB stacks, 1 MB globals, 8 P`. Cycle 47 at 18.4 seconds in; 3% is cumulative GC CPU since start, and under 5% is healthy. The clock triple is STW sweep termination, concurrent mark, STW mark termination — both STW phases are sub-millisecond, always. The `428->441->221 MB` triple is heap at start of GC, at end, and live afterwards: only 13 MB was allocated during the cycle, so the collector is comfortably ahead. `442 MB goal` is `221 × 2` at `GOGC=100`, which tells you `GOGC` is the binding constraint and not `GOMEMLIMIT`; the moment that goal is pulled below `2 × live`, the limit has started binding, which is your early warning.
+Take `gc 47 @18.412s 3%: 0.089+12.4+0.014 ms clock, ..., 428->441->221 MB, 442 MB goal, 3 MB stacks, 1 MB globals, 8 P`. Cycle 47 at 18.4 seconds in; 3% is cumulative GC CPU since start, and under 5% is healthy. The clock triple is STW sweep termination, concurrent mark, STW mark termination — both STW phases are sub-millisecond, always. The `428->441->221 MB` triple is heap at start of GC, at end, and live afterwards: only 13 MB was allocated during the cycle, so the collector is comfortably ahead. `442 MB goal` is 2 x the previous cycle's live heap at `GOGC=100`, which tells you `GOGC` is the binding constraint and not `GOMEMLIMIT`; the moment that goal is pulled below `2 × live`, the limit has started binding, which is your early warning.
 
 **Q: Green Tea GC is on by default in Go 1.26. What changes in your budget?**
 
@@ -587,7 +589,7 @@ Five things. Garbage awaiting the next collection, which at `GOGC=100` can equal
 
 **Q: Does `GOMEMLIMIT` account for cgo allocations? What do you do about it?**
 
-No. `GOMEMLIMIT` covers only memory the Go runtime manages, so a C library's `malloc` and any `mmap`'d region are entirely invisible to it and entirely visible to the cgroup. A service can hold 900 MB of Go heap — comfortably inside its limit — plus 1.3 GB of C decode buffers, and be killed while the runtime believes everything is fine. Detect it by comparing process RSS against `/memory/classes/total:bytes`: a large and load-correlated gap is unmanaged memory. Then set `GOMEMLIMIT` below `0.9 × limit − peak_unmanaged` and bound the unmanaged part in its own terms — a semaphore over concurrent decodes, a fixed-cap buffer pool. The runtime cannot help; this is manual accounting.
+No. `GOMEMLIMIT` covers only memory the Go runtime manages, so a C library's `malloc` and any `mmap`'d region are entirely invisible to it and entirely visible to the cgroup. A service can hold 900 MB of Go heap — comfortably inside its limit — plus 1.3 GB of C decode buffers, and be killed while the runtime believes everything is fine. Detect it by comparing process RSS against `/memory/classes/total:bytes` minus `/memory/classes/heap/released:bytes`: a large and load-correlated gap is unmanaged memory. Then set `GOMEMLIMIT` below `0.9 × limit − peak_unmanaged` and bound the unmanaged part in its own terms — a semaphore over concurrent decodes, a fixed-cap buffer pool. The runtime cannot help; this is manual accounting.
 
 **Q: How does `GOMAXPROCS` interact with GC, and what changed in Go 1.25?**
 
@@ -631,7 +633,7 @@ Not live heap, no. It reduces allocation *rate*, which reduces how often the col
 8. **Prefer inline values over pointers in large collections.** Mark cost scales with reachable pointers, so `map[string][]byte` and `map[string]*Entry` have very different GC costs at 8 million entries even at equal size.
 9. **Change one knob at a time**, on part of the fleet, and compare with `benchstat`.
 10. **Delete any memory ballast you find** and replace it with `GOMEMLIMIT`. It is a straight upgrade.
-11. **Account for cgo and mmap separately.** Measure `RSS − /memory/classes/total:bytes` and subtract it from the limit before computing `GOMEMLIMIT`.
+11. **Account for cgo and mmap separately.** Measure `RSS − managed` (§6.4) and subtract it from the limit before computing `GOMEMLIMIT`.
 12. **Do not call `debug.FreeOSMemory()` on a timer.** It forces a full collection plus an aggressive scavenge, so it makes the graph look better and the service slower. It is a tool for a one-off measurement, not a production loop.
 
 ---
@@ -671,12 +673,14 @@ A team ran an event-ingest service — batching, transforming, and forwarding ro
 | | Before | After `GOGC=50` | After the real fix |
 |---|---|---|---|
 | p99 live heap | 710 MB | 710 MB | 265 MB |
-| Peak RSS | 1.92 GB | 1.14 GB | 604 MB |
+| Peak RSS (highest sample) | 1.92 GB | 1.14 GB | 604 MB |
 | Container limit | 2 GiB | 2 GiB | 700 MiB |
 | GC CPU fraction | 6% | 19% | 5% |
 | p99 forward latency | 85 ms | 240 ms | 78 ms |
 | OOM kills / week | 2.3 | 0 | 0 |
 | Cluster memory reserved | 120 GiB | 120 GiB | 41 GiB |
+
+RSS is sampled, so the last climb before a kill is easy to miss. That is why the highest sample, 1.92 GB, is below the 2 GiB (2.15 GB) limit.
 
 **The three lessons, in the order they were learned.**
 

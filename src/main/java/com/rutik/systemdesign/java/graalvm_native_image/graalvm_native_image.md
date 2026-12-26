@@ -20,7 +20,7 @@ This module is the pure-Java view of native-image: the closed-world model, the r
 
 **Why it matters**: a native image that builds cleanly and passes every test can still throw `ClassNotFoundException` on a production request the test suite never exercised, because "the build didn't error" and "every dynamically-reached class is present" are two entirely different claims. This single fact governs how you must develop for native image — full-coverage testing under the tracing agent, and native tests in CI — not a footnote.
 
-**Key insight**: native-image does not make your code run *faster* — it makes your *process start* nearly free by moving classloading, verification, static initialization, and code generation from every single run to one offline build. The price is symmetric: none of that build-time work can happen again at run time, so there is no adaptive re-optimization based on live profiling, which is exactly what a JIT does after warmup (see [JVM Internals](../jvm_internals/jvm_internals.md) for the C1/C2 tiering this module gives up). Startup and memory improve by roughly an order of magnitude; peak throughput typically does not.
+**Key insight**: native-image does not make your code run *faster* — it makes your *process start* nearly free by moving classloading, verification, static initialization, and code generation from every single run to one offline build. The price is symmetric: none of that build-time work can happen again at run time, so there is no adaptive re-optimization based on live profiling, which is exactly what a JIT does after warmup (see [JVM Internals](../jvm_internals/jvm_internals.md) for the C1/C2 tiering this module gives up). Startup improves by an order of magnitude or more, and memory often by 3-5x; peak throughput typically does not.
 
 ---
 
@@ -352,12 +352,12 @@ native-image --initialize-at-build-time=com.example.logredact.StaticLookupTables
 native-image --initialize-at-run-time=com.example.logredact.CorrelationIds ...
 ```
 
-**BROKEN** — a "unique" id generator that is fine on the JVM (one process, one run) becomes disastrous once its build-time result is shared by every replica cut from the same image:
+**BROKEN** — a "unique" id generator that is fine on the JVM (one process, one run) becomes disastrous once its build-time result is shared by every replica cut from the same image. One flag that is too wide does it: `--initialize-at-build-time=com.example.logredact` names the whole package, so it covers this class too:
 
 ```java
 public final class CorrelationIds {
-    // Runs ONCE, on the BUILD MACHINE, under the default build-time-safe
-    // initialization the analysis grants this class -- not once per process.
+    // Runs ONCE, on the BUILD MACHINE, because the package-wide flag covers
+    // this class -- not once per process.
     private static final String INSTANCE_SALT =
         Long.toHexString(new SecureRandom().nextLong());
 
@@ -402,17 +402,18 @@ com.example.logredact.plugin.SlackTokenRedactor      <- added last sprint
 # On the JVM: works for all three, every time, because Class.forName just
 # asks the classloader for whatever string it's given at that moment.
 #
-# As a native image, only AwsKeyRedactor and JdbcUrlRedactor happened to also
-# be constructed directly inside a unit test, so the analysis found them by
-# accident. SlackTokenRedactor was never referenced except through this one
+# As a native image, only AwsKeyRedactor and JdbcUrlRedactor are in the
+# reflection metadata: the last tracing-agent run is older than the third
+# plugin. SlackTokenRedactor was never referenced except through this one
 # dynamic call, so it was never in the reachable set and never shipped:
 #
-#   Exception in thread "main" java.lang.ClassNotFoundException:
+#   Exception in thread "main" java.lang.IllegalStateException:
+#     cannot load redactor: com.example.logredact.plugin.SlackTokenRedactor
+#   Caused by: java.lang.ClassNotFoundException:
 #     com.example.logredact.plugin.SlackTokenRedactor
-#     at com.example.logredact.PluginLoader.load(PluginLoader.java:5)
 ```
 
-**FIX** — regenerate metadata by running the *full* plugin matrix under the tracing agent, then register the same three types programmatically so a future fourth plugin cannot again depend solely on a test happening to cover it:
+**FIX** — regenerate metadata by running the *full* plugin matrix under the tracing agent, then register the same three types programmatically. Both lists are kept by hand, so add a native test that loads every configured plugin: that test is what catches a future fourth plugin that someone forgets to register:
 
 ```json
 [
@@ -540,7 +541,7 @@ rather than assuming.
 A native CLI passed every unit and integration test, then threw `ClassNotFoundException` in production the first time a rarely-used plugin path executed — six hours after deployment, on the code path that exercised it. The tracing-agent run had never touched that plugin because no test instantiated it directly, only through the dynamic loader. **Fix**: extend the test suite to exercise every plugin explicitly and add a native test asserting each one loads; treat "the build succeeded" and "every reflective path is covered" as two separate claims, always.
 
 ### War Story 2: Every replica emitting the same "unique" correlation-id salt for three weeks
-A `SecureRandom`-derived salt was computed in a static initializer, intending one random value per process. Because the class qualified for native-image's default build-time initialization, the value was computed once — on the build machine — and baked into the image heap; every one of ~40 replicas cut from that image shared the identical salt. It was caught only when a log-anomaly detector flagged correlation ids colliding across unrelated requests. **Fix**: `--initialize-at-run-time` for any class whose static state depends on the environment, the clock, or a random source.
+A `SecureRandom`-derived salt was computed in a static initializer, intending one random value per process. Because a package-wide `--initialize-at-build-time` flag covered the class, the value was computed once — on the build machine — and baked into the image heap; every one of ~40 replicas cut from that image shared the identical salt. It was caught only when a log-anomaly detector flagged correlation ids colliding across unrelated requests. **Fix**: `--initialize-at-run-time` for any class whose static state depends on the environment, the clock, or a random source.
 
 ### War Story 3: CI builds failing intermittently with out-of-memory during analysis
 A native build ran fine on a developer's 32GB laptop but failed roughly one build in three on a CI runner capped at 4GB, with the points-to analysis simply running out of heap partway through. The analysis's memory use scales with the size of the *entire reachable program graph*, including every transitive dependency, not with the size of your own code. **Fix**: raise the CI runner's memory (this build stabilized at `-J-Xmx6g`) and give native builds their own dedicated CI stage rather than sharing a pool sized for `javac`.
@@ -810,7 +811,7 @@ than a tuning exercise.
 
 **Why was this a good candidate for native image when a long-lived microservice might not be?** The tool's entire useful runtime (under 50ms) is shorter than a JVM would even need to *start*, let alone warm up its JIT — there is no "peak throughput after warmup" to lose, because the process never lives long enough to reach it. That asymmetry — startup cost dominating over any possible steady-state benefit — is exactly the signal to look for.
 
-**Why did the team commit `reflect-config.json` *and* keep a `Feature` class, instead of picking one?** The committed JSON is what the agent actually observed; the `Feature` class is a second, code-reviewed source of truth that cannot silently drift the next time someone adds a plugin without re-running the agent. Belt-and-suspenders here converts "a human remembered to re-run a tool" into "the build fails if they didn't."
+**Why did the team commit `reflect-config.json` *and* keep a `Feature` class, instead of picking one?** The committed JSON is what the agent actually observed; the `Feature` class is a second, code-reviewed list that sits next to the plugins. Either one can still miss a new plugin, since both are updated by hand. The native test that loads every configured plugin closes that gap: it converts "a human remembered to re-run a tool" into "the build fails if they didn't."
 
 **What would have happened if this had shipped without the `nativeTest` stage?** Exactly the incident described in §6.7 — a clean, successful build with `SlackTokenRedactor` silently absent, that would have run correctly on every plugin except the one added most recently, failing only in production the first time a Slack token needed redacting.
 

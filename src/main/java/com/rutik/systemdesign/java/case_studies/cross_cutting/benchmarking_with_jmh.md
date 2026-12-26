@@ -147,10 +147,9 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     bm(["@Benchmark method"]) --> harness["JMH harness\n(generated at annotation-process\ntime; calls your method in a loop)"]
-    harness --> warmup["Warm-up phase\ndefault 5 × 10s iterations\nJIT reaches C2 tier"]
+    fork --> warmup["Warm-up phase\ndefault 5 × 10s iterations\nJIT reaches C2 tier"]
     harness --> fork["Fork JVM\ndefault 5 forks\n(clean JIT profile each)"]
     warmup --> measure["Measurement phase\ndefault 5 × 10s iterations\nBlackhole consumes result"]
-    fork --> measure
     measure --> report["Statistical reporter\nmean ± 99.9% CI (Student t); ops/s or ns/op"]
 
     class bm io
@@ -301,11 +300,11 @@ public class LruCacheBenchmark {
         for (int i = 0; i < capacity; i++) {
             cache.put(i, "value-" + i);
         }
-        // Key sequence: 80% hits (Zipf-like), 20% misses (eviction)
+        // Key sequence: 80% from the keys loaded at start, 20% new keys (these cause evictions)
         keySequence = new int[1_000_000];
         Random rng = new Random(42);
         for (int i = 0; i < keySequence.length; i++) {
-            // 80% chance: hit a key in [0, capacity); 20%: key beyond capacity
+            // 80%: a random key in [0, capacity); 20%: a random key beyond capacity
             keySequence[i] = rng.nextDouble() < 0.8
                 ? rng.nextInt(capacity)
                 : capacity + rng.nextInt(capacity);
@@ -498,16 +497,15 @@ public class ConstantFoldingFixed {
 ```java
 @State(Scope.Benchmark)
 public class FalseSharingState {
-    // counter1 and counter2 likely on same 64-byte cache line
+    // counter1 and counter2 likely on same 64-byte cache line, one writer thread each
     volatile long counter1 = 0;
     volatile long counter2 = 0;
 
-    @Benchmark
-    @Threads(2)
-    public void increment(Blackhole bh) {
-        bh.consume(counter1++);
-        bh.consume(counter2++);
-    }
+    @Benchmark @Group("writes") @GroupThreads(1)
+    public long writeFirst() { return counter1++; }
+
+    @Benchmark @Group("writes") @GroupThreads(1)
+    public long writeSecond() { return counter2++; }
 }
 ```
 
@@ -543,7 +541,7 @@ with no flags.
 
 **Fix:**
 ```java
-@Warmup(iterations = 10, time = 2)    // up from default 5×1s
+@Warmup(iterations = 10, time = 10)   // up from the default 5 × 10s
 @Measurement(iterations = 10, time = 2)
 ```
 
@@ -588,8 +586,9 @@ profile is polluted by JMH's own compiled code. Never go below `@Fork(1)`; JMH's
 **Q1. Why can't you use `System.nanoTime()` loops to benchmark Java methods?**
 `System.nanoTime()` loops are unreliable because the JIT eliminates "dead" computations whose
 results are never used, potentially measuring near-zero time for code that actually executes.
-The JVM also needs ~10,000 invocations of a method before the C2 JIT compiler produces
-fully-optimised machine code; timing earlier measures the slower interpreter or C1 tier.
+The JVM also needs thousands of invocations of a method (about 5,000 by default) before the C2
+JIT compiler produces fully-optimised machine code; timing earlier measures the slower
+interpreter or C1 tier.
 JMH solves both: it uses `Blackhole.consume()` to prevent DCE and mandates a warm-up phase
 before measurement begins. Always use JMH for any micro-benchmark that will influence a
 production decision.
@@ -665,8 +664,8 @@ throughput growing linearly; actual curves show a plateau and then decline past 
 thread count. The inflection point identifies the contention bottleneck: if throughput plateaus
 at 4 threads for a 16-core machine, the bottleneck is a shared lock rather than CPU. If it
 continues growing to 16 threads and then plateaus, the bottleneck is CPU-bound. For the
-`AtomicLong`-based token bucket, CAS failure rate rises super-linearly with threads — the curve
-often peaks at 4–8 threads and then drops as failed CAS retries dominate.
+`AtomicLong`-based token bucket there is no rise at all: every added thread means more failed
+CAS retries on one cache line, so the curve peaks at 1 thread and drops from there (§14).
 
 **Q9. You added a cache-friendly iteration pattern to an `ArrayList` and your JMH numbers got worse. What do you investigate?**
 First, confirm warm-up is sufficient — a premature JIT compilation at C1 can make the new

@@ -25,7 +25,7 @@ This module covers the full directive set (`requires`, `requires transitive`, `r
 ## 3. Core Principles
 
 - **Module = name + requires + exports (+ opens/uses/provides)**: a `module-info.java` is the single source of truth for a module's dependencies and public surface — no more implicit contracts encoded only in documentation.
-- **Two independent visibility axes**: readability (`requires`) gates whether a module can see another module at all; accessibility (`exports`) gates whether it can reference a specific package's public types. Missing either produces a different failure — missing `requires` fails module resolution at launch, missing `exports` fails compilation with "package is not visible."
+- **Two independent visibility axes**: readability (`requires`) gates whether a module can see another module at all; accessibility (`exports`) gates whether it can reference a specific package's public types. Missing either one fails compilation with "package is not visible", and the text in parentheses names the gate: "module A does not read it" (missing `requires`) or "which does not export it" (missing `exports`). A third failure comes later: a required module that is absent from the module path fails resolution at launch.
 - **Reflective accessibility is a third, separate gate**: `opens` is required for `setAccessible(true)` deep reflection, independent of `exports`. A package can be `exports`ed but not `opens`ed (normal API, no reflection), `opens`ed but not `exports`ed (reflection-only, e.g. entity classes only ever touched by an ORM), or both.
 - **Reliable configuration**: the full dependency graph is validated when the JVM boots — a missing module, a duplicate module name, or a split package fails fast with a diagnostic before `main()` runs, instead of surfacing as a runtime `ClassNotFoundException` deep in a call stack.
 - **Strong encapsulation by default**: only `exports`ed packages are accessible outside a module; everything else — including formerly-reflectable JDK internals such as the package behind `sun.misc.Unsafe` — is invisible unless explicitly opened. This is [Effective Java Item 15: "Minimize the accessibility of classes and members"] enforced one level up the granularity ladder: `exports` is `public` for a whole package, the compiler rejects any access the module descriptor doesn't grant, and a package left off the `exports` list is genuinely unreachable rather than merely discouraged by convention.
@@ -123,8 +123,8 @@ List<String> names = new ArrayList<>();   // OK
 Note the ambiguity is only reported where the simple name is actually *used* — the two
 `import module` lines coexist without error until something in the file writes a bare `List`.
 The full precedence order, most specific wins: a **single-type import** (`import
-java.util.List;`) beats a **module import** (`import module java.base;`), which beats a plain
-**on-demand import** (`import java.util.*;`).
+java.util.List;`) beats a plain **on-demand import** (`import java.util.*;`), which beats a
+**module import** (`import module java.base;`).
 
 The honest tradeoff: `import module` is a genuine readability win for scripts, notebooks-style
 exploration, and small teaching programs — one line instead of a dozen. In a large codebase it
@@ -162,12 +162,12 @@ module com.b declares three packages at three different visibility levels:
   com.b.entity     opens   com.b.entity to A;      (opened to module A only, not exported)
   com.b.internal   (neither exported nor opened)
 
-                                     api-call  api-refl  ent-refl  int-refl
-                                    --------- --------- --------- ---------
-  A: requires com.b                         Y         N         Y         N
-  C: no requires com.b                      N         N         N         N
-  unnamed (classpath), default              Y         N         N         N
-  unnamed (classpath), --add-opens*         Y         N         N         Y
+                                     api-call  api-refl  ent-call  ent-refl  int-refl
+                                    --------- --------- --------- --------- ---------
+  A: requires com.b                         Y         N         N         Y         N
+  C: no requires com.b                      N         N         N         N         N
+  unnamed (classpath), default              Y         N         N         N         N
+  unnamed (classpath), --add-opens*         Y         N         N         N         Y
 
   call = direct compile-time reference / normal method call on a public member
   refl = Field/Method.setAccessible(true) deep reflection into a non-public member
@@ -653,7 +653,7 @@ flowchart TD
         Pdf["plugin.pdf"]
     end
     PL -->|"each requires"| Spi
-    Pdf -->|"requires"| PdfLib["pdftoolkit\nautomatic module,\nno module-info"]
+    Pdf -->|"requires"| PdfLib["pdftoolkit\nthird-party JAR,\nmodule-info added by the team"]
 ```
 
 #### The plugin contract and its three provider modules
@@ -676,7 +676,9 @@ public interface RendererPlugin {
 // com.acme.reportgen.plugin.pdf/module-info.java
 module com.acme.reportgen.plugin.pdf {
     requires com.acme.reportgen.spi;
-    requires pdftoolkit;              // automatic module: pdftoolkit-4.1.jar has no module-info yet
+    requires pdftoolkit;              // pdftoolkit-4.1.jar has no module-info yet. As an automatic
+                                      // module it compiles and runs, but jlink rejects it, so the
+                                      // team adds one: jdeps --generate-module-info + jar --update
     provides com.acme.reportgen.spi.RendererPlugin
         with com.acme.reportgen.plugin.pdf.PdfRendererPlugin;
 }
@@ -737,8 +739,8 @@ jlink --module-path "$JAVA_HOME/jmods:mods" \
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY . .
-RUN javac --module-path mods -d out $(find . -name '*.java') \
- && jlink --module-path "$JAVA_HOME/jmods:mods" \
+RUN javac --module-source-path src --module-path mods -d out $(find src -name '*.java') \
+ && jlink --module-path "$JAVA_HOME/jmods:mods:out" \
           --add-modules com.acme.reportgen.app --bind-services \
           --strip-debug --no-header-files --no-man-pages --compress=zip-6 \
           --output /image
@@ -755,7 +757,7 @@ ENTRYPOINT ["/opt/reportgen/bin/java", "-m", "com.acme.reportgen.app/com.acme.re
                          Classpath uber-JAR        jlink runtime image
 Base image               eclipse-temurin:21-jdk    debian:bookworm-slim + jlink
 JDK modules shipped      ~95 (whole platform)      5 (base/logging/http/sql/xml)
-Own modules shipped      1 fat jar, no boundaries  6 named modules
+Own modules shipped      1 fat jar, no boundaries  5 named modules + pdftoolkit
 Deployed image size      ~450 MB                   ~95 MB
 Cold start (cache miss)  ~2.4 s                     ~1.1 s
 Plugin discovery         META-INF/services file    provides...with (ServiceLoader unchanged)
@@ -799,7 +801,7 @@ another `--compress` level, more `--strip` flags — is chasing a term that is
 already down to 0.35 s. If cold start still matters after this, the next lever is
 the 0.75 s residual, which is where AOT and class-data sharing live, not `jlink`.
 
-Deployed image size dropped roughly 80% (~450MB to ~95MB); modules shipped dropped from the full ~95-module platform to 5 JDK modules plus the team's own 6. The `--bind-services` incident cost about three hours of partially-broken PDF export before the missing flag was identified — after that, `--bind-services` (or an explicit `--add-modules` list of every provider module) became a mandatory line item on the team's `jlink` build-review checklist.
+Deployed image size dropped roughly 80% (~450MB to ~95MB); modules shipped dropped from the full ~95-module platform to 5 JDK modules plus the team's own 5 and the PDF library. The `--bind-services` incident cost about three hours of partially-broken PDF export before the missing flag was identified — after that, `--bind-services` (or an explicit `--add-modules` list of every provider module) became a mandatory line item on the team's `jlink` build-review checklist.
 
 #### Common Pitfalls (production war stories)
 
@@ -817,7 +819,7 @@ Deployed image size dropped roughly 80% (~450MB to ~95MB); modules shipped dropp
 
 **Why does `jlink`'s default resolution miss service-provider modules?** Because `requires` is an always-needed, compile-time dependency, while `uses`/`provides` is a loose, runtime-optional binding — a module can declare `uses X` and run perfectly well with zero providers present. `jlink` takes that looseness literally and will not assume you wanted every provider bundled, so `--bind-services` (or an explicit `--add-modules` list) has to say so.
 
-**Was top-down or bottom-up migration used here, and why?** Top-down — the team modularized their own `reportgen` modules first and bridged every unmodularized third-party JAR, including `pdftoolkit`, as an automatic module, because they didn't control those libraries' release schedules and couldn't block the migration on upstream modularizing first.
+**Was top-down or bottom-up migration used here, and why?** Top-down — the team modularized their own `reportgen` modules first and bridged every unmodularized third-party JAR, including `pdftoolkit`, as an automatic module, because they didn't control those libraries' release schedules and couldn't block the migration on upstream modularizing first. The bridge ends at `jlink`, which rejects automatic modules, so for the image they added a generated `module-info` to that JAR.
 
 **What would have caught the automatic-module name churn earlier?** Treating a third-party automatic module's derived name as unstable from day one — re-running `jdeps --generate-module-info` (or checking release notes for a newly-added `Automatic-Module-Name`) on every dependency upgrade, not only reacting once a `requires` statement actually breaks.
 

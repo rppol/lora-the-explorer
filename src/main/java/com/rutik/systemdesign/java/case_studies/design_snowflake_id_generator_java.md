@@ -66,8 +66,8 @@ seq = per-ms sequence counter  0–4095
 
 ### Memory
 ```
-Generator state: ~64 bytes (lastTimestamp long + sequence AtomicLong + config ints)
-Lock-free per-call overhead: one AtomicLong.incrementAndGet() + one System.currentTimeMillis()
+Generator state: ~64 bytes (lastTimestamp long + sequence long + config ints)
+Per-call overhead: one monitor enter/exit + one System.currentTimeMillis()
 ```
 
 ---
@@ -85,7 +85,7 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     callers(["Caller Threads (N)"]) --> gen
-    gen["SnowflakeIdGenerator\nnodeId (long, fixed)\nlastTimestamp (long)\nsequence (AtomicLong)\nnextId() : long\nparse(id) : IdInfo"] --> pack
+    gen["SnowflakeIdGenerator\nnodeId (long, fixed)\nlastTimestamp (long)\nsequence (long, under monitor)\nnextId() : long\nparse(id) : IdInfo"] --> pack
     pack["bit-pack: ts / dc / w / seq"] --> id(["64-bit unique ID (long)"])
 
     subgraph startup["Node ID Assignment (startup only)"]
@@ -124,7 +124,7 @@ flowchart TD
 ### 4.1 Core Generator
 
 ```java
-public final class SnowflakeIdGenerator {
+public class SnowflakeIdGenerator {
 
     // Custom epoch: 2020-01-01T00:00:00Z = 1577836800000 ms since Unix epoch
     private static final long EPOCH_MS = 1_577_836_800_000L;
@@ -234,13 +234,13 @@ public long nextId_broken() {                 // no synchronization
 both increment `sequence` from the same value — producing two IDs with identical bit patterns.
 `volatile lastTimestamp` alone is insufficient; the read-increment-write of `sequence` is not atomic.
 
-**Fix:** `synchronized nextId()` as shown above, or use a `LongAdder`/`AtomicLong` for lock-free
-high-throughput scenarios (see §4.3).
+**Fix:** `synchronized nextId()` as shown above, or one `AtomicLong` that packs the timestamp and
+the sequence, so a single CAS updates both. An atomic `sequence` alone does not help.
 
-### 4.3 Lock-Free Variant for High Concurrency
+### 4.3 Striped Variant for High Concurrency
 
-For services generating > 500k IDs/sec across many threads, the single monitor becomes a
-contention bottleneck. Striping gives each stripe its own generator — and therefore its own
+One generator tops out at 4,096 IDs per millisecond, however many threads call it. Striping gives
+each stripe its own generator — and therefore its own
 worker ID, which is the constraint that governs the whole design:
 
 ```java
@@ -313,7 +313,9 @@ public final class NodeIdAssigner {
             // Kubernetes StatefulSet: derive from pod ordinal (pod-0 → worker=0)
             String hostname = System.getenv("HOSTNAME");  // "myservice-3"
             int ordinal = Integer.parseInt(hostname.substring(hostname.lastIndexOf('-') + 1));
-            return new int[]{0, ordinal % 32};
+            // No modulo: pod-32 would silently share worker ID 0 with pod-0.
+            // The generator's constructor rejects an ordinal above 31.
+            return new int[]{0, ordinal};
         }
         return new int[]{Integer.parseInt(dcStr), Integer.parseInt(wStr)};
     }
@@ -333,7 +335,7 @@ epoch value is baked into the generator at construction and must never change fo
 | Approach | Throughput (single node) | Complexity | ID gap risk |
 |----------|--------------------------|------------|-------------|
 | `synchronized nextId()` | ~4.1M IDs/s (layout ceiling, not lock-bound) | Low | None |
-| Striped, N generators | ~4.1M × N IDs/s | Medium | Consumes N worker IDs; stripe IDs not interleaved by time |
+| Striped, N generators | ~4.1M × N IDs/s | Medium | Consumes N worker IDs; inside one millisecond, IDs sort by stripe and not by issue order |
 | `AtomicLong` CAS loop | Same ~4.1M ceiling | Medium | Retry waste under contention, no ceiling gain |
 
 **Decision:** Use `synchronized` as the default. Note what the table shows: no in-process
@@ -344,10 +346,9 @@ simplest to reason about for correctness.
 
 ### Decision 2: Custom Epoch vs Unix Epoch
 
-Using `System.currentTimeMillis()` raw adds 70+ years of leading zeros in the timestamp field.
-A 2020 epoch halves the effective timestamp value, pushing all IDs lower and leaving headroom
-until 2089. More importantly, it means the first IDs ever generated sort before all future IDs
-without a sign-bit edge case.
+Using `System.currentTimeMillis()` raw spends 50 years of the timestamp field on 1970 to 2020,
+when the system did not exist. A 41-bit field counts 69.7 years, so a Unix epoch overflows in
+2039. A 2020 epoch leaves headroom until 2089.
 
 ### Decision 3: Wait vs Throw on Sequence Exhaustion
 
@@ -539,10 +540,12 @@ four concurrent threads calling `nextId()`.
 1. Parse newest ID: `IdInfo.parse(latestId).timestamp()` — compare to `EPOCH_MS + 2^41 ms`.
 2. Compute remaining headroom: `(EPOCH_MS + (1L << 41)) - System.currentTimeMillis()` in days.
 
-**Mitigation:** Zero migration path exists without a rolling restart. Two options:
-(a) Change the epoch to a later date and restart all generators; IDs for the transition millisecond
-    will jump backward in value (gap visible in ordering).
+**Mitigation:** Zero migration path exists in the same ID column. Two options, each with a new
+column or table for the new IDs:
+(a) Change the epoch to a later date and restart all generators. The new IDs start small again:
+    they sort before the old ones and repeat values that the old epoch already issued.
 (b) Expand timestamp to 42 bits by shrinking sequence to 11 bits (halves peak IDs/ms to 2048).
+    The same moment then encodes to a smaller number, so old and new IDs do not sort together.
 
 **Resolution:** Establish a scheduled alert 5 years before overflow (set for 2084 if epoch is 2020).
 
@@ -589,16 +592,16 @@ in `SnowflakeConstants` imported by both.
 **Pitfall 2: Worker ID 0 as Default (Multiple companies, recurring)**
 Applications that don't configure a worker ID default to `new SnowflakeIdGenerator(0, 0)`.
 When three services in the same cluster all use the default, every ID has the same node bits.
-The collision rate is 1 in 4096 IDs within the same millisecond — enough to cause daily duplicate
-key violations at 10k inserts/min. Fix: require non-zero node configuration; throw at startup if
-both datacenter and worker IDs are 0.
+Every generator starts each millisecond at sequence 0, so whenever two of the services issue an ID
+in the same millisecond, those IDs are identical, enough to cause duplicate key violations every
+minute at 10k inserts/min. Fix: require node configuration; throw at startup if no worker ID is set.
 
 ---
 
 **Pitfall 3: Storing as VARCHAR Instead of BIGINT (Database team, fintech, 2021)**
 A team stored Snowflake IDs as `VARCHAR(20)` for "flexibility." Lexicographic sort diverges from
-numeric sort for 20-digit strings (e.g., `"90071992"` < `"90072000"` numerically but not
-lexicographically when lengths differ). Range queries on `created_at` using the ID column returned
+numeric sort when lengths differ (e.g., `"100"` sorts before `"99"`), and IDs gain digits as the
+epoch ages. Range queries on `created_at` using the ID column returned
 incorrect result sets. Fix: always `BIGINT` or `INT8` in SQL; `Long` in Java; `string` (64-bit safe)
 in JSON APIs.
 
@@ -613,9 +616,9 @@ a `ReentrantLock` changes nothing here.
 The problem is `waitForNextMs`, which is a **busy-spin**. A spinning virtual thread never
 reaches a yield point, so the scheduler cannot unmount it. It
 occupies its carrier for the full remainder of the millisecond. With sequence exhaustion under
-load, enough generators spin simultaneously to occupy every carrier in the `ForkJoinPool`, and
-unrelated work across the whole JVM stalls — visible as throughput collapse with no CPU
-saturation and threads parked in `waitForNextMs`. This generalises: **any unbounded spin loop
+load, a striped generator (or several independent ones) can spin on every carrier in the
+`ForkJoinPool` at once, and unrelated work across the whole JVM stalls — visible as throughput
+collapse with every core busy in `waitForNextMs`. This generalises: **any unbounded spin loop
 is unsafe on a virtual thread**, lock or no lock.
 
 Fix: make the wait a yield point, so the virtual thread unmounts and gives the carrier back.
@@ -628,27 +631,28 @@ private long waitForNextMs_broken(long lastTs) {
     return ts;
 }
 
-// FIXED: Thread.sleep unmounts a virtual thread (and parks a platform thread),
+// FIXED: parkNanos unmounts a virtual thread (and parks a platform thread),
 // so the carrier is free for other work while this generator waits out the ms
-private long waitForNextMs(long lastTs) throws InterruptedException {
+private long waitForNextMs(long lastTs) {
     long ts = currentTimeMs();
     while (ts <= lastTs) {
-        Thread.sleep(Duration.ofNanos(200_000));
+        LockSupport.parkNanos(200_000);
         ts = currentTimeMs();
     }
     return ts;
 }
 ```
 
-`LockSupport.parkNanos` works equally well. Better still, use `StripedSnowflakeIdGenerator` so
+`Thread.sleep` works equally well, but `nextId()` must then handle its `InterruptedException`. Better still, use `StripedSnowflakeIdGenerator` so
 sequence exhaustion is rare enough that the wait path is not hot.
 
 ---
 
 **Pitfall 5: K-Ordering Violated by Out-of-Order Insertion (distributed batch)**
 A batch job generated IDs on 8 parallel worker nodes and inserted rows in random worker order.
-The B-tree primary key index fractured: pages were written out of timestamp order, causing page
-splits on every insert batch (1 split per ~100 rows instead of ~1 per 4000 rows). Index fragmentation
+The B-tree primary key index fractured: rows arrived out of timestamp order, so inserts landed in
+the middle of the index instead of on its last page, split pages stayed about half full, and each
+batch dirtied many more pages (§10). Index fragmentation
 tripled write amplification. Fix: sort IDs numerically before bulk INSERT; or use `COPY` + reindex
 periodically. K-ordered IDs only help if insertion order respects the sort.
 
@@ -783,15 +787,16 @@ uses `now < lastTimestamp`; sequence exhaustion uses `sequence == 0` after rollo
 
 **Q: What happens if two nodes share the same worker ID?**
 They produce the same 64-bit IDs whenever their clocks are synchronized and their sequence
-counters align. This is a hard uniqueness violation — IDs collide about once per 4096 calls in
-the same millisecond. The correct fix is coordination at startup (ZooKeeper ephemeral nodes,
+counters align. This is a hard uniqueness violation, and it is not rare: both sequences restart at 0
+every millisecond, so any millisecond in which both nodes issue an ID produces a duplicate. The
+correct fix is coordination at startup (ZooKeeper ephemeral nodes,
 Kubernetes Lease API, or StatefulSet pod ordinal). The generator itself cannot detect this; it
 requires external coordination.
 
 **Q: How would you test the clock-skew path without mocking system time?**
-Override `currentTimeMs()` in a test subclass. Write a `ManualClockSnowflake` that returns a
-`LongSupplier` instead of `System.currentTimeMillis()`. Then in the test, advance the supplier
-forward, backward, and sideways to trigger each branch. This is why `currentTimeMs()` is
+Override `currentTimeMs()` in a test subclass. Write a `ManualClockSnowflake` that reads a
+`LongSupplier` instead of `System.currentTimeMillis()`. Then in the test, move the supplier
+forward, backward, and not at all to trigger each branch. This is why `currentTimeMs()` is
 `protected` rather than inlined — it's the designed seam for testing.
 
 **Q: Why does the bit-packing order put timestamp in the high bits?**
@@ -830,8 +835,8 @@ spinning approach is simplest and latency-bounded at 1 ms, acceptable for most s
 BIGINT stores 8 bytes; VARCHAR(20) stores 20–22 bytes (with length prefix). More importantly,
 BIGINT comparison is a 64-bit integer compare (one CPU instruction); VARCHAR comparison is a
 byte-by-byte scan. For a primary key, this difference compounds across every B-tree comparison.
-Lexicographic sort of VARCHAR also diverges from numeric sort for 20-digit strings — a subtle
-correctness bug that corrupts range queries on the ID column.
+Lexicographic sort of VARCHAR also diverges from numeric sort when lengths differ (`"100"` sorts
+before `"99"`) — a subtle correctness bug that corrupts range queries on the ID column.
 
 **Q: How does K-ordering reduce database write amplification?**
 Not by reducing page splits — with 8 KB pages and ~100-byte index tuples both orderings split

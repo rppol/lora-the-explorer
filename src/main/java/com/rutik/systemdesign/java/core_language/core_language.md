@@ -424,12 +424,11 @@ initializer or field initializer runs. Before Java 25, `super(...)` or `this(...
 the first statement in a constructor, full stop. Now a constructor body has two regions: the
 **prologue** (statements before the explicit `super(...)`/`this(...)` call) and the
 **epilogue** (everything after). The prologue may validate arguments, compute values, transform
-constructor arguments, and assign to fields of the class being constructed. It may **not**
-read or write an instance field or call an instance method through `this` — the compiler
-rejects any such reference as a "static context" error, because the object doesn't exist as
-its declared type yet until the superclass constructor returns. `this` itself may still be
-used to pass along as a value (e.g., inner-class construction plumbing) — the restriction is
-specifically on *reading state from* or *invoking behavior on* the not-yet-constructed object.
+constructor arguments, and assign to fields of the class being constructed (`x = v` or
+`this.x = v`, if the field has no initializer). It may **not** read an instance field, call an
+instance method, or pass `this` on as a value: the compiler rejects any such reference
+("cannot reference ... before supertype constructor has been called"), because the object
+doesn't exist as its declared type yet until the superclass constructor returns.
 
 This kills a long-standing wart: smuggling pre-`super()` validation into a `private static`
 helper method purely so it can run before the constructor chain starts.
@@ -574,7 +573,7 @@ public class Sub extends Base {
 A team added a custom `equals()` to a DTO class but forgot `hashCode()`. The DTO was used as a `HashMap` key. In production, `map.get(key)` always returned `null` even when the key was present — because HashMap computed the hash bucket first, and two logically-equal objects had different hashes, so they ended up in different buckets. **Fix**: Always override both, use IDE generation or `Objects.hash()`.
 
 ### War Story 2: Non-static inner class memory leak
-A servlet used a non-static inner class as a callback for an async HTTP client. The inner class held a `this$0` reference to the servlet. The servlet was supposed to be request-scoped but was retained in memory for hours because the callback was queued. Heap dumps showed thousands of servlet instances. **Fix**: Make callback classes `static` or standalone; pass only needed data, not `this`.
+A service created one handler object per request and used a non-static inner class of it as a callback for an async HTTP client. The inner class held a `this$0` reference to the handler. The handler was supposed to die with the request but was retained in memory for hours because the callback was queued. Heap dumps showed thousands of handler instances. **Fix**: Make callback classes `static` or standalone; pass only needed data, not `this`.
 
 ### War Story 3: Comparable subtraction overflow
 A developer wrote `return this.id - other.id` in `compareTo()`. For very large positive `id` and very large negative `id`, integer subtraction overflows and returns the wrong sign — sorted collections silently produce wrong order. **Fix**: Always use `Integer.compare(this.id, other.id)`.
@@ -698,12 +697,12 @@ Use a `record` when the type exists only to carry values, and `sealed` when you 
 **Q16: In Java 25, what may and may not appear in a constructor before the `super(...)`/`this(...)` call, and why is the restriction about `this` rather than about ordering?**
 **Short:** The prologue may validate, compute, and assign this class's own fields, but never read state through `this`.
 
-JEP 513 (Flexible Constructor Bodies) lets a constructor contain statements — the **prologue** — before its explicit `super(...)`/`this(...)` call: argument validation, local computation, and assignment to fields declared in the class being constructed are all legal there. What is still forbidden is any reference through `this` that *reads* instance state or *invokes* an instance method, which the compiler flags as a static-context error. The reason is not about statement order for its own sake — it's that the superclass portion of the object has not been built yet, so there is no valid instance to read from or dispatch on until `super(...)` returns. `super(...)` still runs to completion before any subclass instance initializer or field initializer executes; JEP 513 only widens what you may do while the handoff to the superclass hasn't happened yet.
+JEP 513 (Flexible Constructor Bodies) lets a constructor contain statements — the **prologue** — before its explicit `super(...)`/`this(...)` call: argument validation, local computation, and assignment to fields declared in the class being constructed (if they have no initializer) are all legal there. What is still forbidden is any reference through `this` that *reads* instance state, *invokes* an instance method, or *passes* `this` on as a value; the compiler reports "cannot reference ... before supertype constructor has been called". The reason is not about statement order for its own sake — it's that the superclass portion of the object has not been built yet, so there is no valid instance to read from or dispatch on until `super(...)` returns. `super(...)` still runs to completion before any subclass instance initializer or field initializer executes; JEP 513 only widens what you may do while the handoff to the superclass hasn't happened yet.
 
 **Q17: Does JEP 513 make it safe to call an overridable method from a constructor?**
 **Short:** No — it lets a subclass pre-initialize its own state, but Effective Java's advice against it still holds.
 
-Not in general. JEP 513 lets a subclass assign its own fields in the prologue before calling `super(...)`, so when the superclass constructor invokes an overridden method, that particular subclass's fields are no longer at their default values — this fixes the specific `Shape`/`Circle` pattern in §6 above. But Effective Java Item 19's rule ("do not invoke an overridable method from a constructor") still stands, because the fix only reaches one level of subclassing. If a further subclass overrides the method again and relies on *its own* fields, those fields are still uninitialized at the moment the original superclass constructor runs — the prologue only lets the immediate subclass get ahead of the problem, it does not eliminate the underlying hazard that a constructor's `this` can escape to an override before the full object graph is built.
+Not in general. JEP 513 lets a subclass assign its own fields in the prologue before calling `super(...)`, so when the superclass constructor invokes an overridden method, that particular subclass's fields are no longer at their default values — this fixes the specific `Shape`/`Circle` pattern in §6 above. But Effective Java Item 19's rule ("do not invoke an overridable method from a constructor") still stands, because the fix only works if every subclass takes part. If a further subclass overrides the method again and sets *its own* fields the usual way, with an initializer or after `super(...)`, those fields are still at their defaults at the moment the original superclass constructor runs. The base class cannot force its subclasses to use a prologue, so the underlying hazard stays: a constructor's `this` can escape to an override before the full object graph is built.
 
 **Q18: What does a compact source file actually compile to, and why would you not ship one?**
 **Short:** The compiler synthesizes an unnamed top-level class, which cannot be referenced, packaged, or reused as a library.

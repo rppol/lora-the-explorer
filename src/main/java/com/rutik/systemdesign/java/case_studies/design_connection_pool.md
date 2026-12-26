@@ -19,7 +19,7 @@ See also:
 - `acquire(timeout)` — blocks calling thread up to `timeout`, returns a live connection or `null` on expiry
 - `release(conn)` — non-blocking, returns connection to pool for reuse
 - Health-check — background validation replaces stale connections before they are handed to callers
-- Graceful shutdown — `close()` drains all held connections; no data loss
+- Shutdown: `close()` stops new borrows and closes every connection, also a borrowed one, so let in-flight work finish first
 - Leak detection — report connections held longer than a configured threshold with the borrower's stack trace
 
 ### Non-functional requirements
@@ -90,9 +90,8 @@ Query time = 5 ms
 Borrow budget = SLA − query − serialize = 50 − 5 − 5 = 40 ms
 → set this pool's acquireTimeout = 30 ms (fail fast, not pile up)
 
-Porting this to HikariCP? It clamps: any connectionTimeout below 250 ms
-(SOFT_TIMEOUT_FLOOR) is silently reset to the 30-SECOND default with only a
-WARN log. Setting 30 there gives you 30,000 — the exact opposite of fail-fast.
+Porting this to HikariCP? Its floor is 250 ms (SOFT_TIMEOUT_FLOOR):
+setConnectionTimeout(30) throws IllegalArgumentException at startup.
 Use 250 ms as the floor, or keep the tight budget in a custom pool like this one.
 ```
 
@@ -129,8 +128,8 @@ flowchart TD
 
     AT -->|"acquire()"| CP
     AT -->|"release()"| CP
-    CP -->|"create / validate / close"| SES
-    SES -->|"JDBC DriverManager"| DB
+    SES -->|"scheduled health check"| CP
+    CP -->|"JDBC create, validate, close"| DB
 
     class AT req
     class CP base
@@ -288,7 +287,7 @@ public void close() {
 }
 ```
 
-The `volatile closed` write happens-before any subsequent `closed` read in other threads (JMM happens-before rule for volatile). Threads blocked in `available.poll(timeout, unit)` will either timeout or receive a connection that the release path immediately closes.
+The `volatile closed` write happens-before any subsequent `closed` read in other threads (JMM happens-before rule for volatile). Threads blocked in `available.poll(timeout, unit)` time out and get `null`: nothing wakes them early, because the release path now closes each connection instead of putting it back in the queue.
 
 ### 4.4 Full implementation
 
@@ -398,8 +397,8 @@ public class ConnectionPool implements AutoCloseable {
                 try {
                     available.offer(validateOrReplace(conn));
                 } catch (RuntimeException e) {
-                    // Could not re-establish (DB down): drop the slot, let acquire() recreate
-                    poolSize.decrementAndGet();
+                    // DB down: validateOrReplace() already gave the slot back, acquire() recreates
+                    log.warn("Could not replace stale connection", e);
                 }
             }
         } catch (Throwable t) {
@@ -484,7 +483,7 @@ try (PooledConnection conn = pool.acquire()) {
 | Pool-size growth guard | CAS on `AtomicInteger` | `synchronized` block, `Semaphore` | Lock-free; correct without monitor ownership; `Semaphore` would work equally well but adds an extra object |
 | Validation | `isValid(2)` on borrow + background periodic drain | Validation only on borrow, only in background | Hybrid: background keeps the borrow path fast for healthy connections; on-borrow catches primaries that failed since last background run |
 | Leak detection | `ConcurrentHashMap<PooledConnection, LeakInfo>` with caller stack trace | `WeakReference` | Stack trace identifies the call site; `WeakReference` loses the reference and can't tell you who forgot to release |
-| Shutdown | `closed = true` then drain all | Timeout-based drain | Simple; connections are stateless resources; no user data loss from immediate physical close |
+| Shutdown | `closed = true` then drain all | Timeout-based drain | Simple; an immediate physical close only rolls back a transaction that is still open |
 
 **Throughput vs fairness**: `fair=true` is far more expensive than it looks. Measured on an 8-core machine at 100 threads doing borrow+release, `ArrayBlockingQueue(fair=true)` managed ~170k ops/sec while the same queue with `fair=false` did ~54M and `ConcurrentLinkedDeque` ~9M — a ~300× gap, not the modest penalty usually assumed. Fairness forces a strict FIFO handoff: every release must wake a specific parked thread and wait for it to be scheduled, so each operation costs a context switch instead of an uncontended lock acquire. That cost is worth paying only when starvation is a real risk (a shared multi-tenant pool where one tenant could monopolise connections). For a single-tenant pool, `fair=false` plus a borrow-timeout is the better trade: barging is possible but the timeout bounds the worst case, and you keep two orders of magnitude of throughput. Re-measure on your own hardware before choosing — these ratios are machine-specific, though the ordering is not.
 
@@ -504,7 +503,7 @@ What specifically makes HikariCP the default over its predecessors is three sepa
 
 - **Bytecode-level delegate generation.** `Connection`, `Statement`, and `ResultSet` wrappers are not hand-written proxy classes with reflective dispatch; HikariCP's build generates them via Javassist (`JavassistProxyFactory`), producing a real compiled `invoke` call instead of a JDK dynamic-proxy's reflective one. It costs nothing at runtime because the code generation happens at build time, not on every call.
 - **`ConcurrentBag` instead of a blocking queue.** This design's `ArrayBlockingQueue` forces every borrow through one shared structure regardless of which thread last used which connection; `ConcurrentBag`'s thread-local fast path means a thread that keeps reusing "its" connections touches no shared state and no lock at all — the queue-benchmark numbers in §5 (`fair=false` at ~54M ops/s) are the *ceiling* a shared-queue design can reach, and `ConcurrentBag` is faster still because the common case skips the shared structure entirely.
-- **`FastList` instead of `ArrayList`** for tracking a `Statement`'s open resources: it skips bounds-checking on `get()` and removes from the tail first, which is the common case when resources close in the order they were opened — a nanoseconds-per-call saving that compounds at HikariCP's target of tens of millions of operations per second.
+- **`FastList` instead of `ArrayList`** for tracking a `Statement`'s open resources: it skips bounds-checking on `get()` and its `remove()` searches from the tail, which is the fast direction for the common case: resources close in the reverse of the order they were opened — a nanoseconds-per-call saving that compounds at HikariCP's target of tens of millions of operations per second.
 
 **Apache DBCP2** (Commons DBCP, built on Commons Pool 2's `GenericObjectPool`): configuration-correct and stable, but `synchronized`-based internally rather than lock-free, and it shows under load — independent benchmarks report HikariCP acquiring a connection in roughly 150 ns against DBCP2's pool topping out around 5,000 transactions/sec on the same hardware in a stress test, a gap of the same shape as the `fair=true` vs `fair=false` queue result in §5 (a monitor-per-operation design against a mostly-lock-free one). DBCP2's `PoolableConnectionFactory` / `ConnectionFactory` / `ObjectPool` setup is also more moving parts to misconfigure than HikariCP's single `HikariConfig`. Retained in legacy Spring/Tomcat stacks predating HikariCP's adoption as the Spring Boot default; not a reason to choose it for a new service.
 
@@ -657,8 +656,8 @@ try (PooledConnection outer = pool.acquire(50, MILLISECONDS)) {
         }
     }
 }
-// 50 requests × (1 outer + up to 50 inner) → ~2,500 connections demanded
-// against a pool of 50 → all 50 requests queue → timeout cascade
+// 50 requests × (1 outer + 1 inner at a time) → 100 connections demanded
+// against a pool of 50 → all 50 hold one and wait for a second → timeout cascade
 ```
 
 FIX — batch the inner query; one connection per request:
@@ -724,7 +723,7 @@ try (PooledConnection conn = pool.acquire(50, MILLISECONDS);
 
 Before migration, `getThreadsAwaitingConnection()` sat at 0–3 under normal peak load, because the 200-thread container never admitted more concurrent work than the pool could mostly satisfy — the alert's "20" threshold was a real exhaustion signal.
 
-After migration, peak load put roughly 20,000 requests in flight against the same 9-connection pool. `getThreadsAwaitingConnection()` sat at approximately **19,991, continuously**, during ordinary, successful peak traffic — every request beyond the 9 being actively served is, correctly, waiting its turn. The old alert fired continuously: **~4,000 pages in the first hour** after rollout, paging on-call for a service that was working exactly as designed.
+After migration, every request that arrived went straight to the pool. `getThreadsAwaitingConnection()` sat at about **300, continuously**, during ordinary, successful peak traffic. That queue was healthy: at 5 ms per query the 9 connections serve 1,800 borrowers per second, so the last of 300 waiters gets a connection after about 170 ms, inside the 250 ms timeout. The old alert fired continuously: **~4,000 pages in the first hour** after rollout, paging on-call for a service that was working exactly as designed.
 
 **Fix**: retire the queue-depth alert for virtual-thread services entirely — a large `threadsAwaitingConnection` number is the normal steady state now, not an anomaly. Replace it with two signals that still mean something: (1) `pool.acquire.timeout` count > 0/min — a borrower actually failed to get a connection within `connectionTimeout`; and (2) acquire-latency p99 approaching the configured `connectionTimeout` (e.g., p99 at 220 ms against a 250 ms timeout — close to the cliff even before any timeout has fired). Both signal real or imminent user-facing failure; queue depth on virtual threads signals only load, which the pool's own bounded size is already handling correctly.
 
@@ -804,7 +803,7 @@ Fleet total:
 connectionTimeout = SLA_budget − avg_query_time − network_RTT − processing_time
                   = 50 ms − 5 ms − 2 ms − 3 ms  =  40 ms
 
-Set 30 ms (10% safety margin). Requests that cannot borrow within 30 ms get a fast 503
+Set 30 ms (25% safety margin). Requests that cannot borrow within 30 ms get a fast 503
 rather than stacking behind each other and making the problem worse.
 ```
 
@@ -818,7 +817,7 @@ DB max_connections: capped at 500 in the parameter group. (The RDS default formu
 Recommended server-side pool: 9 connections per app instance
 Instances supportable without proxy: 500 × 0.9 / 9 ≈ 50 instances
 At 50 instances and above: add PgBouncer in transaction mode
-PgBouncer → DB physical connections: ~50 (5× multiplexing headroom)
+PgBouncer → DB physical connections: ~100 (450 / 100 = 4.5× multiplexing)
 PgBouncer server: t3.small (2 vCPU, 2 GB RAM) handles 10,000 logical connections
 Monthly cost delta: ~$15/month (t3.small) saves ~$800/month in RDS class upgrades
 ```
@@ -834,8 +833,8 @@ Concurrent in-flight requests: 2,000                            20,000
 Concurrent DB borrowers possible:   min(2,000, 200) = 200       min(20,000, ∞) = 20,000
 Pool size (unchanged, from      9                                9
   the sizing formula above):
-getThreadsAwaitingConnection    ~191 (200 admitted − 9 served)  ~19,991 (20,000 − 9 served)
-  at steady state:
+getThreadsAwaitingConnection    191 (200 admitted − 9 served)    19,991 (20,000 − 9 served)
+  if all want one at once:
 Borrower cost while waiting:    1 OS thread, ~1 MB native stack 1 continuation, ~a few hundred
                                  each                             bytes of heap each
 Aggregate waiting-thread cost:  ~191 MB                          ~4–8 MB
@@ -856,13 +855,13 @@ extends to the pool size itself.
 ## 11. Interview Discussion Points
 
 **Q: Why use `ArrayBlockingQueue` over `LinkedBlockingQueue` for the available-connections store?**
-`LinkedBlockingQueue` is unbounded — if connections are acquired faster than released (e.g., leaks), the queue grows without limit toward OOM. `ArrayBlockingQueue(maxSize, true)` structurally bounds the queue to `maxSize` entries, matching the pool's invariant, and `fair=true` ensures FIFO ordering for waiting threads, preventing starvation. The structural bound is the key: it makes the OOM bug a compile-time impossibility rather than a runtime risk.
+`LinkedBlockingQueue` is unbounded unless you remember to pass a capacity, so a bug such as a connection returned twice shows up only as a queue that grows toward OOM. `ArrayBlockingQueue(maxSize, true)` cannot be built without a bound: it holds at most `maxSize` entries, matching the pool's invariant, and `fair=true` ensures FIFO ordering for waiting threads, preventing starvation, an option `LinkedBlockingQueue` does not have.
 
 **Q: How do you prevent more than `maxSize` connections from being created under concurrency?**
 Use a CAS loop on an `AtomicInteger`: read current size; if below `maxSize`, `compareAndSet(current, current+1)`. If the CAS succeeds, you exclusively own one creation slot — create the connection. If the CAS fails, another thread incremented first; retry the loop. This is lock-free and correct without monitor ownership. A `Semaphore(maxSize)` works equally well and is slightly simpler; choose based on whether you want to embed size tracking in the semaphore itself.
 
 **Q: What happens when `close()` is called while threads are blocked waiting to acquire?**
-`volatile closed = true` is written first — this is visible to all threads immediately via the JMM volatile happens-before rule. Threads calling `acquire()` after this throw `IllegalStateException`. Threads already parked in `available.poll(timeout, unit)` will either timeout (return `null`) or receive a connection released by another thread; the release path sees `closed=true` and physically closes that connection rather than returning it to the queue. No connection is leaked and no thread hangs indefinitely.
+`volatile closed = true` is written first — this is visible to all threads immediately via the JMM volatile happens-before rule. Threads calling `acquire()` after this throw `IllegalStateException`. Threads already parked in `available.poll(timeout, unit)` time out and return `null`; the release path sees `closed=true` and physically closes the connection rather than returning it to the queue. No thread hangs indefinitely. The cost is on the borrowers: `close()` also closes connections that are in use, so a query in flight fails unless you drain the work first.
 
 **Q: How does try-with-resources work with the pool? Why not just call `conn.close()` in `finally`?**
 `PooledConnection implements AutoCloseable`. Its `close()` method calls `pool.release(this)` — returning to the pool, not physically closing. Try-with-resources guarantees that `conn.close()` runs even if the body throws, and that each resource closes independently in reverse declaration order. A hand-written `finally` with sequential closes breaks if an earlier close throws — all subsequent closes including the connection return are skipped, leaking the connection permanently.
@@ -895,7 +894,7 @@ Immediately for any production workload beyond embedded/testing use. HikariCP's 
 No — the formula that sizes the pool never referenced the thread pool; it references the database's core and disk count (`(DB_core_count × 2) + effective_spindle_count`). What changes is that the platform-thread container (e.g., 200 Tomcat threads) is no longer capping how many borrowers can exist at once, so a pool that was oversized relative to the database used to be masked by that cap and now is not. Growing the pool to match the new, much larger number of concurrent virtual threads is the exact mistake to avoid: "virtual threads are cheap" does not make a database backend process cheap, and a pool oversized for the DB's real parallelism just moves the bottleneck from "requests wait for a connection" to "the database thrashes under too many concurrent backends" (§10).
 
 **Q: Why does `getThreadsAwaitingConnection()` jumping into the thousands not necessarily mean the pool is exhausted, once virtual threads are involved?**
-Because on virtual threads, waiting for a bounded resource is the cheap and correct steady state, not a symptom. With 20,000 in-flight requests against a pool of 9, roughly 19,991 virtual threads are waiting at any instant purely as a function of arithmetic — each costs a few hundred bytes of heap for its parked continuation, not an OS thread. The signal that something is actually wrong is `pool.acquire.timeout` incrementing (a borrower failed to get a connection within `connectionTimeout`) or acquire-latency p99 approaching that timeout — queue *depth* alone, which was a meaningful exhaustion signal under platform threads, stops being one once nothing upstream bounds how many borrowers can queue at once.
+Because on virtual threads, waiting for a bounded resource is cheap: a waiter costs a few hundred bytes of heap for its parked continuation, not an OS thread. What matters is how fast the queue drains. A pool of 9 connections at 5 ms per query serves 1,800 borrowers per second, so 2,000 waiters are all served in about 1.1 s, which is healthy under a 2 s timeout. The signal that something is actually wrong is `pool.acquire.timeout` incrementing (a borrower failed to get a connection within `connectionTimeout`) or acquire-latency p99 approaching that timeout — queue *depth* alone, which was a meaningful exhaustion signal under platform threads, stops being one once nothing upstream bounds how many borrowers can queue at once.
 
 **Q: A service is on virtual threads and connection-heavy request latency degrades under load in a way pool and DB metrics can't explain. What do you check?**
 Carrier-thread pinning from a native stack frame inside the JDBC driver. Since JEP 491 (Java 24), `synchronized` and `Object.wait()` no longer pin a virtual thread — the remaining cause is a call that crosses into native (JNI-backed) code, which some driver implementations do beneath `getConnection()` or query execution. Confirm with a load test recording JFR and grepping for `jdk.VirtualThreadPinned` events (the `pinnedReason` field reads `NATIVE_METHOD` on Java 24+); do not trust a driver's reputation or its "supports virtual threads" marketing claim without this check, since pure-Java drivers (PostgreSQL JDBC, MySQL Connector/J) are fine and drivers with a native client underneath are not, and the difference is invisible from the pool's own metrics.

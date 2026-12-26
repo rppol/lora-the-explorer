@@ -95,11 +95,11 @@ Release matrix: 6 platforms.  Binary: 38 MB raw -> 27 MB with
 60% of users upgrade within 48 h: 12,000 x 0.6 x 9.8 MB = 70 GB
 per release, plus CI images 3,400 rebuilds/day x 9.8 MB = 33 GB/day.
 
-CDN egress ~250 GB/week -- cheap. Skip compression or ship the
-unstripped 38 MB binary and the same week is ~970 GB.
+CDN egress ~445 GB/week -- cheap. Ship the unstripped 38 MB binary
+without compression and the same week is ~1.7 TB.
 ```
 
-`-ldflags "-s -w"` (strip the symbol table and DWARF) is a two-word change that takes 30% off every download forever. It costs you readable stack traces from the field, which is why `dpx` ships stripped release binaries and keeps unstripped ones in the build artifact store, keyed by version, for symbolising a crash report.
+`-ldflags "-s -w"` (strip the symbol table and DWARF) is a two-word change that takes 30% off every download forever. Panics stay readable: a stripped binary still prints Go function names, files and line numbers. What you lose is Delve, which is why `dpx` ships stripped release binaries and keeps unstripped ones in the build artifact store, keyed by version, for debugging.
 
 ---
 
@@ -372,8 +372,8 @@ func (u *UI) Progress(ctx context.Context, label string, done <-chan struct{}) {
 **4. Buffer stdout, and flush it exactly once.** `os.Stdout` in Go is an unbuffered `*os.File` — every `fmt.Fprintf` is a `write(2)` syscall. Rendering a 900-row table one cell at a time is thousands of syscalls:
 
 ```go
-// BROKEN -- ~11,000 write() syscalls for a 900-row, 6-column table.
-// Measured at 240 ms on macOS; the data fetch took 40 ms.
+// BROKEN -- 6,300 write() syscalls for a 900-row, 6-column table.
+// Measured at 6.5 ms to a file on an Apple M5.
 for _, row := range rows {
     for _, cell := range row {
         fmt.Fprintf(os.Stdout, "%s\t", cell)   // os.Stdout is unbuffered
@@ -381,14 +381,16 @@ for _, row := range rows {
     fmt.Fprintln(os.Stdout)
 }
 
-// FIX -- one buffered writer, flushed once. Same output, ~14 syscalls, 6 ms.
+// FIX -- one buffered writer, flushed once. Same output, 1 or 2 syscalls, 0.25 ms.
 w := bufio.NewWriterSize(ui.Out, 64*1024)
-defer w.Flush()          // and check the error -- see below
 tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 for _, row := range rows {
     fmt.Fprintln(tw, strings.Join(row, "\t"))
 }
-tw.Flush()
+if err := tw.Flush(); err != nil {
+    return err
+}
+return w.Flush()         // not `defer w.Flush()` -- see below
 ```
 
 The subtle half: **a buffered writer moves your write errors to `Flush()`**. `defer w.Flush()` discards that error, so a full disk or a closed pipe becomes a silent truncation and exit code 0. Assign the flush error into a named return, or flush explicitly and return it.
@@ -425,8 +427,10 @@ func main() {
 }
 
 func run() int {
-    ctx, stop := signal.NotifyContext(context.Background(),
-        os.Interrupt, syscall.SIGTERM)
+    // Two layers, so the exit code can tell SIGTERM (143) from Ctrl-C (130).
+    term, stopTerm := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+    defer stopTerm()
+    ctx, stop := signal.NotifyContext(term, os.Interrupt)
     defer stop()
 
     d := newDeps(os.Stdout, os.Stderr, os.Args[1:])
@@ -438,6 +442,9 @@ func run() int {
     // Cancellation is not a failure to report as one.
     if errors.Is(err, context.Canceled) {
         fmt.Fprintln(d.UI.Err, "cancelled")
+        if term.Err() != nil {
+            return 143
+        }
         return 130
     }
     var ee *ExitError
@@ -511,13 +518,13 @@ func runDeploy(ctx context.Context, d *Deps, id string) error {
 **The double Ctrl-C.** A user who presses Ctrl-C wants out. If your cleanup hangs — a wedged TCP connection, a 30-second retry — a second Ctrl-C must kill the process immediately. `signal.NotifyContext`'s `stop()` function restores the default disposition, so calling it as soon as the first signal is observed gives you exactly that behaviour for free:
 
 ```go
-ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+// ctx and stop are the ones that run() creates in §4.4.
 go func() {
     <-ctx.Done()
     // First signal seen. Report which one, then restore default handling so
     // a second press terminates the process immediately.
-    if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-        fmt.Fprintf(os.Stderr, "\n%v received, cleaning up (press Ctrl-C again to force quit)\n", cause)
+    if cause := context.Cause(ctx); cause != context.Canceled {
+        fmt.Fprintf(os.Stderr, "\n%v, cleaning up (press Ctrl-C again to force quit)\n", cause)
     }
     stop()
 }()
@@ -602,7 +609,7 @@ CGO_ENABLED=0 GOOS=windows GOARCH=arm64 \
 | Scoop bucket / winget | Windows devs | Low; goreleaser writes the manifest |
 | `curl \| sh` installer | onboarding | Medium; you now own a shell script that must work on five shells, and you have taught your org to pipe the internet into a shell |
 
-**Self-update** (`dpx upgrade`) is convenient and it is a code-execution channel pointed at 12,000 machines. Non-negotiables: fetch over TLS with certificate verification; verify the signature on the checksum file and then the checksum of the binary, **before** it touches the filesystem; write to a temp file in the *same directory* as the target and `os.Rename` it into place (atomic on the same filesystem, and the only way it works on Windows, where a running `.exe` cannot be overwritten but *can* be renamed out of the way first); and never auto-update silently — check, tell the user, let them run it.
+**Self-update** (`dpx upgrade`) is convenient and it is a code-execution channel pointed at 12,000 machines. Non-negotiables: fetch over TLS with certificate verification; verify the signature on the checksum file and then the checksum of the binary, **before** it touches the filesystem; write to a temp file in the *same directory* as the target and `os.Rename` it into place (on Unix that swap is atomic; on Windows a running `.exe` cannot be overwritten but *can* be renamed, so rename the old file aside first, and put it back if the second rename fails); and never auto-update silently — check, tell the user, let them run it.
 
 ### 4.8 Testability: inject the world
 
@@ -980,16 +987,16 @@ A CLI's "capacity" is startup latency, binary size, and release throughput. All 
 ### Startup budget
 
 ```
-Target:            dpx --help  <  30 ms   (p95, warm page cache)
+Target:            dpx --help  <  30 ms   (p95, cold page cache)
                    dpx version <  30 ms
 
-Current breakdown (measured with GODEBUG=inittrace=1 + a shell loop):
+Current breakdown, warm (measured with GODEBUG=inittrace=1 + a shell loop):
   runtime + package init                 4 ms
   cobra tree construction (60 commands)  3 ms
   config resolution (2 files, stat + parse)  2 ms
   render + write                         1 ms
                                         ------
-                                        10 ms   (20 ms of headroom)
+                                        10 ms   (8-19 ms cold, see §2)
 
 Cost of exceeding it:
   every +10 ms x 692,000 invocations/day = 1.9 engineer-hours/day
@@ -1068,7 +1075,7 @@ It returns a context cancelled when a named signal arrives, and as of `[1.26]` i
 
 **Q: Design the exit codes.**
 
-0 for success, 2 for a usage error (unknown flag, missing argument), 1 for a runtime failure, 130 for SIGINT (128+2, the shell convention), and — the interesting one — a dedicated code for "the operation ran and the answer is no". `terraform plan -detailed-exitcode` returns 2 for "changes present", and that is what lets a pipeline gate on drift. Without such a code, a script must grep your human-readable output to distinguish "failed" from "found nothing", which silently turns your table format into a compatibility surface you can never change. Exit codes are as much a public API as flags: changing one for an existing condition is a breaking change.
+0 for success, 2 for a usage error (unknown flag, missing argument), 1 for a runtime failure, 130 for SIGINT and 143 for SIGTERM (128 plus the signal number, the shell convention), and — the interesting one — a dedicated code for "the operation ran and the answer is no". `terraform plan -detailed-exitcode` returns 2 for "changes present", and that is what lets a pipeline gate on drift. Without such a code, a script must grep your human-readable output to distinguish "failed" from "found nothing", which silently turns your table format into a compatibility surface you can never change. Exit codes are as much a public API as flags: changing one for an existing condition is a breaking change.
 
 **Q: Where do config and credentials go on Linux, macOS, and Windows?**
 
@@ -1092,7 +1099,7 @@ Refuse to touch the world directly from business logic. Every command receives a
 
 **Q: What are the security requirements for a self-updater?**
 
-Treat it as remote code execution against every machine that runs it, because that is what it is. Fetch over TLS with certificate verification; verify a signature over `checksums.txt` and then the binary's checksum against that file, *before* writing anything to disk; download to a temp file in the same directory as the target and `os.Rename` it into place, which is atomic on one filesystem and is the only sequence that works on Windows, where a running `.exe` cannot be overwritten but can be renamed aside; and never update silently — check, tell the user, let them run it. Signing the checksum file rather than each binary means one signature to verify and one thing for an installer script to check. Keyless cosign with an OIDC identity avoids distributing a public key out of band.
+Treat it as remote code execution against every machine that runs it, because that is what it is. Fetch over TLS with certificate verification; verify a signature over `checksums.txt` and then the binary's checksum against that file, *before* writing anything to disk; download to a temp file in the same directory as the target and `os.Rename` it into place, which is atomic on one Unix filesystem; on Windows, where a running `.exe` cannot be overwritten but can be renamed, rename the old file aside first; and never update silently — check, tell the user, let them run it. Signing the checksum file rather than each binary means one signature to verify and one thing for an installer script to check. Keyless cosign with an OIDC identity avoids distributing a public key out of band.
 
 **Q: `CGO_ENABLED=0` — what do you gain and what do you give up?**
 

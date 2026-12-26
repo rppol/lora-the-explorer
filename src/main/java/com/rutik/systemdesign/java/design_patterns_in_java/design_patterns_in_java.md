@@ -2,7 +2,7 @@
 
 ## 1. Concept Overview
 
-Design patterns are reusable solutions to commonly recurring software design problems. The Gang of Four (GoF) catalog from 1994 defines 23 patterns across three categories: Creational (object creation), Structural (composition), and Behavioral (communication). Java's standard library is itself a showcase of these patterns — `InputStream` hierarchy (Decorator), `Calendar.getInstance()` (Factory), `Comparable` (Strategy), `Thread` (Command), `Object.clone()` (Prototype).
+Design patterns are reusable solutions to commonly recurring software design problems. The Gang of Four (GoF) catalog from 1994 defines 23 patterns across three categories: Creational (object creation), Structural (composition), and Behavioral (communication). Java's standard library is itself a showcase of these patterns — `InputStream` hierarchy (Decorator), `Calendar.getInstance()` (static factory), `Comparable` (Strategy), `Thread` (Command), `Object.clone()` (Prototype).
 
 Beyond GoF, this module covers concurrency patterns specific to Java: Immutable Object, Producer-Consumer via `BlockingQueue`, Read-Write Lock, and Thread-Per-Message. Understanding where each pattern appears in the JDK ties abstract theory to working code engineers read every day.
 
@@ -37,7 +37,7 @@ Beyond GoF, this module covers concurrency patterns specific to Java: Immutable 
 | Pattern | Intent | Java JDK Example |
 |---------|--------|-----------------|
 | Singleton | One instance per JVM | `Runtime.getRuntime()`, enum |
-| Factory Method | Subclass decides which class to instantiate | `Calendar.getInstance()`, `Iterator` |
+| Factory Method | Subclass decides which class to instantiate | `Collection.iterator()` (each collection returns its own `Iterator`) |
 | Abstract Factory | Family of related objects without specifying concrete classes | `DocumentBuilderFactory` |
 | Builder | Construct complex objects step-by-step with validation | `StringBuilder`, `Stream.Builder` |
 | Prototype | Clone existing object | `Object.clone()`, copy constructors |
@@ -628,7 +628,7 @@ Template Method uses inheritance: the base class defines the algorithm skeleton 
 **Q4: What is the difference between Factory Method and Abstract Factory?**
 **Short:** Factory Method defers one product's class to subclasses, while Abstract Factory creates a whole family of related products.
 
-Factory Method: a single factory method (usually abstract) that subclasses override to return different concrete products. "Which class to instantiate" is deferred to subclasses. Example: `Calendar.getInstance()` returns `GregorianCalendar` or Japanese calendar depending on locale. Abstract Factory: a factory interface/class that creates a *family* of related objects, ensuring they are compatible. Example: a `UIComponentFactory` with `createButton()`, `createTextField()`, `createDialog()` — one implementation for macOS, another for Windows. Use Factory Method when you need one product type with variant implementations; Abstract Factory when you need consistent families of multiple product types.
+Factory Method: a single factory method (usually abstract) that subclasses override to return different concrete products. "Which class to instantiate" is deferred to subclasses. Example: `Collection.iterator()`, where `ArrayList`, `ArrayDeque`, and `PriorityQueue` each return their own `Iterator` class. (`Calendar.getInstance()` is a static factory: it picks the class itself, and no subclass overrides it.) Abstract Factory: a factory interface/class that creates a *family* of related objects, ensuring they are compatible. Example: a `UIComponentFactory` with `createButton()`, `createTextField()`, `createDialog()` — one implementation for macOS, another for Windows. Use Factory Method when you need one product type with variant implementations; Abstract Factory when you need consistent families of multiple product types.
 
 **Q5: How does the Flyweight pattern appear in Java's String interning?**
 **Short:** Interned string literals and Integer.valueOf's cached range are both the Flyweight pattern saving memory on shared instances.
@@ -648,7 +648,7 @@ Enum singleton is safe from three singleton-breaking attacks: (1) Reflection —
 **Q8: Which GoF patterns appear prominently in the JDK?**
 **Short:** The JDK uses Decorator in its I/O streams, Strategy in Comparator, and Iterator throughout java.util.Iterable.
 
-Creational: Singleton (`Runtime.getRuntime()`, enums), Factory Method (`Calendar.getInstance()`, `Iterator` from `Iterable`), Builder (`StringBuilder`, `Stream.Builder`, `ProcessBuilder`). Structural: Decorator (`InputStream`/`OutputStream`/`Reader`/`Writer` chains), Proxy (JDK `Proxy`, JDBC connection wrappers), Adapter (`Arrays.asList()`, `InputStreamReader`), Flyweight (`String` pool, `Integer.valueOf()` cache), Facade (`Files`, `Executors`). Behavioral: Iterator (`java.util.Iterator`), Strategy (`Comparator`, `ThreadFactory`, `RejectedExecutionHandler`), Command (`Runnable`, `Callable`), Observer (`EventListener` hierarchy), Template Method (`AbstractList`, `HttpServlet.service()`).
+Creational: Singleton (`Runtime.getRuntime()`, enums), Factory Method (`Iterator` from `Iterable`), static factory (`Calendar.getInstance()`), Builder (`StringBuilder`, `Stream.Builder`, `ProcessBuilder`). Structural: Decorator (`InputStream`/`OutputStream`/`Reader`/`Writer` chains), Proxy (JDK `Proxy`, JDBC connection wrappers), Adapter (`Arrays.asList()`, `InputStreamReader`), Flyweight (`String` pool, `Integer.valueOf()` cache), Facade (`Files`, `Executors`). Behavioral: Iterator (`java.util.Iterator`), Strategy (`Comparator`, `ThreadFactory`, `RejectedExecutionHandler`), Command (`Runnable`, `Callable`), Observer (`EventListener` hierarchy), Template Method (`AbstractList`, `HttpServlet.service()`).
 
 **Q9: What is the Producer-Consumer pattern and how does `BlockingQueue` implement it?**
 **Short:** BlockingQueue implements Producer-Consumer directly, blocking put() when full and take() when empty for automatic backpressure.
@@ -771,7 +771,7 @@ Each is a different answer to the question "who is allowed to touch this mutable
 
 ### An E-Commerce Order Engine Composing Five GoF Patterns
 
-**Scenario.** An order-processing engine handles **500k orders/day** (~6/sec average, ~50/sec at flash-sale peak). It composes five GoF patterns, each solving a distinct axis of change: **Strategy** selects the payment processor, **Decorator** layers tax and discount on the base price, **Observer** fans an `OrderCompleted` event out to inventory/notification/audit listeners, **Command** turns each saga step into an undoable command, and a **Facade** (`OrderService`) hides six subsystems behind one method. The patterns reinforce one another — adding a new payment scheme, a new price modifier, or a new post-order listener each touches exactly one class and zero call sites (Open-Closed Principle).
+**Scenario.** An order-processing engine handles **500k orders/day** (~6/sec average, ~50/sec at flash-sale peak). It composes five GoF patterns, each solving a distinct axis of change: **Strategy** selects the payment processor, **Decorator** layers tax and discount on the base price, **Observer** fans an `OrderCompleted` event out to inventory/notification/audit listeners, **Command** turns each saga step into an undoable command, and a **Facade** (`OrderService`) hides six subsystems behind one method. The patterns reinforce one another — adding a new payment scheme or a new post-order listener touches exactly one class and zero call sites (Open-Closed Principle). A new price modifier is one class plus one line in `placeOrder`, where the decorator chain is built.
 
 ```mermaid
 flowchart TD

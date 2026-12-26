@@ -566,7 +566,7 @@ A platform team owned a shared `ordering-utils` JAR with `static <T extends Comp
 
 ### War Story 2: `var` turned a typed cache into a bag of Objects
 
-A service refactor replaced `Map<String, Session> cache = new ConcurrentHashMap<>();` with `var cache = new ConcurrentHashMap<>();`. It compiled. Every `put` compiled, because `Object` accepts anything. The failure surfaced weeks later in an unrelated branch as `ClassCastException: java.lang.Object cannot be cast to Session` at the first `get` that was assigned to a typed variable — with a stack trace pointing at the read, not the declaration. **Lesson**: `var` plus diamond is a silent `Object`. Ban the combination in review; it is one of the few `var` uses with no defensible reading.
+A service refactor replaced `Map<String, Session> cache = new ConcurrentHashMap<>();` with `var cache = new ConcurrentHashMap<>();`. It compiled. Every `put` compiled, because `Object` accepts anything. The first `Session s = cache.get(id)` did not (`Object cannot be converted to Session`), so someone added a cast, `(Session) cache.get(id)`. The failure surfaced weeks later, when an unrelated branch put another type into the cache: a `ClassCastException` with a stack trace pointing at the read, not at the wrong `put` or the declaration. **Lesson**: `var` plus diamond is a silent `Object`. Ban the combination in review; it is one of the few `var` uses with no defensible reading.
 
 ### War Story 3: the wrong caret sent a team three levels deep
 
@@ -574,7 +574,7 @@ A reporting pipeline failed to compile after a field rename, with `inference var
 
 ### War Story 4: a `Long` column that was really an `Integer`
 
-A metrics exporter built `Map<String, Long>` from `Collectors.toMap(Event::key, Event::count)` where `count()` returned `int`. The `U has incompatible bounds / equality constraints: Long / lower bounds: Integer` error was "fixed" by casting the whole `collect` result to `Map<String, Long>` with `@SuppressWarnings("unchecked")`. It compiled and ran; the map really held `Integer`s, and the first `Long` unboxing downstream threw `ClassCastException: Integer cannot be cast to Long`. **Lesson**: "incompatible bounds" is a real type error. The cast does not fix it, it defers it — fix the side that is wrong.
+A metrics exporter built `Map<String, Long>` from `Collectors.toMap(Event::key, Event::count)` where `count()` returned `int`. The `U has incompatible bounds / equality constraints: Long / lower bounds: Integer` error was "fixed" by casting the whole `collect` result through a raw `Map`, `(Map<String, Long>) (Map) ...`, with `@SuppressWarnings("unchecked")`. It compiled and ran; the map really held `Integer`s, and the first `Long` unboxing downstream threw `ClassCastException: Integer cannot be cast to Long`. **Lesson**: "incompatible bounds" is a real type error. The cast does not fix it, it defers it — fix the side that is wrong.
 
 ---
 

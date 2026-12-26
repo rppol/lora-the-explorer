@@ -19,7 +19,7 @@ See also:
 - `subscribe(EventType.class, handler)` — type-safe subscription; handler typed to event
 - `post(event)` — synchronous dispatch; all handlers run before `post()` returns
 - `postAsync(event)` — asynchronous dispatch; returns `CompletableFuture<Void>`
-- Priority ordering — lower priority number = runs first
+- Priority ordering — lower priority number = runs first, among the handlers of one registered type
 - Exception isolation — one handler's failure must not prevent others from running
 - Memory safety — weak-reference subscribers GC'd when no longer referenced outside the bus
 - Supertype subscriptions — `subscribe(DomainEvent.class, h)` receives all subtype events
@@ -59,7 +59,8 @@ CPU is the separate budget:
   CPU demand = 400,000 × 0.00005 s = 20 cores
   So 40 threads is right, but this needs a 20+ core machine to keep up.
 
-Bounded queue for 1-second burst: 50,000 × 8 = 400,000 tasks in queue
+Bound: the virtual-thread executor has no queue, so 400 admission permits cap
+the concurrent dispatches (§10)
 ```
 
 ### Memory for subscriber registry
@@ -286,7 +287,10 @@ public class EventBus {
             return new CopyOnWriteArrayList<>(sorted);
         });
 
-        return () -> handlers.getOrDefault(eventType, new CopyOnWriteArrayList<>()).remove(entry);
+        return () -> handlers.computeIfPresent(eventType, (key, list) -> {
+            list.remove(entry);
+            return list.isEmpty() ? null : list;
+        });
     }
 
     public void post(Object event) {
@@ -315,7 +319,13 @@ public class EventBus {
                         h, event.getClass().getSimpleName(), ex.getMessage());
                 }
             }
-            if (!dead.isEmpty()) { list.removeAll(dead); dead.clear(); }
+            if (!dead.isEmpty()) {
+                handlers.computeIfPresent(type, (key, current) -> {
+                    current.removeAll(dead);
+                    return current.isEmpty() ? null : current;
+                });
+                dead.clear();
+            }
         }
     }
 
@@ -358,7 +368,8 @@ public record DeadLetter(Object event, Object handler, Exception cause, Instant 
 ```java
 // When one slow subscriber must not starve others:
 public class BulkheadEventBus extends EventBus {
-    // Each handler gets its own single-thread executor with an explicitly bounded queue
+    // Each handler gets its own single-thread executor with an explicitly bounded queue.
+    // The map also keeps each wrapper alive: the bus itself holds handlers only weakly.
     private final Map<Consumer<?>, ExecutorService> channels = new ConcurrentHashMap<>();
 
     public <T> Subscription subscribeIsolated(Class<T> type, Consumer<T> handler) {
@@ -369,12 +380,14 @@ public class BulkheadEventBus extends EventBus {
             1, 1, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(1_000),
             new ThreadPoolExecutor.AbortPolicy());
-        channels.put(handler, channel);
-        return subscribe(type, event -> {
-            if (!channel.isShutdown()) {
-                channel.submit(() -> handler.accept(event));
-            }
-        });
+        Consumer<T> wrapper = event -> channel.execute(() -> handler.accept(event));
+        channels.put(wrapper, channel);
+        Subscription subscription = subscribe(type, wrapper);
+        return () -> {
+            subscription.unsubscribe();
+            channels.remove(wrapper);
+            channel.shutdown();
+        };
     }
 }
 ```
@@ -398,7 +411,7 @@ log.info("processing order");   // logs with NO traceId — MDC.get() is empty
                                  // on this thread; the correlation is lost
 ```
 
-FIX — `ScopedValue` (final in Java 25, JEP 506) binds context for the dynamic extent of a call, and the binding is designed to be captured and carried into structured child work, unlike a `ThreadLocal` which is tied to one physical thread:
+FIX — `ScopedValue` (final in Java 25, JEP 506) binds context for the dynamic extent of a call, and the binding is designed to be captured and carried into structured child work, unlike a `ThreadLocal`, whose value stays with the thread that set it:
 
 ```java
 private static final ScopedValue<String> TRACE_ID = ScopedValue.newInstance();
@@ -416,7 +429,7 @@ void onOrder(OrderPlaced e) {
 }
 ```
 
-`ScopedValue` fits this better than `ThreadLocal` for two structural reasons, not just style. First, it is immutable for its bound extent — `ScopedValue.where(...).run(...)` installs the binding, runs exactly that code, and unbinds automatically on exit, so there is no `MDC.remove()` to forget and no leaked context bleeding into the next task an executor reuses the (carrier) thread for. Second, propagating it into `postAsync`'s lambda is one explicit `where()` call at the one place dispatch actually crosses a thread boundary — with `ThreadLocal` the equivalent fix is a wrapping `Runnable` that manually reads-then-sets-then-clears the value on the target thread, repeated at every async boundary in the codebase, which is exactly the kind of easy-to-forget plumbing that produced the broken example above.
+`ScopedValue` fits this better than `ThreadLocal` for two structural reasons, not just style. First, it is immutable for its bound extent — `ScopedValue.where(...).run(...)` installs the binding, runs exactly that code, and unbinds automatically on exit, so there is no `MDC.remove()` to forget and no leaked context bleeding into the next task on a pooled thread. Second, propagating it into `postAsync`'s lambda is one explicit `where()` call at the one place dispatch actually crosses a thread boundary — with `ThreadLocal` the equivalent fix is a wrapping `Runnable` that manually reads-then-sets-then-clears the value on the target thread, repeated at every async boundary in the codebase, which is exactly the kind of easy-to-forget plumbing that produced the broken example above.
 
 The regression test this fix needs is not "does the handler run" — it is "does the value cross the actual thread boundary," which a same-thread assertion cannot prove:
 
@@ -468,7 +481,7 @@ for (Event e : backfillBatch) {
 FIX — bound admission with a `Semaphore` sized to what downstream resources can actually sustain, independent of the executor's own (nonexistent) limit:
 
 ```java
-private final Semaphore admission = new Semaphore(500);   // matches DB pool headroom
+private final Semaphore admission = new Semaphore(400);   // 80% of the 500-connection DB pool (§10)
 
 public CompletableFuture<Void> postAsyncBounded(Object event) {
     admission.acquireUninterruptibly();          // backpressure: caller waits here
@@ -491,8 +504,8 @@ The `Semaphore` here plays the same role a bounded `ArrayBlockingQueue` plays fo
 | Exception isolation | Per-handler `try-catch` + DLQ | Propagate to publisher | Isolation: other handlers run even if one is buggy; risk: silent failures — mitigated by DLQ and logging |
 | Async executor | `VirtualThreadPerTaskExecutor` | Fixed `ThreadPool` | Virtual threads: no pool sizing, no thread starvation on blocking I/O. Note the flip side — it has no queue and no rejection policy, so the bound must come from elsewhere (see §10) |
 | Supertype dispatch | Walk full type hierarchy | Exact type only | Hierarchy: `subscribe(DomainEvent.class, h)` captures all subtypes — powerful for cross-cutting concerns (audit, metrics); cost: slightly slower dispatch for deep hierarchies |
-| Async ordering | Sequential (single `CompletableFuture` wraps all handlers) | Parallel (one CF per handler) | Sequential preserves priority order in async path; parallel maximizes throughput but loses ordering |
-| Context propagation | `ScopedValue` (final, JEP 506) | `ThreadLocal` + manual copy | Immutable for the call's dynamic extent — no leak risk on a reused carrier thread; one `where()` call at `postAsync()` instead of copying at every async boundary by hand |
+| Async ordering | Sequential (single `CompletableFuture` wraps all handlers) | Parallel (one CF per handler) | Sequential keeps the priority order of a sync post in the async path; parallel maximizes throughput but loses ordering |
+| Context propagation | `ScopedValue` (final, JEP 506) | `ThreadLocal` + manual copy | Immutable for the call's dynamic extent — no leak risk on a reused pool thread; one `where()` call at `postAsync()` instead of copying at every async boundary by hand |
 
 **Sync vs async selection guide**:
 - Audit / financial / stateful event flows → synchronous (`post()`) — order guaranteed, failure visible
@@ -524,7 +537,7 @@ The `Semaphore` here plays the same role a bounded `ArrayBlockingQueue` plays fo
 | Tool | Dispatch Model | Throughput | Memory Safety | Key Feature | Avoid When |
 |------|---------------|-----------|---------------|-------------|------------|
 | Custom (this design) | Sync + async | ~50–400k/sec | WeakReference | Zero dependencies | Need persistence |
-| Guava EventBus | Sync / Async class | ~300k/sec | Strong (manual unregister) | Annotation-driven | New projects (unmaintained) |
+| Guava EventBus | Sync / Async class | ~300k/sec | Strong (manual unregister) | Annotation-driven | New projects (its own Javadoc advises against it) |
 | Spring ApplicationEventPublisher | Sync / Async / TransactionalListener | ~200k/sec | Strong (managed by container) | AFTER_COMMIT, @Async | Non-Spring apps |
 | LMAX Disruptor | Ring buffer, preallocated | 25M+/sec, ~50ns/hop | Strong | Zero GC, cache-line padding | General use — specialized |
 | Akka EventStream | Actor mailboxes | ~1M/sec | Via actor lifecycle | Actor integration | Non-Akka apps |
@@ -536,8 +549,8 @@ JMH dispatch strategy benchmark (fan-out = 8, Java 21, 16-core):
 | Strategy | Throughput | Latency | Ordering |
 |----------|-----------|---------|---------|
 | Synchronous COWAL | ~80k events/sec | 0.01 ms | Strict per-publisher |
-| Async bounded ExecutorService | ~400k events/sec | 0.5 ms | None across handlers |
-| Async virtual threads + admission `Semaphore` (§4.6) | ~400k events/sec | 0.5 ms (+ wait when admission-bound) | None across handlers |
+| Async bounded ExecutorService | ~400k events/sec | 0.5 ms | Priority order inside one event, none across events |
+| Async virtual threads + admission `Semaphore` (§4.6) | ~400k events/sec | 0.5 ms (+ wait when admission-bound) | Priority order inside one event, none across events |
 | LMAX Disruptor ring buffer | 25M+ events/sec | ~50 ns/hop | Strict (single-writer) |
 
 ---
@@ -658,7 +671,7 @@ Mitigation: if the burst is expected and transient, do nothing — this is the g
 
 ### War story 1 — Per-request controller subscribing: duplicate payments
 
-**Scenario**: checkout service; every order produced 4 audit records and 4 payment captures.
+**Scenario**: checkout service on an older bus that held its handlers strongly; every order produced 4 audit records and 4 payment captures.
 
 BROKEN — `subscribe()` runs in a constructor called per request:
 
@@ -812,11 +825,14 @@ With virtual threads:
 
 ```
 Burst budget: 1 second of slack
-Queue depth = E × F × 1 s = 50,000 × 8 × 1 = 400,000 tasks
+With a fixed ThreadPoolExecutor:
+  Queue depth = E × F × 1 s = 50,000 × 8 × 1 = 400,000 tasks
+  Memory: 400,000 × (task overhead ~128 B) = 51 MB
+  This is acceptable; set RejectedExecutionHandler to CallerRunsPolicy (backpressure)
+  rather than AbortPolicy (drops) or OOM.
 
-Memory: 400,000 × (task overhead ~128 B) = 51 MB
-This is acceptable; set RejectedExecutionHandler to CallerRunsPolicy (backpressure)
-rather than AbortPolicy (drops) or OOM.
+With the virtual-thread executor there is no queue and no rejection policy:
+  the 400 admission permits below are the bound.
 ```
 
 ### Transition to Kafka
@@ -882,10 +898,10 @@ The publish (read) path is the hot path — called on every event. `CopyOnWriteA
 When `post(new OrderPlaced(...))` is called, the bus walks the type hierarchy: `OrderPlaced`, then its superclass, then its interfaces (`DomainEvent`, `Serializable`, etc.). For each type, it invokes all registered handlers. This lets a single `subscribe(DomainEvent.class, auditLog::record)` receive every domain event without individual per-subtype subscriptions — useful for cross-cutting concerns like audit logging, metrics counters, and correlation-ID propagation.
 
 **Q: What is the thread safety model of this event bus?**
-Three layers: `ConcurrentHashMap` for the type→handlers mapping (concurrent access across all threads); `CopyOnWriteArrayList` for each handler list (lock-free reads, copy-on-write modifications); `ConcurrentHashMap.compute()` atomicity for the sort-then-replace subscribe path. Multiple threads can publish simultaneously with no mutual exclusion — `dispatch()` holds no locks. The dead-entry cleanup (`list.removeAll(dead)`) is a write to COWAL and is internally synchronized, but only touches entries already identified as dead.
+Three layers: `ConcurrentHashMap` for the type→handlers mapping (concurrent access across all threads); `CopyOnWriteArrayList` for each handler list (lock-free reads, copy-on-write modifications); `ConcurrentHashMap.compute()` atomicity for the sort-then-replace subscribe path. Multiple threads can publish simultaneously with no mutual exclusion — `dispatch()` holds no locks while the handlers run. The dead-entry cleanup (`removeAll(dead)` inside `computeIfPresent()`) locks that type's map entry for a moment, so it cannot get lost in a concurrent subscribe, and it only touches entries already identified as dead.
 
 **Q: Synchronous vs asynchronous dispatch — what is the real tradeoff?**
-Synchronous (`post()`): when it returns, all handlers have run; exceptions are on the calling thread; ordering is guaranteed. The publisher is coupled to the slowest handler's latency. Throughput: ~80k events/sec. Asynchronous (`postAsync()`): publisher returns immediately; handlers run on the executor; failures surface via the DLQ; ordering is not guaranteed across publishers. Throughput: ~400k events/sec. Choose sync for audit/payment/stateful flows where order and visibility matter; choose async for high-fan-out notifications and metrics.
+Synchronous (`post()`): when it returns, all handlers have run; failures go to the dead-letter queue. Priority order applies within each event type. The publisher is coupled to the slowest handler's latency. Throughput: ~80k events/sec. Asynchronous (`postAsync()`): publisher returns immediately; handlers run on the executor; failures surface via the DLQ; each post preserves per-type priority order, and concurrent posts can interleave. Throughput: ~400k events/sec. Choose sync for audit/payment/stateful flows where order and visibility matter; choose async for high-fan-out notifications and metrics.
 
 **Q: How do you prevent one slow subscriber from degrading unrelated subscribers?**
 Apply the bulkhead pattern: give each subscriber its own bounded single-thread executor rather than sharing a pool. A 200 ms fraud handler can lag and accumulate in its own queue without consuming threads from the fast notification handler. Add a circuit breaker per subscriber: if the handler's queue fills or latency exceeds a threshold, open the breaker and route to the dead-letter queue until it recovers.
@@ -900,7 +916,7 @@ Little's Law: `T = E × F × L`, where E = events/sec, F = fan-out and L = per-h
 When events must cross JVM boundaries (multiple services), when durability is required (crash should not lose in-flight events), or when consumer independence is required (one consumer falling behind should not block others). The migration protocol: first make all handlers idempotent (required for Kafka's at-least-once delivery), add a stable event ID field to every event, then route through Kafka topics instead of the in-memory map. The handler logic is unchanged.
 
 **Q: Why is `ScopedValue` a better fit than `ThreadLocal` for propagating context across async dispatch?**
-Two structural reasons, not just style. `ScopedValue` (final in Java 25, JEP 506) is immutable for the dynamic extent of `ScopedValue.where(value, x).run(...)` — the binding is installed, the code runs, and it unbinds automatically on exit, so there is no `MDC.remove()` to forget and no leaked context bleeding into the next task an executor reuses a carrier thread for. `ThreadLocal` has neither property: it is mutable for the life of the thread, and under any thread-reusing executor (including a virtual-thread carrier being reused across unmounted virtual threads) a value set by one task and never cleared can leak into the next. The second reason is where the propagation happens: with `ScopedValue`, the one place dispatch crosses a thread boundary (`postAsync()`) gets one `where()` call; with `ThreadLocal`, the equivalent fix is a wrapping `Runnable` that manually copies the value at every async boundary in the codebase — easy to add once, easy to forget the next time an async path is added.
+Two structural reasons, not just style. `ScopedValue` (final in Java 25, JEP 506) is immutable for the dynamic extent of `ScopedValue.where(value, x).run(...)` — the binding is installed, the code runs, and it unbinds automatically on exit, so there is no `MDC.remove()` to forget. `ThreadLocal` has neither property: it is mutable for the life of the thread, and on a pooled platform thread a value set by one task and never cleared leaks into the next. (A virtual thread does not inherit such a leak from its carrier: each one has its own `ThreadLocal` values.) The second reason is where the propagation happens: with `ScopedValue`, the one place dispatch crosses a thread boundary (`postAsync()`) gets one `where()` call; with `ThreadLocal`, the equivalent fix is a wrapping `Runnable` that manually copies the value at every async boundary in the codebase — easy to add once, easy to forget the next time an async path is added.
 
 **Q: Why does `newVirtualThreadPerTaskExecutor()` need an admission-control layer in front of it when a fixed thread pool did not need one as urgently?**
 A fixed `ThreadPoolExecutor` has a bounded queue and a `RejectedExecutionHandler` built in — submit past capacity and you get backpressure (a full queue) or an explicit rejection, for free. `newVirtualThreadPerTaskExecutor()` has neither: every submitted task gets a virtual thread immediately, so the executor itself never says no. That does not mean unlimited concurrency is safe — it means the bound has to come from somewhere else, specifically from whatever finite resource the handlers actually touch (a connection pool, a downstream service's own capacity). A `Semaphore` sized to that resource, acquired before submission and released on completion, restores the backpressure the executor no longer provides.

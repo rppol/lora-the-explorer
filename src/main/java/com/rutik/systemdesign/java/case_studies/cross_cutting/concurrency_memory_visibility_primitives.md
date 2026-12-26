@@ -252,17 +252,18 @@ class Node<V> {
 |------|-----------|------|
 | `get` / `set` (plain) | No memory ordering — may be reordered freely | Cheapest |
 | `getOpaque` / `setOpaque` | Coherence per variable, no cross-variable ordering | Slightly cheaper than volatile on ARM |
-| `getAcquire` / `setRelease` | Acquire/release pairing — prevents reordering across the pair | Never more expensive than volatile; the gap is real only where a StoreLoad fence would be needed |
+| `getAcquire` / `setRelease` | Acquire/release pairing — prevents reordering across the pair | Cheaper than volatile where a StoreLoad fence would be needed (a store on x86); about the same elsewhere |
 | `getVolatile` / `setVolatile` | Full sequential consistency (= volatile keyword) | Most expensive |
 | `compareAndSet` | CAS with full SC semantics | HW atomic instruction |
 | `weakCompareAndSet` | CAS may spuriously fail; weaker ordering | Allowed to be cheaper |
 
-`VarHandle` replaced `sun.misc.Unsafe` field access in JDK internals (`ConcurrentHashMap`,
-`ForkJoinPool`) in Java 9+. Use it when acquire/release is the semantics you actually mean
-and you do not need the global ordering that `volatile` (sequential consistency) implies.
-The cost difference is narrower than folklore suggests: on AArch64 HotSpot compiles both a
-volatile load and `getAcquire` to `ldar`, and both a volatile store and `setRelease` to
-`stlr`. The place the modes genuinely diverge is a store followed by a load of a *different*
+`VarHandle` is the public replacement for `sun.misc.Unsafe` field access (Java 9+), and much of
+`java.util.concurrent` uses it (`CompletableFuture`, `ConcurrentLinkedQueue`, `AtomicReference`).
+Use it when acquire/release is the semantics you actually mean and you do not need the global
+ordering that `volatile` (sequential consistency) implies.
+The cost difference is narrower than folklore suggests: on AArch64, HotSpot's C2 compiles both a
+volatile load and `getAcquire` to `ldar`; a volatile store becomes `stlr`, and `setRelease` a
+`dmb` barrier plus a plain `str`, so release is not the cheaper one there. The place the modes genuinely diverge is a store followed by a load of a *different*
 variable — seq-cst must forbid that reordering (an `mfence`/`lock`-prefixed op on x86),
 acquire/release need not.
 
@@ -319,7 +320,7 @@ the corresponding volatile read.
 
 ### Double-checked locking (DCL) — the classic broken/fixed example
 
-**Broken (Java 1–4 without volatile):**
+**Broken (without `volatile`):**
 ```java
 // BROKEN: partially-constructed instance visible to other threads
 public class Singleton_Broken {
@@ -401,19 +402,19 @@ a consistent snapshot.
 
 ---
 
-### False sharing — measuring with -XX:+PrintCompilation and JMH
+### False sharing: measuring with JMH
 
 ```java
 // BROKEN: counter0 and counter1 likely in same 64-byte cache line
 @State(Scope.Group)
 public class ContendedCounters {
-    public long counter0 = 0;   // offset 16 (after object header)
-    public long counter1 = 0;   // offset 24 — same cache line as counter0
+    public volatile long counter0;   // offset 16 (after object header)
+    public volatile long counter1;   // offset 24: same cache line as counter0
 
-    @Benchmark @Group("rw") @GroupThreads(2)
+    @Benchmark @Group("rw") @GroupThreads(1)
     public void write0() { counter0++; }
 
-    @Benchmark @Group("rw") @GroupThreads(2)
+    @Benchmark @Group("rw") @GroupThreads(1)
     public void write1() { counter1++; }
 }
 ```
@@ -425,7 +426,7 @@ public class ContendedCounters {
 // share a line.
 @State(Scope.Thread)
 public class UncontendedCounters {
-    public long counter = 0;
+    public volatile long counter;
 
     @Benchmark
     public void write() { counter++; }
@@ -446,7 +447,7 @@ fields or separate objects — both work with no VM flags at all.
 ### Spin lock with VarHandle acquire/release
 
 ```java
-// Lightweight spin lock using acquire/release ordering (cheaper than volatile on ARM)
+// Lightweight spin lock: a CAS takes it, a release store frees it
 public class SpinLock {
     private static final VarHandle STATE;
     static {
@@ -531,22 +532,20 @@ OpenJDK `jcstress` (see Q11) is the only tool that classifies these outcomes rel
 
 ### OpenJDK ConcurrentHashMap — table head CAS
 
-`ConcurrentHashMap` uses `VarHandle` to CAS the head node of each bucket without a global lock.
-Each bucket is an independent lock domain. The `casTabAt()` internal method performs a
-`VarHandle.compareAndSet` on the `table[i]` slot. This gives O(1) concurrent get (no lock) and
+`ConcurrentHashMap` uses a CAS to install the first node of an empty bucket without any lock.
+Each bucket is an independent lock domain. The `casTabAt()` internal method performs the CAS on
+the `table[i]` slot through `jdk.internal.misc.Unsafe`, the internal sibling of `VarHandle`
+(JDK 25). This gives O(1) concurrent get (no lock) and
 O(1) concurrent put (only locks the single bucket). The `volatile` read of `table` itself
 ensures that a thread that observes the table array after a resize sees all the new entries.
 
-### OpenJDK `ForkJoinPool` — work-stealing with `getAcquire`
+### OpenJDK `ForkJoinPool`: work-stealing with an acquire read
 
-`ForkJoinPool`'s `WorkQueue` uses `VarHandle` with `getAcquire`/`setRelease` to read and write
-the deque `top`/`base` indices. The choice is about stating the exact ordering the algorithm
-needs, not about shaving a fence: a stealer must see the slot contents that were published
-before the index was advanced (release/acquire is precisely that guarantee), and nothing in
-the protocol depends on a global total order across both indices. On AArch64 those modes
-compile to `ldar`/`stlr` — the same instructions HotSpot emits for `volatile` — so the win
-is that the code documents its own memory contract and does not silently rely on
-sequential consistency it never needed.
+A stealer reads a slot of another worker's deque with `getReferenceAcquire` and claims the task
+with a CAS that sets the slot to `null` (also through `jdk.internal.misc.Unsafe` on JDK 25). The
+choice is about stating the exact ordering the algorithm needs, not about shaving a fence: a
+stealer that sees the task must also see everything written to it before it was pushed, which is
+precisely the release/acquire guarantee, and nothing in that step depends on a global total order.
 
 ### Java `String` — `hash` field lazy init with racy but correct pattern
 
@@ -607,7 +606,7 @@ classic "the consumer saw the new sequence but the old payload" bug.
 | `LongAdder` | No | Yes (CAS per cell) | Yes (per cell) | Very high (striped) | Metrics counters, hit rates |
 | `ReentrantLock` | Yes | Yes (unlock→lock) | Yes (within block) | Low–medium (lock + condition) | Timed waits, multiple conditions |
 | `StampedLock` | Read–write | Yes | Yes | High for read-heavy | Read-mostly data structures |
-| `VarHandle` acquire/release | No | Yes (acquire→release) | Yes (CAS) | High (cheaper than volatile on ARM) | JDK internals, high-perf data structures |
+| `VarHandle` acquire/release | No | Yes (acquire→release) | Yes (CAS) | High (no StoreLoad fence for a store on x86) | JDK internals, high-perf data structures |
 
 ---
 
@@ -633,7 +632,7 @@ classic "the consumer saw the new sequence but the old payload" bug.
 
 ### Use `VarHandle` when:
 - You are writing a high-performance data structure (queue, stack, ring buffer) for library code
-- You need acquire/release semantics without the full volatile cost (relevant on ARM)
+- You need acquire/release semantics without the full volatile cost (relevant for stores on x86)
 - You are replacing `Unsafe` in code that targets Java 9+
 
 ### Do NOT use `volatile` when:
@@ -771,8 +770,8 @@ are free to reorder operations, cache values in registers, and delay writes — 
 can observe the same variable differently at the same moment. The JMM defines *happens-before*
 (HB) as the ordering primitive: if action A happens-before B, then B is guaranteed to see A's
 effects. The practical implication is that every shared variable access must be covered by a
-happens-before relationship (via `volatile`, `synchronized`, or `java.util.concurrent`) or the
-behaviour is undefined.
+happens-before relationship (via `volatile`, `synchronized`, or `java.util.concurrent`);
+without one, a read may legally return a stale value.
 
 **Q2. What is the difference between `volatile` and `synchronized` in terms of memory visibility?**
 Both establish happens-before relationships, but with different granularity. `volatile` on a
@@ -857,9 +856,9 @@ variable), acquire/release (ordered relative to each other but not globally), an
 volatile/sequential-consistent (full global ordering). The real difference is semantic, not
 a fixed percentage. On x86, a release store compiles to a plain `mov` while a volatile store
 needs a StoreLoad fence (`mfence` or a `lock`-prefixed op) — that is the one place the modes
-cost different instructions. On AArch64, HotSpot emits `ldar` for both `getAcquire` and a
-volatile load, and `stlr` for both `setRelease` and a volatile store, so on that target they
-are usually identical machine code. Choose by meaning: for a producer–consumer queue where
+cost clearly different instructions. On AArch64, HotSpot's C2 emits `ldar` for both `getAcquire` and a
+volatile load, `stlr` for a volatile store, and a `dmb` barrier plus a plain `str` for `setRelease`, so
+release is not the cheaper one there. Choose by meaning: for a producer–consumer queue where
 the producer does `setRelease(seq)` after filling a slot and the consumer does
 `getAcquire(seq)` before reading it, acquire/release is exactly the guarantee the algorithm
 needs, and using `volatile` there quietly asserts a global total order the code never relies

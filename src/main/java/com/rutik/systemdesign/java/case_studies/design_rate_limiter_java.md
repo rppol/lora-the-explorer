@@ -49,10 +49,11 @@ Traffic profile (public API):
   Peak burst:   observed 8.6× average  ≈ 100 req/sec for 1-5 s
 
 Token bucket config:
-  refill_rate    = 11.6 tokens/sec  (sustained average)
+  refill_rate    = 12 tokens/sec    (sustained average 11.6, rounded up:
+                                     the Java constructor takes a whole number)
   burst_capacity = 100 tokens       (absorbs 1-second peak burst)
 → Requests within the burst are allowed instantly.
-  Sustained traffic above 11.6/sec is queued or rejected.
+  Sustained traffic above 12/sec is queued or rejected.
 ```
 
 ### In-process limiter overhead
@@ -109,8 +110,8 @@ Compare to the platform-thread equivalent this replaces:
      went from "never in production" to "fine, with a bound" post-Loom.
 
 The number that matters is not per-waiter cost — it is UNBOUNDED count.
-War story 4 (§9) is 50,000 waiters costing ~30 MB, which is cheap, but
-the backlog was still growing without limit because nothing capped it.
+War story 4 (§9) adds ~50,000 waiters, or ~30 MB, every second. Each one is
+cheap, but the backlog grew without limit because nothing capped it.
 Cheap-per-unit does not mean safe-unbounded.
 ```
 
@@ -147,7 +148,7 @@ Incoming requests are routed by key (user, API key, or IP) to a per-key `TokenBu
 ```
 1. refill()     — compute tokens earned since lastRefillNanos;
                   CAS on lastRefillNanos to claim the refill slot;
-                  winner: tokens.set(min(max, current + earned));
+                  winner: add the earned tokens in a CAS loop, capped at max;
                   loser: skip (winner already did it)
 2. CAS loop     — read current; if current < SCALE → return false;
                   compareAndSet(current, current - SCALE);
@@ -440,7 +441,7 @@ private void refill() {
 | Token counter | `AtomicLong` + CAS loop | `synchronized long`, `Semaphore` | Lock-free progress: no caller can be descheduled holding a lock. Note this is a latency/progress win, not a throughput win — on one hot key a monitor actually scales better (see §7) |
 | Refill strategy | Lazy (compute on each `tryAcquire`) | Scheduled background thread | No background thread; sub-millisecond accuracy; CAS guards concurrent refill |
 | Blocking wait primitive | `ReentrantLock` + `Condition.awaitNanos()` | `Thread.sleep()`, `LockSupport.parkNanos()` | `Condition` can be signaled early; `sleep()` always waits full duration |
-| Token precision | `long × SCALE (1_000_000)` | `double`, integer tokens | Integer CAS is atomic; `double` CAS is not directly supported; scaling preserves fractional-token accuracy |
+| Token precision | `long × SCALE (1_000_000_000)` | `double`, integer tokens | Integer CAS is atomic; `double` CAS is not directly supported; scaling preserves fractional-token accuracy |
 | Concurrent refill guard | CAS on `lastRefillNanos` | `synchronized` on refill | Exactly one thread refills per interval without locking the decrement path |
 
 **ABA problem analysis**: The CAS in `tryAcquire()` checks `tokens.compareAndSet(current, current - SCALE)`. If `current` was 100×SCALE, dropped to 99×SCALE, then refilled back to 100×SCALE by another thread, and our stale CAS fires — we consume a token that was just refilled. This is acceptable: the bucket semantics hold (we consume exactly one token that exists). The ABA problem is harmful only when you care about *which specific* transition occurred; here only the existence of a token matters.
@@ -708,7 +709,7 @@ boolean ok = limiter.tryAcquire(principal);
 
 **Scenario**: internal rate limiter guarding a third-party payments API with a hard contractual quota (fail-closed by policy — see the fail-open/fail-closed Q&A in §11). Implemented against `System.currentTimeMillis()`, before this case study's `nanoTime()` fix (§4.5) was adopted.
 
-**Symptom**: every request across one availability zone returned 429 for roughly 90 seconds, with `rate_limiter.tokens.available` flat-lined mid-value — neither draining nor refilling — which ruled out the "just busy" explanation the on-call started with.
+**Symptom**: every request across one availability zone returned 429 for roughly 90 seconds, with `rate_limiter.tokens.available` flat-lined at zero (not one refill, at a normal inbound rate), which ruled out the "just busy" explanation the on-call started with.
 
 BROKEN, same root cause as §4.5, at incident scale:
 
@@ -717,9 +718,9 @@ long elapsed = System.currentTimeMillis() - lastRefillMillis;
 if (elapsed <= 0) return;   // no refill happens while wall-clock is "behind"
 ```
 
-**Root cause**: the host's NTP daemon applied a step correction (not a gradual slew) after a virtualization host migration, moving the wall clock backward by 1.4 seconds in one jump. `elapsed` went negative on every subsequent call until real time caught back up to the pre-step value — 90 seconds later. For that entire window, `refill()` returned immediately every time, tokens were never added, and the bucket rejected everything once the existing burst capacity drained (about 4 seconds in, at this service's 25-token burst and 100 req/sec inbound rate).
+**Root cause**: the host's NTP daemon applied a step correction (not a gradual slew) after a virtualization host migration, moving the wall clock backward by 90 seconds in one jump. `elapsed` went negative on every subsequent call until real time caught back up to the pre-step value — 90 seconds later. For that entire window, `refill()` returned immediately every time, tokens were never added, and the bucket rejected everything once the existing burst capacity drained (about 0.25 seconds in, at this service's 25-token burst and 100 req/sec inbound rate).
 
-**Impact**: 86 seconds of full outage to that AZ (429 on every request, not a degraded rate), an estimated 8,600 rejected checkout calls at the service's peak traffic, and a page that took 40 minutes to root-cause because the metrics looked like "stuck," not "wrong clock." The fix was the `nanoTime()` change now baked into §4.4 — after it shipped, three subsequent step corrections on the same fleet produced zero rate-limiter impact.
+**Impact**: 90 seconds of full outage to that AZ (429 on every request, not a degraded rate), an estimated 9,000 rejected checkout calls at the service's peak traffic, and a page that took 40 minutes to root-cause because the metrics looked like "stuck," not "wrong clock." The fix was the `nanoTime()` change now baked into §4.4 — after it shipped, three subsequent step corrections on the same fleet produced zero rate-limiter impact.
 
 ---
 
@@ -727,9 +728,9 @@ if (elapsed <= 0) return;   // no refill happens while wall-clock is "behind"
 
 **Scenario**: a batch reconciliation job migrated its worker loop from a fixed platform-thread pool to `Executors.newVirtualThreadPerTaskExecutor()`, and the team took the opportunity to switch from `tryAcquire()` + a manual retry loop to a plain blocking `acquire()` against a shared rate limiter, reasoning (correctly, per §5 Decision 6) that virtual threads made blocking cheap.
 
-**Symptom**: the job's heap grew steadily over a multi-hour run and was killed by the container's memory limit before finishing, despite the `acquire()` call itself being correct and the rate limiter enforcing its configured rate exactly as intended.
+**Symptom**: the job's heap grew steadily and the container's memory limit killed it long before it finished, despite the `acquire()` call itself being correct and the rate limiter enforcing its configured rate exactly as intended.
 
-**Root cause**: the submission loop had no concurrency cap — it fired one virtual thread per unit of work as fast as the source queue could produce them, each immediately calling `acquire()` and parking. At a limiter rate of 50 tokens/sec against a queue producing 50,000 units/sec, the steady state was roughly 50,000 waiting virtual threads at any moment. Each waiter is cheap individually (§5 puts it at low hundreds of bytes for the parked continuation plus its `AbstractQueuedSynchronizer` node), but cheap times unbounded is still unbounded: at ~600 bytes/waiter the backlog alone cost ~30 MB per 50,000 queued callers, and the backlog grew without limit because production outran consumption by three orders of magnitude — virtual threads had removed the thread-count ceiling that used to cap this mistake by accident.
+**Root cause**: the submission loop had no concurrency cap — it fired one virtual thread per unit of work as fast as the source queue could produce them, each immediately calling `acquire()` and parking. At a limiter rate of 50 tokens/sec against a queue producing 50,000 units/sec, the backlog grew by roughly 50,000 waiting virtual threads every second. Each waiter is cheap individually (§5 puts it at low hundreds of bytes for the parked continuation plus its `AbstractQueuedSynchronizer` node), but cheap times unbounded is still unbounded: at ~600 bytes/waiter the backlog alone cost ~30 MB per 50,000 queued callers, and the backlog grew without limit because production outran consumption by three orders of magnitude — virtual threads had removed the thread-count ceiling that used to cap this mistake by accident.
 
 **Impact**: three OOM-kills over one release before the pattern was diagnosed; the job never completed a full run. **Fix**: cap in-flight submissions with a `Semaphore` sized to a small multiple of the limiter's burst capacity, so the number of *waiting* virtual threads is bounded regardless of how fast the source can produce work — the rate limiter was never the problem, the missing admission control in front of it was. This is the same lesson §5 closes on: virtual threads make `acquire()` safe to call, they do not make an unbounded queue of callers safe to have.
 
@@ -759,7 +760,7 @@ burst_capacity = peak_burst_traffic         (tokens)
 Derived from observed traffic (P95 peak / sustained):
   1M req/day  → 11.6 req/sec average
   Peak burst: 8.6× = 100 req/sec for ~1 s
-  → refill_rate = 11.6 tokens/sec
+  → refill_rate = 12 tokens/sec (11.6 rounded up to a whole number)
     burst_capacity = 100 tokens
 ```
 
@@ -896,7 +897,7 @@ Corporate NAT and carrier CGNAT collapse thousands of users behind one egress IP
 Fixed window is the cheapest (two counters: this window + last window key, increment + TTL) but allows a "boundary burst" of up to 2× the limit if requests concentrate at the end of one window and start of the next. Sliding window log stores every request timestamp (Redis sorted set, score = time): exact accuracy at memory proportional to in-window volume. Sliding window counter weights the current and previous windows by their overlap fraction — near-log accuracy at fixed-window O(1) memory. Sliding window counter is the standard production choice for most quota enforcement scenarios.
 
 **Q: How would you extend this to a leaky bucket (smooth output rate) instead?**
-The token bucket allows bursts (fill up, then consume at any rate up to burst capacity). The leaky bucket enforces a smooth output rate by queuing requests and draining them at exactly R/sec. Implementation: instead of returning immediately when a token is available, schedule the request to execute at `last_scheduled + 1/R` seconds, accumulating a queue. `Guava RateLimiter` implements this with `acquire()` returning the wait time rather than blocking — callers can sleep their allocated slot. Use leaky bucket when smooth, even output matters (e.g., outbound API calls to avoid spiking a partner's backend); use token bucket when burst tolerance matters (e.g., inbound API traffic from real user sessions).
+The token bucket allows bursts (fill up, then consume at any rate up to burst capacity). The leaky bucket enforces a smooth output rate by queuing requests and draining them at exactly R/sec. Implementation: instead of returning immediately when a token is available, schedule the request to execute at `last_scheduled + 1/R` seconds, accumulating a queue. Guava's `RateLimiter` implements this: `acquire()` blocks until the caller's slot comes and returns the time it slept. Use leaky bucket when smooth, even output matters (e.g., outbound API calls to avoid spiking a partner's backend); use token bucket when burst tolerance matters (e.g., inbound API traffic from real user sessions).
 
 **Q: How do virtual threads change the tryAcquire()-vs-acquire() design decision?**
 They change the *cost* of blocking, not the *correctness* of either option. Pre-Loom, a blocking `acquire()` parked whatever thread called it — a platform thread costs about 1 MB of stack, so 10,000 blocked callers meant roughly 10 GB of stacks and 10,000 OS threads to schedule, which is why production rate limiters defaulted to `tryAcquire()` + HTTP 429 almost universally. A virtual thread parked on the same `Condition.awaitNanos()` unmounts from its carrier and costs low hundreds of bytes, so the same 10,000 waiters become a rounding error. That reopens queueing as a real option for workloads that can tolerate the added tail latency (internal jobs, async pipelines) — but user-facing synchronous paths should usually keep shedding, because the tradeoff was never really about thread cost; it is about whether hiding overload behind added latency is acceptable for that caller. And an unbounded `acquire()` is still wrong: cap the waiters with a `Semaphore`, or you trade thread-stack exhaustion for queue-depth exhaustion (see War story 4 in §9).

@@ -106,9 +106,11 @@ flowchart TD
 ```mermaid
 stateDiagram-v2
     [*] --> RUNNING
-    RUNNING --> SHUTDOWN
-    SHUTDOWN --> STOP
-    STOP --> TIDYING
+    RUNNING --> SHUTDOWN: shutdown()
+    RUNNING --> STOP: shutdownNow()
+    SHUTDOWN --> STOP: shutdownNow()
+    SHUTDOWN --> TIDYING: queue empty, no workers
+    STOP --> TIDYING: no workers
     TIDYING --> TERMINATED
     TERMINATED --> [*]
 ```
@@ -203,6 +205,7 @@ private boolean addWorker(Runnable firstTask, boolean core) {
 
     // Worker count incremented; now create the actual thread + Worker
     boolean workerStarted = false;
+    boolean workerAdded = false;
     Worker w = new Worker(firstTask);    // Worker extends AQS — self is the lock
     Thread t = w.thread;
     final ReentrantLock mainLock = this.mainLock;
@@ -212,12 +215,17 @@ private boolean addWorker(Runnable firstTask, boolean core) {
         if (rs < SHUTDOWN || (rs == SHUTDOWN && firstTask == null)) {
             workers.add(w);
             largestPoolSize = Math.max(largestPoolSize, workers.size());
+            workerAdded = true;
         }
     } finally {
         mainLock.unlock();
     }
-    t.start();    // Thread starts; Worker.run() calls runWorker(this)
-    workerStarted = true;
+    if (workerAdded) {
+        t.start();    // Thread starts; Worker.run() calls runWorker(this)
+        workerStarted = true;
+    } else {
+        addWorkerFailed(w);    // the pool stopped in between: undo the worker count
+    }
     return workerStarted;
 }
 ```
@@ -599,10 +607,10 @@ payments required manual reconciliation. **Fix:** `ArrayBlockingQueue(1000)` + `
 
 **Incident (2021, e-commerce):** A developer set `corePoolSize=4, maxPoolSize=16` with a
 `LinkedBlockingQueue(500)`. Expected: pool grows to 16 under heavy load. Actual: pool stayed
-at 4 threads even at 100% queue fill because `LinkedBlockingQueue(500)` was still offering
+at 4 threads with the queue 96% full because `LinkedBlockingQueue(500)` was still offering
 space — max threads only trigger when the queue is full. Discovery: JFR showed 4 threads at
 100% CPU, queue at 480/500 items, but pool size stayed at 4. P99 latency: 8 seconds.
-**Fix:** Use `ArrayBlockingQueue` (when full → triggers growth) or set `corePoolSize = maxPoolSize`.
+**Fix:** Use a much smaller queue (it fills early → triggers growth) or set `corePoolSize = maxPoolSize`.
 
 ### Pitfall 3 — `shutdownNow()` without `awaitTermination()` loses tasks
 
@@ -643,7 +651,7 @@ pod with `-Xmx2g`. A marketing push took arrivals to 3,000 req/s for four minute
     arrivals over the 4-minute burst          = 3,000 x 240                 = 720,000
     served at capacity                        =   500 x 240                 = 120,000
     rejected fast, with RejectedExecutionException                          = ~598,900
-    p99 for ADMITTED requests                                               = 240 ms
+    p99 for ADMITTED requests                 = 1,000 queued / 500 per s, + 200 ms = ~2.2 s
     heap                                      = flat at ~600 MB
     the caller saw                            = HTTP 503 in ~2 ms, and retried
 
@@ -652,13 +660,13 @@ pod with `-Xmx2g`. A marketing push took arrivals to 3,000 req/s for four minute
     live virtual threads at t+3min            = ~430,000
     heap held by request-scoped state, ~4 KB each = 430,000 x 4 KB          = ~1.7 GB
     G1 pause time                             = 200 ms -> 3.1 s, ~70% of wall clock
-    p99 for ALL requests                      = 240 ms -> 41 s
+    p99 for ALL requests                      = ~2.2 s -> 41 s
     outcome at t+3m52s                        = OutOfMemoryError, pod killed, 6-minute
                                                 cold start behind a cold cache
 ```
 
 The shape of the damage is the lesson, not the size of it. The bounded version **shed
-598,900 requests and served 120,000 of them in 240 ms**; the unbounded version accepted all
+598,900 requests and served 120,000 of them within about 2.2 s**; the unbounded version accepted all
 720,000, served almost none of them acceptably, and then lost the in-flight work too. The
 executor's queue did not go away — it moved into the heap, where nothing was counting it.
 Note also what the dashboards showed: `executor.queued` and the rejection counter, the two
@@ -727,11 +735,12 @@ Memory:
 
 JVM flag:  -Xss1m (1MB stack per thread, explicit)
 
-DB pool: do NOT mirror the thread count. Each request holds a connection for
-  only its 10ms of query time, so by Little's Law the DB stage needs
-  500 × 0.010 = 5 concurrent connections; round to 10 for jitter. Sizing
-  HikariCP at 120 to "match" the threads would push a 4-core database past
-  its 2×cores+1 ceiling and reduce throughput — see design_connection_pool.md.
+DB pool: do NOT mirror the thread count. Size it from the time a request holds
+  a connection. Here that is the whole 190ms of DB wait, so by Little's Law the
+  DB stage needs 500 × 0.190 = 95 concurrent connections. A 4-core database has
+  a 2×cores+1 = 9 ceiling, so this profile needs faster queries or a bigger
+  database. HikariCP at 120 to "match" the threads would only reduce
+  throughput. See design_connection_pool.md.
 ```
 
 ---
@@ -781,12 +790,12 @@ continue until they check interrupt status. The correct shutdown sequence for pr
 **Q5. How would you detect and prevent thread starvation deadlock in a thread pool?**
 Thread starvation deadlock occurs when all pool threads are blocked waiting for results from
 subtasks also submitted to the same pool — a circular dependency that no thread can break.
-Detection: JFR `ThreadDump` shows all workers in `TIMED_WAITING` (on `Future.get()`) and zero
+Detection: JFR `ThreadDump` shows all workers in `WAITING` (on `Future.get()` without a timeout) and zero
 active task completions for 60+ seconds. Prevention: (1) Separate pools for parent and child
 tasks (bulkhead). (2) Use `ForkJoinPool.managedBlock()` which creates a new thread when all
 workers are blocked, breaking the deadlock at the cost of an extra thread. (3) Use
 `CompletableFuture.thenCompose()` (continuation-based) so no thread blocks — the parent
-task's continuation runs when the child completes, freeing the original thread. (5) Run the
+task's continuation runs when the child completes, freeing the original thread. (4) Run the
 subtasks on virtual threads: the parent still blocks on `join()`, but each child gets its own
 virtual thread rather than competing for a fixed pool slot, so the circular wait cannot form.
 `StructuredTaskScope` (a preview API, JEP 525 in Java 26) packages this — `scope.fork()`
@@ -853,16 +862,15 @@ durable store (DB, Kafka) in the shutdown hook — and give in-flight tasks a ch
 `shutdown()` + `awaitTermination()` before escalating.
 
 **Q11. Design a thread pool that supports task priorities without a `PriorityBlockingQueue`.**
-Use two `ThreadPoolExecutor` pools with different capacities — a "high priority" pool and a
-"normal priority" pool — with a shared total concurrency cap via a `Semaphore`. The
-`Semaphore(N)` limits total concurrent threads across both pools; high-priority pool always
-attempts to acquire a permit first; normal-priority pool acquires only after a short
-`tryAcquire(200ms, MILLISECONDS)`. This creates priority without a heap-based queue: high-priority
-tasks preempt pending normal-priority tasks' permit acquisition. Alternatively, use a
-`PriorityBlockingQueue<FutureTask>` with a bounded semaphore guard (since
-`PriorityBlockingQueue` itself is unbounded): the semaphore limits in-flight tasks to N;
-tasks above N wait; when a slot opens, the highest-priority task in the unbounded queue is
-selected next.
+Keep two bounded FIFO queues, one "high priority" and one "normal priority", and let the workers
+choose: a worker that becomes free takes a task from the high queue if there is one, else from the
+normal queue. In Java that is one custom `BlockingQueue` with two `ArrayDeque`s under a single
+lock, handed to one `ThreadPoolExecutor`. This creates priority without a heap: insert and remove
+are O(1), and tasks of one class keep their order. Two limits to name: priority applies only to
+tasks that still wait, since a running normal task is not preempted; and a steady high-priority
+load starves the normal queue, so add a fairness rule (for example, every 10th task comes from the
+normal queue). Alternatively, use two separate pools with reserved threads (say 80 and 20): simpler
+and isolated, but idle threads of one pool cannot help the other.
 
 **Q12. It is 2026 and virtual threads are GA. Is `ThreadPoolExecutor` dead? Name what still needs one.**
 
@@ -902,7 +910,7 @@ thread. Every bound in the old configuration evaporates in a one-line diff.
 The queue does not actually disappear — it moves into the heap as live virtual-thread stacks
 plus their request-scoped state, unbounded and counted by no pool metric. Concretely, on the
 §2 profile a four-minute 3,000 req/s burst went from "598,900 requests rejected in ~2 ms each
-while 120,000 were served at a 240 ms p99" to "~430,000 live virtual threads, ~1.7 GB of
+while 120,000 were served within about 2.2 s" to "~430,000 live virtual threads, ~1.7 GB of
 request state, G1 pauses at 3.1 s, p99 at 41 s, then `OutOfMemoryError`." Fast, observable and
 recoverable became slow, opaque and fatal. Worse, the two dashboards on-call would check —
 queue depth and rejection count — both read **zero** throughout, because the component that

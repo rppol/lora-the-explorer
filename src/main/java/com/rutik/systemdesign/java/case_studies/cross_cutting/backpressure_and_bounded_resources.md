@@ -244,8 +244,9 @@ publisher.subscribe(new Flow.Subscriber<>() {
 publisher.submit(new Event("click"));
 ```
 
-`SubmissionPublisher.submit()` blocks if all subscribers are behind (unprocessed items exceed
-their `request(n)` demand). This is the reactive streams backpressure protocol formalised in
+`SubmissionPublisher.submit()` blocks when any one subscriber is behind and its buffer is full
+(it holds more items than `request(n)` asked for, 256 by default). This is the reactive streams
+backpressure protocol formalised in
 the Reactive Streams specification (now part of `java.util.concurrent.Flow` in Java 9).
 
 ---
@@ -353,7 +354,7 @@ spring:
   datasource:
     hikari:
       # Default: 10 connections — often too small for high-throughput services
-      maximum-pool-size: 20       # derived from: peak_threads × 0.5 (I/O overlap)
+      maximum-pool-size: 17       # from the formula below
       minimum-idle: 10            # keep warm connections
       connection-timeout: 5000    # 5s: fail fast rather than queuing indefinitely
       idle-timeout: 300000        # 5min: return idle connections
@@ -363,9 +364,9 @@ spring:
       #   This is the PostgreSQL wiki's "Number Of Database Connections" formula, which
       #   HikariCP's "About Pool Sizing" page adopts. The core count is the DATABASE
       #   server's, not the app server's.
-      # For an 8-core DB host with SSD: maxPoolSize = 8 * 2 + 1 = 17 → round to 20
-      # connection-timeout floor: HikariCP silently resets any value below 250 ms back
-      #   to the 30 s default, so "fail fast" means 250-5000 ms, not 30 ms.
+      # For an 8-core DB host with SSD: maxPoolSize = 8 * 2 + 1 = 17
+      # connection-timeout floor: HikariCP throws on any value from 1 to 249 ms,
+      #   so "fail fast" means 250-5000 ms, not 30 ms.
 ```
 
 **The HikariCP bounded resource chain:**
@@ -536,10 +537,10 @@ function's timeout to leave room for retries.
 ### Do NOT use blocking queues when:
 - The consumer is synchronous HTTP serving: block the Tomcat request thread instead via
   `CallerRunsPolicy`, or use a `Semaphore` at the filter level to cap the requests in flight
-- The task set must be fully preserved with ordering guarantees — use a `BlockingDeque` or a
-  persistent queue (Kafka, SQS)
-- Unbounded memory growth is acceptable for a SHORT burst — `LinkedBlockingQueue` without
-  a bound is never acceptable for a long-running production service
+- The task set must survive a restart of the process: use a persistent queue (Kafka, SQS)
+
+If you do use one to absorb a short burst, give it a bound. A `LinkedBlockingQueue` without a
+bound is never acceptable for a long-running production service.
 
 ---
 
@@ -701,7 +702,7 @@ gracefully.
 **Q2. Why is `Executors.newFixedThreadPool()` dangerous for production services?**
 `Executors.newFixedThreadPool(n)` creates a `ThreadPoolExecutor` with an unbounded
 `LinkedBlockingQueue` (capacity `Integer.MAX_VALUE`). Under overload, the queue grows without
-bound — at 1 KB per task and 10,000 tasks/s surplus, the heap exhausts in seconds. The correct
+bound — at 1 KB per task and 10,000 tasks/s surplus, a 2 GB heap is gone in about 3 minutes. The correct
 alternative is to construct a `ThreadPoolExecutor` directly with an `ArrayBlockingQueue(n)` and
 an explicit `RejectedExecutionHandler`. Similarly, `Executors.newCachedThreadPool()` creates
 unlimited threads — a thread-per-request model that may create tens of thousands of threads
@@ -774,10 +775,9 @@ The permit leaks permanently — the `Semaphore` has one fewer permit than inten
 repeated leaks, the permit count reaches zero and all subsequent `acquire()` calls block
 indefinitely (or return false for `tryAcquire()`), effectively deadlocking the system.
 The correct pattern is always `acquire()` before the try block, and `release()` in the
-`finally` block — mirroring the `lock()/unlock()` pattern. If permits become negative (via
-`release()` without `acquire()`), `Semaphore` allows it: a `Semaphore` with initial count 0
-that receives `release()` before `acquire()` is a valid use pattern (counting semaphore for
-signalling). Monitor permit availability in production: `semaphore.availablePermits()` < 10%
+`finally` block — mirroring the `lock()/unlock()` pattern. The opposite mistake is a `release()`
+without an `acquire()`: it adds a permit, so the semaphore lets in more callers than intended.
+Monitor permit availability in production: `semaphore.availablePermits()` < 10%
 of initial count sustained for 60s → alert.
 
 **Q9. How do reactive streams (`Flow.Publisher`/`Subscriber`) implement backpressure differently from blocking queues?**
@@ -932,20 +932,12 @@ public class ConnectionPool {
             throw new TimeoutException(
                 "Connection pool exhausted after " + maxWaitMs + "ms");
         }
-        Connection conn = pool.poll(maxWaitMs, TimeUnit.MILLISECONDS);
-        if (conn == null) {
-            permits.release();
-            throw new TimeoutException("No connection available");
-        }
-        return conn;
+        return pool.remove();   // never empty here: release() puts the connection back first
     }
 
     public void release(Connection conn) {
-        try {
-            pool.put(conn);     // always bounded — pool can't grow beyond initial size
-        } finally {
-            permits.release();  // always release in finally — prevent permit leak
-        }
+        pool.add(conn);         // always bounded — pool can't grow beyond initial size
+        permits.release();
     }
 }
 ```

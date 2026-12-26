@@ -19,7 +19,7 @@ See also:
 - `get(key)` — O(1); return the value and move the entry to most-recently-used position; return `null` on miss
 - `put(key, value)` — O(1); insert or update; evict the least-recently-used entry if at capacity
 - `invalidate(key)` / `invalidateAll()` — explicit eviction
-- `getOrLoad(key, Supplier)` — load from source if absent; single-flight to prevent stampedes
+- `getOrLoad(key, Supplier)` — load from source if absent; two concurrent misses may both load, so add single-flight (§8, §11) where a stampede would hurt
 - `stats()` — hit count, miss count, eviction count, hit rate
 
 ### Non-functional requirements
@@ -568,7 +568,7 @@ user-space caches.
 | Tool | Algorithm | Throughput | Memory | Key Feature | Use When |
 |------|-----------|-----------|--------|-------------|---------|
 | Custom `LinkedHashMap` (this) | True LRU | Capped by one monitor; falls ~3x from 1 to 32 threads | Low | Zero dependencies | Embedded / test / learning |
-| Guava Cache | Segmented LRU | ~200k ops/sec | Medium | Built-in stats | Legacy codebases |
+| Guava Cache | Segmented LRU | One lock per segment (4 by default); scales with `concurrencyLevel` | Medium | Built-in stats | Legacy codebases |
 | **Caffeine** | W-TinyLFU | Lock-free reads; scales with cores | Medium | Lock-free reads, scan-resistant | In-process production standard |
 | Redis `allkeys-lru` | Approximate LRU | Millions/sec (cluster) | Distributed | Multi-JVM, TTL built-in | Shared cache across services |
 | Chronicle Map | Configurable | Sub-µs (serialization-bound) | Off-heap | Zero GC scan cost | GC-pause-sensitive SLA, huge caches |
@@ -835,10 +835,10 @@ for the full G1/ZGC tuning checklist.
 ### When to move the cache off-heap
 
 ```
-On-heap, 10M entries (§2 baseline): 5.47 GB live heap, all of it scanned by every
-major GC cycle. At a G1 marking rate of roughly 1-2 GB/ms for live-object scanning
-(hardware-dependent — measure with -Xlog:gc+phases), a 5.47 GB live set contributes
-on the order of several ms of a concurrent-mark cycle, on top of the STW pause itself.
+On-heap, 10M entries (§2 baseline): 5.47 GB live heap, all of it traced by every
+concurrent-mark cycle. At a G1 marking rate of roughly 1-5 GB/s per marking thread
+(hardware-dependent — measure with -Xlog:gc+marking), a 5.47 GB live set costs on the
+order of 1-5 s of marking-thread CPU per cycle, on top of the STW pauses.
 
 Off-heap (Chronicle Map), same 10M entries: live heap contribution ~0 — the cache
 is invisible to GC. Cost moves from GC pause time to per-access serialization:
@@ -881,7 +881,7 @@ With `accessOrder=true`, `LinkedHashMap.get()` structurally modifies the doubly-
 `SoftReference`: GC collects it only when the JVM is approaching heap exhaustion — ideal for caches, because entries survive while memory is comfortable. `WeakReference`: GC collects it at the *next* GC cycle regardless of memory availability — too aggressive for caches, since a GC immediately after `put` would evict all entries. For cache values: use `SoftReference`. For event-bus handlers or interned objects where you want GC to collect when the last strong reference disappears: use `WeakReference`.
 
 **Q: How does the double-check pattern in `getOrLoad()` work, and why is it needed?**
-Without it: `getOrLoad()` would hold the lock during the loader (DB call), serializing all threads waiting for any key — not just the same key. With double-check: (1) check outside lock (fast for already-cached keys); (2) acquire lock; (3) re-check (another thread may have loaded while waiting for the lock); (4) load if still absent; (5) release lock. This ensures at most one DB call per key while all other threads wait for the in-progress load without holding the lock.
+Without it: `getOrLoad()` would hold the lock during the loader (DB call), serializing all threads waiting for any key — not just the same key. With double-check: (1) check under the lock (fast for already-cached keys); (2) release the lock and run the loader; (3) acquire the lock and re-check (another thread may have loaded the key meanwhile); (4) insert only if still absent; (5) release lock. This keeps the slow load outside the lock and gives every caller the same cached value. It does not stop duplicate loads: every thread that misses before the first insert calls the DB. For one DB call per key, add single-flight, a shared `CompletableFuture` per key that the other callers wait on.
 
 **Q: How do you prevent a thundering-herd stampede on cache restart?**
 Three layers: (1) single-flight loading — one DB call per key, other threads await the same `CompletableFuture`; (2) write-through L2 (Redis) — every `put` also writes to Redis so the L2 survives restarts and absorbs misses during rebuild; (3) startup warm-up — seed the top-N keys from Redis before accepting full traffic. The combination means DB sees at most N warm-up loads, not one load per concurrent request per key.
@@ -901,7 +901,7 @@ When the working set exceeds JVM heap budget (50 GB is common at scale), when mu
 The contract: if `a.equals(b)` is true, then `a.hashCode() == b.hashCode()` must also be true. Violation means two logically equal keys compute different hash codes, placing them in different hash table buckets — so `get(newKey)` never finds the value stored under `put(differentInstanceSameContent)`. The cache is silently disabled — misses look like working code. Always override both together; use `record` (Java 16+) for value-type keys to get correct implementations generated automatically.
 
 **Q: How do you size a thread pool for a cache's async loader?**
-Async loading with `getOrLoad()` makes a DB call per miss. Model it as a queue: `threads = (miss_rate × avg_load_latency)`. At 100 misses/sec × 50 ms each: 100 × 0.05 s = 5 thread-seconds/s → 5 threads at 100% utilization. Apply 2× headroom → 10 threads, bounded queue at 100 tasks (10 seconds of slack), `CallerRunsPolicy` as backpressure to avoid unbounded queue growth. With virtual threads you can use `newVirtualThreadPerTaskExecutor()` and stop sizing the *thread* pool — but not stop doing the math. The 5-thread figure was really telling you the DB can expect 5 concurrent queries; drop the bound and you get one query per miss with no ceiling, which moves the failure from a bounded queue to the connection pool. Keep a `Semaphore` (or the DB pool itself) as the explicit limit.
+Async loading with `getOrLoad()` makes a DB call per miss. Model it as a queue: `threads = (miss_rate × avg_load_latency)`. At 100 misses/sec × 50 ms each: 100 × 0.05 s = 5 thread-seconds/s → 5 threads at 100% utilization. Apply 2× headroom → 10 threads, bounded queue at 100 tasks (1 second of slack), `CallerRunsPolicy` as backpressure to avoid unbounded queue growth. With virtual threads you can use `newVirtualThreadPerTaskExecutor()` and stop sizing the *thread* pool — but not stop doing the math. The 5-thread figure was really telling you the DB can expect 5 concurrent queries; drop the bound and you get one query per miss with no ceiling, which moves the failure from a bounded queue to the connection pool. Keep a `Semaphore` (or the DB pool itself) as the explicit limit.
 
 **Q: Does migrating to virtual threads make the `synchronized` LRU cache in this design faster?**
 No. The single monitor caps `get()`/`put()` throughput at whatever one core can enter and exit the lock at, and virtual threads don't raise that ceiling — they typically put more concurrent callers in front of it. What changes is the failure mode when threads pile up on the lock: before JEP 491 (Java 21–23) a blocked virtual thread pinned its carrier, so enough waiters could starve every carrier in the pool and stall unrelated work JVM-wide; since JEP 491 (Java 24+) a blocked virtual thread releases its carrier, so the same pileup degrades to ordinary lock contention instead of a service-wide stall. Either way, the fix for throughput is removing the shared monitor — Caffeine's lock-free reads (§6), or several caches split by key hash — not switching thread models.

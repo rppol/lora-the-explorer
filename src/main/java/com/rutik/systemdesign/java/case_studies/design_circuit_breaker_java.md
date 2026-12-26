@@ -51,16 +51,16 @@ Hot-path overhead analysis:
     At 100,000 calls/sec: 3.5 ms CPU/sec (0.35% of 1 CPU core) — negligible
 
   OPEN state fast-reject:
-    CAS read of state + timestamp compare: ~10 ns
+    Volatile read of the phase + timestamp compare: ~10 ns
     vs. normal call (~100ms for HTTP = 100,000,000 ns): 10,000,000× faster
 
 State machine memory:
   Sliding window (20 calls): int[20] = 80 bytes
-  AtomicInteger state: 4 bytes
+  Current phase (state, timestamp, two probe counters): ~80 bytes
   AtomicLong stats (success, failure, slow, total): 4 × 8 = 32 bytes
-  Total per CB instance: ~200 bytes
+  Total per CB instance: ~300 bytes
 
-Typical deployment: 1 CB per downstream service × 10 downstream services = 2 KB total
+Typical deployment: 1 CB per downstream service × 10 downstream services = 3 KB total
 ```
 
 ---
@@ -79,21 +79,24 @@ flowchart TD
 
     execute(["execute(supplier, fallback)"]) --> stateCheck{"StateCheck"}
     stateCheck -->|"CLOSED"| proceed["proceed"]
-    stateCheck -->|"OPEN, wait expired"| probe["allow probe"]
+    stateCheck -->|"HALF_OPEN, or OPEN<br/>with wait expired"| probeSlots{"probe slot free?"}
+    probeSlots -->|"yes"| probe["allow probe"]
+    probeSlots -->|"no"| fallbackNode
     stateCheck -->|"OPEN, wait not expired"| fallbackNode["return fallback"]
     proceed --> callSupplier["call supplier.get()"]
     probe --> callSupplier
     callSupplier --> outcome{"outcome: SUCCESS / FAILURE / SLOW / EXCEPTION"}
     outcome --> recordOutcome["RecordOutcome\nupdate slidingWindow\nupdate stats\ncheckThreshold"]
-    recordOutcome --> thresholdCheck{"threshold exceeded?"}
-    thresholdCheck -->|"yes"| transition["StateTransition\nCLOSED to OPEN\nHALF_OPEN to OPEN\nHALF_OPEN to CLOSED"]
-    thresholdCheck -->|"no"| noop["no transition"]
+    recordOutcome --> thresholdCheck{"threshold exceeded,<br/>or probe result?"}
+    thresholdCheck -->|"exceeded, or<br/>a probe failed"| transition["StateTransition\nCLOSED to OPEN\nHALF_OPEN to OPEN"]
+    thresholdCheck -->|"all probes<br/>succeeded"| closing["StateTransition\nHALF_OPEN to CLOSED"]
+    thresholdCheck -->|"neither"| noop["no transition"]
 
     class execute io
-    class stateCheck,outcome,thresholdCheck req
+    class stateCheck,probeSlots,outcome,thresholdCheck req
     class proceed,probe,callSupplier train
     class fallbackNode req
-    class recordOutcome,transition mathOp
+    class recordOutcome,transition,closing mathOp
     class noop base
 ```
 
@@ -228,16 +231,16 @@ public class CircuitBreaker {
     private final CircuitBreakerConfig config;
     private final CountBasedSlidingWindow window;
 
-    // State as enum ordinal in AtomicInteger for CAS transitions
-    private final AtomicInteger state = new AtomicInteger(State.CLOSED.ordinal());
+    // State, the time it began, and the probe counters travel as ONE value that a CAS swaps.
+    // A reader of OPEN always sees its openedAt, and each HALF_OPEN round starts at zero.
+    private record Phase(State state, Instant openedAt,
+                         AtomicInteger probeCount, AtomicInteger successCount) {
+        Phase(State state) {
+            this(state, Instant.now(), new AtomicInteger(), new AtomicInteger());
+        }
+    }
 
-    // When did we transition to OPEN? Used to determine when to probe
-    private volatile Instant openedAt;
-
-    // How many probe calls are currently in-flight in HALF_OPEN
-    private final AtomicInteger halfOpenProbeCount = new AtomicInteger(0);
-    private final AtomicInteger halfOpenSuccessCount = new AtomicInteger(0);
-    private final AtomicInteger halfOpenFailureCount = new AtomicInteger(0);
+    private final AtomicReference<Phase> phase = new AtomicReference<>(new Phase(State.CLOSED));
 
     // Metrics
     private final AtomicLong totalCalls = new AtomicLong(0);
@@ -257,89 +260,82 @@ public class CircuitBreaker {
 
     public <T> T execute(Supplier<T> supplier, Supplier<T> fallback) {
         totalCalls.incrementAndGet();
-        State currentState = currentState();
+        Phase current = phase.get();
 
-        switch (currentState) {
+        if (current.state() == State.OPEN
+                && Instant.now().isAfter(current.openedAt().plus(config.waitDurationInOpenState()))) {
+            // Wait is over: only one thread wins this CAS, the others re-read what it installed
+            transitionTo(current, State.HALF_OPEN);
+            current = phase.get();
+        }
+
+        switch (current.state()) {
             case OPEN:
-                // Check if wait duration has expired → attempt to probe
-                if (Instant.now().isAfter(openedAt.plus(config.waitDurationInOpenState()))) {
-                    // Try to transition to HALF_OPEN (only one thread should succeed)
-                    if (transitionTo(State.OPEN, State.HALF_OPEN)) {
-                        halfOpenProbeCount.set(0);
-                        halfOpenSuccessCount.set(0);
-                        halfOpenFailureCount.set(0);
-                        // Fall through to attempt a probe call
-                        return attemptCall(supplier, fallback, true);
-                    }
-                }
-                // Still OPEN (or another thread already transitioned): fast-reject
+                // Still OPEN: fast-reject
                 rejectedCalls.incrementAndGet();
                 return fallback.get();
 
             case HALF_OPEN:
-                // Allow up to permittedCallsInHalfOpenState probe calls
-                int probeSlot = halfOpenProbeCount.incrementAndGet();
+                // Allow up to permittedCallsInHalfOpenState probe calls (the CAS winner takes a slot too)
+                int probeSlot = current.probeCount().incrementAndGet();
                 if (probeSlot <= config.permittedCallsInHalfOpenState()) {
-                    return attemptCall(supplier, fallback, true);
+                    return attemptCall(supplier, fallback, current);
                 } else {
                     // Probe slots exhausted: wait for probe results
-                    halfOpenProbeCount.decrementAndGet();
                     rejectedCalls.incrementAndGet();
                     return fallback.get();
                 }
 
             case CLOSED:
             default:
-                return attemptCall(supplier, fallback, false);
+                return attemptCall(supplier, fallback, current);
         }
     }
 
-    private <T> T attemptCall(Supplier<T> supplier, Supplier<T> fallback, boolean isProbe) {
+    private <T> T attemptCall(Supplier<T> supplier, Supplier<T> fallback, Phase admitted) {
         long startNs = System.nanoTime();
         try {
             T result = supplier.get();
             long durationMs = (System.nanoTime() - startNs) / 1_000_000;
 
             boolean slow = durationMs > config.slowCallDurationThreshold().toMillis();
-            recordOutcome(slow ? 2 : 0, isProbe);  // 2=slow, 0=success
+            recordOutcome(slow ? 2 : 0, admitted);  // 2=slow, 0=success
             successCalls.incrementAndGet();
             return result;
 
         } catch (Exception e) {
-            recordOutcome(1, isProbe);  // 1=failure
+            recordOutcome(1, admitted);  // 1=failure
             failedCalls.incrementAndGet();
             return fallback.get();
         }
     }
 
-    private void recordOutcome(int outcome, boolean isProbe) {
-        if (isProbe) {
+    private void recordOutcome(int outcome, Phase admitted) {
+        if (phase.get() != admitted) {
+            return;   // the breaker moved on while this call ran: its result is out of date
+        }
+        if (admitted.state() == State.HALF_OPEN) {
             // HALF_OPEN probe result
             boolean isFailure = outcome == 1 || outcome == 2;
             if (isFailure) {
-                int failures = halfOpenFailureCount.incrementAndGet();
                 // Any probe failure → back to OPEN
-                if (transitionTo(State.HALF_OPEN, State.OPEN)) {
-                    openedAt = Instant.now();
+                if (transitionTo(admitted, State.OPEN)) {
                     window.reset();
                 }
-            } else {
-                int successes = halfOpenSuccessCount.incrementAndGet();
-                if (successes >= config.permittedCallsInHalfOpenState()) {
-                    // All probes succeeded → CLOSED
-                    if (transitionTo(State.HALF_OPEN, State.CLOSED)) {
-                        window.reset();
-                    }
-                }
+            } else if (admitted.successCount().incrementAndGet()
+                    == config.permittedCallsInHalfOpenState()) {
+                // All probes succeeded → CLOSED, with an empty window
+                window.reset();
+                transitionTo(admitted, State.CLOSED);
             }
         } else {
             // CLOSED state: update sliding window
             window.record(outcome);
-            evaluateThreshold();
+            evaluateThreshold(admitted);
         }
     }
 
-    private void evaluateThreshold() {
+    private void evaluateThreshold(Phase admitted) {
         if (window.total() < config.minimumNumberOfCalls()) {
             return;   // not enough data yet
         }
@@ -349,16 +345,14 @@ public class CircuitBreaker {
             window.slowRate() >= config.slowCallRateThreshold();
 
         if (shouldTrip) {
-            if (transitionTo(State.CLOSED, State.OPEN)) {
-                openedAt = Instant.now();
-            }
+            transitionTo(admitted, State.OPEN);
         }
     }
 
-    private boolean transitionTo(State from, State to) {
-        boolean transitioned = state.compareAndSet(from.ordinal(), to.ordinal());
+    private boolean transitionTo(Phase from, State to) {
+        boolean transitioned = phase.compareAndSet(from, new Phase(to));
         if (transitioned) {
-            onStateTransition(from, to);
+            onStateTransition(from.state(), to);
         }
         return transitioned;
     }
@@ -369,7 +363,7 @@ public class CircuitBreaker {
     }
 
     public State currentState() {
-        return State.values()[state.get()];
+        return phase.get().state();
     }
 
     public CircuitBreakerMetrics getMetrics() {
@@ -398,21 +392,20 @@ if (state == OPEN && Instant.now().isAfter(openedAt.plus(waitDuration))) {
     state = HALF_OPEN;           // non-atomic: two threads can set this simultaneously
     halfOpenProbeCount = 0;      // non-atomic reset
     // Now two threads both believe they transitioned; both run probes
-    // Both decrement halfOpenProbeCount → count goes negative → never transitions to CLOSED
+    // The second reset wipes the slots already taken → more probes than permitted get through
 }
 ```
 
 **Fixed (in our `transitionTo` above):**
 ```java
-// Only ONE thread succeeds with CAS; others see their CAS fail and treat it as "already transitioned"
-if (transitionTo(State.OPEN, State.HALF_OPEN)) {
-    halfOpenProbeCount.set(0);    // called only by the winning thread
-    // ...
-}
+// Only ONE thread succeeds with CAS; the new Phase it installs already holds zeroed counters
+transitionTo(current, State.HALF_OPEN);
+current = phase.get();            // winner and losers continue with the same Phase
 ```
 
-**Rule:** Every state transition must be an atomic CAS on `state`. Only the thread that wins
-the CAS should perform side effects (resetting counters, recording `openedAt`).
+**Rule:** Every state transition must be one atomic CAS that swaps the state together with
+everything that belongs to it (`openedAt`, the probe counters). A reset or a timestamp written
+in a second step, before or after the CAS, leaves a gap in which other threads see a mix.
 
 ---
 
@@ -513,11 +506,12 @@ The `tryAcquire()` on the `Semaphore` is the whole point: it is non-blocking, so
 | Implementation complexity | Simple ring buffer | Requires time-bucketed aggregation |
 | **Recommendation** | Default for most services | Use for high-traffic (>1k ops/sec) |
 
-### Decision 2: `volatile Instant openedAt` + CAS state
+### Decision 2: one CAS for the state and its timestamp
 
-The `openedAt` field is `volatile` (not `AtomicReference`) because: only one thread writes it
-(the CAS winner for OPEN transition), but many threads read it. A single volatile write/read
-suffices; no CAS needed. The state itself uses `AtomicInteger` for CAS-based transitions.
+`openedAt` lives in the same immutable `Phase` record as the state, behind one
+`AtomicReference`. With an `AtomicInteger` state and a separate `volatile Instant openedAt`,
+the CAS winner writes the timestamp after the state, so another thread can read `OPEN` and then
+a `null` or old `openedAt`. One reference swap makes both visible at the same moment.
 
 ### Decision 3: Probe count in HALF_OPEN
 
@@ -685,7 +679,7 @@ retry layer from making the call at all.
 | Tool | Role | Notes |
 |------|------|-------|
 | Resilience4j | Production CB for Spring/non-Spring | Count-based (`FixedSizeSlidingWindowMetrics`) + time-based (`SlidingTimeWindowMetrics`); `ReentrantLock` around an O(1) incremental aggregate; Micrometer integration |
-| `java.util.concurrent.atomic.AtomicInteger` | CAS state machine | Ordinal-based state encoding |
+| `java.util.concurrent.atomic.AtomicReference` | CAS state machine | Swaps the state, its timestamp and the probe counters as one `Phase` |
 | `java.util.concurrent.atomic.AtomicLong` | Lock-free counters | Failure/success counts |
 | `java.util.concurrent.Semaphore` | Bulkhead isolation (§4.7) | Non-blocking `tryAcquire()`; replaces thread-pool bulkheads under virtual threads |
 | Resilience4j `SemaphoreBulkhead` | Production bulkhead | Same shape as §4.7; also ships `ThreadPoolBulkhead` for platform-thread isolation |
@@ -701,8 +695,8 @@ retry layer from making the call at all.
 **(a) Runbook: Circuit breaker stuck OPEN**
 - **Symptom**: CB state = OPEN for > 5 minutes; `waitDurationInOpenState = 10s` suggests it should have probed by now
 - **Diagnosis**: Check if probe calls are also failing — HALF_OPEN → OPEN cycle. Check downstream health
-- **Mitigation**: If downstream is recovered but CB doesn't detect it: force-reset via admin endpoint calling `circuitBreaker.reset()`. Check `permittedCallsInHalfOpenState` — if set to 1 and the one probe is unlucky, CB may keep re-opening
-- **Resolution**: Fix downstream; increase `permittedCallsInHalfOpenState` to 3–5; reduce `failureRateThreshold` to allow 1-in-3 probe failures
+- **Mitigation**: If downstream is recovered but CB doesn't detect it: replace the breaker instance through an admin endpoint, or restart the pod (this class has no `reset()` method). Check `permittedCallsInHalfOpenState` — if set to 1 and the one probe is unlucky, CB may keep re-opening
+- **Resolution**: Fix downstream; if one unlucky probe in 3 keeps re-opening the CB, evaluate a rate over 3 to 5 probes (Decision 4), since this implementation re-opens on any failed probe
 
 **(b) Runbook: CB trips too aggressively (false positive)**
 - **Symptom**: CB opens during brief downstream latency spike (20s), then downstream recovers but 60s of traffic was rejected
@@ -738,18 +732,18 @@ partial outage; 15% of orders delayed.
 **Incident (2020, fintech):** A payment service had `Retry(maxAttempts=3)` wrapping a
 `CircuitBreaker`. When the CB opened, each caller got `CallNotPermittedException` from the CB —
 which the `Retry` treated as a failure and retried 3 times. Net effect: 3× rejected-call rate,
-draining the `rejectedCalls` counter and causing alerts to fire misleadingly. **Fix:** Correct
+inflating the `rejectedCalls` counter and causing alerts to fire misleadingly. **Fix:** Correct
 composition: CB outer, Retry inner. `CallNotPermittedException` should not be retried.
 
 ### Pitfall 3 — Non-thread-safe state transition
 
 **Incident (2022, logistics):** A hand-rolled CB used `if/else` on a non-volatile `enum state`
 field. Under concurrent load, two threads simultaneously saw `OPEN + expired → transition to
-HALF_OPEN`. Both reset probe counters concurrently. Result: `halfOpenProbeCount` went to -2
-(both threads decremented concurrently); the CB stuck permanently because the count never
-reached `permittedCallsInHalfOpenState`. Service was degraded for 40 minutes until pod restart.
-**Fix:** Use `AtomicInteger` + CAS for all state transitions; only the CAS winner performs
-side effects.
+HALF_OPEN`. Both reset the probe counters. Result: the second reset wiped a success that the
+first thread's probe had already recorded, while its slot stayed taken; the CB stuck in HALF_OPEN
+because the success count never reached `permittedCallsInHalfOpenState`. Service was degraded for
+40 minutes until pod restart. **Fix:** Use one CAS for each state transition, and swap the probe
+counters in the same step.
 
 ### Pitfall 4 — CB on a health-check endpoint causing Kubernetes cascades
 
@@ -777,7 +771,7 @@ platform-thread starvation. The migration removed the bulkhead entirely rather t
 it with the `Semaphore` form (§4.7, §5 Decision 6). A downstream carrier-tracking API degraded
 to 25-second response times during a partner outage; with no concurrency limit, every incoming
 request opened a new call to it, and concurrent in-flight calls to that one dependency peaked
-at just under 4,000 — each holding a connection from a 200-connection pool meant for every
+at just under 4,000, all competing for a 200-connection pool meant for every
 downstream combined. **Impact:** the connection pool exhausted in under two minutes, which
 starved calls to three *unrelated*, healthy downstream services that happened to share the
 pool; total incident window was 34 minutes, and it was misdiagnosed as a database issue for
@@ -864,7 +858,7 @@ OPEN for another wait cycle.
 If Retry wraps CircuitBreaker, when the CB is OPEN, each retry attempt gets an immediate
 `CallNotPermittedException` from the CB (no actual network call). The Retry layer sees this
 as a retriable failure and fires again — N times, all instantly failing. This adds zero recovery
-benefit but creates N rejected calls per original request, draining rejection counters and
+benefit but creates N rejected calls per original request, inflating rejection counters and
 potentially making the CB's failure rate tracking misleading. With CB outside Retry, the CB
 catches the final outcome of all retry attempts as a single event: if all 3 retries fail,
 the CB records 1 failure (or counts each retry individually, depending on implementation).
@@ -879,13 +873,13 @@ on service startup (cold calls), a known false positive. Set `minimum ≥ 10` fo
 For high-traffic services (>1k calls/s), increase to 50–100 to smooth out statistical noise.
 
 **Q4. How do you make a circuit breaker state machine thread-safe?**
-Use an `AtomicInteger` to encode the state as an ordinal and use `compareAndSet(from, to)` for
-all transitions. This ensures only one thread succeeds in transitioning from OPEN to HALF_OPEN —
-the CAS winner — and only that thread performs side effects (resetting probe counters, recording
-`openedAt`). Other threads that attempt the same CAS concurrently get `false` and either treat
-the state as "already transitioned" (and proceed with a probe) or re-read the state and behave
-accordingly. Without CAS, two threads can both see `state == OPEN` → both transition →
-double-reset of probe counters → negative count → CB never closes.
+Put the state, its timestamp and the probe counters in one immutable object, hold it in an
+`AtomicReference`, and use `compareAndSet(from, to)` for all transitions. This ensures only one
+thread succeeds in transitioning from OPEN to HALF_OPEN (the CAS winner), and the counters start
+at zero in the same step. Other threads that attempt the same CAS concurrently get `false`,
+re-read the reference, and take a probe slot or fast-reject. Without CAS, two threads can both see
+`state == OPEN` → both transition → double-reset of probe counters → more probes than permitted, or
+a lost success and a CB that never closes.
 
 **Q5. What is the difference between count-based and time-based sliding windows?**
 Count-based: track the last N individual call outcomes. The window always contains exactly N
@@ -941,7 +935,7 @@ CB state transitions match expectations. Use `CountDownLatch` to synchronise con
 tests. (2) Integration tests with WireMock: configure WireMock to return 500 for first 10 calls,
 then 200; assert CB opens after 10 failures and closes after probes succeed. (3) Concurrency
 tests: 50 threads hammering `execute()` simultaneously; assert no state corruption (invalid
-transitions, negative probe counts). Use JFR `ThreadDump` to confirm no deadlocks under sustained
+transitions, more probes than permitted). Use JFR `ThreadDump` to confirm no deadlocks under sustained
 concurrency. Critical test: verify `transitionTo(OPEN, HALF_OPEN)` is called exactly once under
 concurrent callers — not twice.
 
@@ -974,7 +968,7 @@ A thread-pool bulkhead used to incidentally cap how many threads could be inside
 once, which capped how many threads could race the CAS in `evaluateThreshold()` simultaneously.
 Remove the pool for a cheap-to-spawn virtual-thread executor and that incidental cap disappears
 — a degraded dependency can have thousands of concurrent callers all touching the sliding
-window and the state CAS at the same instant. This case study's `AtomicInteger`-based state
+window and the state CAS at the same instant. This case study's CAS-based state
 machine (§4.4) was already correct under arbitrary concurrency, so nothing needs to change —
 but it means the correctness this design paid for was not optional headroom; it is now
 load-bearing at a concurrency level a pre-Loom, thread-pool-isolated design would never have
@@ -997,7 +991,7 @@ not understand the application's semantics of failure.
 
 ## Cross-Cutting References
 
-- [cross_cutting/concurrency_memory_visibility_primitives.md](cross_cutting/concurrency_memory_visibility_primitives.md) — AtomicInteger CAS state machine, volatile fields
+- [cross_cutting/concurrency_memory_visibility_primitives.md](cross_cutting/concurrency_memory_visibility_primitives.md): CAS state machine, volatile fields
 - [cross_cutting/benchmarking_with_jmh.md](cross_cutting/benchmarking_with_jmh.md) — measuring CB overhead at 100k ops/sec
 - [cross_cutting/backpressure_and_bounded_resources.md](cross_cutting/backpressure_and_bounded_resources.md) — CB as part of a backpressure chain
 - [../../spring/case_studies/cross_cutting/resilience4j_patterns.md](../../spring/case_studies/cross_cutting/resilience4j_patterns.md) — production CB with Spring integration

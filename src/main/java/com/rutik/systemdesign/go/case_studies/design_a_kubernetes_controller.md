@@ -134,7 +134,8 @@ The steady-state numbers are almost embarrassingly small, and **that is the corr
 ### Cold-start arithmetic (the number that actually hurts)
 
 ```
-Startup LIST of all 5 watched types (protobuf wire bytes):
+Startup LIST of all 5 watched types (wire bytes: JSON for the CRs, which
+have no protobuf form, and protobuf for the built-in types):
   8,000 CRs @ ~1.4 KB = 11.2 MB   |  8,000 StatefulSets @ ~9 KB = 72.0 MB
   8,000 Services @ ~1.1 KB = 8.8  |  8,000 ConfigMaps @ ~0.9 KB =  7.2 MB
   8,000 Secrets  @ ~0.7 KB = 5.6                                 --------
@@ -257,10 +258,11 @@ import (
 func main() {
     cfg := ctrl.GetConfigOrDie()
 
-    // client-go's rest.Config defaults are QPS 5 / Burst 10. Nothing raises
-    // them for you. At 8,000 objects a 5 QPS ceiling turns a mass update into
-    // a 30-minute crawl, and the symptom is a controller that looks "slow"
-    // with an idle CPU profile.
+    // GetConfigOrDie sets QPS to -1 (controller-runtime 0.21 and above): no
+    // client-side limit. At 8,000 objects a mass update could then send 400
+    // writes/s, a third of what the API server takes (section 10), so set a
+    // ceiling. Too low hurts as well: at 5 QPS, the default of a plain
+    // client-go rest.Config, the same 16,000 writes take 53 minutes.
     cfg.QPS = 50
     cfg.Burst = 100
 
@@ -280,8 +282,8 @@ func main() {
 
             ByObject: map[client.Object]cache.ByObject{
                 // Cache every Secret we own, and no others. Without this the
-                // manager caches EVERY Secret in the cluster the moment you
-                // call client.Get on one -- 40,000 Secrets, several GB.
+                // informer behind Owns(&corev1.Secret{}) caches EVERY Secret
+                // in the cluster -- 40,000 Secrets, several GB.
                 &corev1.Secret{}: {
                     Field: fields.OneTermEqualSelector("type", "cache.example.com/auth"),
                 },
@@ -339,6 +341,7 @@ func (r *CacheClusterReconciler) SetupWithManager(mgr ctrl.Manager) error {
         Owns(&appsv1.StatefulSet{}).
         Owns(&corev1.Service{}).
         Owns(&corev1.ConfigMap{}).
+        Owns(&corev1.Secret{}). // the watch wakes us; reads bypass the cache
         WithOptions(controller.Options{
             // Reconciles run in parallel across DISTINCT keys. The workqueue
             // guarantees the same key is never in flight twice, so your
@@ -548,9 +551,9 @@ The defaults and what each one buys you:
 | `RenewDeadline` | 10 s | How long the leader keeps trying to renew before it gives up and **stops** |
 | `RetryPeriod` | 2 s | Renew/acquire attempt interval |
 
-**The split-brain window is real, and it is bounded by design, not eliminated.** The leader must abandon leadership at `RenewDeadline` (10 s), and a challenger may not acquire until `LeaseDuration` (15 s) has elapsed. The 5-second gap is the safety margin. But the old leader is a *process*, and a process that is `SIGSTOP`ped, paused by a 12-second GC pause on a starved node, or partitioned from the API server but not from your cloud provider, can wake up after B has taken over and still be mid-`Reconcile`. It will fail on its next API-server write — the lease check is not on the write path, but `controller-runtime` calls `os.Exit(1)` when renewal fails, which is the actual guard. Until that exit lands, two reconcilers can both call your **external** API.
+**The split-brain window is real, and it is bounded by design, not eliminated.** The leader must abandon leadership at `RenewDeadline` (10 s), and a challenger may not acquire until `LeaseDuration` (15 s) has elapsed. The 5-second gap is the safety margin. But the old leader is a *process*, and a process that is `SIGSTOP`ped, paused by a 12-second GC pause on a starved node, or partitioned from the API server but not from your cloud provider, can wake up after B has taken over and still be mid-`Reconcile`. The lease check is not on the write path, so its next API-server write goes through, unless somebody changed the object and the old `resourceVersion` causes a conflict. The actual guard is that `mgr.Start` returns an error when renewal fails, and `main` then calls `os.Exit(1)`. Until that exit lands, two reconcilers can both call your **external** API.
 
-The consequence: **leader election protects Kubernetes writes well and external side effects poorly.** Any external call your reconciler makes must be idempotent on its own terms — an S3 `PutObject` with a deterministic key, a DNS `UPSERT` rather than `CREATE`, a cloud API call carrying an idempotency token derived from `metadata.uid` plus `spec` hash. Never a "create a new backup job" call with a random ID.
+The consequence: **leader election makes the overlap short, it does not remove it.** Kubernetes updates have a second guard in `resourceVersion`, external side effects have none. Any external call your reconciler makes must be idempotent on its own terms — an S3 `PutObject` with a deterministic key, a DNS `UPSERT` rather than `CREATE`, a cloud API call carrying an idempotency token derived from `metadata.uid` plus `spec` hash. Never a "create a new backup job" call with a random ID.
 
 Set `LeaderElectionReleaseOnCancel: true` so a clean SIGTERM releases the lease immediately and failover is sub-second instead of 15 s. That works only if your process actually exits after `mgr.Start` returns — see [context_and_cancellation](../context_and_cancellation/context_and_cancellation.md) for why a stray goroutine holding a non-cancellable operation turns your graceful shutdown into a 15-second outage.
 
@@ -689,7 +692,7 @@ Two rules that are not negotiable:
 
 ### 4.9 Owner references and garbage collection
 
-For everything that lives *inside* the cluster, do not write cleanup code at all. Set an owner reference and let the API server's garbage collector do it.
+For everything that lives *inside* the cluster, do not write cleanup code at all. Set an owner reference and let the cluster's garbage collector do it.
 
 ```go
 sts := &appsv1.StatefulSet{
@@ -754,7 +757,7 @@ The failure mode when you get this wrong is memorable: the controller reads a st
 
 **cert-manager** is the reference implementation of the finalizer-plus-external-resource shape this case study models. It reconciles `Certificate` → `CertificateRequest` → `Order` → `Challenge`, with each level a separate controller watching the level below. That decomposition — many small controllers over one giant reconciler — is the pattern to steal: each has a trivially checkable invariant, and an ACME rate-limit failure backs off only the `Order` controller. It also demonstrates the discipline of §4.6: every ACME interaction is keyed so a duplicate is harmless, because during a lease handover two controllers genuinely can both call Let's Encrypt.
 
-**Flux** (`source-controller`, `kustomize-controller`, `helm-controller`, `notification-controller`) is the clearest example of `observedGeneration` and standard conditions done properly. `kubectl get kustomization` shows `READY`/`STATUS`/`AGE` derived entirely from conditions, and `flux reconcile` works by *annotating* the object with a timestamp — a spec change, so `generation` bumps, so the controller notices, with no side channel and no RPC. That trick is worth copying: **the CR is the only API your controller needs.**
+**Flux** (`source-controller`, `kustomize-controller`, `helm-controller`, `notification-controller`) is the clearest example of `observedGeneration` and standard conditions done properly. `kubectl get kustomization` shows `READY`/`STATUS`/`AGE` derived entirely from conditions, and `flux reconcile` works by *annotating* the object with a timestamp (`reconcile.fluxcd.io/requestedAt`). `generation` does not move, because an annotation is not `spec`, but the controller also watches for a change of that annotation, so it notices, with no side channel and no RPC. That trick is worth copying: **the CR is the only API your controller needs.**
 
 **Argo CD** takes the opposite architectural bet and is instructive for it. Its `application-controller` maintains its own cluster cache across *many* target clusters, so it is not a plain controller-runtime manager — it needs a cache keyed by cluster, and sharding across controller replicas by cluster is a first-class feature (`ARGOCD_CONTROLLER_REPLICAS` plus a shard assignment). If your CR count ever pushes past what one leader can reconcile, Argo CD's sharding is the design to read, not to invent.
 
@@ -820,7 +823,7 @@ kubectl patch cachecluster checkout-sessions -n team-checkout \
   --type=merge -p '{"metadata":{"finalizers":[]}}'
 ```
 
-**"The controller is slow but idle."** Grep the logs for `client-side throttling` — `cfg.QPS` defaults to 5.
+**"The controller is slow but idle."** Grep the logs for `client-side throttling`. The limit is the `cfg.QPS = 50` of §4.1, or 5 if somebody builds a plain `client-go` `rest.Config` and leaves `QPS` empty.
 
 **"Reconciles are looping."** `rate(reconcile_total[1m])` far exceeds any plausible event rate. Almost always a status write on every pass; see 9.1.
 
@@ -834,7 +837,7 @@ kubectl patch cachecluster checkout-sessions -n team-checkout \
 
 **What happened.** A team added `status.lastReconcileTime = metav1.Now()` "for observability." Every reconcile wrote status. Every status write produced a watch event. Every watch event enqueued the CR. The workqueue deduplicated perfectly and it did not matter — the loop was one key at a time, forever, per object.
 
-**The arithmetic.** 8,000 objects x 1 write each x (reconcile takes ~40 ms) = a sustained **~3,200 writes/second** against etcd, from one controller. The API server's write p99 went from 40 ms to 1.9 s cluster-wide. Every other controller's leader election started failing renewal at `RenewDeadline`, so half the cluster's controllers began flapping leadership. The incident was diagnosed as "etcd is slow."
+**The arithmetic.** The 8,000 objects always keep the queue full, so the number of workers sets the rate. That team ran 128 workers and kept the `GetConfigOrDie` default of no client rate limit: 128 / 0.040 s per reconcile = a sustained **~3,200 writes/second** against etcd, from one controller. With the 8 workers and 50 QPS of §4.1 the same bug stops at 50 writes/second, still twice the whole write budget. The API server's write p99 went from 40 ms to 1.9 s cluster-wide. Every other controller's leader election started failing renewal at `RenewDeadline`, so half the cluster's controllers began flapping leadership. The incident was diagnosed as "etcd is slow."
 
 **The fix.** Never write a timestamp or any always-changing field into status. Write status **only when it differs**:
 
@@ -980,7 +983,7 @@ API server capacity (3 control-plane nodes, 8 vCPU each, etcd on NVMe):
 
 Our steady-state writes:
     Reconciles/day 3,600 x 1.4 writes avg / 86,400 s = 0.058 writes/sec
-    = 0.005% of the write budget.
+    = 0.24% of the write budget.
 
 Our worst realistic burst -- a fleet-wide version bump, every CR edited:
     8,000 CRs x 2 writes (StatefulSet + status) = 16,000 writes
@@ -1067,11 +1070,11 @@ A finalizer is a string in `metadata.finalizers`. While it is present, `DELETE` 
 
 **Q: When do you use a finalizer versus an owner reference?**
 
-Owner references for anything inside the cluster: set `SetControllerReference`, and the API server's garbage collector deletes dependents when the owner goes, with zero code and zero wedge risk. Finalizers only for resources the GC cannot reach — cloud DNS records, S3 objects, an external database, a license seat. If you find yourself adding a finalizer to clean up a StatefulSet you own, you have written code for something free. Also note the GC's hard rules: owner references cannot cross namespaces, and a namespaced object cannot own a cluster-scoped one; violate either and the dependent is deleted immediately.
+Owner references for anything inside the cluster: set `SetControllerReference`, and the cluster's garbage collector deletes dependents when the owner goes, with zero code and zero wedge risk. Finalizers only for resources the GC cannot reach — cloud DNS records, S3 objects, an external database, a license seat. If you find yourself adding a finalizer to clean up a StatefulSet you own, you have written code for something free. Also note the GC's hard rules: owner references cannot cross namespaces, and a namespaced object cannot own a cluster-scoped one; violate either and the dependent is deleted immediately.
 
 **Q: How does leader election work, and is there a split-brain window?**
 
-`controller-runtime` uses a `coordination.k8s.io` `Lease`. The leader renews every `RetryPeriod` (2 s); a challenger may take over only after the lease is `LeaseDuration` (15 s) stale; the leader abandons leadership if it cannot renew within `RenewDeadline` (10 s). The 5-second gap between 10 and 15 is the safety margin, and the guard is that the leader calls `os.Exit(1)` on renewal failure. But it is a *process*, so a long GC pause, a `SIGSTOP`, or CPU throttling can leave it mid-reconcile past the handover. Kubernetes writes are protected — the loser fails on `resourceVersion` conflicts and then exits — but **external** calls are not. So every external side effect must be independently idempotent: `UPSERT` not `CREATE`, deterministic S3 keys, provider idempotency tokens.
+`controller-runtime` uses a `coordination.k8s.io` `Lease`. The leader renews every `RetryPeriod` (2 s); a challenger may take over only after the lease is `LeaseDuration` (15 s) stale; the leader abandons leadership if it cannot renew within `RenewDeadline` (10 s). The 5-second gap between 10 and 15 is the safety margin, and the guard is that `mgr.Start` returns an error on renewal failure and the process exits. But it is a *process*, so a long GC pause, a `SIGSTOP`, or CPU throttling can leave it mid-reconcile past the handover. A Kubernetes update has one more guard, because it fails with a conflict if the object's `resourceVersion` has moved, but **external** calls have none. So every external side effect must be independently idempotent: `UPSERT` not `CREATE`, deterministic S3 keys, provider idempotency tokens.
 
 **Q: You are seeing a storm of `409 Conflict` on status updates. Diagnose it.**
 
@@ -1083,11 +1086,11 @@ A `BOOKMARK` is a synthetic watch event carrying only a current `resourceVersion
 
 **Q: How do you test a controller, and what does each tier actually catch?**
 
-Three tiers. The **fake client** (`pkg/client/fake`) is an in-memory object store: fast, good for branch coverage in the reconcile logic, but it has no defaulting, no validation, no garbage collection, and it silently drops status writes unless you configure `WithStatusSubresource` — so it proves nothing about API semantics. **`envtest`** runs a real `kube-apiserver` and `etcd` (no kubelet, so no pods actually run): this is where you test CRD schema validation, defaulting, `resourceVersion` conflicts, owner-reference GC, and finalizer behaviour — the things that are actually hard. **`kind`** is the e2e tier where pods really start and readiness is real. Most teams get the ratio wrong by testing everything with the fake client and shipping a controller whose finalizer logic has never met an API server. The one test everybody should have regardless of tier: reconcile three times, assert convergence, as in §9.4.
+Three tiers. The **fake client** (`pkg/client/fake`) is an in-memory object store: fast, good for branch coverage in the reconcile logic, but it has no defaulting, no validation, no garbage collection, and it silently drops status writes unless you configure `WithStatusSubresource` — so it proves nothing about API semantics. **`envtest`** runs a real `kube-apiserver` and `etcd` (no kubelet, so no pods actually run): this is where you test CRD schema validation, defaulting, `resourceVersion` conflicts, and finalizer behaviour — the things that are actually hard. It has no garbage collector either, so assert that the owner reference is set, not that the child disappears. **`kind`** is the e2e tier where pods really start, readiness is real, and the garbage collector runs. Most teams get the ratio wrong by testing everything with the fake client and shipping a controller whose finalizer logic has never met an API server. The one test everybody should have regardless of tier: reconcile three times, assert convergence, as in §9.4.
 
 **Q: Your controller is idle-CPU but reconciles are taking minutes. Where do you look?**
 
-Grep the logs for `Waited for ... due to client-side throttling`. `client-go`'s `rest.Config` defaults to `QPS: 5, Burst: 10`, and nothing raises them for you — at 8,000 objects that ceiling turns a fleet-wide change into a half-hour crawl while the CPU sits at 3%. It looks like slowness with no cause, which is why the log line is the single highest-value string to alert on. Confirm with `workqueue_queue_duration_seconds` (high) against `controller_runtime_reconcile_time_seconds` (also high, because the rate-limiter wait is inside the reconcile).
+Grep the logs for `Waited for ... due to client-side throttling`. The wait comes from `QPS` and `Burst` on the `rest.Config`. `ctrl.GetConfigOrDie` sets `QPS: -1`, which means no client-side limit, so a throttled controller has a limit that somebody set (50 in §4.1) or a config built with plain `client-go`, where an empty `QPS` means 5 and an empty `Burst` means 10. At 5 QPS the 16,000 writes of a fleet-wide change take 53 minutes instead of 320 seconds, while the CPU sits at 3%. It looks like slowness with no cause, which is why the log line is the single highest-value string to alert on. Confirm with `workqueue_queue_duration_seconds` (high) against `controller_runtime_reconcile_time_seconds` (also high, because the rate-limiter wait is inside the reconcile).
 
 **Q: How would you keep this controller from taking down the API server during a fleet-wide upgrade?**
 

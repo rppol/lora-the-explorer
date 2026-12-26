@@ -122,22 +122,23 @@ flowchart LR
         F2["inventory"]
         F3["reviews"]
         F4["shipping"]
-        F5["replica A"]
-        F6["replica B"]
+        F5["recommendations\ninner first-success scope"]
     end
 
+    F5 --> F6["replica A"]
+    F5 --> F7["replica B"]
     SCOPE --> FANOUT
     FANOUT --> JOIN["scope.join()"]
 
     JOIN --> D{"any required\nsubtask failed,\nor deadline hit?"}
     D -->|"yes"| CANCEL["scope cancels every\nremaining subtask\n(interrupt propagates)"]
-    CANCEL --> FAIL["join() throws FailedException\nor TimeoutException\n-- no subtask leaks"]
+    CANCEL --> FAIL["join() throws FailedException\nor TimeoutException;\nclose() waits for subtasks\n-- no subtask leaks"]
     D -->|"no"| MERGE["merge results\n(recommendations from\nreplica A or B)"]
     MERGE --> RESP(["HTTP response"])
 
     class REQ io
     class BIND,SCOPE base
-    class F1,F2,F3,F4,F5,F6 req
+    class F1,F2,F3,F4,F5,F6,F7 req
     class JOIN mathOp
     class D base
     class CANCEL,FAIL lossN
@@ -158,14 +159,18 @@ sequenceDiagram
     A-->>Scope: still running at 40ms
     B-->>Scope: succeeds at 45ms
     Scope->>A: cancel (interrupt)
-    Note over A: A observes interruption, stops mid I/O, thread unmounts and terminates
     Scope-->>Caller: join() returns B's result
-    Note over Caller,Scope: no thread, socket, or connection from A survives past join()
+    Caller->>Scope: close()
+    Note over A: A observes interruption, stops mid I/O, thread unmounts and terminates
+    A-->>Scope: terminated
+    Scope-->>Caller: close() returns
+    Note over Caller,Scope: no thread, socket, or connection from A survives past close()
 ```
 
 The hedged-read sequence is the one interviewers probe hardest: the losing subtask is not
-merely ignored, it is actively cancelled, and `join()` does not return until that
-cancellation has been observed by the scope — the guarantee the whole pattern exists to give.
+merely ignored, it is actively cancelled. `join()` can return before the loser has stopped, but
+`close()` waits for it, so nothing survives the `try` block: the guarantee the whole pattern
+exists to give.
 
 ---
 
@@ -216,8 +221,8 @@ ProductPage buildProductPage(String sku) throws InterruptedException, TimeoutExc
         var recsTask     = scope.fork(() -> recommendationClient.forSku(sku));
 
         scope.join();   // throws FailedException (first failure) or TimeoutException at 300ms;
-                        // in either case every other subtask is already cancelled by the time
-                        // join() returns control to this line
+                        // in either case every other subtask has been cancelled, and close()
+                        // waits until they have all stopped
 
         return new ProductPage(priceTask.get(), stockTask.get(), reviewsTask.get(),
                                 shipTask.get(), recsTask.get());
@@ -243,9 +248,9 @@ Recommendation fetchRecommendationsHedged(String sku) throws InterruptedExceptio
         scope.fork(() -> recommendationReplicaA.forSku(sku));
         scope.fork(() -> recommendationReplicaB.forSku(sku));
 
-        return scope.join();   // returns the winner's result; the loser is cancelled and its
-                               // virtual thread, socket, and connection-pool lease are all
-                               // released before join() returns
+        return scope.join();   // returns the winner's result; the loser is interrupted, and
+                               // close() waits until its virtual thread has ended and its
+                               // socket and connection-pool lease are released
     }
 }
 ```
@@ -293,6 +298,10 @@ each subtask completes; returning `false` unconditionally means "never cancel ea
 run to the full budget," and the `Joiner`'s `onTimeout()` (the default does nothing for this
 joiner) lets `join()` return the partial list instead of throwing.
 
+> **This listing needs JDK 26 (JEP 525).** On JDK 25 `join()` returns a `Stream` and there is no
+> `onTimeout()`: at the deadline `join()` throws `TimeoutException`. There, let each fork add its
+> widget to a `ConcurrentLinkedQueue`, catch the exception, and return a copy of the queue.
+
 ### 4.5 Broken → Fixed: the leaked task after a caller timeout
 
 This is the failure `StructuredTaskScope` was built to make structurally impossible — worth
@@ -316,8 +325,8 @@ ProductPage buildProductPageBroken(String sku) throws Exception {
     // nobody ever calls stockFuture.cancel(true). Both subtasks keep running on the shared
     // executor, holding their downstream HTTP connections, until THEIR OWN client timeout
     // fires independently, seconds later. Under sustained partial-timeout load this is a
-    // slow, silent leak: the executor's queue and the downstream connection pools both creep
-    // toward exhaustion, and nothing in this method's exception path caused it.
+    // slow, silent leak: live tasks and leased downstream connections both creep toward
+    // exhaustion, and nothing in this method's exception path caused it.
     return new ProductPage(price, stock, reviews, null, null);
 }
 
@@ -391,10 +400,9 @@ static final ThreadLocal<RequestContext> TL_CTX = new ThreadLocal<>();
 void handleRequestBroken(RequestContext ctx) {
     TL_CTX.set(ctx);                                  // set on THIS virtual thread
     pool.submit(() -> dao.auditWrite(TL_CTX.get()));   // runs on a DIFFERENT virtual thread —
-                                                        // TL_CTX.get() there is null, or worse,
-                                                        // a stale value if the executor ever
-                                                        // reuses a carrier in a way that leaks
-                                                        // ThreadLocal state across tasks
+                                                        // TL_CTX.get() there is null (and on a pooled
+                                                        // platform thread it could be a stale value
+                                                        // from an earlier task)
 }
 ```
 
@@ -543,16 +551,17 @@ the codebase.
    pinning carriers, per the pitfall above), not a bigger deadline.
 
 **Chaos test before trusting this in production.** Kill one downstream mid-fan-out (SIGKILL
-its process, or inject a hung connection) under load and confirm, from `VirtualThreadSchedulerMXBean`
-counters before and after, that the count of live virtual threads returns to baseline within
-one deadline window after the kill — a non-returning count is a leak that unit tests, which
-run one request at a time, will not surface.
+its process, or inject a hung connection) under load and confirm, from a counter of started and
+finished subtasks, that the number of live subtasks returns to baseline within one deadline
+window after the kill — a non-returning count is a leak that unit tests, which run one request
+at a time, will not surface. (`VirtualThreadSchedulerMXBean` does not show it: a thread blocked
+on I/O holds no carrier.)
 
 **Testing this design without a live downstream fleet.** Three test shapes cover what a
 single-request unit test cannot: (1) a **leak test** — fork a subtask against a client stub
-that blocks forever, drive the scope to its deadline, then assert (via a test hook or the
-scheduler MXBean) that the corresponding virtual thread has actually terminated, not merely
-that `join()` returned; a test that only checks the return value would have passed against
+that blocks until it is interrupted, drive the scope to its deadline, then assert (via a test hook)
+that the corresponding virtual thread has actually terminated once the `try` block is left, not
+merely that `join()` returned; a test that only checks the return value would have passed against
 the broken §4.5 example too. (2) A **hedge-correctness test**, per the Q&A below, that asserts
 on which underlying replica was actually called rather than only on the aggregate result. (3)
 A **partial-result test** for any `allUntil` scope — fail exactly one of N stubbed subtasks
@@ -570,16 +579,15 @@ outside the deployable artifact" as a hard requirement for this rollout, not a n
 ## 9. Common Pitfalls & War Stories
 
 **War story 1 — the leaked-task pattern from §4.5, at scale.** A team running the broken
-`ExecutorService` + per-future-timeout pattern from §4.5 saw their downstream reviews-service
-connection pool (sized to 50) exhaust roughly every 40 minutes during a partial-outage
-incident where the recommendations service was slow but not fully down. Every request whose
-recommendations `Future.get()` timed out first left its reviews-service future running to
-completion in the background; under sustained load, "still running in the background" queued
-up faster than the reviews calls themselves could drain, and the pool exhausted for
-**every** request, not just the ones actually calling the slow service. **Fix:**
-`StructuredTaskScope.Joiner.allSuccessfulOrThrow()` — the first timeout cancels every sibling
-subtask, so a slow recommendations call can no longer hold a reviews-service connection open
-on its way out.
+`ExecutorService` + per-future-timeout pattern from §4.5 saw their connection pool for the
+recommendations service (sized to 50) exhaust roughly every 40 minutes during a partial-outage
+incident where that service was slow but not fully down. Every request whose recommendations
+`Future.get()` timed out left the call running in the background with its connection still held;
+under sustained load, "still running in the background" queued up faster than the slow service
+could drain it, and the pool exhausted for **every** request, not just the ones that had timed
+out. **Fix:** `StructuredTaskScope.Joiner.allSuccessfulOrThrow()` with a timeout on the scope:
+the deadline cancels every unfinished subtask, so an abandoned call can no longer hold a
+connection on its way out.
 
 **War story 2 — `ScopedValue` bound outside the scope it needed to reach.** An engineer wired
 tenant isolation by calling `ScopedValue.where(TENANT, id).run(() -> controller.handle(req))`
@@ -789,7 +797,8 @@ subtasks (normally negligible) still counts against the budget. If the timeout e
 or during `join()`, the scope cancels every unfinished subtask; what `join()` does next
 depends entirely on the `Joiner`'s `onTimeout()` — the default for `allSuccessfulOrThrow()`
 and `anySuccessfulResultOrThrow()` is to throw `TimeoutException`, while `allUntil(...)`'s
-default does nothing, letting `join()` return the (partial) subtask list instead (§4.4).
+default does nothing, letting `join()` return the (partial) subtask list instead (§4.4). JDK 25 has
+no `onTimeout()`: there every joiner throws.
 
 **Q: Why is `CompletableFuture.allOf()` not a safe substitute for `StructuredTaskScope` in this design, even though both parallelise the same calls?**
 **Short:** allOf() composes futures but never wires up cancellation between them, so a failing or slow future does not stop its siblings.
@@ -805,17 +814,16 @@ deadline-bound cancellation, hedging, or partial tolerance — without significa
 wiring on top.
 
 **Q: What would you monitor to catch a `StructuredTaskScope`-based aggregator silently leaking virtual threads, given that "leak" here does not mean an OutOfMemoryError the way a platform-thread leak would?**
-**Short:** VirtualThreadSchedulerMXBean's mounted/queued counts and the jdk.VirtualThreadPinned JFR event, since a virtual-thread leak is memory-silent until it saturates carriers.
+**Short:** Count started and finished subtasks per request; scheduler counters miss the leak, because a blocked virtual thread holds no carrier.
 A leaked platform thread is loud — it holds ~1 MB of OS stack and a bounded pool eventually
 throws `RejectedExecutionException`. A leaked virtual thread is heap-silent at small scale (a
-few KB each) and shows up first as carrier saturation, not memory pressure:
-`VirtualThreadSchedulerMXBean.getMountedVirtualThreadCount()` pegged at `getParallelism()`
-while `getQueuedVirtualThreadCount()` climbs indicates carriers are backed up, and
-`jdk.VirtualThreadPinned` (JFR, 20 ms default threshold) identifies which blocking call is
-holding a carrier instead of unmounting. The chaos test in §8 — kill a downstream mid-flight
-and confirm the live virtual-thread count returns to baseline within one deadline window — is
-the only way to catch this before it appears in a load test that happens to never simulate a
-mid-flight downstream failure.
+few KB each), and while it blocks on I/O it is unmounted, so `VirtualThreadSchedulerMXBean`'s
+mounted and queued counts do not move either. Three signals do show it: the gap between started
+and finished subtasks (one counter around each forked `Callable`), the leased connections of each
+downstream pool, and `jcmd <pid> Thread.dump_to_file`, which lists every virtual thread with its
+stack. The chaos test in §8 (kill a downstream mid-flight and confirm the count of live subtasks
+returns to baseline within one deadline window) is the only way to catch this before it appears
+in a load test that happens to never simulate a mid-flight downstream failure.
 
 **Q: In the nested-scope example (§4.6), what guarantees that the inner scope's subtasks are cancelled if the OUTER scope's deadline fires, given that the inner scope has no timeout configured of its own?**
 **Short:** The outer scope's interrupt reaches the subtask running inner.join(), and an interrupted join() triggers the inner scope's own cancellation on unwind.

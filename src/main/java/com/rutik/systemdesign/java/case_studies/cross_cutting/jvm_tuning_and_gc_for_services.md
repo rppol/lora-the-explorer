@@ -66,7 +66,7 @@ over-full heap or objects that live far longer than intended.
 ### SerialGC / ParallelGC
 
 - SerialGC: single-thread stop-the-world. For CLIs and small heaps. Ergonomics selects it
-  automatically on a machine (or container) with fewer than 2 CPUs or under ~1792 MB of
+  automatically on a machine (or container) with fewer than 2 CPUs or under 1792 MiB of
   memory — a common surprise in small Kubernetes pods where you expected G1. This is a
   Java 25 baseline behavior; **JEP 523 (Java 27) makes G1 the default in ALL environments**,
   removing the server-class-machine heuristic entirely.
@@ -77,14 +77,14 @@ over-full heap or objects that live far longer than intended.
 
 | Heap size | Pause target | Throughput sensitivity | Container size | Choose |
 |---|---|---|---|---|
-| < 1.5 GB or < 2 CPUs | n/a (batch/CLI) | n/a | Tiny pod, no SLO | SerialGC (or verify it wasn't picked by accident — see gotcha below) |
-| 1.5–4 GB | 100–200 ms acceptable | High (throughput-first) | Small-to-medium pod | ParallelGC only if truly latency-insensitive; otherwise G1GC |
+| < 1792 MiB or < 2 CPUs | n/a (batch/CLI) | n/a | Tiny pod, no SLO | SerialGC (or verify it wasn't picked by accident — see gotcha below) |
+| 1.75 to 4 GB | 100–200 ms acceptable | High (throughput-first) | Small-to-medium pod | ParallelGC only if truly latency-insensitive; otherwise G1GC |
 | 4–32 GB | 100–200 ms | Balanced | Standard service pod/VM | **G1GC (default)** — the right choice for most services with no measured problem |
 | 8 GB+ | < 10 ms | Balanced, non-Oracle JDK | Latency-sensitive | Shenandoah |
 | Any, especially 32 GB+ | < 1 ms | Workload-dependent, often net-positive (fewer timeouts) | Latency-critical, large heap, headroom available | ZGC (generational) |
 
 **Container gotcha (Java 25 baseline):** the SerialGC heuristic above reads the *effective*
-CPU/memory ergonomics — a pod correctly sized at "fewer than 2 CPUs, under ~1792 MB" for a
+CPU/memory ergonomics — a pod correctly sized at "fewer than 2 CPUs, under 1792 MiB" for a
 batch sidecar will silently get SerialGC even though nobody asked for it, and a request-only
 pod misread as small (see `ActiveProcessorCount` in §6) can trigger the same heuristic
 unintentionally on a service that needed G1. Verify with `-Xlog:gc` at startup — the first
@@ -136,7 +136,9 @@ flowchart LR
     class mg lossN
 ```
 
-Tuning goal: prevent t3→t4 by ensuring object lifetime < 2 survivor copies.
+Tuning goal: keep request objects out of t3→t4. A young generation that is large enough lets
+them die in Eden or Survivor. G1 promotes an object after at most 15 survivor copies, and
+earlier when the survivor regions fill up.
 
 ---
 
@@ -313,8 +315,8 @@ java -XX:AOTMode=create -XX:AOTConfiguration=app.aotconf -XX:AOTCache=app.aot \
      -cp app.jar                                                                     # 2. create cache
 java -XX:AOTCache=app.aot -cp app.jar com.example.App                                # 3. run
 
-# Rung 5 — AOT command-line ergonomics (JEP 514, Java 25): rungs 1+2 above collapse into
-# a single invocation; the launcher internally splits it into a training sub-run and a
+# Rung 5 — AOT command-line ergonomics (JEP 514, Java 25): steps 1 and 2 of rung 4 collapse
+# into a single invocation; the launcher internally splits it into a training sub-run and a
 # cache-creation sub-run.
 java -XX:AOTCacheOutput=app.aot -cp app.jar com.example.App                          # record + create
 java -XX:AOTCache=app.aot -cp app.jar com.example.App                                # run (same as rung 4 step 3)
@@ -399,9 +401,9 @@ running, per the mandatory logging rule above):
 ```
 
 **Step 2 — diagnose.** Pauses are Young GC, not Full GC (rules out an undersized Old Gen),
-but they are running 187–214 ms against the 200 ms `MaxGCPauseMillis` target and, worse,
-against the service's own 150 ms SLO — G1 is meeting its own goal and still breaching the
-SLO, so the goal itself is the wrong number. The third entry names the trigger:
+but they are running 187 to 214 ms: around the 200 ms `MaxGCPauseMillis` target, which G1 treats
+as a goal and not a limit, and well over the service's own 150 ms SLO. Even a G1 that hits its
+goal breaches the SLO, so the goal itself is the wrong number. The third entry names the trigger:
 `G1 Humongous Allocation` — the reconciliation job builds a batch response object larger
 than 50% of the region size, which forces a Young GC as a side effect of the humongous
 allocation path. `jstat -gcutil <pid> 1000` during the batch window confirms Eden filling
@@ -515,9 +517,9 @@ set `filecount=10,filesize=20m` explicitly for at least 2 weeks of GC history pe
 **Pitfall 6: Treating an OOMKill as a Java `OutOfMemoryError`**
 The pod died with exit code 137 and `OOMKilled: true`, so the on-call engineer opens a
 heap-dump tool looking for a leak — but an OOMKill is a kernel `SIGKILL`, not a JVM event; it
-carries no stack trace and no heap dump, and the JVM never saw a healthy-looking heap coming
-close to its own limit. The actual growth was almost always in the non-heap 25% (Metaspace,
-code cache, direct buffers, thread stacks) — see the RSS arithmetic and Native Memory
+carries no stack trace and no heap dump, and the heap itself can look healthy, well below
+`-Xmx`, at the moment of the kill. The actual growth was almost always in the non-heap 25%
+(Metaspace, code cache, direct buffers, thread stacks) — see the RSS arithmetic and Native Memory
 Tracking in §6. Fix: before touching `-Xmx`, run `jcmd <pid> VM.native_memory summary`
 against a surviving replica to find which non-heap bucket is actually growing.
 
@@ -618,7 +620,7 @@ faster than concurrent marking can reclaim it. Fix: increase region size
 **Q: What is Metaspace and how can it leak?**
 
 Metaspace stores class metadata — bytecode, method data, constant pools — outside the Java
-heap (direct memory since Java 8, replacing PermGen). It grows dynamically by default
+heap (native memory since Java 8, replacing PermGen). It grows dynamically by default
 (`-XX:MaxMetaspaceSize` defaults to unlimited). A class loader leak occurs when a framework
 or plugin system creates new class loaders that are not garbage collected (e.g., held by a
 static reference or a ThreadLocal). Each leaked class loader retains all the class metadata
@@ -693,7 +695,7 @@ runtimes, `-Xms < -Xmx` reduces peak memory usage.
 
 **Q: When does G1GC fall back to a Full GC and how do you prevent it?**
 
-G1 falls back to a serial Full GC when: (1) concurrent marking cannot complete before the
+G1 falls back to a parallel Full GC when: (1) concurrent marking cannot complete before the
 Old Gen fills (allocation races marking); (2) evacuation fails — a Young GC cannot find
 free regions to copy live objects into. Both indicate the heap is too small or Old Gen
 objects are not being collected fast enough. Prevention: (1) lower
@@ -805,6 +807,6 @@ shapes via a heap histogram.
 
 Applied in: [Connection Pool](../design_connection_pool.md) — HikariCP connection objects
 and statement caches have bounded lifetimes; GC tuning ensures pool operations do not
-induce GC pauses. [LRU Cache](../design_lru_cache_java.md) — a 10M-entry cache requires
-careful heap sizing (`-Xmx9g`) to avoid promoting cache entries to Old Gen while also
-leaving headroom for G1 concurrent marking.
+induce GC pauses. [LRU Cache](../design_lru_cache_java.md): the entries of a 10M-entry cache
+live long enough to reach Old Gen, so it requires careful heap sizing (`-Xmx9g`) to hold them
+there and still leave headroom for G1 concurrent marking.

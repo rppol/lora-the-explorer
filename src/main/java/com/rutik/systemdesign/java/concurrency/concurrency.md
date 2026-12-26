@@ -178,7 +178,7 @@ sequenceDiagram
     C->>L: writeLock.lock()
     L-->>C: BLOCKED (waiting for A, B to release)
     D->>L: readLock.lock()
-    L-->>D: BLOCKED (writer waiting — prevents reader starvation)
+    L-->>D: BLOCKED (writer waiting, prevents writer starvation)
 ```
 
 Read lock: multiple readers can hold simultaneously. Write lock: exclusive, blocks all readers and other writers. Thread D's read request queues behind Thread C's pending write — this is what prevents writer starvation, since new readers cannot keep leapfrogging a waiting writer forever. Downgrading (hold write lock, acquire read lock, then release write lock) is supported; upgrading a read lock to a write lock is NOT supported and would deadlock.
@@ -403,10 +403,9 @@ worker.start();
 Thread.sleep(100);  // let worker reach park()
 LockSupport.unpark(worker);  // grant permit; worker resumes
 
-// Pre-posting example (unpark before park):
-LockSupport.unpark(worker);  // grant permit NOW
-// Later, when worker calls park() → returns immediately (permit consumed)
-LockSupport.park();          // returns without blocking!
+// Pre-posting example (unpark before park), here for the current thread:
+LockSupport.unpark(Thread.currentThread());  // grant permit NOW
+LockSupport.park();                          // permit already there -> returns without blocking!
 
 // park with timeout:
 LockSupport.parkNanos(1_000_000L);        // park for up to 1ms
@@ -493,7 +492,7 @@ Java's `ReentrantLock(fair=true)` with FIFO ordering doesn't solve priority inve
 
 ```java
 // AQS is the framework underlying: ReentrantLock, CountDownLatch,
-// Semaphore, ReentrantReadWriteLock, SynchronousQueue, FutureTask
+// Semaphore, ReentrantReadWriteLock
 
 // Core: volatile int state + CLH (Craig-Landin-Hagersten) queue of waiting threads
 
@@ -814,10 +813,12 @@ public final class CoalescingCache<K, V> {
     public CompletableFuture<V> get(K key) {
         // computeIfAbsent's mapping function runs atomically per key:
         // exactly one thread builds the future; the rest receive the same instance.
-        return inFlight.computeIfAbsent(key, k ->
-            CompletableFuture
-                .supplyAsync(() -> loader.apply(k), pool)
-                .whenComplete((v, ex) -> inFlight.remove(k)));  // allow re-load next miss
+        CompletableFuture<V> load = inFlight.computeIfAbsent(key, k ->
+            CompletableFuture.supplyAsync(() -> loader.apply(k), pool));
+        // Allow a re-load on the next miss. Attached OUTSIDE the mapping function: inside it, a
+        // load that is already done fails with "Recursive update" and its entry stays forever.
+        load.whenComplete((v, ex) -> inFlight.remove(key, load));
+        return load;
     }
 }
 ```
@@ -829,7 +830,7 @@ The atomicity of `computeIfAbsent` per key is what makes this safe: even with 1,
 ```
             DB queries on 1000-way concurrent miss   p99 latency under stampede
 no coalesce            1000                            900ms (pool exhausted)
-coalesce                  1                            70ms  (1 query + future wake)
+coalesce                  1                            12ms  (1 query + future wake)
 ```
 
 **Put simply.** "Coalescing does not make the database faster — it changes how many queries the database is asked to run, and the 900ms figure is just the queue-time arithmetic of forcing 1,000 queries through a 10-connection pool."
@@ -861,8 +862,8 @@ Seeing the 900ms as *queueing*, not as slowness, is what makes the fix obvious. 
   stampede instant, WITH coalescing:
     DB queries issued                  = 1
     connections used                   = 1 of 10
-    p99   = 10ms query + future wake    = ~70ms
-    reduction                          = 900 / 70 = 12.9x
+    p99   = 10ms query + ~2ms future wake = ~12ms
+    reduction                          = 900 / 12 = 75x
 ```
 
 The number to internalise is 100 waves. The pool is not merely slow during a stampede, it is *entirely consumed* by a single key for a hundred consecutive service times, which is why the failure cascades to unrelated endpoints. Coalescing takes the 1,000 back down to 1 and hands 9 of the 10 connections back to everyone else.
@@ -872,7 +873,7 @@ The number to internalise is 100 waves. The pool is not merely slow during a sta
 ```java
 // If a load FAILS and you leave the failed future in the map, every future caller
 // receives the SAME failed future forever -- a "negative cache" that never recovers.
-.whenComplete((v, ex) -> inFlight.remove(key));   // remove on BOTH success and failure
+load.whenComplete((v, ex) -> inFlight.remove(key, load));   // remove on BOTH success and failure
 ```
 
 Removing on completion turns the map into a *coalescing* structure (dedupe concurrent in-flight loads) rather than a *result* cache. The actual value cache (with TTL) sits behind the loader; the coalescing map only prevents duplicate concurrent work. This separation is what lets a transient DB error self-heal on the next request instead of being pinned.
@@ -881,18 +882,22 @@ Removing on completion turns the map into a *coalescing* structure (dedupe concu
 
 ```java
 public V getOrThrow(K key, Duration timeout) {
+    CompletableFuture<V> load = get(key);
     try {
-        return get(key).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        return load.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
     } catch (TimeoutException e) {
-        inFlight.remove(key);          // don't let a hung load poison followers
+        inFlight.remove(key, load);    // don't let a hung load poison followers
         throw new CacheLoadTimeout(key, e);
-    } catch (ExecutionException | InterruptedException e) {
+    } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new CacheLoadFailed(key, e);
+    } catch (ExecutionException e) {
         throw new CacheLoadFailed(key, e);
     }
 }
 ```
 
-Without the timeout, a single hung downstream call would block all 1,000 coalesced callers indefinitely — coalescing concentrates the risk into one future, so that future must have a deadline.
+Without the timeout, a single hung downstream call would block all 1,000 coalesced callers indefinitely — coalescing concentrates the risk into one future, so that future must have a deadline. The two-argument `remove(key, load)` matters here: if the hung load ends late, it removes only its own entry and not the newer load that replaced it.
 
 ### Common Pitfalls (production war stories)
 
