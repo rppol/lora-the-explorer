@@ -70,8 +70,8 @@ buffer. Fix the signature and the error at the call site goes away.
 4. **Elision is a fixed rule set, not inference.** Three rules fill in signature lifetimes.
    When they do not decide, the compiler asks you (E0106) instead of guessing.
 5. **`'static` has two meanings.** `&'static T` is a reference valid for the whole program.
-   `T: 'static` is a bound that says `T` holds no non-static borrows, which every owned type
-   such as `String` satisfies.
+   `T: 'static` is a bound that says `T` holds no non-static borrows. A type that owns all
+   its data, such as `String`, satisfies it.
 6. **Variance decides what may be shortened.** A longer lifetime can stand in for a shorter
    one behind `&'a T`, but not behind `&'a mut T` for the pointee type, because writes through
    the mutable reference would break the substitution.
@@ -96,7 +96,7 @@ buffer. Fix the signature and the error at the call site goes away.
 | Form | Meaning | Satisfied by | Typical use |
 |---|---|---|---|
 | `&'static T` | A reference valid until the process exits | String literals, `static` items, `Box::leak` results | Global configuration, string constants |
-| `T: 'static` | `T` contains no borrow shorter than `'static` | `String`, `Vec<u8>`, `Arc<T>`, `i32`, `&'static str` | `thread::spawn`, `tokio::spawn`, `Box<dyn Any>` |
+| `T: 'static` | `T` contains no borrow shorter than `'static` | `String`, `Vec<u8>`, `Arc<str>`, `i32`, `&'static str` | `thread::spawn`, `tokio::spawn`, `Box<dyn Any>` |
 
 ### 4.3 Variance of common types
 
@@ -263,8 +263,8 @@ fn main() {
 }
 ```
 
-`T: 'static` does not mean "lives forever". It means "may be kept forever", which every owned
-value can. `thread::spawn` needs it because the new thread may outlive the caller.
+`T: 'static` does not mean "lives forever". It means "may be kept forever", which any value
+with no shorter borrow inside can. `thread::spawn` needs it because the new thread may outlive the caller.
 `thread::scope` `[1.63]` joins every thread before it returns, so its closures may borrow
 locals.
 
@@ -727,7 +727,7 @@ connect the regions of inputs and outputs so the checker can verify that no refe
 its owner. If the owner dies too early, the fix is to move the owner, not to annotate harder.
 
 **Q: What does `T: 'static` mean, and does `String` satisfy it?**
-**Short:** It means `T` contains no borrow shorter than the whole program, and every owned type such as `String` or `Vec<u8>` satisfies it even though the value itself is dropped normally.
+**Short:** It means `T` contains no borrow shorter than the whole program, and a type that owns all its data, such as `String` or `Vec<u8>`, satisfies it even though the value is dropped normally.
 
 The bound is about what the type may borrow, not about how long a particular value lives. A
 `String` created and dropped inside one request still meets `T: 'static`. `&'a str` meets it only

@@ -71,7 +71,7 @@ spend the rest of the time trying to find the floor underneath it.
   follow-up as an invitation to give the detail you should have led with.
 - **A polished answer and a scored answer are different targets.** Polish reads well out
   loud. Score comes from specificity, first-person ownership, a number, a real conflict,
-  and a real "what I'd do differently" — four things that have nothing to do with how
+  and a real "what I'd do differently" — five things that have nothing to do with how
   smoothly the sentences flow.
 
 ---

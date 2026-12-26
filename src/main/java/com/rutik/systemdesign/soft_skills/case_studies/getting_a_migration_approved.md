@@ -20,7 +20,7 @@ plan and what they actually need, and then mistook silence for agreement. Silenc
 agreement. Silence is what happens right before someone with more organizational standing
 than you says no in a room you were not in.
 
-**Key insight.** The single highest-leverage question in this entire case study is seven
+**Key insight.** The single highest-leverage question in this entire case study is eight
 words: *"What would make you say no to this?"* Asked privately, before the second draft
 existed, to the one person most likely to sink it. It is not a trick question and it is
 not adversarial — it is the fastest way to convert a vague objection into a concrete
@@ -259,7 +259,7 @@ sentence.
 Nobody replied to Mikael's comment for six days, and when Priya did reply it was a
 one-line acknowledgment ("good point, let me think about the cache invalidation piece")
 that did not resolve anything. No decision was requested, no date existed to force one,
-and the thread went quiet. **The RFC sat untouched from February 16 to April 20 — eleven
+and the thread went quiet. **The RFC sat untouched from February 16 to April 20 — nine
 weeks — with zero forward motion.**
 
 ### 4.2 The reset and the stakeholder order
@@ -495,7 +495,7 @@ shared calendar.
 ### 4.7 The team that agreed and then did not do the work
 
 Sam Okafor's team signed off on May 6 and committed to starting Billing's dual-write phase
-by June 1, second in the sequence after Partner API. By **July 15** — six weeks past that
+by July 1, second in the sequence after Partner API. By **July 15** — two weeks past that
 commitment — Billing had not opened a single pull request against the dual-write
 integration. Partner API had completed its cutover cleanly on June 20 and Mobile was
 queued to start, but the program's public sequencing (Partner API, Billing, Mobile,
@@ -633,7 +633,7 @@ disagreement had been resolved in a 1:1 or a threaded comment with a stated tria
 anyone sat down in that room.
 
 **Billing's slip cost three additional weeks** inside the post-approval migration
-timeline (June 1 committed start, July 22 actual start, August 22 completion versus a
+timeline (July 1 committed start, July 22 actual start, August 22 completion versus a
 would-have-been August 1), fully absorbed by borrowing one engineer for three weeks rather
 than by re-litigating the sequencing decision — because the underlying cause, a
 resourcing conflict Sam had not flagged at the decision meeting, was diagnosed correctly

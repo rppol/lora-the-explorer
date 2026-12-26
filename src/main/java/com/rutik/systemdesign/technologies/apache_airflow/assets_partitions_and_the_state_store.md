@@ -88,11 +88,11 @@ war stories in §10 keep coming back to.
   same URI string are the same asset to the scheduler, however different their surrounding
   Python looks; two declarations that differ by one character are two *different* assets
   that will never talk to each other, silently (§10).
-- **Partitioning is a mapping problem, not a filtering problem.** A partition mapper does
-  not decide *whether* a downstream run happens — it decides *which* downstream partition
-  key an upstream event maps to. Get the mapper wrong and you either over-trigger (every
-  upstream event re-runs everything) or under-trigger (an upstream event maps to a key
-  nothing consumes).
+- **Partitioning is a mapping problem, not a filtering problem.** A partition mapper decides
+  *which* downstream partition key an upstream event maps to. `AllowedKeyMapper` is the one
+  that rejects keys: a key off its list maps to nothing, so no downstream run starts. Get
+  the mapper wrong and you either over-trigger (every upstream event re-runs everything) or
+  under-trigger (an upstream event maps to a key nothing consumes).
 - **State-store data is a retry aid, not a data store.** `max_value_storage_bytes` defaults
   to 65,535 (parent §6.10a) precisely so nobody mistakes it for a place to stash a payload.
 - **An asset graph has no central schedule to inspect.** Every asset-scheduled DAG's trigger
@@ -480,7 +480,9 @@ state reveals which one never landed (§10's monthly-asset deadlock is exactly t
 ### 6.9 A complete worked example — `@asset`, a partitioned asset, and a conditional expression
 
 ```python
-from airflow.sdk import Asset, PartitionedAtRuntime, asset, dag, task
+from airflow.sdk import (
+    Asset, PartitionedAssetTimetable, PartitionedAtRuntime, asset, dag, task,
+)
 
 @asset(uri="s3://raw/region-drops/latest.csv", schedule=PartitionedAtRuntime())
 def region_drop(self, outlet_events):
@@ -491,23 +493,37 @@ def region_drop(self, outlet_events):
 reference_table = Asset("s3://warehouse/dim_region/current")
 manual_qc_signoff = Asset("s3://qc/signoff/latest.json")
 
-# Fires when (a fresh region partition AND the reference table are both current)
-# OR the QC team forces a run by touching the signoff asset directly.
-@dag(schedule=(region_drop & reference_table) | manual_qc_signoff, catchup=False)
+# One run per region key. A partitioned event only starts a partition-aware DAG.
+@dag(schedule=PartitionedAssetTimetable(assets=region_drop), catchup=False)
 def reconcile_region():
     @task
-    def merge(**context):
-        for event in context["triggering_asset_events"].get(region_drop, []):
-            process_partition(event.extra)
+    def merge(dag_run=None):
+        process_partition(dag_run.partition_key)
 
     merge()
 
+# Fires when the reference table changes OR the QC team touches the signoff asset.
+# Both are plain assets, so a plain conditional expression works.
+@dag(schedule=reference_table | manual_qc_signoff, catchup=False)
+def reconcile_all_regions():
+    @task
+    def merge_all(**context):
+        log_triggers(context["triggering_asset_events"])
+        for region in known_regions():
+            process_partition(region)
+
+    merge_all()
+
 reconcile_region()
+reconcile_all_regions()
 ```
 
-`triggering_asset_events` is populated in the run context with exactly which asset events
-caused this run to fire — the mechanism that lets `merge()` know *which* region partition to
-process, rather than re-scanning the whole table on every trigger.
+`dag_run.partition_key` tells `merge()` *which* region partition to process, so it does not
+re-scan the whole table on every trigger. The two consumers are separate DAGs because the
+scheduler does not mix the two kinds of event: a partitioned event starts only DAGs on a
+`PartitionedAssetTimetable`, and an event with no key starts only the others.
+`triggering_asset_events` in the run context lists the asset events that caused a run, which
+is how `merge_all()` can record whether the table or the signoff started it.
 
 ---
 
@@ -931,8 +947,9 @@ suddenly wrong relative to the new, tighter timing.
 
 **Phase 4 — remove the old cron schedules.** Only after every consumer in a dependency chain
 had been running successfully on asset triggers for at least a week did the team remove the
-now-redundant time-based schedule from the producer DAGs, closing the parallel-running
-period.
+last cron offsets from the DAGs in the middle of the chain, closing the parallel-running
+period. The root ETL DAGs at the head of each chain kept their cron, because no upstream
+asset event exists to start them.
 
 ### What broke
 

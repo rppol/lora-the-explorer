@@ -98,7 +98,7 @@ that does not exist, or a join without a relation, is a type error, and dynamic 
 easier to build safely. sea-orm trades static checks for speed of writing CRUD.
 tokio-postgres is what you use when you need the protocol itself.
 
-The MSRV column matters for libraries: sqlx 0.9.0 and sea-orm 2.0.4 need Rust 1.94, so a crate
+The MSRV matters for libraries: sqlx 0.9.0 and sea-orm 2.0.4 need Rust 1.94, so a crate
 that depends on them cannot keep an older MSRV. See
 [Editions, Toolchains and MSRV](../modules_crates_and_cargo/editions_toolchains_and_msrv.md).
 

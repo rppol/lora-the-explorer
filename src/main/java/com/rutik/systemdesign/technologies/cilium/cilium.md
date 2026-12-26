@@ -106,8 +106,9 @@ none elsewhere; treat this primer as the floor, not a substitute for one):
   NIC driver, not a setting most operators tune by hand.
 
 Cilium's central move is to put Service load balancing, NetworkPolicy enforcement, identity
-resolution, NAT, encryption and flow export all inside this same in-kernel, map-backed
-machinery, instead of layering four separate systems each re-deriving "which pod is this
+resolution, NAT, encryption and flow export all on this same in-kernel, map-backed
+machinery (L7 traffic is the exception: HTTP rules and Gateway API routes go to a per-node
+Envoy, DNS rules to a proxy in the agent, §6.4), instead of layering four separate systems each re-deriving "which pod is this
 packet from and where should it go."
 
 ---
@@ -546,7 +547,7 @@ hubble observe --namespace payments --verdict DROPPED
 **Hubble Relay** aggregates every node's per-node Hubble gRPC stream into one cluster-wide
 view, which is what `hubble observe` talks to by default in a multi-node install, and what
 **Hubble UI** renders as a live service-dependency graph. Metrics are opted into per-category
-via `hubble.metrics.enabled` (e.g. `dns`, `drop`, `tcp`, `flow`, `httpV2`) and exported under
+via `hubble.metrics.enabled` (e.g. `dns`, `drop`, `tcp`, `flow`, `policy`, `httpV2`) and exported under
 the `hubble_` Prometheus namespace — `hubble_flows_processed_total` (flows by verdict),
 `hubble_drop_total` (drops by reason), `hubble_dns_queries_total`, `hubble_http_requests_total`
 and `hubble_tcp_connecttime_seconds` are the ones platform teams dashboard first, because
@@ -832,10 +833,11 @@ anywhere in the cluster**, so the safe staging pattern is always the endpoint- o
 namespace-scoped form, never the global flag left on. The mode is explicitly not meant to be a
 standing configuration — a `cilium-agent` restart resets any per-endpoint audit-mode setting
 back to whatever the daemon's own default is, which is precisely why §13's guidance is to run
-the staging window, watch `hubble_drop_total` and `hubble observe --verdict DROPPED` for
-what *would* have been denied, then explicitly flip to enforcing — not to leave a policy in
+the staging window, watch `hubble_policy_verdicts_total{action="audit"}` (the `policy` Hubble
+metric) and `hubble observe --verdict AUDIT` for what *would* have been denied, then explicitly flip to enforcing — not to leave a policy in
 audit mode indefinitely and assume it is "basically enforced" because nothing shows as
-denied.
+denied. Audited traffic is not dropped, so `hubble_drop_total` and `--verdict DROPPED` stay flat
+until enforcement.
 
 ### 6.18 Two more surfaces worth naming: L2 Announcements and the Host Firewall
 
@@ -1014,8 +1016,8 @@ single most common Cilium incident pattern is a `CiliumNetworkPolicy` or
 `kube-dns` allow, because default-deny is implicit the moment any selector matches and DNS
 allowance never is. The fix that actually prevents a recurrence, not just this one instance,
 is procedural: **stage every new default-deny policy in audit mode before enforcing it** and
-watch `hubble_drop_total` and `hubble observe --verdict DROPPED` for the staging window,
-because the drop shows up there before any downstream SLO alert would ever fire.
+watch `hubble_policy_verdicts_total{action="audit"}` and `hubble observe --verdict AUDIT` for the
+staging window, because the would-be drop shows up there before any downstream SLO alert would ever fire.
 
 **A kernel upgrade broke the datapath.** Because CO-RE and BTF (§1) are what let one compiled
 `cilium-agent` binary run across mixed kernel versions, an upgrade path that changes which BTF
@@ -1097,9 +1099,9 @@ break-glass query reached for after the fact.
 **Daemon-wide policy audit mode was left on after a staging exercise, and nothing was actually
 enforced for weeks.** A team enabled `policyAuditMode: true` at the Helm chart level — the
 daemon-wide form, not the per-endpoint form (§6.17) — to validate a large batch of new
-policies safely, watched `hubble_drop_total` for the expected verdicts, and moved on to other
+policies safely, watched the audited verdicts in Hubble, and moved on to other
 work without ever flipping the flag back off. Because audit mode allows all traffic regardless
-of verdict, every `CiliumNetworkPolicy` in the cluster kept logging correct allow/deny
+of verdict, every `CiliumNetworkPolicy` in the cluster kept logging correct allow/audit
 decisions the entire time — which is exactly what made the gap invisible during routine
 dashboard checks — while actually enforcing none of them, cluster-wide, until a security scan
 unrelated to Cilium happened to attempt (and succeed at) a connection a policy was supposed to
@@ -1171,7 +1173,7 @@ Related reading: [Kubernetes networking](../../devops/kubernetes_networking/kube
 
 **Q: A team applies a `CiliumNetworkPolicy` intended to allow only one external API, and the whole namespace loses DNS resolution within seconds — what happened?**
 **Short:** The policy's endpointSelector flipped the namespace to default-deny egress, and the DNS-allow rule everyone assumes is implicit was never written.
-The instant any `CiliumNetworkPolicy` or `CiliumClusterwideNetworkPolicy` matches a pod via its `endpointSelector`, that pod flips from allow-all to deny-except-listed — there is no separate "enable enforcement" step, and nothing warns that DNS wasn't included. A `toFQDNs` rule makes this worse rather than masking it: Cilium can only resolve `api.stripe.com` to IPs by observing the DNS answer, so a `toFQDNs` rule with no DNS egress allowance ahead of it can never match anything, meaning the policy that was supposed to permit one API instead blocks everything, DNS included. The fix is a standing rule, not a one-off patch: every default-deny egress policy needs an explicit `toEndpoints` allow for `kube-dns`/CoreDNS on UDP/53 (and usually `toEntities: kube-apiserver`) written before it, and new default-deny policies should run in audit mode against `hubble observe --verdict DROPPED` before being enforced.
+The instant any `CiliumNetworkPolicy` or `CiliumClusterwideNetworkPolicy` matches a pod via its `endpointSelector`, that pod flips from allow-all to deny-except-listed — there is no separate "enable enforcement" step, and nothing warns that DNS wasn't included. A `toFQDNs` rule makes this worse rather than masking it: Cilium can only resolve `api.stripe.com` to IPs by observing the DNS answer, so a `toFQDNs` rule with no DNS egress allowance ahead of it can never match anything, meaning the policy that was supposed to permit one API instead blocks everything, DNS included. The fix is a standing rule, not a one-off patch: every default-deny egress policy needs an explicit `toEndpoints` allow for `kube-dns`/CoreDNS on UDP/53 (and usually `toEntities: kube-apiserver`) written before it, and new default-deny policies should run in audit mode against `hubble observe --verdict AUDIT` before being enforced.
 
 **Q: `kubeProxyReplacement` is set to `false` but the team also individually enabled socket-based load balancing — a NodePort Service now behaves inconsistently depending on which node handles it. Why?**
 **Short:** Two systems — kube-proxy and Cilium's own enabled feature flags — are both programming the same Service, and they can disagree.
@@ -1334,8 +1336,8 @@ If Cilium resolved `api.stripe.com` once when the policy was applied and hard-co
 `egressIP` and the alternative interface-based configuration are documented as mutually exclusive specifically because they express two different ways of deriving the same thing — a literal address versus "whatever address is on this interface" — and Cilium's behavior when both are present in the same `egressGateway` spec is not to prefer one, it's to ignore the policy as malformed, with traffic falling through to default masquerading behavior instead of any error surfacing prominently at apply time. This is exactly the kind of "syntactically accepted, semantically ignored" failure mode that makes egress-gateway debugging start with `kubectl get ciliumegressgatewaypolicy -o yaml` to check the spec is well-formed as written, before looking at node selectors or destination CIDRs — a policy that looks reasonable in a diff can still be a no-op in practice for a reason the diff itself doesn't surface.
 
 **Q: A platform team enabled Policy Audit Mode cluster-wide to validate a batch of new policies, and weeks later a security scan found a policy that was supposed to block a connection didn't. What actually happened, and what was the process gap?**
-**Short:** The daemon-wide audit-mode Helm flag was left on — it allows all traffic while logging correct verdicts, which made zero enforcement look identical to normal operation on every dashboard.
-`policyAuditMode: true` set at the Helm chart level applies daemon-wide, and its entire mechanism is "log what the policy would have decided, but allow the traffic regardless" — meaning every dashboard watching `hubble_drop_total` continued to show exactly the drop verdicts the team expected to see during staging, with no visible difference between "policy is enforced and blocking correctly" and "policy is only logging what it would block." The gap survived for weeks precisely because nothing about routine observability distinguishes those two states — only an actual attempted connection that should have been blocked, arriving successfully, surfaces it. The process fix is to never use the daemon-wide flag for routine policy staging at all — only the per-endpoint or namespace-scoped audit mode (§6.17) has a bounded blast radius appropriate for that use case — and to treat any daemon-wide security-posture flag change with the same review rigor as a production policy change, including an explicit, tracked step to flip it back off.
+**Short:** The daemon-wide audit-mode Helm flag was left on — it allows all traffic and only logs the verdicts, and nobody noticed that Hubble showed them as audited, not dropped.
+`policyAuditMode: true` set at the Helm chart level applies daemon-wide, and its entire mechanism is "log what the policy would have decided, but allow the traffic regardless" — meaning the policy-verdict dashboards continued to show exactly the would-be denies the team expected to see during staging, and nobody noticed that they carried the label `audit` and not `dropped`: the policies only logged what they would block. The gap survived for weeks because no alert watched for that label or for a flat `hubble_drop_total`, so only an attempted connection that should have been blocked, arriving successfully, surfaced it. The process fix is to never use the daemon-wide flag for routine policy staging at all — only the per-endpoint or namespace-scoped audit mode (§6.17) has a bounded blast radius appropriate for that use case — and to treat any daemon-wide security-posture flag change with the same review rigor as a production policy change, including an explicit, tracked step to flip it back off.
 
 **Q: A bare-metal cluster spanning two racks on separate VLANs enables L2 Announcements for its LoadBalancer Services, and Services allocated on the second rack's nodes are unreachable from clients on the first rack's subnet — why?**
 **Short:** L2 Announcements works only within one L2 domain — ARP and NDP don't cross a subnet/VLAN boundary, so a LoadBalancer IP is only reachable from clients on the same L2 segment as the node currently answering for it.
@@ -1362,7 +1364,7 @@ Cilium's IPsec key rotation deliberately keeps the old and new key both valid si
 ## 13. Best Practices
 
 - **Pair every default-deny policy with explicit DNS and `kube-apiserver` allowances, in the same commit, never as a follow-up.** This is the single highest-frequency incident pattern in production Cilium deployments (§6.5, §10) and it is entirely preventable by treating the pairing as one atomic change.
-- **Stage new or changed NetworkPolicy in audit mode and watch `hubble_drop_total` / `hubble observe --verdict DROPPED` before enforcing.** A policy that would have broken something shows up as drops in the staging window instead of as a production outage.
+- **Stage new or changed NetworkPolicy in audit mode and watch `hubble_policy_verdicts_total{action="audit"}` / `hubble observe --verdict AUDIT` before enforcing.** A policy that would have broken something shows up as audited verdicts in the staging window instead of as a production outage.
 - **Size `bpf-ct-global-tcp-max`, `bpf-ct-global-any-max`, `bpf-nat-global-max` and `bpf.lbMapMax` for your connection-churn and Service-count ceiling before scaling out, not after a node starts silently dropping traffic at its default limit.**
 - **Treat the Cilium version and the node kernel/image version as one upgrade unit.** Verify `cilium status` reports full feature coverage (BPF host routing, complete kube-proxy replacement) on a canary node before rolling either change fleet-wide.
 - **Prefer native routing over tunnel mode wherever the underlying fabric genuinely supports it**, and treat that choice as coupled to a specific, verified fabric guarantee (BGP-advertised routes or confirmed L2 adjacency) rather than a one-time setup decision that stays correct through every future topology change.
@@ -1442,7 +1444,7 @@ without a hard cutover that breaks in-flight requests.
 **Operational playbook.** The migration ran namespace-by-namespace within each cluster, never
 cluster-wide in one step: Cilium and the old stack ran side by side during a transition
 window, with every new `CiliumNetworkPolicy` first applied in audit mode and validated against
-`hubble observe --verdict DROPPED` for a full business cycle (long enough to see weekly batch
+`hubble observe --verdict AUDIT` for a full business cycle (long enough to see weekly batch
 jobs, not just daily traffic) before being switched to enforce. `cilium connectivity test`
 gated every stage, and no namespace's cutover proceeded until it passed cleanly against that
 namespace's specific traffic patterns, not just the generic test suite. Node-pool kernel
@@ -1454,7 +1456,7 @@ mid-migration.
 | Stage | Gate | What it checked |
 |---|---|---|
 | Node-pool readiness | Kernel/AMI audit | Every node pool meets the kernel-feature floor for full `kubeProxyReplacement` and BPF host routing before Cilium is installed on it |
-| Per-namespace cutover | Audit-mode staging, one business cycle | `hubble_drop_total` shows no unexpected denies against real traffic, including weekly batch jobs |
+| Per-namespace cutover | Audit-mode staging, one business cycle | `hubble_policy_verdicts_total{action="audit"}` shows no unexpected denies against real traffic, including weekly batch jobs |
 | Per-namespace cutover | `cilium connectivity test` | Passes cleanly against that namespace's specific traffic shape, not just the generic suite |
 | Post-cutover | 30-day dual observation | Old stack's dashboards and Hubble's are compared for the same window before the old stack is decommissioned for that namespace |
 
@@ -1463,7 +1465,7 @@ equivalent `CiliumClusterwideNetworkPolicy`, dropped the DNS allowance that had 
 in Calico's own default profile behavior — exactly the §6.5/§10 failure pattern, encountered
 here as a translation gap between two systems' different implicit defaults rather than an
 authoring mistake from scratch. It was caught during the audit-mode staging window, visible as
-a spike in `hubble_drop_total` for DNS traffic in that namespace well before enforcement, and
+a spike of audited verdicts for DNS traffic in that namespace well before enforcement, and
 fixed by adding the explicit `kube-dns` allow before the policy was ever promoted to enforce —
 the incident that didn't happen is the actual measure of the staging step's value.
 

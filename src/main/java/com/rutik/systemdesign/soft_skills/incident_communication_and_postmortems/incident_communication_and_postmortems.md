@@ -17,7 +17,7 @@ The discipline splits into two halves that are easy to conflate and genuinely di
 structurally separated from the debugging itself, or the person fixing the problem becomes
 the bottleneck for everyone who wants an update. **After the incident**, communication has
 to resist two decades of institutional instinct — assign blame, find "the" root cause,
-close the ticket — because both instincts produce a document that looks like accountability
+close the ticket — because these instincts produce a document that looks like accountability
 and functions as amnesia. The rest of this module is built from three primary sources that
 are worth reading directly: John Allspaw's 2012 Etsy post "Blameless PostMortems and a Just
 Culture," Sidney Dekker's book *Just Culture: Balancing Safety and Accountability*, and the
@@ -79,7 +79,7 @@ operating inside, not the person.
    skipped, an alert that had been noisy for months and got muted, a deploy that shipped on
    a Friday because the freeze policy had an exception nobody remembered the reason for.
    Removing any one of them would have prevented the incident; naming only one as "the"
-   cause erases the other three lessons.
+   cause erases the other two lessons.
 6. **The document exists to change what the organization does next, not to close a
    ticket.** An action item with no owner and no date is not an action item, it's a wish,
    and a postmortem full of wishes trains the team to stop expecting postmortems to change
@@ -146,12 +146,12 @@ sequenceDiagram
     Exec->>IC: Approved, roll back the deploy
     IC->>Comms: Mitigated, checkout latency back to normal, monitoring for 15 min
     Comms->>Status: Mitigated, checkout is back to normal, we are monitoring
-    IC->>Comms: Resolved, closing the incident, postmortem scheduled for tomorrow
+    IC->>Comms: Fix deployed and confirmed, resolved, postmortem scheduled for tomorrow
 
     Note over IC,OnCall: The IC never types the fix, only coordinates who does
 ```
 
-Five roles, one narrow channel of communication running in parallel with the technical
+Four roles and a status page, one narrow channel of communication running in parallel with the technical
 work rather than blocking on it. Every status-page post in this timeline commits to the
 next update time even when the content is "still investigating" — the cadence is a promise
 kept regardless of what's known.
@@ -236,7 +236,7 @@ SMEs actually debugging:
 ```text
 14:02 - Alert fired: checkout p99 latency 9s (baseline 200ms)
 14:05 - IC declared SEV1, @dana commanding
-14:09 - @wei confirms payments-service is the latency source
+14:09 - @raj confirms payments-service is the latency source
 14:14 - @raj (SME) pulls payments-service deploy history, last deploy 13:45
 14:19 - Theory: 13:45 deploy introduced the regression, rollback proposed
 14:22 - IC escalates to @exec-oncall for rollback approval (revenue impact)
@@ -253,7 +253,7 @@ moment where two people believe they are, or nobody believes anyone is, in comma
 **Declaring the incident over** happens in two steps, not one: mitigated is declared the
 moment customer impact stops and confirmed stable for a monitoring window (commonly 15-30
 minutes depending on the failure mode); resolved is declared only once the underlying cause
-has an actual fix deployed or a firm follow-up plan, not merely a symptom suppressed. A
+has an actual fix deployed and monitoring confirms it, not merely a symptom suppressed. A
 channel that goes straight from "still investigating" to "resolved" with no mitigated step
 in between is very often masking that nobody's sure the rollback will hold.
 
@@ -296,8 +296,8 @@ or sooner if resolved."
 
 ALL-CLEAR:
 "The checkout issue affecting some US customers between 14:02 and 14:31 UTC is resolved.
-We rolled back the change that caused it and confirmed normal checkout performance for
-customers. We'll publish a postmortem within 5 business days."
+We rolled back the change that caused it, fixed the setting behind it, and confirmed normal
+checkout performance for customers. We'll publish a postmortem within 5 business days."
 ```
 
 Note the all-clear names a real time window and commits to a postmortem, rather than just
@@ -331,7 +331,7 @@ failure signal about the IC — it's a structural part of the role.
 **The three sentences escalation consists of:**
 
 ```text
-1. What's broken and for whom: "Checkout is down for all US customers, started 14:02."
+1. What's broken and for whom: "Checkout is failing for about 15% of US customers, started 14:02."
 2. What's been tried: "We've identified a bad deploy and are rolling it back now."
 3. What you need from them: "Approving the rollback risks a 10-minute further outage on
    the affected 15%; I need your sign-off given the revenue exposure, or an alternative."
@@ -431,8 +431,8 @@ TIMELINE (all UTC):
 14:05 - SEV1 declared, @dana commanding
 14:09 - payments-service confirmed as latency source
 14:14 - deploy history reviewed, 13:45 deploy identified as the change window
-14:22 - rollback approved by exec on-call given revenue exposure
-14:26 - rollback executed
+14:22 - rollback approval requested from exec on-call given revenue exposure
+14:26 - rollback approved and executed
 14:31 - latency back to baseline
 
 CONTRIBUTING FACTORS:
@@ -517,8 +517,9 @@ gives a minute-level timeline, and maps every fix to a named contributing factor
 | AWS us-east-1 DynamoDB DNS, October 19-20, 2025 | a race between two DNS Enactors: a delayed one applied an old plan, cleanup deleted it, and the regional endpoint `dynamodb.us-east-1.amazonaws.com` was left with an empty DNS record | DynamoDB errors from 11:48 PM PDT October 19 to 2:40 AM October 20; the full event, including EC2 launches and NLB, ended 2:20 PM PDT October 20 | DNS Planner and Enactor automation disabled worldwide until the race is fixed; a velocity control on how much capacity one NLB can remove |
 | Cloudflare, November 18, 2025 | a ClickHouse permissions change made a query return duplicate rows, the Bot Management feature file doubled, and it exceeded the proxy's 200-feature limit (about 60 in use), which panicked | 5xx from 11:20 UTC, core traffic largely restored 14:30, all systems normal 17:06; the team first suspected a DDoS; Matthew Prince published the postmortem the same day | treat internally generated config files like user input, add global kill switches for features, stop error reporting from consuming the resources needed to recover |
 
-The pattern across all four is a configuration or data change, not a code deploy, pushed
-to every region at once into code that trusted its input. That is the sentence a
+The pattern across all four is a configuration or data change, not a code deploy, that went
+live into code that trusted its input. Three of the four spread everywhere at
+once; the DynamoDB change broke one regional endpoint. That is the sentence a
 contributing-factors section should be able to write about your own incident: the change,
 how far it spread before anything stopped it, and why the consumer did not fail safe.
 

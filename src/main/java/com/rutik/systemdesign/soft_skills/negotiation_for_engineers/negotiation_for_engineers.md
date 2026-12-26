@@ -44,8 +44,8 @@ the other party expects a counter, has room they haven't disclosed, and often re
 counter more than the acceptance. Silent compliance is not goodwill; it's information the
 other side never gets, about what you actually needed.
 
-**Key insight.** You cannot negotiate well without knowing your own walk-away point
-(BATNA) before the conversation starts. Without it, every offer looks equally acceptable
+**Key insight.** You cannot negotiate well without knowing your BATNA and your own
+walk-away point before the conversation starts. Without them, every offer looks equally acceptable
 because you have no anchor to measure it against, and you'll agree to terms you'd have
 refused if you'd done the five minutes of preparation first.
 

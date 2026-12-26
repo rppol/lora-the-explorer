@@ -422,7 +422,7 @@ fn main() {
     // SAFETY: none. This is a counterexample that Miri rejects under both
     // Stacked Borrows and Tree Borrows.
     let a = unsafe { &mut *p };
-    // SAFETY: none. Creating `b` from `p` invalidates `a`.
+    // SAFETY: none. `a` is used again below, so two live `&mut` point at `x`.
     let b = unsafe { &mut *p };
     *a += 1;
     *b += 1;
@@ -705,7 +705,7 @@ run-to-run noise.
 
 A deserializer called `v.set_len(n)` and then filled the buffer from a user closure. When
 the closure panicked on bad input, unwinding dropped the `Vec`, which ran destructors on
-`n` uninitialized elements. The crash was a double free in a release build, eight frames
+the elements that the closure had not written yet. The crash was a double free in a release build, eight frames
 away from the cause. Two fixes work: write first and call `set_len` after, or keep a guard
 whose `Drop` sets `len` to the number of elements written so far. `Vec::extend` and
 `Vec::spare_capacity_mut` give you the first one for free.

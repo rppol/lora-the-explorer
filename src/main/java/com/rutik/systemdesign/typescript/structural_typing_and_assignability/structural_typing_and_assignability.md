@@ -517,7 +517,7 @@ an incident. A brand costs one constructor function, so it is not worth applying
 
 ```ts
 // BROKEN — the typo is silently accepted because the literal is no longer fresh
-interface ServerOptions { port: number; hostname: string; keepAliveMs: number }
+interface ServerOptions { port: number; hostname: string; keepAliveMs?: number }
 function startServer(o: ServerOptions): void {}
 
 const opts = { port: 8080, hostname: "0.0.0.0", keepAliveMS: 5000 };
@@ -786,7 +786,7 @@ floats. Both are modelled as `{ amount: number; currency: string }`, so both are
 the checker has no opinion about which one a reconciliation function receives.
 
 The incident: a refactor moved a helper so a provider-B record reached a function expecting cents.
-`$18.40` was recorded as `18` cents. It ran for 6 days across 41,000 refunds before a ledger
+`$18.40` went through as `18.4` cents, and the integer column of the ledger stored `18`. It ran for 6 days across 41,000 refunds before a ledger
 mismatch of `$743,281` surfaced it.
 
 ```ts
@@ -797,11 +797,11 @@ function toCents(m: Money): number { return m.amount; }        // silently assum
 function refund(id: string, cents: number): Promise<void> { return Promise.resolve(); }
 
 const fromProviderB: Money = { amount: 18.40, currency: "USD" };  // dollars, not cents
-await refund("r_1", toCents(fromProviderB));                      // 18 cents refunded
+await refund("r_1", toCents(fromProviderB));                      // passes 18.4, not 1840
 ```
 
 Brand the two representations so the structural match no longer holds, and funnel construction
-through one converter. Both brands are erased at emit, so the fix costs 0 bytes at runtime.
+through one converter. Both brands are erased at emit, so the brands cost 0 bytes at runtime.
 
 ```ts
 // FIX — nominal separation via phantom brands
@@ -845,7 +845,7 @@ exhaustive compile-time one.
 days, and the compile pass surfaced 3 further latent unit mismatches, one on a path never exercised
 in production. `exactOptionalPropertyTypes`, enabled in the same change, caught 11 places where a
 present-but-`undefined` `refundReason` was written into a column the ledger treated as required.
-Type-check time rose from 4.1s to 4.3s, and the emitted JavaScript was byte-identical.
+Type-check time rose from 4.1s to 4.3s, and the only new JavaScript was the rounding converter.
 
 **The lesson.** Structural typing gives compatibility for free and *distinction* only when asked
 for it explicitly. The question worth putting to any domain type is not "does it have the right

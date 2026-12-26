@@ -149,7 +149,7 @@ compiler finds every place a new variant needs handling.
  Option<u32>           8 bytes    [ tag | pad | u32 value             ]   no niche in u32
  Option<u64>          16 bytes    [ tag | pad ............ | u64 value ]   no niche in u64
  Option<String>       24 bytes    [ cap | ptr | len ]                     niche in String
- Result<u64, String>  24 bytes    [ cap | ptr | len ]                     u64 in String's niche
+ Result<u64, String>  24 bytes    [ cap/tag | ptr/u64 | len ]             niche in String
 ```
 
 An enum needs room for its largest variant plus a way to tell variants apart. When a

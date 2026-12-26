@@ -37,8 +37,8 @@ link to the press release.
 
 **The stakes, concretely:**
 
-- A committed public date, in a press release, with the company's name on it, live for
-  seven weeks before anyone building it had been asked.
+- A committed public date, in a press release, with the company's name on it, seven weeks
+  out, and nobody building it had been asked.
 - Marketing had already scheduled 40 sales calls anchored to the November 2 date; Lumen's
   VP of Sales, in a note Sam later saw forwarded, put **$1.2M of active-quarter pipeline**
   against a GA that ships on time.
@@ -150,7 +150,7 @@ Sam: ok. give me the afternoon before this goes anywhere. I don't want
 
 ### 4.2 The message Sam wanted to send
 
-This is the draft Sam wrote at 11:52 a.m., eleven minutes after reading the press release,
+This is the draft Sam wrote at 11:52 a.m., twelve minutes after Jules's message,
 into the `#eng-leadership` channel — 340 members, including three VPs and the CTO. It was
 never sent. Dave talked Sam out of it at 12:15.
 
@@ -171,8 +171,8 @@ launch). I'd like to understand what the process gap is here, because
 the team is the one that has to absorb it every time.
 ```
 
-**What is wrong with it, specifically.** Every sentence is true. It is also: sent to 340
-people including Renata's peers before Renata has heard it from Sam directly; it opens
+**What is wrong with it, specifically.** Every sentence is true. It would also reach 340
+people, including Renata's peers, before Renata has heard it from Sam directly; it opens
 with "nobody... was consulted," which reads as an accusation in a channel where Renata
 cannot respond privately; it reaches back to a prior incident to build a pattern, which
 turns one conversation about one date into an indictment of Renata's whole process; and it
@@ -211,10 +211,10 @@ pulled that morning.
 ### 4.4 The three-option memo, sent ahead of the meeting
 
 ```text
-ANOMALY COPILOT -- SCOPE VS. NOV 2 -- SAM OKAFOR, SEP 16
+ANOMALY COPILOT -- SCOPE VS. NOV 2 -- SAM OKAFOR, SEP 15
 
 Capacity available: 6 Alerting Platform engineers + 2 borrowed from
-Platform Data (approved by Dave through Sep 21) = 8 engineers x 7 weeks
+Platform Data (approved by Dave through Dec 14) = 8 engineers x 7 weeks
 to Nov 2 = 56 engineer-weeks.
 
 Remaining build, full scope, done right (bounded correlation index,
@@ -310,7 +310,7 @@ Dave:   That changes the math a lot. December 5 is workable for
 Sam:    Right -- Option B ships detection on Nov 2, which is most of the
         keynote promise and buys us a real product to point Sales at.
         Correlation becomes its own project with its own date: December
-        5, which is before your contract deadline, not after it. It needs
+        5, which meets your contract deadline. It needs
         headcount we don't have inside the current team without blowing
         up the on-call rotation on the detection side too.
 
@@ -427,7 +427,7 @@ gets there by cutting scope, which is why nobody proposed it before the memo did
 | A — full scope, late | 100 | Dec 14 | Everything announced, 6 weeks late | ~$1.2M pipeline anchored to a date that moved; trust cost on the next launch |
 | B — reduced scope, on time | 30 (of 100) | Nov 2 | 81% of stated purchase intent, no overclaim | Keynote's specific "tells you why" line isn't true until Dec 5 |
 | C — full scope, cut corners | 56 | Nov 2 | Everything announced, unbounded | +9 pages/week predicted; 2 of 6 on-call engineers at flight risk |
-| **Chosen: B + funded fast-follow** | 30 then 60 (contractor) | Nov 2 / Dec 5 | Detection now, correlation before the real deadline | Required a budget lever only Renata could authorize — the thing the memo couldn't price because engineering didn't know it existed |
+| **Chosen: B + funded fast-follow** | 30 then 70 (about 21 from contractors) | Nov 2 / Dec 5 | Detection now, correlation by the real deadline | Required a budget lever only Renata could authorize — the thing the memo couldn't price because engineering didn't know it existed |
 
 The memo's job was never to pick the answer. Its job was to make every real option, and
 its real cost, visible in the same units — engineer-weeks, pages per week, dollars — so
@@ -557,7 +557,7 @@ was not wrong either — the date slipped four weeks regardless — but it took 
 measured by that engineer's own account, before the director stopped routing that
 engineer's team around planning conversations and started including them again. The cost
 of being right in the wrong room is not the disagreement; it is the working relationship
-for the two quarters after it.
+for the eleven weeks after it.
 
 **What the late discovery cost regardless — even done well.** Finding out about a
 committed public date from a press release, rather than before it went out, was not free
@@ -565,7 +565,7 @@ even though Sam handled everything after that cleanly. Concretely: roughly 1.5
 engineer-weeks of Sam, Dave, and Jules's combined time went into same-day triage and memo
 production that a five-minute engineering check before the keynote would have made
 unnecessary — the memo's numbers did not change between what they would have been on
-September 10 and what they were on September 16, only the time pressure did. The meeting
+September 10 and what they were on September 15, only the time pressure did. The meeting
 itself had to be forced into a 14-minute slot between board-deck prep, which is why Sam
 had exactly one shot at the calibrated question rather than the fuller conversation the
 topic deserved. And this was not a first offense: of Lumen's last four major launches, three
@@ -586,7 +586,7 @@ in the wrong place, at the wrong time, to fix it.
   — the honest recommendation might have been Option C after all, with the operational
   cost explicitly accepted and time-boxed (e.g., "we run it unguarded for six weeks, then
   backfill the guardrail"), which is a legitimate tradeoff a VP can knowingly accept. The
-  memo format does not presuppose the answer; it presupposes that the cost is named.
+  memo format does not presuppose the answer; it presupposes that the cost is named
   before the decision, not discovered after it.
 - **If Sam had no BATNA** — no credible path to escalate if Renata insisted on Option C —
   the calibrated question still works, but the meeting would have needed a harder fallback

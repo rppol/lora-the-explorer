@@ -404,20 +404,26 @@ Three flows cause most surprises:
 
 Each realm gets an RSA key provider at creation and signs tokens with **RS256** by default.
 Resource servers fetch `/realms/{realm}/protocol/openid-connect/certs`, cache the JWKS, and
-match the token's `kid` header to a key.
+match the token's `kid` header to a key. Refresh tokens, offline tokens and the SSO cookie are
+for Keycloak only, so it signs them with a separate **HS512** key (the `hmac-generated-hs512`
+provider) that never appears in the JWKS.
 
 **Key rotation without an outage:**
 
-1. Add a new RSA key provider with a higher priority than the current one. New tokens are
-   now signed with the new key. The JWKS publishes both keys.
+1. Add a new key provider of the same type with a higher priority than the current one. New
+   tokens are now signed with the new key. For an RSA key the JWKS publishes both keys.
 2. Set the old provider to **passive**. It no longer signs but still verifies, and the JWKS
-   still lists it.
-3. Wait longer than the longest token lifetime that the old key signed, which means the
-   offline session max if offline tokens are in use, not only the access token lifespan.
+   still lists an RSA key.
+3. Wait longer than the longest token lifetime that the old key signed. For the RSA key that is
+   the longest access or ID token lifespan. For the HS512 key it is the SSO session max, and with
+   offline tokens the offline session max when "Offline Session Max Limited" is on. When it is
+   off, offline tokens have no fixed end: wait at least the offline session idle time (30 days)
+   and make sure that each application stores the new token from every refresh.
 4. Disable, then delete, the old provider.
 
-Deleting the old key in step 1 invalidates every token and every refresh token at once, and
-every user is logged out in the middle of their work.
+Deleting the old RSA key in step 1 makes every live access token fail at once. Deleting the old
+HS512 key kills every refresh token and SSO cookie, and every user is logged out in the middle
+of their work.
 
 **What goes into the token.** A client's token holds the claims mapped by its default client
 scopes, plus the optional scopes it asked for in `scope`. Role claims include only roles in the
@@ -732,12 +738,13 @@ the revocation SLA, so it is set by the security owner, not tuned for load.
 **Symptom.** At 09:10 every user in the realm is sent back to the login page, and every
 service client gets `invalid_grant` on refresh.
 
-**Cause.** A runbook said "rotate the signing key" and the operator deleted the old RSA
-provider after adding a new one. Every outstanding access, refresh and offline token was
-signed with the deleted key, so all of them failed verification at once.
+**Cause.** A runbook said "rotate the signing keys" and the operator deleted the old RSA and
+HS512 providers after adding new ones. The RSA key had signed every live access token, and the
+HS512 key every refresh token, offline token and SSO cookie, so all of them failed
+verification at once.
 
 **Fix.** The rotation runbook now follows §6.5: add the new key at higher priority, set the
-old one passive, wait out the offline session max, then disable and delete. Resource servers
+old one passive, wait out the longest token it signed, then disable and delete. Resource servers
 were checked to refresh their JWKS cache on an unknown `kid`, not only on a timer, so a new
 key works within one request.
 
@@ -873,9 +880,9 @@ Related reading: [auth and authorization systems](../../backend/auth_and_authori
 **Short:** APIs validate access tokens offline until they expire, so revocation latency equals the access token lifespan, which you keep short or back with introspection.
 Disabling a user ends their SSO session, and no new token or refresh succeeds after that. An access token already issued is a signed JWT, and a resource server that checks it against the cached JWKS has no way to learn about the session. It accepts the token until `exp`. The default lifespan of 5 minutes is the window. Raising it to cut refresh traffic widens the window by the same amount. Where minutes are too long, the API can call the introspection endpoint (with a short cache), which reports the token inactive once the session is gone. Treat the access token lifespan as the revocation SLA and set it with the security owner.
 
-**Q: You rotate the realm signing key and every user is logged out at once. What went wrong?**
-**Short:** The old key was deleted while tokens it signed were still live, but rotation must keep it passive until the longest token it signed has expired.
-Keycloak signs each token with the active key of highest priority and publishes every enabled key in the JWKS. Deleting the old key removes it from the JWKS, so every access, refresh and offline token it signed fails verification at the same moment. The safe order is: add the new key with higher priority, set the old key passive so it verifies but no longer signs, wait longer than the offline session max (or the SSO session max if there are no offline tokens), then disable and delete it. Resource servers should also refetch the JWKS on an unknown `kid`, so the new key works without waiting for a cache timer.
+**Q: You rotate the realm signing keys and every user is logged out at once. What went wrong?**
+**Short:** The old keys were deleted while tokens they signed were still live, but rotation must keep each key passive until the longest token it signed has expired.
+Keycloak signs each token with the active key of highest priority and publishes every enabled public key in the JWKS. Two keys matter: the RSA key signs access and ID tokens, and an HS512 key that is never in the JWKS signs refresh tokens, offline tokens and the SSO cookie. Deleting the HS512 key makes every refresh and every SSO cookie fail at the same moment, which is the mass logout; deleting the RSA key makes the live access tokens fail. The safe order is: add the new key with higher priority, set the old key passive so it verifies but no longer signs, wait longer than the longest token it signed, then disable and delete it. For the HS512 key that is the SSO session max, or with offline tokens the offline session max, which counts only when "Offline Session Max Limited" is on. Resource servers should also refetch the JWKS on an unknown `kid`, so the new key works without waiting for a cache timer.
 
 **Q: Your team edits the realm JSON in Git and re-applies the KeycloakRealmImport resource, but the running realm does not change. Why?**
 **Short:** Realm import skips realms that already exist, so it only bootstraps empty environments and ongoing changes need keycloak-config-cli or the Terraform provider.
@@ -1051,8 +1058,8 @@ Peak load was measured on the old provider at Monday 09:00 Central European Time
 
 The brokered and token-exchange rows are the team's own estimates, since the sizing guide does
 not publish those rates. They load-tested both before go-live. Nine pods at 7 vCPU each give
-63 vCPU, which covers the total with one zone lost (six pods, 42 vCPU, still above the
-23-vCPU subtotal). Memory is 1,250 MB requested and 1,360 MB limit per pod per the guide.
+63 vCPU, which covers the 58 vCPU target. With one zone lost, six pods give 42 vCPU: above
+the 23.2 vCPU subtotal, with about 80% headroom left and not 150%. Memory is 1,250 MB requested and 1,360 MB limit per pod per the guide.
 
 On the database, logins, logouts and refreshes peak at about 1,350 requests per second, so
 13.5 x 1,400 = about 18,900 write IOPS and 4.7 to 9.5 vCPU of database compute. The team picks
@@ -1060,10 +1067,11 @@ an Aurora instance with 16 vCPU and a reader in a second zone for failover.
 
 ### Operational playbook
 
-- **Revocation.** Disabling a user takes effect within 5 minutes everywhere and at once on the
-  billing and admin APIs, which use introspection with a 30-second cache.
-- **Key rotation.** Every 90 days, by the four-step procedure. The offline session max is 60
-  days, so the old key stays passive for 61 days before it is disabled.
+- **Revocation.** Disabling a user takes effect within 5 minutes everywhere and within 30 seconds on
+  the billing and admin APIs, which use introspection with a 30-second cache.
+- **Key rotation.** Every 90 days, by the four-step procedure. The realm has
+  "Offline Session Max Limited" on with 60 days, so the old HS512 key stays passive for 61 days
+  before it is disabled. The old RSA key needs only one day.
 - **Upgrades.** Patch releases roll during business hours with `Auto`. Minor releases go in a
   Sunday window after a timed staging run.
 - **Monitoring.** Login p99 latency, LOGIN_ERROR rate per IP and per Organization, refresh rate,

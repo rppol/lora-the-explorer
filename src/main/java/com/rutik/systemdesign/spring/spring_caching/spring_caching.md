@@ -91,9 +91,9 @@ flowchart TD
     G --> H{"3. Cache hit?"}
     H -->|"YES"| I["Return cached value\n(method skipped)"]
     H -->|"NO"| J["4. Invoke real method\nProceedingJoinPoint.proceed()"]
-    J --> K["5. Run @CacheEvict\nbeforeInvocation=false"]
-    K --> L["6. Store the result\n@CachePut, @Cacheable"]
-    L --> M["7. Return result to caller"]
+    J --> L["5. Store the result\n@CachePut, @Cacheable"]
+    L --> K["6. Run @CacheEvict\nbeforeInvocation=false"]
+    K --> M["7. Return result to caller"]
     I --> M
 
     class A,B base
@@ -268,7 +268,7 @@ public class RedisCacheConfig {
         Map<String, RedisCacheConfiguration> cacheConfigs = new HashMap<>();
         cacheConfigs.put("users",    defaultConfig.entryTtl(Duration.ofHours(1)));
         cacheConfigs.put("sessions", defaultConfig.entryTtl(Duration.ofMinutes(30)));
-        cacheConfigs.put("products", defaultConfig.entryTtl(Duration.ofMinutes(5)));
+        cacheConfigs.put("products", defaultConfig.entryTtl(Duration.ofMinutes(10)));
 
         return RedisCacheManager.builder(connectionFactory)
             .cacheDefaults(defaultConfig)
@@ -599,7 +599,7 @@ It imports `CachingConfigurationSelector`, which registers `BeanFactoryCacheOper
 **Q: What is the difference between `@Cacheable` and `@CachePut`?**
 **Short:** @Cacheable skips execution on a cache hit; @CachePut always executes and always overwrites the cached value.
 
-`@Cacheable` skips method execution on a cache hit and populates the cache only on a miss — it is a read optimization. `@CachePut` always executes the method and always writes the result to the cache regardless of existing entries — it is a write-through pattern used after data mutations to keep the cache consistent. Mixing them on the same method with the same key is undefined behavior and should be avoided: on a hit, `@Cacheable` skips the method, so the `@CachePut` write never happens. Example: a `save(Product)` method annotated with `@CachePut(key = "#product.id")` refreshes the entry with what was just persisted, so the next read does not need a miss to repopulate it.
+`@Cacheable` skips method execution on a cache hit and populates the cache only on a miss — it is a read optimization. `@CachePut` always executes the method and always writes the result to the cache regardless of existing entries — it is a write-through pattern used after data mutations to keep the cache consistent. Do not put both on the same method: when a `@CachePut` is present, Spring runs the method even on a cache hit, so the `@Cacheable` saves nothing. Example: a `save(Product)` method annotated with `@CachePut(key = "#product.id")` refreshes the entry with what was just persisted, so the next read does not need a miss to repopulate it.
 
 **Q: How does `SimpleKeyGenerator` generate cache keys?**
 **Short:** SimpleKeyGenerator builds a SimpleKey from the parameter array, relying on each parameter's equals and hashCode.
@@ -813,9 +813,9 @@ boolean shouldEarlyRefresh(long ttlRemainingMs, long recomputeMs, double beta) {
 }
 ```
 
-**The idea behind it.** "Roll a weighted die on every read: the closer the key is to expiring and the more expensive it is to rebuild, the more likely this one reader is elected to refresh it early — alone, while everyone else keeps serving the still-valid cached value."
+**The idea behind it.** "Roll a weighted die on every read: the closer the key is to expiring and the more expensive it is to rebuild, the more likely this one reader is elected to refresh it early, while nearly everyone else keeps serving the still-valid cached value."
 
-The point is not to refresh earlier; it is to make *exactly one* reader refresh, chosen at random. A deterministic "refresh when TTL < 5s" rule would elect every concurrent reader at the same instant, which is the stampede it was meant to prevent.
+The point is not to refresh earlier; it is to make *one or a few* readers refresh, chosen at random and spread over time. A deterministic "refresh when TTL < 5s" rule would elect every concurrent reader at the same instant, which is the stampede it was meant to prevent.
 
 | Symbol | What it is |
 |--------|------------|
@@ -836,11 +836,14 @@ The point is not to refresh earlier; it is to make *exactly one* reader refresh,
     0.10       2.303       461 ms     in the last 461 ms
     0.01       4.605       921 ms     in the last 921 ms      -- rare, fires early
 
-  With 1,000 concurrent readers and ttlRemaining = 139 ms:
-    only readers drawing rand <= 0.50 are elected -- but each re-rolls
-    independently, so they do not fire in lockstep, and the first one to
-    win writes a fresh value that resets ttlRemaining for everyone else.
+  With 1,000 reads per second on this key:
+    chance that one read refreshes at ttlRemaining t = e^(-t / 200 ms)
+    first refresh is due at about t = 200 ms x ln(200) = 1,060 ms before expiry
+    while it rebuilds for 200 ms, about 2 more readers are elected
+    then the fresh value resets ttlRemaining for everyone else.
 ```
+
+About 3 rebuilds replace the 200 that 1,000 reads per second would start during a 200 ms rebuild after a plain expiry.
 
 Note what the table shows: at `ttlRemaining = 21 ms` nearly every roll qualifies, while at `461 ms` only about one roll in ten does. The election probability rises smoothly toward certainty as expiry approaches, so the key is virtually guaranteed to be refreshed before it ever actually expires — a true miss becomes the rare case rather than the guaranteed one.
 
@@ -848,12 +851,12 @@ Note what the table shows: at `ttlRemaining = 21 ms` nearly every roll qualifies
 
 ### Metrics
 
-- Hit rate: **98.5%** steady state; DB read load reduced **~65x** (25,000 req/sec down to the 1.5% that miss, roughly 375 req/sec).
+- Hit rate: **98.5%** steady state; DB read load reduced **~67x** (25,000 req/sec down to the 1.5% that miss, roughly 375 req/sec).
 - `catalog` read: **0.6ms** from Redis vs **18ms** from DB.
 - Stampede on a viral product: DB QPS for that key capped at **~5/sec** instead of thousands.
 - Micrometer `cache.gets{cache=catalog,result=hit|miss}` exposes per-cache hit ratio.
 
-**Stated plainly.** "Your average latency is not the cache's latency — it is the cache's latency plus the miss rate times the database's latency, and past about 95% the misses still dominate that sum."
+**Stated plainly.** "Your average latency is not the cache's latency — it is the cache's latency plus the miss rate times the database's latency, and up to a hit rate of about 97% the misses still dominate that sum."
 
 Reading "98.5% hit rate" as "we are 98.5% as fast as Redis" is the mistake this arithmetic corrects. The rare misses carry disproportionate weight because they are 30x slower.
 
@@ -951,7 +954,7 @@ public PageResult<ProductView> search(String q, Pageable p) {
 
 **How do you configure different TTLs per cache?** Build a `RedisCacheManager` with `withInitialCacheConfigurations`, mapping each cache name to a `RedisCacheConfiguration` carrying its own `entryTtl`. Here `catalog` gets one hour and `pricing` five minutes, reflecting how often each changes.
 
-**What is a cache stampede and how does probabilistic early expiration help?** A stampede happens when many entries expire simultaneously and a flood of concurrent misses hits the DB. Probabilistic early expiration recomputes a hot key slightly before its TTL with a probability that rises as expiry nears, so one request refreshes the value while others still serve the cached copy, smoothing DB load.
+**What is a cache stampede and how does probabilistic early expiration help?** A stampede happens when many entries expire simultaneously and a flood of concurrent misses hits the DB. Probabilistic early expiration recomputes a hot key slightly before its TTL with a probability that rises as expiry nears, so one or a few requests refresh the value while the others still serve the cached copy, smoothing DB load.
 
 **When do you use `@CachePut` versus `@CacheEvict`?** `@CachePut` always executes the method and stores the result, ideal for create/update flows where you want the cache primed with the new value. `@CacheEvict` removes stale entries so the next read recomputes, used when recomputation is cheap or the new value is not directly returned.
 
@@ -1002,13 +1005,13 @@ public CacheManager cacheManager(ProductRepository repo) {
 **@CacheEvict on wrong key causes stale cache:**
 
 ```java
-// BROKEN: evicts with key "#id" but cache was populated with key "#product.id"
+// BROKEN: the cache is filled with key "#product.id", but this eviction names no key
 @Cacheable(value = "products", key = "#product.id")
 public Product findById(Product product) { ... }
 
-@CacheEvict(value = "products", key = "#id")     // MISMATCH — wrong key!
+@CacheEvict(value = "products")     // MISMATCH: the default key is SimpleKey[id, updated]
 public void updateProduct(Long id, Product updated) { ... }
-// Result: old product remains cached indefinitely
+// Result: old product remains cached until its TTL ends
 
 // FIX: use consistent key expression
 @CacheEvict(value = "products", key = "#updated.id")

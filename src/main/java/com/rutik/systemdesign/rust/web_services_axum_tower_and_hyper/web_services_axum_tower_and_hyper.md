@@ -480,7 +480,8 @@ async fn run(app: axum::Router) -> std::io::Result<()> {
 On Kubernetes, the pod also keeps receiving traffic for a short time after SIGTERM while
 endpoints update. A readiness probe that fails first, or a `preStop` sleep of a few seconds,
 covers that window. The 25 s deadline stays under the default 30 s
-`terminationGracePeriodSeconds`.
+`terminationGracePeriodSeconds`. The wait before the drain counts against that time too, so raise
+the grace period when you add one.
 
 ### 6.7 Outbound HTTP with reqwest
 
@@ -685,7 +686,7 @@ matched routes.
 
 ### 10.5 Layer order inverted
 
-A team put `TimeoutLayer` outside `TraceLayer`. Timed-out requests produced no span and no
+A team put `TimeoutLayer` outside `TraceLayer`. Timed-out requests produced no response event and no
 latency metric, and the dashboard showed a healthy p99 during an outage. The outermost layer
 should be tracing, then timeout, then limits.
 
@@ -995,7 +996,7 @@ few events were applied twice. Two changes fixed it:
 1. The signature check, the dedupe insert and the ledger write moved into one transaction, so
    a cancelled handler rolls back fully.
 2. Shutdown got a 25 s drain deadline, the readiness probe failed 5 s before the accept loop
-   stopped, and `terminationGracePeriodSeconds` stayed at 30.
+   stopped, and `terminationGracePeriodSeconds` went from 30 to 35, because both times count against it.
 
 **Third problem: memory spikes.** A misconfigured provider sandbox posted 20 MB bodies. Under
 the 2 MB default the requests failed with 413, which was correct, but the team had raised the

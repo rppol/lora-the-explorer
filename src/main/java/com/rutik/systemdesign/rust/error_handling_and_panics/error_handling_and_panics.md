@@ -17,8 +17,8 @@ Rust splits failure into two channels and makes you pick one at every call site.
 
 There are no exceptions and no hidden control flow. Every place a function can return
 early with an error is visible in the source as a `?` or an explicit `return Err(..)`.
-The type checker knows which error type each function returns, so a new failure mode is a
-compile error at every call site that does not handle it.
+The type checker knows which error type each function returns. When a function starts to return
+`Result`, every call site that still uses the plain value is a compile error.
 
 This page owns the mechanics: how `?` desugars, the `Error` trait and its `source()` chain,
 `Box<dyn Error + Send + Sync>`, backtraces, unwinding vs abort, `catch_unwind`, panics at

@@ -13,7 +13,7 @@ a paid vendor. The third is a single engineer's Python script. This case study f
 Priyanka "Pri" Rao, a Staff Engineer on the Data Platform team, through two attempts to
 get an eighteen-month, $1.55M platform investment approved — the first attempt, argued
 correctly in engineering language, that went nowhere for two quarters, and the second,
-argued in the CFO's own units, that got a decision in one meeting.
+argued in the CFO's own units, that got a first phase approved within days of one meeting.
 
 ---
 
@@ -48,7 +48,7 @@ sounded reasonable, and shelved it — not because he disagreed, but because not
 pitch was denominated in anything he could compare against the three other asks already
 competing for the same Q4 budget: a $2.1M EMEA data-residency region, a $1.8M mobile app
 rebuild, and $1.5M in new enterprise sales headcount. Two quarters passed. The second
-attempt, in Q3, used the same facts and got a decision in one 30-minute meeting.
+attempt, in Q3, used the same facts and got one 30-minute meeting and a funded first phase days later.
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
 
 *Caption: the same facts travel the whole arc — only the currency they're argued in
 changes between node a and node d, and that single change is the difference between
-"shelved" and "decided in one meeting."*
+"shelved" and "first phase funded."*
 
 Pri's second attempt followed three rules Marcus insisted on after the Q1 failure, all
 borrowed directly from [business_and_finance_vocabulary](../business_and_finance_vocabulary/business_and_finance_vocabulary.md):
@@ -159,7 +159,7 @@ no unit Owen could rank.
 
 ```text
 PROJECT CONFLUENCE: THE FINANCIAL CASE
-Pri Rao, Data Platform -- Q3 2026, sent ahead of the Sep 25 meeting
+Pri Rao, Data Platform -- Q3 2026, sent ahead of the Sep 24 meeting
 
 Project Confluence turns a $1.4M/year vendor line -- growing 20%
 annually with our own ingest volume -- plus roughly $255K/year in
@@ -170,9 +170,9 @@ the first dollar of savings; the cash out before then is $1.55M.
 
 At a 10% discount rate, this is NPV-positive by $3.06M over five years
 (+$2.43M at 15%), and it pays back in month 34 -- about a year after
-cutover. Every year we do not do this, the number we are walking away
-from compounds at roughly 20%, which is the vendor's own growth rate,
-not ours to control.
+cutover. Every year we do not do this, the vendor bill compounds at
+roughly 20%, which is the vendor's own growth rate, not ours to
+control.
 ```
 
 Same fifteen facts as the Q1 version. Every noun in it is either a dollar amount, a
@@ -312,7 +312,7 @@ DECISION REQUESTED BY: October 3, ahead of Q4 budget lock.
 ### 4.5 The meeting, transcribed
 
 ```text
-[Owen's conference room -- Thursday, Sep 25, 2026, 2:00 PM -- 30 minutes
+[Owen's conference room -- Thursday, Sep 24, 2026, 2:00 PM -- 30 minutes
 booked. Present: Owen Marsh (CFO), Nadia Sultan (Finance Business
 Partner), Marcus Chen (VP Eng), Pri Rao]
 
@@ -555,8 +555,8 @@ free, it was simply the one option with no line item anyone had written down.
    a number, it is a claim; stating "10%, five years" invites exactly the kind of scrutiny
    that makes the number more credible, not less.
 7. **Price the thing everyone forgets: the build period and the overlap.** Savings do not
-   start when the build starts. For 22 months Lumen pays every status-quo cost plus the
-   build, and for the last four of them PipeStream keeps billing about $560,000 at
+   start when the build starts. For 22 months Lumen pays every status-quo cost, plus the
+   build for the first 18. For the last four PipeStream keeps billing about $560,000 at
    Year-2 rates while the new platform (another $203,000) is already running. A naive
    "vendor bill stops the day we start" model would have overstated the NPV by about
    $1.4M and pulled payback in from month 34 to month 19.
@@ -615,10 +615,10 @@ a three-option memo ready before a scope conversation starts.
   unproven internal build versus a known vendor — the five-year NPV falls from +$3.06M to
   about +$2.43M and stays positive; presenting that sensitivity unprompted, as the Q3 pitch
   does, is what makes the 10% figure believable.
-- **If PipeStream's fee were flat instead of growing 20%/year**, the entire "what happens
-  if we wait" answer collapses — waiting would cost only the ongoing $255K/year of
-  homegrown-pipeline toil, not a compounding vendor line, and the urgency argument would
-  need to rest entirely on the bus-factor and incident risk instead.
+- **If PipeStream's fee were flat instead of growing 20%/year**, the "delay compounds
+  it" answer collapses — each year of waiting would give up the same $1.045M of savings
+  ($1.4M + $255K - $610K), not a growing number, and the urgency argument would
+  need to rest more on the bus-factor and incident risk instead.
 - **If this were a smaller, reversible bet** — say a $150K one-quarter experiment instead
   of an 18-month platform build — NPV and payback would be overkill; a simple
   cost-benefit estimate and a defined stop condition would be the right-sized argument,

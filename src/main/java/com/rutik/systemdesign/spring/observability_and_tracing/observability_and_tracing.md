@@ -180,7 +180,7 @@ management:
         include: health, info, prometheus, metrics, loggers
   tracing:
     sampling:
-      probability: 0.1   # 10% head-based sampling (100% in dev: 1.0)
+      probability: 0.1   # 10% head-based sampling (1.0 in dev, or when a Collector tail-samples, §9)
   opentelemetry:
     enabled: true                            # false disables the OTel SDK while keeping propagators wired
     tracing:
@@ -222,7 +222,7 @@ bloat every exported span.
 ### 6.3 Using the Micrometer Observation API
 
 ```java
-// Auto-instrumentation is active by default for HTTP, JDBC, Kafka.
+// HTTP and Lettuce are instrumented by default. JDBC needs a starter, Kafka two properties (§3).
 // For custom business logic, use Observation:
 
 @Service
@@ -545,14 +545,16 @@ typed `Observation` calls in. There is no supported "use both" configuration.
 ```
 
 Dropping one digit of `sampling.probability` divides the bill by ten. That is why the
-production recommendation is `0.1` plus a tail-based rule that re-adds the traces you
-actually need.
+production recommendation is to store about 10%. Set `0.1` in the app when you can lose most
+error traces, or `1.0` in the app plus a tail-based rule in the Collector.
 
 **Why the tail-based rule exists.** Head-based sampling is uniform, so it keeps 10% of
 *errors* too. If your error rate is 0.1%, that is 1,000 req/s × 0.001 × 0.1 = 0.1 error
 traces per second — you lose 90% of exactly the traces you were going to debug. Tail-based
 sampling keeps 100% of errors and 10% of the rest; because errors are rare, the extra
-storage is a rounding error on the 43.2 GB/day figure.
+storage is a rounding error on the 43.2 GB/day figure. The app must export every span for
+this, because a trace dropped at the head never reaches the Collector. The 432 GB/day then
+crosses the network to the Collector, but it is not stored.
 
 ---
 
@@ -598,7 +600,7 @@ management:
 ```
 
 ### Pitfall 4: Sampling suppressing error traces
-Head-based sampling at 1% drops 99% of traces — including error traces you want to see. Fix: configure tail-based sampling (otel-collector or Tempo) to always keep traces with `status=ERROR` and sample the rest at 1%.
+Head-based sampling at 1% drops 99% of traces — including error traces you want to see. Fix: configure tail-based sampling (otel-collector or Tempo) to always keep traces with `status=ERROR` and sample the rest at 1%, and set the app to `sampling.probability=1.0` so that every trace reaches it.
 
 ### Pitfall 5: Losing `traceId` at asynchronous service boundary (message queues)
 When an event is published to Kafka, the `traceparent` header must be written to the Kafka record headers. Spring Kafka's `KafkaTemplate` does this only when `spring.kafka.template.observation-enabled=true`, and the consumer continues the trace only when `spring.kafka.listener.observation-enabled=true`. Both default to `false`, so a team that adds the tracing starter and sees HTTP spans can still find every trace ending at the producer. The trace context must also be active on the publishing thread. Verify with `kafka-console-consumer --property print.headers=true` that `traceparent` appears in record headers.
@@ -609,7 +611,8 @@ When an event is published to Kafka, the `traceparent` header must be written to
 java -javaagent:opentelemetry-javaagent.jar -jar order-service.jar
 # management.opentelemetry.enabled defaults to true — Spring's own SDK is also active
 ```
-Every HTTP/JDBC/Kafka call now gets two spans — one from the agent's bytecode
+Every call that the app instruments too (HTTP by default, JDBC and Kafka when enabled, §3) now
+gets two spans — one from the agent's bytecode
 instrumentation, one from Spring's auto-configured OTel SDK — doubling the trace tree and,
 depending on classloader layering, risking a `ClassCastException` between the agent's
 bundled `io.opentelemetry.api.trace.Span` and the app's own copy on the classpath. Fix:
@@ -658,7 +661,7 @@ Metrics, traces, and logs. Metrics (counters, histograms, gauges) are aggregate 
 
 **Q: What is trace sampling and what are the tradeoffs between head-based and tail-based sampling?**
 **Short:** Head-based decides at the root span cheaply; tail-based decides after completion so it can always keep errors.
-Head-based sampling decides at the root span (first service) whether to record the trace — all downstream services inherit the decision. It is computationally cheap but cannot make intelligent decisions: a 1% head-based sampler drops 99% of traces, including some error traces. Tail-based sampling records all trace data initially and makes the keep/drop decision after the trace is complete — allowing "always keep errors or traces > 1 second." Tail-based sampling requires a trace collector (OTel Collector, Tempo with trace-aware receiver) to buffer spans and correlate them by `traceId` before applying the sampling policy. Cost: higher collector memory + CPU. Best practice: head-based 1–10% for normal traffic, tail-based rule to always keep error traces.
+Head-based sampling decides at the root span (first service) whether to record the trace — all downstream services inherit the decision. It is computationally cheap but cannot make intelligent decisions: a 1% head-based sampler drops 99% of traces, including some error traces. Tail-based sampling records all trace data initially and makes the keep/drop decision after the trace is complete — allowing "always keep errors or traces > 1 second." Tail-based sampling requires a trace collector (OTel Collector, Tempo with trace-aware receiver) to buffer spans and correlate them by `traceId` before applying the sampling policy. Cost: higher collector memory + CPU. Best practice: export every span and let a tail-based rule keep errors, slow traces, and 1 to 10% of the rest. Use head-based sampling at 1 to 10% alone only when you can lose most error traces.
 
 **Q: What is cardinality in Prometheus metrics, and why is it dangerous to use request-level IDs as labels?**
 **Short:** Each unique label combination creates a stored time series, so high-cardinality IDs can OOM Prometheus.
@@ -733,7 +736,7 @@ Scenario: Black Friday sale, checkout p99 latency spikes from 180ms to 4.2 secon
 
 **Q: How does the Micrometer Tracing bridge differ from the OpenTelemetry Java agent, and can a service run both?**
 **Short:** No: the bridge is in-process and typed, the agent is zero-code and broader, and running both double-instruments every call.
-The bridge (`spring-boot-starter-opentelemetry` / `micrometer-tracing-bridge-otel`) is in-process: it requires the dependency and, for anything beyond auto-instrumented HTTP/JDBC/Kafka, explicit `Observation`/`@Observed` code, but it gives a typed API and integrates with Spring's own instrumentation and MDC population. The OTel Java agent (`-javaagent:opentelemetry-javaagent.jar`) instruments over 100 libraries by bytecode manipulation at class-load time with zero code and zero dependency, but offers no typed API: span boundaries are wherever the agent's instrumentation module draws them, not your domain boundary. They are not combinable: both instrumenting the same JDBC call produces duplicate spans, and the agent's bundled OTel SDK classes can collide with the app's own OTel classpath entries in a `ClassCastException`. Pick one: set `management.opentelemetry.enabled=false` to run the agent alone, or skip the agent and use the bridge where typed `Observation` calls matter.
+The bridge (`spring-boot-starter-opentelemetry` / `micrometer-tracing-bridge-otel`) is in-process: it requires the dependency and, for anything beyond the libraries that §3 lists, explicit `Observation`/`@Observed` code, but it gives a typed API and integrates with Spring's own instrumentation and MDC population. The OTel Java agent (`-javaagent:opentelemetry-javaagent.jar`) instruments over 100 libraries by bytecode manipulation at class-load time with zero code and zero dependency, but offers no typed API: span boundaries are wherever the agent's instrumentation module draws them, not your domain boundary. They are not combinable: both instrumenting the same JDBC call produces duplicate spans, and the agent's bundled OTel SDK classes can collide with the app's own OTel classpath entries in a `ClassCastException`. Pick one: set `management.opentelemetry.enabled=false` to run the agent alone, or skip the agent and use the bridge where typed `Observation` calls matter.
 
 **Q: Why does an `@Async` method log an empty `traceId`, and which fix fits which executor?**
 **Short:** Propagation is off by default: set propagate-context for Boot's executor, a ContextPropagatingTaskDecorator on your own, wrap() for a plain ExecutorService.
@@ -748,7 +751,7 @@ The bridge (`spring-boot-starter-opentelemetry` / `micrometer-tracing-bridge-ote
 3. **Never use high-cardinality values (userId, orderId) as Prometheus metric labels** — use `lowCardinalityKeyValue` for metrics labels, `highCardinalityKeyValue` for span attributes.
 4. **Structure logs as JSON** (`logstash-logback-encoder`) with `traceId` and `spanId` in every line — enables direct Loki-to-Tempo navigation.
 5. **Separate the management port** — never expose `/actuator/prometheus` on the public port.
-6. **Set `sampling.probability=0.1` in production** (10%) for normal traffic; configure tail-based sampling in the OTel Collector to always keep error/slow traces.
+6. **Store about 10% of normal traces in production**: `sampling.probability=1.0` with tail-based sampling in the OTel Collector that always keeps error/slow traces, or `0.1` when there is no tail-based sampling.
 7. **Turn on context propagation for `@Async`** — `spring.task.execution.propagate-context=true` for Spring Boot's executor, or a `ContextPropagatingTaskDecorator` on your own `ThreadPoolTaskExecutor` — and keep an integration test that asserts a non-empty `traceId` in the async log output. Reserve `ContextExecutorService.wrap()` for a plain `ExecutorService` or a raw `Thread`.
 8. **Enable exemplars** (`management.metrics.distribution.percentiles-histogram.http.server.requests=true` in the app, `--enable-feature=exemplar-storage` on Prometheus) — essential for metric-to-trace drill-down.
 9. **Annotate spans with business context** (order tier, customer region, payment method) for root cause analysis beyond raw latency.
@@ -779,7 +782,7 @@ checkout (680ms)
 {"level":"WARN","message":"Slow query: SELECT * FROM inventory WHERE productId=? took 548ms","traceId":"abc123","rowsScanned":1200000}
 ```
 
-**Root cause:** Spring Boot 3.2 + Hibernate 6 changed the default `IN` clause strategy. A `@Query` using `productId IN :ids` was generating a query that bypassed the composite index. The index on `(productId, warehouseId)` was only used when `warehouseId` was also in the WHERE clause; the new Hibernate 6 query omitted it.
+**Root cause:** the upgrade branch had replaced a repository method that filtered on `warehouseId` and `productId` with a `@Query` that filters on `productId` alone. The composite index is on `(warehouseId, productId)`. The query has no condition on the leading column, and this server runs PostgreSQL 17, which has no skip scan, so it read all 1,200,000 rows.
 
 **Fix:** Added `@Index(columnList = "productId")` to the entity + reworded the query.
 

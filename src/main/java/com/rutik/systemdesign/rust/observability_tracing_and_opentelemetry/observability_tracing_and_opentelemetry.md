@@ -82,8 +82,9 @@ make recording cheap. Getting the context right is your code.
 5. **Filtering is cheap when it happens early.** Each callsite caches whether any subscriber
    wants it. The `max_level_*` and `release_max_level_*` features remove levels at compile
    time.
-6. **Export is batched and lossy.** The OTel batch processor queues 2,048 spans, exports up to
-   512 every 5 seconds from a dedicated thread, and drops spans when the queue is full.
+6. **Export is batched and lossy.** The OTel batch processor queues 2,048 spans and drops spans
+   when the queue is full. A dedicated thread exports up to 512 at a time, every 5 seconds or
+   sooner when 512 spans are waiting.
 7. **Processes share context only through headers.** `tracing` has no wire format. A
    propagator writes and reads W3C `traceparent`.
 8. **Shutdown is part of the pipeline.** Call `shutdown()` on the tracer provider before the
@@ -674,15 +675,15 @@ fn main() {
 ### The last 5 seconds before every crash were missing
 
 A worker process exited on SIGTERM by returning from `main`. Traces for the final requests
-never arrived. The batch processor exports every 5 seconds and the process ended between
-exports. The fix was to call `provider.shutdown()` in the signal path, after the server
+never arrived. The batch processor exports every 5 seconds, or sooner when 512 spans are
+waiting, and the process ended between exports. The fix was to call `provider.shutdown()` in the signal path, after the server
 stopped accepting work, and to add the same call to the panic hook for crash paths.
 
-### 18% of spans gone, one log line
+### 10,000 spans gone, one log line
 
 Under a load test at 6,000 spans per second, the Collector paused for 2 seconds during a
 config reload. The 2,048-span queue filled in a third of a second and the processor dropped
-spans for the rest of the pause. The only signal was one log message on the first drop and a
+about 10,000 spans in the rest of the pause. The only signal was one log message on the first drop and a
 total on shutdown. The team raised `OTEL_BSP_MAX_QUEUE_SIZE` to 16,384, set a 1-second
 schedule delay, put a Collector agent on the node so export stalls became local, and added the
 shutdown drop count to the load-test pass criteria.
@@ -772,9 +773,10 @@ trait from the other. Check with `cargo tree -d -i opentelemetry`. Upgrade
 appender together.
 
 **Q: Why are the last spans before a process exits missing from the backend?**
-**Short:** The batch processor exports every 5 seconds from a background thread, and exiting without provider.shutdown() discards the queue.
+**Short:** The batch processor exports from a background thread every 5 seconds, or sooner when 512 spans wait, and exiting without provider.shutdown() discards the queue.
 
-The SDK queues finished spans and exports in batches of up to 512 on a 5,000 ms timer. A
+The SDK queues finished spans and exports a batch of up to 512 when 512 spans wait or a
+5,000 ms timer fires. A
 process that returns from `main`, calls `std::process::exit`, or is killed between exports
 loses everything queued. Call `shutdown()` on the `SdkTracerProvider` (and the logger
 provider) after the server drains, and call `force_flush()` in a panic hook. Keep the provider

@@ -324,8 +324,7 @@ public class ApiResponseWrapper implements ResponseBodyAdvice<Object> {
     @Override
     public boolean supports(MethodParameter returnType,
                              Class<? extends HttpMessageConverter<?>> converterType) {
-        // Apply to all controllers except those returning ResponseEntity with ProblemDetail
-        return !returnType.getParameterType().equals(ProblemDetail.class);
+        return true;   // the declared type of ResponseEntity<ProblemDetail> hides the body type
     }
 
     @Override
@@ -334,7 +333,7 @@ public class ApiResponseWrapper implements ResponseBodyAdvice<Object> {
                                    Class<? extends HttpMessageConverter<?>> converterType,
                                    ServerHttpRequest request,
                                    ServerHttpResponse response) {
-        if (body instanceof ApiResponse) return body;  // already wrapped
+        if (body instanceof ApiResponse || body instanceof ProblemDetail) return body;
         return ApiResponse.success(body);
     }
 }
@@ -495,9 +494,9 @@ public void processData(HttpServletRequest request) throws Exception {
         // stream-process without loading entire body
     }
 }
-// OR: limit payload size
-spring.servlet.multipart.max-request-size=10MB
-server.tomcat.max-http-form-post-size=10MB
+// OR: limit the body size at the reverse proxy, for example nginx client_max_body_size 10m.
+// spring.servlet.multipart.max-request-size and server.tomcat.max-http-form-post-size cover
+// only multipart and form posts, not a JSON body.
 ```
 
 ---
@@ -793,7 +792,7 @@ spring:
 
 **Why is `@RequestParam` required by default and how do you make it optional?** Spring treats a declared param as mandatory to fail fast on contract violations. Set `required = false` or provide a `defaultValue` (or use `Optional<T>`) to make it optional; otherwise a missing param produces a 400 `MissingServletRequestParameterException`.
 
-**What does the custom CSV `HttpMessageConverter` give you over reading a String body?** It plugs CSV into the normal content-negotiation pipeline, so a handler can declare `consumes = "text/csv"` and receive a typed `List<CreateOrderRequest>` parsed incrementally, rather than accepting a raw String and parsing manually in every controller.
+**What does the custom CSV `HttpMessageConverter` give you over reading a String body?** It plugs CSV into the normal content-negotiation pipeline, so a handler can declare `consumes = "text/csv"` and receive a typed `List<CreateOrderRequest>` parsed line by line (the list still holds every row), rather than accepting a raw String and parsing manually in every controller.
 
 **How does Spring bound multipart memory usage?** With `file-size-threshold`, small files stay in memory and larger ones are streamed to a temp directory; `max-file-size`/`max-request-size` reject oversized uploads before fully buffering them, preventing heap exhaustion from hostile or accidental large files.
 

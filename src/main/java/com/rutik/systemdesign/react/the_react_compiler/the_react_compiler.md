@@ -154,7 +154,7 @@ The Rules of Hooks force the left shape on you. The compiler is not bound by the
 sequenceDiagram
     autonumber
     participant R as Render pass 2
-    participant C as Cache array of 6 slots
+    participant C as Cache array of 5 slots
     participant F as filterRows
     R->>C: read slots 0 and 1, compare against todos and filter
     C-->>R: both identical to the last commit
@@ -239,7 +239,7 @@ the compiler emits, in readable form:
 import { c as _c } from "react/compiler-runtime";
 
 function TodoList(t0) {
-  const $ = _c(6);                       // 6 cache slots on this fiber, one array
+  const $ = _c(5);                       // 5 cache slots on this fiber, one array
   const { todos, filter } = t0;
 
   let t1;
@@ -266,14 +266,14 @@ function TodoList(t0) {
 function _temp(id) { return select(id); }   // hoisted: it closes over nothing
 ```
 
-Three things are worth recognising in a bundle. `_c(n)` is the imported alias of **`useMemoCache`**, a real hook that allocates an `n`-length array on the [fiber](../fiber_and_reconciliation/fiber_and_reconciliation.md) and returns the same array on every render — so cache lifetime is exactly component-instance lifetime, and unmounting frees it. Dependencies and results share one flat array, which is why 4 memoized values cost 6 slots rather than 4 closures. And the callback was **hoisted out of the component entirely**, because it captured nothing render-dependent, which is strictly better than the `useCallback` you would have written.
+Three things are worth recognising in a bundle. `_c(n)` is the imported alias of **`useMemoCache`**, a real hook that allocates an `n`-length array on the [fiber](../fiber_and_reconciliation/fiber_and_reconciliation.md) and returns the same array on every render — so cache lifetime is exactly component-instance lifetime, and unmounting frees it. Dependencies and results share one flat array, which is why 2 memoized values with 3 dependencies cost 5 slots rather than 2 closures. And the callback was **hoisted out of the component entirely**, because it captured nothing render-dependent, which is strictly better than the `useCallback` you would have written.
 
 ### 6.3 The sentinel
 
 A value with no reactive inputs needs no comparison, only a "have I computed this yet" test. That is what the sentinel is for.
 
 ```js
-const $ = _c(2);
+const $ = _c(1);
 let config;
 if ($[0] === Symbol.for("react.memo_cache_sentinel")) {
   config = { locale: "en-GB", currency: "GBP" };   // constant, computed once ever
@@ -313,9 +313,9 @@ This is the capability that has no manual equivalent.
 
 ```tsx
 // You cannot write this by hand. The Rules of Hooks require useMemo to be called
-// unconditionally, so the 18 ms projection runs even when the table is on screen.
+// unconditionally, so new points cost the 18 ms even when the table is on screen.
 function Chart({ points, mode }: { points: Point[]; mode: "chart" | "table" }) {
-  const projected = useMemo(() => project(points), [points]);   // 18 ms, always
+  const projected = useMemo(() => project(points), [points]);   // 18 ms per new points, always
   return mode === "chart" ? <Canvas data={projected} /> : <Table rows={points} />;
 }
 ```
@@ -324,7 +324,7 @@ Delete the `useMemo` and let the compiler have it, and the cache check lands ins
 
 ```js
 function Chart(t0) {
-  const $ = _c(5);
+  const $ = _c(2);
   const { points, mode } = t0;
   let t1;
   if (mode === "chart") {
@@ -583,7 +583,7 @@ Two facts make the catalogue usable. A bail-out is per function, so one violatio
 
 **Meta's own rollout.** The compiler shipped on Instagram web and the Quest Store before 1.0, and the published figures — up to 12% faster loads and about 2.5x on some interactions — come from surfaces with hundreds of engineers who had already hand-optimized the hot paths. The interesting part is that the wins were largest where nobody had bothered to memoize, not where they had.
 
-**The dashboard where the win was conditional, not incremental.** A financial console rendered 9 widgets, 6 of them behind tabs. Every render projected all 9 datasets because the projections sat in unconditional `useMemo` calls. After compiling, the 6 hidden projections moved inside their branches and stopped running: a tab switch went from 240 ms to 61 ms, and the removed work was 100% of the difference — reference stability contributed nothing measurable.
+**The dashboard where the win was conditional, not incremental.** A financial console rendered 9 widgets, 6 of them behind tabs. A tab switch loaded fresh datasets, and all 9 were projected again because the projections sat in unconditional `useMemo` calls. After compiling, the 6 hidden projections moved inside their branches and stopped running: a tab switch went from 240 ms to 61 ms, and the removed work was 100% of the difference — reference stability contributed nothing measurable.
 
 **The component that was already broken.** A media library bailed out on exactly one component after enabling the plugin. The lint rule pointed at a `props.items.sort()` call — an in-place sort of a prop array. The team had a two-year-old intermittent bug where the parent's list order changed for no reason; the compiler found it as a side effect of refusing to compile it.
 
@@ -724,7 +724,7 @@ The opt-out is deliberately the uglier name. Each occurrence marks an un-triaged
 **Q: What does the compiled output look like in a bundle?**
 **Short:** A cache array allocated by _c(n) sits at the top of every compiled function, holding both dependency copies and memoized results in one flat list of slots.
 
-`_c` is the imported alias of `useMemoCache`, a genuine hook that allocates the array on the fiber and returns the identical array each render. Four memoized values typically occupy six slots, since dependencies share the array with results.
+`_c` is the imported alias of `useMemoCache`, a genuine hook that allocates the array on the fiber and returns the identical array each render. Two memoized values with three dependencies occupy five slots, since dependencies share the array with results.
 
 Around each value the compiler emits `if ($[0] !== dep) { compute; store } else { read }`. Callbacks capturing nothing render-dependent are hoisted out of the component entirely, which beats the `useCallback` you would have written.
 
@@ -855,11 +855,11 @@ function StockTable({ items, sortKey, filter }: Props) {
   // 2. Written during render, read by an effect elsewhere. Render is not pure.
   lastRenderedCount.current = items.length;
 
-  // 3. The unconditional useMemo the team added. It runs on both branches, so the
-  //    26 ms grouping is paid even when the flat view is showing.
-  const grouped = useMemo(() => groupByLocation(items), [items]);
-
   const visible = items.filter((i) => i.sku.includes(filter));   // 45 ms
+
+  // 3. The unconditional useMemo the team added. `visible` is a new array on every
+  //    render, so the 26 ms grouping is paid each time, even when the flat view shows.
+  const grouped = useMemo(() => groupByLocation(visible), [visible]);
   return filter.length > 0
     ? <FlatRows rows={visible} />
     : <GroupedRows groups={grouped} />;

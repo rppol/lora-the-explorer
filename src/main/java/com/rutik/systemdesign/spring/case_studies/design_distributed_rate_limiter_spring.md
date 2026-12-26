@@ -120,7 +120,7 @@ The script is the heart of the design. It must be atomic: check tokens, refill b
 time, decrement, and return — all as one unit.
 
 ```lua
--- KEYS[1]: rate-limit key (e.g. "rl:user:42:search")
+-- KEYS[1]: rate-limit key (e.g. "rl:user:42:/api/v1/search")
 -- ARGV[1]: refill rate (tokens per second, float)
 -- ARGV[2]: bucket capacity (max tokens, float)
 -- ARGV[3]: requested tokens (usually 1)
@@ -244,8 +244,15 @@ public class RedisRateLimiter {
 
     private final StringRedisTemplate redisTemplate;
 
-    public RedisRateLimiter(StringRedisTemplate redisTemplate) {
+    private final LocalFallbackRateLimiter localFallback;
+    private final int podCount;
+
+    public RedisRateLimiter(StringRedisTemplate redisTemplate,
+                            LocalFallbackRateLimiter localFallback,
+                            @Value("${rate-limit.pod-count}") int podCount) {
         this.redisTemplate = redisTemplate;
+        this.localFallback = localFallback;
+        this.podCount = podCount;
     }
 
     public RateLimitResult tryAcquire(String key, double tokensPerSecond, double capacity) {
@@ -262,11 +269,12 @@ public class RedisRateLimiter {
             long resetAt      = result.get(2);
             return new RateLimitResult(allowed, remaining, resetAt);
         } catch (RedisConnectionFailureException | QueryTimeoutException e) {
-            // Fail-open: log and allow through; local fallback kicks in.
+            // Fail-open: log, then limit per pod with a share of the global limit (§5, Decision 3).
             // A Lettuce command timeout surfaces as QueryTimeoutException, not as a
             // connection failure, so catching only the first misses a hung Redis.
             log.warn("Redis unreachable for rate limiting key={}", key, e);
-            return RateLimitResult.allowed(capacity);
+            return localFallback.tryAcquire(
+                key, tokensPerSecond / podCount, Math.max(1, capacity / podCount));
         }
     }
 }
@@ -301,7 +309,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         RateLimitConfig config = props.configFor(path);
 
-        String redisKey = "rl:" + clientKey + ":" + path;
+        String redisKey = "rl:" + clientKey + ":" + config.group();   // /export/1 and /export/2 share it
         RateLimitResult result = rateLimiter.tryAcquire(
             redisKey, config.tokensPerSecond(), config.capacity());
 
@@ -362,10 +370,10 @@ public record RateLimitProperties(
     public RateLimitConfig configFor(String path) {
         return endpoints.entrySet().stream()
             .filter(e -> path.startsWith(e.getKey()))
-            .map(Map.Entry::getValue)
-            .map(c -> new RateLimitConfig(c.tokensPerSecond(), c.capacity()))
+            .map(e -> new RateLimitConfig(
+                e.getKey(), e.getValue().tokensPerSecond(), e.getValue().capacity()))
             .findFirst()
-            .orElse(new RateLimitConfig(defaultTokensPerSecond, defaultCapacity));
+            .orElse(new RateLimitConfig("default", defaultTokensPerSecond, defaultCapacity));
     }
 
     public record EndpointConfig(double tokensPerSecond, double capacity) {}
@@ -374,12 +382,13 @@ public record RateLimitProperties(
 
 ```yaml
 rate-limit:
-  default-tokens-per-second: 10.0
-  default-capacity: 60.0
+  pod-count: 20
+  default-tokens-per-second: 1.67   # 100 per minute
+  default-capacity: 100.0
   endpoints:
     "/api/v1/search":
-      tokens-per-second: 2.0
-      capacity: 10.0
+      tokens-per-second: 10.0
+      capacity: 20.0
     "/api/v1/export":
       tokens-per-second: 0.016   # 1 per minute
       capacity: 1.0
@@ -423,7 +432,7 @@ flowing at the cost of potential overload. A hybrid approach uses an in-process 
 ```java
 // During Redis outage: use local per-pod limit (divide global limit by pod count)
 if (redisException) {
-    return localFallback.tryAcquire(key, config.tokensPerSecond() / podCount, config.capacity());
+    return localFallback.tryAcquire(key, tokensPerSecond / podCount, Math.max(1, capacity / podCount));
 }
 ```
 
@@ -440,7 +449,7 @@ deployments, `GatewayFilter` with `ReactiveRedisTemplate` is preferred.
 
 ### Decision 5: Key Structure
 
-Key format: `rl:{clientType}:{clientId}:{normalizedPath}` — e.g., `rl:user:42:/api/v1/search`.
+Key format: `rl:{clientType}:{clientId}:{endpointGroup}` — e.g., `rl:user:42:/api/v1/search`.
 Including the path enables per-endpoint limits without multiple keys per client.
 The TTL auto-expiry prevents memory leaks for inactive clients.
 
@@ -524,9 +533,10 @@ use local fallback. This stops the latency bleed to application requests within 
 the configured 1 req/min limit.
 
 **Diagnosis:**
-1. Check `rate-limit.endpoints` in ConfigServer: confirm the path prefix matches the actual request
-   URI exactly (e.g., `/api/v1/export` vs `/api/v1/export/csv`).
-2. Verify Redis key contains the correct path segment: `redis-cli KEYS "rl:*export*"`.
+1. Check `rate-limit.endpoints` in ConfigServer: confirm that a configured prefix covers the request
+   URI (`/api/v1/export` covers `/api/v1/export/csv`). A path without a match gets the default limit.
+2. Verify that the client's Redis key ends with the endpoint group, not with `default`:
+   `redis-cli --scan --pattern "rl:user:42:*"`.
 3. Check `HGETALL rl:user:42:/api/v1/export` — if `tokens` is always near `capacity`, the refill
    rate may be wrong.
 4. Confirm `DefaultRedisScript` SHA1 is being reused (not re-sent per request): check
@@ -534,8 +544,8 @@ the configured 1 req/min limit.
 
 **Mitigation:** Add a stricter `defaultCapacity=1` override while debugging.
 
-**Resolution:** Normalize request URI before key construction (strip query string and path
-parameters); confirm `configFor(path)` prefix matching covers all sub-paths.
+**Resolution:** Build the key from the endpoint group that `configFor(path)` returns, never from the
+raw URI; confirm that its prefix matching covers all sub-paths.
 
 ---
 
@@ -590,9 +600,9 @@ of window boundaries.
 
 **Pitfall 2: X-Forwarded-For Spoofing for IP-Based Limits (API platform, 2021)**
 The rate limiter used `request.getHeader("X-Forwarded-For")` for IP identification. Clients
-behind a proxy can set this header arbitrarily. An attacker sent `X-Forwarded-For: 1.1.1.1`
-(a public DNS IP) and bypassed their own IP limit, sharing the quota of all legitimate 1.1.1.1
-traffic (zero, since Cloudflare's IP doesn't send API calls). Impact: one client exceeded API
+behind a proxy can set this header arbitrarily. An attacker sent a new made-up address in
+`X-Forwarded-For` each time the previous one ran out of tokens, so every address opened a fresh
+bucket. Impact: one client exceeded API
 quota 50× without being rate-limited for 72 hours. Fix: only trust `X-Forwarded-For` from known
 load-balancer IPs; extract the rightmost untrusted IP from the header chain.
 
@@ -601,7 +611,7 @@ load-balancer IPs; extract the rightmost untrusted IP from the header chain.
 **Pitfall 3: Clock Skew Between Pods and Redis (microservices platform, 2022)**
 The Lua script's `now` argument was generated by the application pod via `System.currentTimeMillis()`.
 Two pods with a 500 ms NTP clock skew computed different elapsed times since last refill. One pod
-always refilled 0.5 × `rate` tokens more than the other, allowing that pod's clients 5% more
+always refilled 0.5 × `rate` tokens more than the other, allowing that pod's clients 8% more
 requests. Over 24 hours, select clients consistently received 108 req/s against a 100 req/s limit.
 Fix: call `redis.call("TIME")` inside the script (§4.1 does). There is exactly one clock in the
 system then, and it is the one the bucket state was written against. The old objection — that
@@ -623,12 +633,11 @@ over one shared connection, which is what it was designed for and needs no pool 
 ---
 
 **Pitfall 5: Per-Path Key Including Query Parameters (API gateway, 2022)**
-The `RateLimitKeyResolver` included the full `request.getRequestURI()` including query string
-in the key. `/api/v1/search?q=foo` and `/api/v1/search?q=bar` became separate Redis keys with
+The filter built the key from `request.getRequestURI()` plus `request.getQueryString()`. `/api/v1/search?q=foo` and `/api/v1/search?q=bar` became separate Redis keys with
 separate buckets. Each unique search query got its own full quota. 1,000 unique search terms
 per user effectively multiplied the rate limit by 1,000. Redis key count grew to 8 million in
-48 hours (800 MB). Fix: normalize the key to path only; append endpoint group (e.g., "search")
-not the full URI.
+48 hours (800 MB). Fix: put the endpoint group (e.g., `/api/v1/search`) in the key, not the
+full URI and never the query string.
 
 ---
 
@@ -716,14 +725,14 @@ limit (global limit / pod count). This gives approximate rate limiting during Re
 blocking all traffic. Wrap the Redis call with a Resilience4j circuit breaker so the system stops
 calling Redis on every request after N consecutive failures, reducing latency overhead.
 
-**Q: Why is the Redis key structure `rl:{clientType}:{clientId}:{normalizedPath}` rather than just `{apiKey}`?**
-**Short:** Per-endpoint keys allow different limits per resource, the client type prevents collisions, and the normalized path stops key explosion.
+**Q: Why is the Redis key structure `rl:{clientType}:{clientId}:{endpointGroup}` rather than just `{apiKey}`?**
+**Short:** Per-endpoint keys allow different limits per resource, the client type prevents collisions, and the endpoint group stops key explosion.
 
 A single key per client would apply the same bucket across all endpoints. Per-endpoint keys allow
 different limits for different resource types (e.g., 1 req/min for exports, 100 req/min for reads).
 Including the client type (`apikey` vs `user` vs `ip`) prevents cross-type collisions and enables
-different rate-limit policies per authentication level. Normalizing the path (stripping query
-strings) prevents an explosion of keys from unique query parameters.
+different rate-limit policies per authentication level. Using the endpoint group (the configured
+path prefix) prevents an explosion of keys from path IDs and unique query parameters.
 
 **Q: How does `DefaultRedisScript` avoid re-sending the Lua script on every call?**
 **Short:** It sends EVALSHA with the script's SHA1 digest and falls back to EVAL only when Redis answers NOSCRIPT.

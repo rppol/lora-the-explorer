@@ -864,7 +864,7 @@ scaling need to actually distribute. They adopted Spring Modulith (Boot 4.1).
 **Broken → fixed (the inline email in the order transaction + internal coupling):**
 
 ```java
-// BROKEN: notification reached into order internals AND email sent inline in the
+// BROKEN: order reaches into notification internals AND email sent inline in the
 // order transaction -> a slow/failing SMTP call rolled back the *order*, and a
 // pod restart between commit and a later async send dropped the email.
 @Service
@@ -904,8 +904,8 @@ class ConfirmationEmailListener {
   transaction to an after-commit async listener; a failing SMTP server no longer rolls
   back orders.
 - Confirmation emails lost on pod restarts (a recurring support complaint) went to
-  **zero** after enabling the event publication registry — unfinished sends replay on
-  startup.
+  **zero** after enabling the event publication registry — the scheduled job sends
+  unfinished ones again.
 - When `payment` later needed independent scaling for a promo event, its already-clean
   boundary and externalized events let it be extracted to a service in days, not weeks —
   the modular-first investment paid off.

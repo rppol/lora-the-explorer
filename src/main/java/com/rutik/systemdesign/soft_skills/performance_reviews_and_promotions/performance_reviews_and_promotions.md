@@ -69,7 +69,7 @@ first kind and needs to be rewritten as the second.
   trace and being talked out of something leaves no ticket.
 - **Promotion is a lagging indicator.** You are promoted for work you have already, visibly,
   been doing at the next level — not for potential, and not for a plan to start doing it.
-- **A "no" has exactly three real causes**, and they require different responses; assuming
+- **A "no" usually has one of three causes**, and they require different responses; assuming
   the wrong one wastes a year (§6.7).
 - **Calibration compares packets, not people.** A stronger case, better written, with named
   corroborators, beats a genuinely stronger year that was never written down.
@@ -405,7 +405,7 @@ closing, instead of guessing.
 
 ### 6.7 Being told no
 
-A "not yet" has exactly three real causes, and most people assume the first one when it
+A "not yet" usually has one of three real causes, and most people assume the first one when it
 was actually the third:
 
 1. **Not yet operating at the level.** The work genuinely doesn't show next-level scope

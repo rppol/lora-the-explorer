@@ -191,8 +191,8 @@ flowchart LR
     class order,guard ok
 ```
 
-The second diagram is the finding. The three causes do not sit side by side. Two of them feed
-each other through the declaration files, and the third one doubles the cost of every
+The second diagram is the finding. The three causes do not sit side by side. Two of them meet
+in `packages/data`, whose hooks call `t()` and export inferred types, and the third one doubles the cost of every
 comparison that touches a React type.
 
 ```mermaid
@@ -220,7 +220,7 @@ flowchart LR
 **Cause A** is a recursive conditional type that turns a 9,400-key translation file into a
 union of dotted paths. Every `t("billing.invoice.title")` call relates a string literal to it.
 **Cause C** is 212 exported hooks with no return annotations. Declaration emit must print each
-inferred type, and those types contain cause A's expansion. **Cause B** is two versions of
+inferred type in full, with its import paths. **Cause B** is two versions of
 `@types/react`. A `ReactNode` from one copy and a `ReactNode` from the other are different
 types with the same shape, so every comparison between them is a full structural walk instead
 of an identity check.
@@ -567,10 +567,10 @@ export function useInvoices(filter: InvoiceFilter) {
 
 No return annotation. With `composite: true`, the project must emit `hooks.d.ts`, so the
 emitter asks the checker for the full inferred type of each hook: a `UseQueryResult` of a
-mapped row type, spelled out with every import path the checker can find. Before the cause-A
-fix, those rows also carried the `TKey` union, because `t` was generic over it. The analyzer's
-"used in 1912 places" note is the emitter writing the same import path 1,912 times. Nine
-dependent projects then parse and check a 3.8 MB declaration file.
+mapped row type, spelled out with every import path the checker can find. The row's
+`label` is a plain `string`, because `t` returns one, so the `TKey` union does not reach the
+file. The analyzer's "used in 1912 places" note is the emitter writing the same import path
+1,912 times. Nine dependent projects then parse and check a 3.8 MB declaration file.
 
 The fix is the one the TypeScript wiki lists under "Using Type Annotations", enforced by the
 compiler so it cannot drift back.
@@ -629,8 +629,8 @@ each:
 | A, B and C together | 118 s | 724 s |
 
 The single savings add to 813 seconds. Removing all three saves 724. The 89-second gap is the
-interaction: cause A's expansion sat inside cause C's declarations, so each single run removed
-that shared cost and both rows count it. **When single-removal savings add to more than the
+interaction: C saves 83 seconds less once A and B are gone, and A saves 6 seconds less once B is
+gone. The single rows count that shared time twice. **When single-removal savings add to more than the
 joint saving, the causes multiply.** When they add to less, a fix only helps after another fix
 has landed. Either result tells you something a guess cannot.
 
@@ -642,9 +642,9 @@ The landing order was B, then A, then C:
 | A: generated key interface | 3 | 295 s | 465 s | 155 |
 | C: annotations plus `isolatedDeclarations` | 4 | 118 s | 177 s | 44 |
 
-C saved 260 seconds alone and 177 seconds after A. Ranking by single-removal savings would put
-C second at 65 seconds per day. Measured in the order it actually landed, it is a distant third.
-It still shipped, because 177 seconds was the difference between 4m 55s and the 3-minute budget,
+C saved 260 seconds alone and 177 seconds after A. Ranking by seconds saved alone would put
+C second. Per day of work it is third, at 65 alone and 44 in the order it actually landed.
+It still shipped, because after A the build was at 4m 55s, 115 seconds over the 3-minute budget,
 and because it made the next emit regression a compile error.
 
 ---
@@ -894,8 +894,8 @@ depends on every other one and the split buys no parallelism.
 **Q: Why do single-removal savings add to more than the joint saving, and what does that tell you?**
 **Short:** The causes share cost, so each single removal also removes the shared part and both rows count it; the gap measures the interaction.
 
-Here A's union sat inside C's emitted declarations. Removing A alone removed that shared cost,
-and so did removing C alone, so 471 plus 260 counts it twice. The gap was 89 seconds. If the
+Here C saved 260 seconds alone but 177 once A and B were gone, and A saved 471 alone but 465 once B
+was gone. Adding the single numbers counts those 83 and 6 seconds twice. The gap was 89 seconds. If the
 single savings add to less than the joint saving, the reverse is true: one fix only pays after
 another has landed. Either way, you cannot plan with single numbers. Measure in the order you will
 land the fixes and report marginal savings.

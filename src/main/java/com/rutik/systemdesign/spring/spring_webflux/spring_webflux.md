@@ -231,7 +231,7 @@ Thread-3: [req3]-------WAITING-------> File read completes
 ...
 Thread-200: [req200]---WAITING------>
                                        Event Loop Thread-1:
-[req201] REJECTED (queue full)            -> accepts req1 connection
+[req201] waits for a thread               -> accepts req1 connection
                                           -> registers DB I/O with OS
                                           -> immediately accepts req2
                                           -> registers HTTP I/O with OS
@@ -650,7 +650,7 @@ public Report report() {
 
 // FIXED: bound the fan-out yourself. Do NOT pool virtual threads — use a Semaphore,
 // sized against the pool, and fail fast instead of queueing 30 seconds of latency.
-private final Semaphore dbPermits = new Semaphore(20);
+private final Semaphore dbPermits = new Semaphore(10);   // = maximumPoolSize
 
 @GetMapping("/report")
 public Report report() throws InterruptedException {
@@ -1082,46 +1082,34 @@ public class CheckoutController {
     }
 
     private Mono<OrderConfirmation> processCheckout(CheckoutRequest request, String userId) {
+        // A failed check becomes an error signal, and Mono.zip cancels the other calls on an error
         Mono<InventoryResult> inventory = inventoryClient
             .validate(request.getItems())
-            .timeout(Duration.ofMillis(600))
-            .retryWhen(Retry.backoff(2, Duration.ofMillis(50)));
+            .timeout(Duration.ofMillis(200))                       // one try
+            .retryWhen(Retry.backoff(2, Duration.ofMillis(50)))    // up to 3 tries
+            .timeout(Duration.ofMillis(600))                       // all tries together
+            .flatMap(inv -> inv.isAvailable() ? Mono.just(inv) : Mono.error(
+                new ValidationException("Items out of stock: " + inv.getUnavailableItems())));
 
         Mono<PaymentResult> payment = paymentClient
             .validate(request.getPaymentMethod())
-            .timeout(Duration.ofMillis(600));
+            .timeout(Duration.ofMillis(600))
+            .flatMap(pay -> pay.isValid() ? Mono.just(pay) : Mono.error(
+                new ValidationException("Payment method declined: " + pay.getReason())));
 
         Mono<FraudResult> fraud = fraudClient
             .check(userId, request.getTotalAmount())
-            .timeout(Duration.ofMillis(600));
+            .timeout(Duration.ofMillis(600))
+            .flatMap(fr -> fr.isFlagged()
+                ? Mono.error(new ValidationException("Order flagged for review")) : Mono.just(fr));
 
         Mono<ShippingAddress> address = addressClient
             .getDefault(userId)
             .timeout(Duration.ofMillis(400));
 
         return Mono.zip(inventory, payment, fraud, address)
-            .flatMap(tuple -> {
-                InventoryResult inv = tuple.getT1();
-                PaymentResult pay = tuple.getT2();
-                FraudResult fr = tuple.getT3();
-                ShippingAddress addr = tuple.getT4();
-
-                if (!inv.isAvailable()) {
-                    return Mono.error(new ValidationException(
-                        "Items out of stock: " + inv.getUnavailableItems()));
-                }
-                if (!pay.isValid()) {
-                    return Mono.error(new ValidationException(
-                        "Payment method declined: " + pay.getReason()));
-                }
-                if (fr.isFlagged()) {
-                    return Mono.error(new ValidationException(
-                        "Order flagged for review"));
-                }
-
-                return orderRepository.save(
-                    Order.from(request, userId, addr));
-            })
+            .flatMap(tuple -> orderRepository.save(
+                Order.from(request, userId, tuple.getT4())))
             .map(order -> new OrderConfirmation(order.getId(),
                 order.getEstimatedDelivery()));
     }
@@ -1143,9 +1131,9 @@ at 5K req/sec:
 ```
 
 **Key lessons:**
-- `Mono.zip` is the single most impactful pattern: it cut latency by converting 4 sequential 150ms calls (600ms) into 4 concurrent calls (~180ms = the slowest single call)
+- `Mono.zip` is the single most impactful pattern: it cut the median latency from 180ms (4 calls, one after the other) to 120ms (4 concurrent calls = the slowest single call)
 - Setting individual timeouts on each client call prevents one slow downstream service from holding the overall 750ms budget
-- The fraud service occasionally spikes to 800ms; the per-call 600ms timeout with a 2-attempt retry on the inventory service (which had transient failures) was tuned separately from the overall checkout timeout
+- The fraud service occasionally spikes to 800ms; the per-call 600ms timeout was tuned separately from the overall checkout timeout. The inventory service had transient failures, so it gets 200ms per try and up to 2 retries, all inside its 600ms
 - Thread count reduction from 1,000 to 16 reduced JVM heap pressure substantially, which in turn reduced GC pause frequency and improved tail latency
 - The `ServerWebExchange.getPrincipal()` pattern for accessing the authenticated user in WebFlux replaced `SecurityContextHolder.getContext().getAuthentication()` — the reactive security context propagation was the most complex migration aspect
 
@@ -1157,12 +1145,17 @@ at 5K req/sec:
 
 ```java
 // BROKEN: flatMap at its default 256 concurrency, fed from a fully materialised list
+List<ConsumerRecord<String, Event>> kafkaRecords = readBacklog();   // everything in heap
 Flux.fromIterable(kafkaRecords)
     .flatMap(record -> enrichmentClient.enrich(record))  // no explicit concurrency/prefetch
     .subscribe(enriched -> repo.save(enriched));
 
-// FIX: flatMap with concurrency cap and bounded prefetch
-Flux.fromIterable(kafkaRecords)
+// FIX: poll only on demand, and flatMap with concurrency cap and bounded prefetch.
+// The backlog stays in Kafka; heap holds one poll and 8 calls in flight.
+Flux.<ConsumerRecords<String, Event>>generate(
+        sink -> sink.next(consumer.poll(Duration.ofMillis(500))))
+    .subscribeOn(Schedulers.newSingle("kafka-poll"))   // KafkaConsumer is not thread-safe
+    .flatMapIterable(records -> records, 1)
     .flatMap(
         record -> enrichmentClient.enrich(record),
         8,     // max 8 concurrent inner subscriptions

@@ -653,8 +653,8 @@ GraalVM 25 finished consolidating the metadata format into a single `reachabilit
 ### Payment-webhook handler on AWS Lambda: JVM→native
 
 **Problem.** A Spring Boot 3 webhook handler ran on AWS Lambda (Java 17 JVM). Cold
-starts were 3–5 s, blowing the payment provider's 10 s webhook timeout during
-scale-out and forcing expensive provisioned concurrency to keep instances warm. The
+starts were 3–5 s, taking up to half of the payment provider's 10 s webhook timeout
+during scale-out and forcing expensive provisioned concurrency to keep instances warm. The
 function is short-lived and bursty — the worst case for JVM warmup.
 
 **Requirements.**
@@ -703,7 +703,8 @@ class WebhookHints {}
 **Outcomes (measured).**
 - Cold start: **~3.5 s → ~120 ms** — comfortably inside the 10 s webhook timeout
   without provisioned concurrency, which was removed.
-- Memory per invocation: **~256 MB → ~90 MB**, lowering Lambda cost per call.
+- Memory setting: **256 MB → 128 MB**, the smallest that Lambda offers (the image uses
+  ~90 MB), lowering Lambda cost per call.
 - The `Dispute` deserialization bug was caught by `nativeTest` in CI rather than by
   a failed production webhook (which would have meant a missed dispute deadline).
 - Steady-state per-request latency was unchanged in practice — the function does one
@@ -720,11 +721,11 @@ wins multiply rather than add:
 
 "You are charged for a rectangle — memory on one side, wall-clock on the other — and
 native shrinks both sides at once." That is why native's payoff on FaaS is larger than
-either the 29x startup number or the 2.8x memory number suggests on its own.
+either the 29x startup number or the 2x memory number suggests on its own.
 
 | Symbol | What it is |
 |--------|------------|
-| `memory_GB` | Configured Lambda memory, not memory used. `256 MB` before, `90 MB` measured after |
+| `memory_GB` | Configured Lambda memory, not memory used. `256 MB` before, `128 MB` after |
 | `billed_duration_seconds` | Wall clock including cold start — the JVM's 3.5 s was billed |
 | `timeout` | The webhook's 10 s deadline; a cold start eating it means a failed delivery |
 | `cold_start_headroom` | Seconds left for real work after the runtime finishes starting |
@@ -734,9 +735,10 @@ either the 29x startup number or the 2.8x memory number suggests on its own.
 
 ```
   cold start          3.5 s  ->  0.120 s          =  29.2x faster
-  memory              256 MB ->  90 MB            =   2.84x smaller
+  memory setting      256 MB -> 128 MB            =   2.0x smaller
                                                     ---------------
-  cost rectangle      shrinks by 29.2 x 2.84      =  ~83x on a cold invocation
+  cost of the start   shrinks by 29.2 x 2.0       =  ~58x
+  with 100 ms of work 3.6 s  ->  0.220 s, x 2.0   =  ~33x on a cold invocation
 
   headroom inside the 10 s webhook timeout
     JVM      10 - 3.5   = 6.5 s left for work   (65% of budget survives)

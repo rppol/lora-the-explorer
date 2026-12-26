@@ -34,7 +34,7 @@ Virtual memory, page faults and how the kernel counts RSS are covered in [memory
 
 **One-line analogy.** A Rust service is a warehouse where every pallet leaves the floor the moment its order ships. The floor space is leased from a landlord (the kernel), and the warehouse manager (the allocator) keeps the lease on empty floor in case more pallets arrive. The lease bill is RSS, not the pallet count.
 
-**Mental model.** Draw three nested boxes. The inner box is live allocations: the bytes your types own at this instant. The middle box is allocator-held memory: the live bytes plus the free chunks the allocator keeps for reuse. The outer box is RSS: the middle box plus stacks, the binary, and any memory that never went through the allocator. A heap profiler such as dhat measures the inner box. The cgroup measures the outer box. The OOM killer acts on the outer box.
+**Mental model.** Draw three nested boxes. The inner box is live allocations: the bytes your types own at this instant. The middle box is allocator-held memory: the live bytes plus the free chunks the allocator keeps for reuse. The outer box is RSS: every resident page of the middle box, plus the touched stack pages, the binary, and any memory that never went through the allocator. A heap profiler such as dhat measures the inner box. The cgroup measures the outer box. The OOM killer acts on the outer box.
 
 **Why it matters.** Rust teams often assume that "no GC" means "memory equals what I hold". That assumption fails in two ways in production. The first is the unbounded queue: a channel with no capacity absorbs a downstream stall until the pod dies. The second is the RSS that climbs over days with no leak: glibc arenas fragment under a multi-threaded allocation pattern. Neither shows up in a unit test.
 
@@ -186,7 +186,7 @@ glibc gives each thread an arena so threads do not contend on one lock. On 64-bi
 Three rules make RSS stay high:
 
 - **A free goes back to the arena that allocated the chunk.** Tokio moves tasks between worker threads. A buffer allocated on thread 3 and dropped on thread 17 goes back to thread 3's arena. Arenas fill with free chunks that their own thread does not reuse soon.
-- **Only the top of a heap is returned.** glibc trims a heap when the free space at its top exceeds the trim threshold (128 KiB default). One live 100-byte allocation near the top of a 64 MiB heap pins every free page below it.
+- **In an arena, only the top of a heap is returned.** glibc trims a heap when the free space at its top exceeds the trim threshold (128 KiB default). One live 100-byte allocation near the top of a 64 MiB heap pins every free page below it.
 - **The mmap threshold moves up.** Allocations of 128 KiB and more start out as separate `mmap` regions, which go back to the kernel on free. When a block between the threshold and 32 MiB is freed, glibc raises the threshold to that size. After the service frees one 1 MiB buffer, later 1 MiB buffers come from arenas instead of `mmap`, and they stay in the arenas.
 
 The fix that changes no code is to cap the arenas:
@@ -278,7 +278,7 @@ fn main() {
 }
 ```
 
-`realloc` is not overridden, so the trait's default implementation calls this `alloc` and `dealloc`, and the counters stay correct. `Relaxed` is enough because the counters are statistics, not synchronization. Export `LIVE` as a gauge. Alert on `RSS - LIVE`, the allocator-retention line, as well as on RSS.
+`realloc` is not overridden, so the trait's default implementation calls this `alloc` and `dealloc`, and the counters stay correct. `Relaxed` is enough because the counters are statistics, not synchronization. Export `LIVE` as a gauge. Alert on `RSS - LIVE` as well as on RSS. That gap is mostly allocator retention, plus the binary, touched stacks and memory outside the allocator.
 
 ### 6.5 Allocation failure, and what it does not cover
 
@@ -364,7 +364,7 @@ pub fn admit(sem: &Arc<Semaphore>, content_length: usize) -> Option<OwnedSemapho
 }
 ```
 
-Hold the permit for as long as the body and anything decoded from it are alive. Drop the permit early and the budget counts bytes that are still in memory.
+Hold the permit for as long as the body and anything decoded from it are alive. Drop the permit early and the budget no longer counts bytes that are still in memory.
 
 ### 6.7 Leaks in safe Rust
 

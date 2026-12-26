@@ -1049,7 +1049,7 @@ meetings over five weeks with no resolution.
 **What went wrong first.** Every meeting ended with "let's think about it and revisit,"
 which felt like progress but was actually an unnamed decision-making bar — nobody had
 said whether this needed consensus (everyone genuinely agreeing) or just concurrence
-(nobody objecting), so the meetings kept restarting from the same open question instead of
+(most people fine with it), so the meetings kept restarting from the same open question instead of
 converging. Jordan was also functioning as both Driver (running the process) and, by
 default, sole decision-maker, without anyone having said so — which meant the two
 requesting teams treated every meeting as still open for their own preferred outcome to

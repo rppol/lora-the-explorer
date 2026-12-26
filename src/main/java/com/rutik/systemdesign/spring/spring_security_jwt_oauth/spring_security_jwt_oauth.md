@@ -864,7 +864,7 @@ Refresh token rotation means each use of a refresh token invalidates that token 
 
 **Q: How would you implement JWT revocation without a blacklist lookup on every request?**
 **Short:** Keep access tokens short-lived and rely on refresh token rotation with a compact blacklist instead.
-Several strategies: (1) Maintain short access token expiry (5–15 min) so the window of risk for stolen tokens is small; rely on refresh token rotation and a compact blacklist only for refresh tokens. (2) Store the user's token version (a counter) in the JWT claim and in the database; on token use, check if the JWT version matches the current version in the database — increment the version to invalidate all tokens. (3) Use opaque tokens for endpoints that require immediate revocation (e.g., privileged operations) and JWTs for low-risk endpoints.
+Several strategies: (1) Maintain short access token expiry (5–15 min) so the window of risk for stolen tokens is small; rely on refresh token rotation and a compact blacklist only for refresh tokens. (2) Store the user's token version (a counter) in the JWT claim and in the database; on token use, check if the JWT version matches the current version in the database — increment the version to invalidate all tokens. That is a lookup too, but of one small number per user, so a short in-process cache (for example 30 seconds) keeps it off most requests. (3) Use opaque tokens for endpoints that require immediate revocation (e.g., privileged operations) and JWTs for low-risk endpoints.
 
 **Q: Explain the alg:none vulnerability and how Spring Security protects against it.**
 **Short:** Attackers strip a token's signature and set alg to none; Spring's decoder rejects that algorithm outright.
@@ -968,9 +968,7 @@ flowchart TD
     as --> pod1
     as --> pod2
     as --> podn
-    pod1 --> rot
-    pod2 --> rot
-    podn --> rot
+    as -->|"refresh requests only"| rot
     rot --> redis
 
     class as frozen
@@ -992,7 +990,12 @@ public class ResourceServerConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(a -> a
                 .requestMatchers("/actuator/health").permitAll()
-                .anyRequest().authenticated())
+                // the tenant in the path must be the tenant in the token
+                .requestMatchers("/t/{tenant}/**").access((auth, request) -> new AuthorizationDecision(
+                    auth.get() instanceof JwtAuthenticationToken token
+                        && request.getVariables().get("tenant")
+                               .equals(token.getToken().getClaimAsString("tenant_id"))))
+                .anyRequest().denyAll())
             .oauth2ResourceServer(oauth -> oauth
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(converter())));
         return http.build();
@@ -1019,7 +1022,7 @@ spring:
           # JWKS cached 1h by the "jwks" cache below; rotated keys discovered on kid miss
 ```
 
-The decoder keeps the JWK Set in a Spring `Cache` named `jwks`, because the built-in in-memory cache holds it for only 5 minutes. Tenant isolation is enforced with a validator that asserts the `tenant_id` claim matches the routed tenant:
+The decoder keeps the JWK Set in a Spring `Cache` named `jwks`, because the built-in in-memory cache holds it for only 5 minutes. Tenant isolation has two parts. The validator below rejects a token with no `tenant_id` claim. It sees only the token, so the comparison with the routed tenant is the `/t/{tenant}/**` rule above:
 
 ```java
 @Bean
@@ -1130,7 +1133,7 @@ response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
 
 **Why is refresh-token rotation with a revocation list necessary?** Refresh tokens are long-lived and high-value. Single-use rotation issues a new refresh token on each use and revokes the old one; if a stolen token is replayed, the reuse is detected and the whole token family is revoked via the Redis revocation set, limiting blast radius.
 
-**How do you enforce tenant isolation with shared JWT infrastructure?** Embed a `tenant_id` claim in the token and add a custom `OAuth2TokenValidator` that rejects tokens whose tenant claim does not match the routed tenant. This prevents a valid token for tenant A from being replayed against tenant B's data.
+**How do you enforce tenant isolation with shared JWT infrastructure?** Embed a `tenant_id` claim in the token, require it with a custom `OAuth2TokenValidator`, and compare it with the routed tenant in an authorization rule. The validator cannot do the comparison, because it sees the token and not the request. This prevents a valid token for tenant A from being replayed against tenant B's data.
 
 **Why disable CSRF for this API but not for a cookie-based browser app?** CSRF protection guards against the browser auto-attaching credentials (cookies) to forged cross-site requests. A pure bearer-token API where the client explicitly sets the Authorization header is not vulnerable. Once you move the token into an HttpOnly cookie, CSRF protection must be re-enabled for the cookie-authenticated paths.
 

@@ -327,7 +327,7 @@ fn main() {
 ```
 
 Children own downward with `Rc`, and parents are reached upward with `Weak`. Dropping `root`
-frees it even though `leaf` still points at it. `upgrade()` then returns `None`, and the code
+drops the parent's value even though `leaf` still points at it. `upgrade()` then returns `None`, and the code
 must handle that case.
 
 ### 6.4 A cycle, measured

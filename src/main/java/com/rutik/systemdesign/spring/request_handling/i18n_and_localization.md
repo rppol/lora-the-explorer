@@ -94,7 +94,7 @@ uses a `LocaleContextResolver` and reads locale from the `ServerWebExchange`.
 
 | Implementation | Backing | Reload | Location | Use when |
 |----------------|---------|--------|----------|----------|
-| `ResourceBundleMessageSource` | `java.util.ResourceBundle` | No (cached per classloader for JVM life) | Classpath only | Default; bundles fixed at deploy (Boot's default) |
+| `ResourceBundleMessageSource` | `java.util.ResourceBundle` | Not by default (cached for JVM life; `cacheSeconds` re-checks changed classpath files) | Classpath only | Default; bundles fixed at deploy (Boot's default) |
 | `ReloadableResourceBundleMessageSource` | Spring `Resource` | Yes (`cacheSeconds`) | `classpath:`, `file:`, any `Resource` | Edit translations without restart; load from disk |
 | `StaticMessageSource` | In-memory map | n/a (programmatic) | none | Tests, dynamic registration |
 
@@ -210,7 +210,7 @@ spring:
     basename: messages,errors     # comma-separated bundle basenames
     encoding: UTF-8               # bundle file encoding (default UTF-8 in Boot)
     fallback-to-system-locale: false
-    cache-duration: 10s           # non-null makes it reloadable-like; null = forever
+    cache-duration: 10s           # re-check bundle files every 10 s; unset = cached forever
 ```
 
 To customize (e.g. reloadable from disk, use-code-as-default), define the bean:
@@ -438,9 +438,9 @@ thread-safety bug that historically corrupted concurrent statement generation.
 
 | Aspect | `ResourceBundleMessageSource` | `ReloadableResourceBundleMessageSource` |
 |--------|-------------------------------|------------------------------------------|
-| Reload without restart | No | Yes (`cacheSeconds`) |
+| Reload without restart | Not by default (`cacheSeconds` re-checks classpath files) | Yes (`cacheSeconds`) |
 | Load from filesystem | No (classpath only) | Yes (`file:` resources) |
-| Performance | Slightly faster (cached forever) | Reloads cost stat/parse per interval |
+| Performance | Slightly faster (cached forever by default) | Reloads cost stat/parse per interval |
 | Best for | Production where translations ship with the build | Editable translations, ops-tunable copy |
 
 ---
@@ -468,16 +468,16 @@ WebFlux pipelines.
 
 ## 10. Common Pitfalls
 
-### Pitfall 1: `LocaleChangeInterceptor` silently does nothing with the default resolver
+### Pitfall 1: `LocaleChangeInterceptor` fails with the default resolver
 
 `AcceptHeaderLocaleResolver` is read-only — its `setLocale` throws
 `UnsupportedOperationException`. Registering `LocaleChangeInterceptor` with it means
-`?lang=fr` cannot persist the choice.
+that every request with `?lang=fr` ends in a 500.
 
 **Broken:**
 ```java
 @Bean LocaleResolver localeResolver() {
-    return new AcceptHeaderLocaleResolver();   // BUG: setLocale throws; ?lang=fr no-op
+    return new AcceptHeaderLocaleResolver();   // BUG: setLocale throws on ?lang=fr
 }
 ```
 **Fixed:** use a mutable resolver.
@@ -531,7 +531,7 @@ Use the immutable `java.time.DateTimeFormatter`.
 | Component | Role |
 |-----------|------|
 | `MessageSource` | Resolves code + args + locale to a string; `ApplicationContext` implements it |
-| `ResourceBundleMessageSource` | Classpath bundles, cached for JVM life (Boot default) |
+| `ResourceBundleMessageSource` | Classpath bundles, cached for JVM life by default (Boot default) |
 | `ReloadableResourceBundleMessageSource` | Reloadable, filesystem-capable bundles |
 | `LocaleResolver` / `LocaleContextResolver` | Decide request locale (MVC / WebFlux) |
 | `LocaleChangeInterceptor` | Switch locale via `?lang=` parameter |
@@ -546,9 +546,9 @@ Use the immutable `java.time.DateTimeFormatter`.
 
 ## 12. Interview Questions with Answers
 
-**Q: Why does `?lang=fr` with `LocaleChangeInterceptor` sometimes have no effect?**
+**Q: Why does `?lang=fr` with `LocaleChangeInterceptor` fail under the default resolver?**
 **Short:** AcceptHeaderLocaleResolver is read-only, so LocaleChangeInterceptor cannot persist a locale change through it.
-Because the default `AcceptHeaderLocaleResolver` is read-only and its `setLocale` throws `UnsupportedOperationException`, so the interceptor cannot persist the change. `LocaleChangeInterceptor` calls `LocaleResolver.setLocale`, which only mutable resolvers (`SessionLocaleResolver`, `CookieLocaleResolver`) implement. Fix by registering a Cookie or Session resolver as the `LocaleResolver` bean so the switch is stored for subsequent requests.
+Because the default `AcceptHeaderLocaleResolver` is read-only and its `setLocale` throws `UnsupportedOperationException`, so the interceptor cannot persist the change and the request ends in a 500. `LocaleChangeInterceptor` calls `LocaleResolver.setLocale`, which only mutable resolvers (`SessionLocaleResolver`, `CookieLocaleResolver`) implement. Fix by registering a Cookie or Session resolver as the `LocaleResolver` bean so the switch is stored for subsequent requests.
 
 **Q: What is the `SimpleDateFormat` bug in a Spring app and how do you fix it?**
 **Short:** SimpleDateFormat is mutable and not thread-safe; replace it with the immutable, locale-aware DateTimeFormatter.
@@ -567,8 +567,8 @@ Move the text into `messages_xx.properties` keyed by a code, and have controller
 A single quote opens a quoted region in `java.text.MessageFormat`, so `L'utilisateur {0}` renders as the literal `Lutilisateur {0}` and the argument is never substituted. Spring runs a message through `MessageFormat` only when arguments are supplied. You must double the quote: `L''utilisateur {0}`, which yields `L'utilisateur Marie`. The trap is that no-argument lookups skip `MessageFormat`, so the same string can look correct until an argument is passed.
 
 **Q: What is the difference between `ResourceBundleMessageSource` and `ReloadableResourceBundleMessageSource`?**
-**Short:** ResourceBundleMessageSource caches classpath bundles for the JVM's life; the reloadable variant reloads on an interval.
-`ResourceBundleMessageSource` wraps `java.util.ResourceBundle`, reads only from the classpath, and caches bundles for the JVM's lifetime, so translations change only on restart. `ReloadableResourceBundleMessageSource` reads from any Spring `Resource` (including `file:`), supports explicit encoding, and reloads edited files on a `cacheSeconds` interval. Use the reloadable one when translators or ops must edit copy without a redeploy; otherwise the classpath one is Boot's simpler default.
+**Short:** ResourceBundleMessageSource caches classpath bundles for the JVM's life by default; the reloadable variant reloads on an interval.
+`ResourceBundleMessageSource` wraps `java.util.ResourceBundle`, reads only from the classpath, and by default caches bundles for the JVM's lifetime, so translations change only on restart. `ReloadableResourceBundleMessageSource` reads from any Spring `Resource` (including `file:`), supports explicit encoding, and reloads edited files on a `cacheSeconds` interval. Use the reloadable one when translators or ops must edit copy without a redeploy; otherwise the classpath one is Boot's simpler default.
 
 **Q: What are the LocaleResolver implementations and how do they differ?**
 **Short:** Only SessionLocaleResolver and CookieLocaleResolver are mutable, so only they support LocaleChangeInterceptor.
@@ -646,8 +646,8 @@ call. After a release, support tickets from France rose from about 5 a week to a
 validation errors on the checkout form came back in English, while page text was French.
 
 **Root cause.** Two defaults combined. The service used the default
-`AcceptHeaderLocaleResolver`, so `LocaleChangeInterceptor` could not store the `?lang=fr`
-choice and the locale fell back to each request's header. Many French users ran
+`AcceptHeaderLocaleResolver`, which cannot store a choice, and had no `LocaleChangeInterceptor`, so
+nothing read `?lang=fr` and the locale came from each request's header. Many French users ran
 English-language browsers, so the header said `en-US`. Validation messages also came from
 Hibernate Validator's own `ValidationMessages.properties`, not from the application
 `MessageSource`, so even a correct locale gave the validator's default English text for
@@ -657,18 +657,29 @@ custom constraints.
 // BROKEN: read-only resolver, validator not connected to the app's bundles
 @Bean
 LocaleResolver localeResolver() {
-    return new AcceptHeaderLocaleResolver();   // setLocale() throws, ?lang=fr is lost
+    return new AcceptHeaderLocaleResolver();   // cannot store a choice, ?lang=fr is ignored
 }
 ```
 
 ```java
-// FIXED: store the user's choice in a cookie, and route validation through MessageSource
+// FIXED: read ?lang, store the user's choice in a cookie, and route validation through MessageSource
 @Bean
 LocaleResolver localeResolver() {
     CookieLocaleResolver resolver = new CookieLocaleResolver("LOCALE");
-    resolver.setDefaultLocale(Locale.ENGLISH);
     resolver.setCookieMaxAge(Duration.ofDays(365));
-    return resolver;
+    return resolver;   // no setDefaultLocale: a default locale would hide the Accept-Language header
+}
+
+@Bean
+WebMvcConfigurer localeSwitch() {
+    LocaleChangeInterceptor lang = new LocaleChangeInterceptor();
+    lang.setParamName("lang");   // ?lang=fr calls setLocale, which writes the cookie
+    return new WebMvcConfigurer() {
+        @Override
+        public void addInterceptors(InterceptorRegistry registry) {
+            registry.addInterceptor(lang);
+        }
+    };
 }
 
 @Bean

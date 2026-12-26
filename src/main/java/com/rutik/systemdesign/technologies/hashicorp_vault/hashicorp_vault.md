@@ -124,7 +124,7 @@ Everything that surprises newcomers follows from it:
 - **Sealed by default.** A freshly started Vault serves nothing. Unsealing is a deliberate act requiring either a quorum of humans or an external trust anchor. The consequence is that Vault must be *made* to start unattended; it does not by default (§6.2).
 - **Identity in, credential out.** Vault authenticates what you already are, never what you were given to prove you are something else. Anything else re-creates the secret-zero problem it exists to solve (§6.11).
 - **Everything dynamic has a lease; everything with a lease is revocable.** Expiry is a first-class server-side object with an id, a TTL, a renewal path and a revocation path (§6.9).
-- **Deny beats allow, and the most specific path wins.** Policy evaluation is not additive in the way people assume: a single `deny` anywhere overrides every grant, and path specificity — not policy order — decides which rule applies (§6.15).
+- **Deny beats allow, and the most specific path wins.** Policy evaluation is not additive in the way people assume: path specificity, not policy order, decides which rule applies, and on that path a `deny` in any policy overrides every grant (§6.15).
 - **The API path is the security boundary, not the CLI path.** The `vault kv` command hides a path segment, and a policy written against what you typed grants nothing. This is the single most common Vault mistake (§6.4).
 - **Auditability is a hard requirement, not best-effort.** Vault guarantees a request is logged to at least one enabled audit device before it is served, and **refuses the request** if it cannot manage that (§6.18).
 - **Short-lived beats rotated.** A credential that expires in an hour needs no rotation process. But short is not free — see the lease arithmetic before you set five minutes (§6.9).
@@ -181,7 +181,7 @@ The right question about an auth method is never "how does it work" but **"what 
 
 The taxonomy has a shape: **every method above `cert` derives from a platform that already attests identity for free, and every method below it requires you to distribute something.** Pick from the top of the table.
 
-### 4.4 Seal taxonomy — three, and only one of them lets Vault start unattended
+### 4.4 Seal taxonomy — three, and only the two auto-unseal types let Vault start unattended
 
 | Seal type | Root key protected by | Unseal is | Recovery keys | When |
 |---|---|---|---|---|
@@ -234,7 +234,7 @@ The two that matter operationally:
 
 Two facts that catch people out. First, in a community HA cluster a standby node is *not* a read replica — it is a redirector, so adding nodes buys availability and durability, never throughput. Second, **DR secondaries are deliberately useless until promoted**: they accept no client requests at all, and promotion requires a **DR operation token** generated from a quorum of unseal/recovery key holders. That ceremony is the thing to rehearse, because it is the only part of a disaster that involves humans finding each other (§6.23).
 
-Quorum sizing is ordinary Raft: 3 nodes tolerate 1 failure, 5 tolerate 2, and even numbers buy nothing. Five is the ceiling worth paying for; beyond that, write latency rises and fault tolerance does not.
+Quorum sizing is ordinary Raft: 3 nodes tolerate 1 failure, 5 tolerate 2, and even numbers buy nothing. Five is the usual ceiling: seven tolerate 3 failures, but every write then waits for a quorum of four nodes, not three.
 
 ### 4.8 The OpenBao delta — what a fork three years in actually looks like
 
@@ -399,17 +399,16 @@ The correct client behaviour is to renew with **no increment** (Vault re-applies
 ### 5.5 TTL derivation — the precedence box (ASCII: the alignment is the table)
 
 ```
-  effective_ttl = min(
-        requested_ttl        (what the client asked for, optional)
-        role_ttl             (database/roles/<r> default_ttl)      <- most specific
+  effective_ttl = the FIRST of these that is set, then cut to the ceiling:
+        requested_ttl        (what the client asked for, optional) <- most specific
+        role_ttl             (database/roles/<r> default_ttl)
         mount_default_ttl    (secrets tune -default-lease-ttl)
         sys_default_ttl      (768h)                                <- least specific
-  )
-  and separately hard-capped by:
+
   ceiling       = min(
         role_max_ttl         (database/roles/<r> max_ttl)
-        mount_max_ttl        (secrets tune -max-lease-ttl)
-        sys_max_ttl          (768h)
+        mount_max_ttl        (secrets tune -max-lease-ttl;
+                              sys_max_ttl, 768h, when the mount sets none)
   )
 
   Two rules people get backwards:
@@ -849,7 +848,7 @@ ECDSA hierarchy for short-lived workload certificates (§6.7) until the relying 
 
 Every dynamic secret and every service token is accompanied by a **lease**: a server-side object with an id, a TTL, an issue time, a renewability flag and a revocation path. The expiration manager holds them and acts when they expire. This is Vault's most important abstraction and its most common source of production trouble.
 
-**TTL precedence** is the box in §5.5: the most specific value wins, and the system default of **768h (32 days)** is a backstop, not a suggestion. `default_lease_ttl` and `max_lease_ttl` both default to 768h at the system level; a mount tune overrides them for the mount; a role's `default_ttl` / `max_ttl` overrides them again.
+**TTL precedence** is the box in §5.5: the most specific value wins, and the system default of **768h (32 days)** is a backstop, not a suggestion. `default_lease_ttl` and `max_lease_ttl` both default to 768h at the system level; a mount tune overrides them for the mount, up or down. A role's `default_ttl` overrides the mount's default again, but a role's `max_ttl` can only lower the mount's maximum, never raise it.
 
 **Renewal is "set the remaining time", not "add time".** The `increment` is measured from *now*:
 
@@ -1094,7 +1093,7 @@ Policies are HCL granting **capabilities** on **API paths**. The eight capabilit
 | `delete` | DELETE | |
 | `list` | LIST | **Separate from `read`** — you can list without reading and vice versa |
 | `sudo` | any | Required *in addition* on root-protected paths such as `sys/seal`, `auth/token/create-orphan`, `pki/root/sign-self-issued` |
-| `deny` | any | **Overrides everything, everywhere, unconditionally** |
+| `deny` | any | **Overrides every other capability on the same path rule**, `sudo` included. A more specific path rule still wins over it |
 
 **Path matching** has exactly two wildcards and one precedence rule:
 
@@ -1105,7 +1104,7 @@ path "secret/data/app/*"       { capabilities = ["read","list"] }      # * = tra
 path "secret/data/app/prod/*"  { capabilities = ["deny"] }             # deny wins
 ```
 
-The rule is **most-specific-wins, and it is not additive.** An exact path beats a `+` match, which beats a `*` glob. So a policy granting `read` on `secret/data/app/*` and `deny` on `secret/data/app/prod/*` denies prod, and the order of the stanzas in the file is irrelevant. Equally: if a token has two policies, one granting and one denying the same path, **deny wins** — there is no "the more permissive policy applies".
+The rule is **most-specific-wins, and it is not additive.** An exact path beats a `+` match, which beats a `*` glob. So a policy granting `read` on `secret/data/app/*` and `deny` on `secret/data/app/prod/*` denies prod, and the order of the stanzas in the file is irrelevant. Equally: if a token has two policies, one granting and one denying the same path, **deny wins** — there is no "the more permissive policy applies". A less specific deny does not override a more specific grant: with `deny` on `sys/*`, a grant on `sys/leases/renew` still works.
 
 **Templating** lets one policy serve every entity:
 
@@ -1166,7 +1165,7 @@ path "sys/*"                  { capabilities = ["deny"] }
 path "auth/token/create*"     { capabilities = ["deny"] }
 ```
 
-Three habits are visible in it. Capabilities are the narrowest that work (`update` on `transit/encrypt`, not `create` and `update` and `read`). The **self-management block** is present, because a token that cannot renew itself will die mid-request and an application that cannot revoke itself leaves leases behind on shutdown. And the **defensive denies at the bottom** cost nothing today and are the reason a later well-intentioned `path "sys/leases/*"` grant cannot quietly widen into `sys/seal`.
+Three habits are visible in it. Capabilities are the narrowest that work (`update` on `transit/encrypt`, not `create` and `update` and `read`). The **self-management block** is present, because a token that cannot renew itself will die mid-request and an application that cannot revoke itself leaves leases behind on shutdown. And the **defensive denies at the bottom** cost nothing today and are the reason a later well-intentioned `path "*"` grant cannot reach `sys/seal`: the deny on `sys/*` is more specific than the grant.
 
 Finally, `[2.0]` **`LIST` with a trailing slash now respects a more-specific deny.** Previously `LIST secret/metadata/app/` could bypass a `deny` written on `secret/metadata/app/prod`, because the trailing-slash form matched a different, less specific rule. Re-read your deny rules on upgrade; the change makes previously-working listings start failing, which is the correct outcome and will still look like a regression.
 
@@ -1193,7 +1192,7 @@ vault write identity/group-alias name="payments-oncall" \
   canonical_id="<group_id>"
 ```
 
-Policies attach at three levels and they **do** accumulate here: the token's own policies, plus the entity's, plus every group the entity belongs to. That is the one place in Vault where the answer is additive — and `deny` still beats all of it.
+Policies attach at three levels and they **do** accumulate here: the token's own policies, plus the entity's, plus every group the entity belongs to. That is the one place in Vault where the answer is additive — and on one path rule `deny` still beats every grant.
 
 The identity layer also powers **identity tokens** (`identity/oidc/token/<role>`), which turn Vault into an OIDC provider issuing signed JWTs about an entity. That is how a workload authenticated to Vault proves *to a third system* who it is, without that system needing to talk to Vault at all — and it is the same machinery the `[2.0]` secret-sync federation in §6.8a exchanges for cloud STS credentials.
 
@@ -1356,7 +1355,7 @@ spec:
 
 What VSO buys over the Injector: no sidecar in every pod (the resource saving is real at scale), a declarative Kubernetes-shaped API instead of pod annotations, `VaultAuthGlobal` to avoid repeating auth configuration per namespace, and — the differentiator — **`rolloutRestartTargets`**, which solves §6.19's re-render problem by restarting the workload rather than hoping it re-reads.
 
-What it costs: the value lands in a **native Kubernetes Secret**, so it is in etcd, subject to `kubectl get secret -o yaml`, and only as protected as your RBAC and encryption-at-rest are. The Injector and the CSI provider deliberately avoid creating one. That is the trade, and it is a genuine one — see [`devops/secrets_management`](../../devops/secrets_management/secrets_management.md) for why "K8s Secrets are only base64" matters here.
+What it costs: the value lands in a **native Kubernetes Secret**, so it is in etcd, subject to `kubectl get secret -o yaml`, and only as protected as your RBAC and encryption-at-rest are. The Injector never creates one, and the CSI provider creates one only when you set `secretObjects` (§4.9). That is the trade, and it is a genuine one — see [`devops/secrets_management`](../../devops/secrets_management/secrets_management.md) for why "K8s Secrets are only base64" matters here.
 
 **The CSI provider `[1.7.3]`** plugs Vault into the Secrets Store CSI Driver, mounting secrets as files in a volume. It is the lightest option and the least capable: it fetches at mount time and **does not renew a lease**. Rotation requires the driver's own polling (off by default), which makes it a poor fit for dynamic secrets and a fine fit for static KV values that change rarely.
 
@@ -1483,7 +1482,7 @@ vault operator step-down
 
 Never skip a major version, always read the release's upgrade guide, and remember that the storage schema is upgraded by the **active** node on first start — so a rollback after that point is a snapshot restore, not a binary swap.
 
-**The `[2.0]` breaking changes** are all security hardening, and all four will break something:
+**The `[2.0]` breaking changes** are all security hardening, and each of the six can break something:
 
 | Change | Was | Is `[2.0]` | What breaks |
 |---|---|---|---|
@@ -1668,11 +1667,11 @@ Read the plot as the recommendation it is: **VSO occupies the useful corner** �
 ## 10. Common Pitfalls (Production War Stories)
 
 1. **The policy that grants nothing.** A team writes `path "secret/app/db"`, tests with a root token, ships, and every pod gets `permission denied`. The KV v2 API path is `secret/data/app/db` and the CLI hides the segment. **Fix:** write policies against API paths and verify with `vault token capabilities <token> secret/data/app/db` before shipping. See §6.4.
-2. **The five-minute TTL that doubled the load and changed nothing.** Security asks for shorter credential lifetimes, an engineer changes `default_ttl` from 1h to 5m, and lease count stays at 4,000 while issuance and revocation go from 1.1/s to 13.3/s each — 27 privileged database operations per second, throttled through a pool of 4. **Fix:** run §6.9's arithmetic first; share leases in-process, use batch tokens or static roles.
+2. **The five-minute TTL that multiplied the load by twelve and changed nothing.** Security asks for shorter credential lifetimes, an engineer changes `default_ttl` from 1h to 5m, and lease count stays at 4,000 while issuance and revocation go from 1.1/s to 13.3/s each — 27 privileged database operations per second, throttled through a pool of 4. **Fix:** run §6.9's arithmetic first; share leases in-process, use batch tokens or static roles.
 3. **Vault down because a log collector was down.** A `socket` audit device pointed at a collector that was rolled. It was the only enabled device. Vault refused every request, returning 500s while `sys/health` reported healthy and unsealed — so every dashboard said Vault was fine. **Fix:** always enable two audit devices on independent failure domains. See §6.18.
 4. **The KMS key that a cleanup policy deleted.** An automated "remove unused KMS keys" rule scheduled the auto-unseal key for deletion. Nobody objected, because the key had no CloudTrail reads outside Vault's own start-ups. Three weeks later a node restarted and could not unseal — and neither could the DR cluster, nor any snapshot. **Fix:** deletion protection, an explicit key policy, multi-region replication, and the key ARN in the DR runbook. See §6.2.
 5. **Everyone in the GitHub org could deploy to production.** The repository condition was written in `claim_mappings` instead of `bound_claims`, so it was copied into token metadata and enforced by nothing. Discovered by an engineer who ran the deploy workflow from a fork. **Fix:** authorisation goes in `bound_claims`; set `bound_audiences`; audit every JWT role for the same mistake. See §6.13.
-6. **"FATAL: sorry, too many clients already."** Dynamic credentials rolled out to 200 pods with a 1-hour TTL. At each hour boundary two generations of connection pools overlapped, PostgreSQL's `max_connections` of 100 was overwhelmed, and the outage was blamed on Vault. **Fix:** PgBouncer, a pool that closes on rotation, and a TTL matched to real connection lifetime. See §6.5.
+6. **"FATAL: sorry, too many clients already."** Dynamic credentials rolled out to 200 pods with a pool of 10 each and a 1-hour TTL. PostgreSQL's `max_connections` was set to 2,500 for those 2,000 connections. At each hour boundary two generations of connection pools overlapped, the demand went toward 4,000, and the outage was blamed on Vault. **Fix:** PgBouncer, a pool that closes on rotation, and a TTL matched to real connection lifetime. See §6.5.
 7. **The nightly failure with no deploy behind it.** Vault Agent re-rendered `/run/secrets/db.env` correctly every hour. The application read it once at start-up. It failed at whatever hour it next reconnected, never during business hours, never reproducibly. **Fix:** `command` in the template stanza, or VSO's `rolloutRestartTargets`. See §6.19.
 8. **Rekey when they meant rotate.** A compliance control said "rotate encryption keys quarterly". An operator ran `vault operator rekey`, which regenerated the unseal shares — invalidating five key-holders' shares mid-quarter — and did not touch an encryption key. **Fix:** know which layer each command operates on (§5.1, §6.23); `rotate` needs no quorum and takes milliseconds.
 9. **The AppRole `secret_id` in the AMI.** A long-lived, reusable `secret_id` baked into a machine image, valid indefinitely, present on every instance ever launched from it, and recoverable from any snapshot. AppRole had reproduced the exact problem it exists to solve. **Fix:** response-wrapped, single-use, short-TTL, CIDR-bound `secret_id` delivered by a trusted orchestrator. See §6.14.
@@ -1793,8 +1792,8 @@ AppRole splits credentials into a semi-public `role_id` that can live in config 
 In `[2.0]` the `sys/rekey` endpoints, `sys/generate-root` and the DR operation-token endpoint all became **authenticated**, where previously they were guarded only by the unseal-key quorum. The security reasoning is sound — an unauthenticated rekey endpoint is a denial-of-service surface — but it inverts the emergency assumption: the documented recovery from "we have lost every token" was to generate a root token from a quorum of recovery keys, and that path now requires a token. Teams discover this during the incident rather than before it. The response is to re-write and rehearse break-glass and DR-promotion runbooks *before* upgrading to 2.0, and to make sure at least one durable, tightly-scoped operational credential exists that the procedure can use.
 
 **Q: A token has one policy granting read on `secret/data/app/*` and another denying `secret/data/app/prod/*`. What can it read?**
-**Short:** Everything under `secret/data/app/` except the prod subtree — `deny` overrides every grant, and the most specific path wins regardless of policy order.
-Vault's policy evaluation is not the additive union people expect. Path matching picks the **most specific** rule first: an exact path beats a `+` single-segment wildcard, which beats a `*` trailing glob, and the order of stanzas or of policies on the token is irrelevant. On top of that, a `deny` capability anywhere overrides every grant everywhere, unconditionally, so there is no "the more permissive policy wins". The one place Vault genuinely does accumulate is identity: a token's own policies plus its entity's policies plus every group the entity belongs to are combined — and `deny` still beats all of it. When in doubt, ask Vault rather than reasoning about it, with `vault token capabilities`.
+**Short:** Everything under `secret/data/app/` except the prod subtree: the most specific path rule wins regardless of policy order, and the more specific rule here is the `deny`.
+Vault's policy evaluation is not the additive union people expect. Path matching picks the **most specific** rule first: an exact path beats a `+` single-segment wildcard, which beats a `*` trailing glob, and the order of stanzas or of policies on the token is irrelevant. When several policies name the same path, a `deny` in one of them overrides the grants of the others, so there is no "the more permissive policy wins". A less specific `deny` does not override a more specific grant. The one place Vault genuinely does accumulate is identity: a token's own policies plus its entity's policies plus every group the entity belongs to are combined, and the same two rules then decide. When in doubt, ask Vault rather than reasoning about it, with `vault token capabilities`.
 
 **Q: Walk the key hierarchy. What does unsealing actually do?**
 **Short:** It reconstructs the unseal key, which decrypts the root key, which decrypts the keyring, whose encryption keys decrypt every byte in storage.
@@ -1862,7 +1861,7 @@ Prefix revocation is the payoff for leases existing at all: `vault lease revoke 
 
 **Q: What does the identity layer add on top of auth methods?**
 **Short:** It unifies the several logins one principal has into a single entity with metadata and group membership, which is what makes templated policies possible.
-An auth method turns an external identity into a token, but a human who logs in via Okta and again via LDAP, or a service that authenticates from two clusters, produces unrelated tokens with no shared notion of who they are. The identity store adds an **entity** (the principal, with arbitrary metadata), **aliases** (one per auth mount, attached to the entity), and **groups** that can be internal or mapped from an IdP's group claim so provider membership drives Vault policy with no Vault-side change. The practical payoff is policy templating: one policy containing `{{identity.entity.id}}` or `{{identity.groups.names}}` serves every tenant instead of one policy per team. It is also the one place Vault's policies genuinely accumulate — token plus entity plus every group — and `deny` still beats the union.
+An auth method turns an external identity into a token, but a human who logs in via Okta and again via LDAP, or a service that authenticates from two clusters, produces unrelated tokens with no shared notion of who they are. The identity store adds an **entity** (the principal, with arbitrary metadata), **aliases** (one per auth mount, attached to the entity), and **groups** that can be internal or mapped from an IdP's group claim so provider membership drives Vault policy with no Vault-side change. The practical payoff is policy templating: one policy containing `{{identity.entity.id}}` or `{{identity.groups.names}}` serves every tenant instead of one policy per team. It is also the one place Vault's policies genuinely accumulate — token plus entity plus every group — and on one path rule `deny` still beats every grant.
 
 **Q: How does OpenBao differ from Vault today, and what actually breaks on migration?**
 **Short:** It is API-compatible at the fork point under MPL 2.0, lacks replication, Seal HA and lease-count quotas, and the migration cost is in init flags, container users and plugins, not paths.
@@ -2030,7 +2029,7 @@ The sentence the team put at the top of their own runbook is the one this module
 
 ### Discussion questions
 
-1. The regulator asked for rotation every 24 hours and revocation within fifteen minutes. Why does an 8-hour TTL satisfy both, and why would a 5-minute TTL satisfy neither *better*?
+1. The regulator asked for rotation every 24 hours and revocation within fifteen minutes. Why does an 8-hour TTL satisfy the first and prefix revocation the second, and why would a 5-minute TTL satisfy neither *better*?
 2. The pilot's lease count was identical at 5 minutes and 8 hours. Derive that result, and name the three levers that would actually have reduced it.
 3. Incident 2 was invisible to every dashboard because `sys/health` reported healthy. What is the correct alert, and what does it monitor?
 4. The team rejected OpenBao on lease-count quotas. If a later release adds them, what else would have to be true before the migration became reasonable?

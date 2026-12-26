@@ -116,7 +116,7 @@ customer. For a SaaS business that is production cloud hosting, third-party API 
 payment processing fees, and the customer-support and infrastructure headcount directly
 attributable to running the service — R&D headcount building new features is generally
 opex, not COGS (see §4.1 Operating Expense below). It sits directly above gross profit on
-the income statement, so a dollar of COGS reduces gross margin one-for-one, and it is
+the income statement, so a dollar of COGS reduces gross profit one-for-one, and it is
 increasingly the site of a live fight: several vertical SaaS vendors have publicly
 disclosed multiple points of year-over-year gross-margin compression attributed
 specifically to AI inference and GPU costs, because that spend is COGS the moment it
@@ -149,9 +149,9 @@ Series-B SaaS company."
 #### `Contribution Margin`
 
 **Definition.** (Revenue − variable costs) / Revenue — narrower than gross margin because
-it excludes only the costs that scale directly with volume and leaves out fixed
+it subtracts only the costs that scale directly with volume and leaves out fixed
 production costs that gross margin still includes (a fixed hosting reservation cost, for
-instance). Because it strips out more, contribution margin is typically a *higher*
+instance). Because it subtracts less, contribution margin is typically a *higher*
 percentage than gross margin for the same company — a SaaS business commonly running
 around 80% contribution margin against roughly 70% gross margin is a normal, not
 suspicious, gap.
@@ -222,7 +222,7 @@ faster than revenue.
 cash, not profit — a quarter's positive net income does not by itself tell you the cash
 balance, because of timing effects like unpaid invoices, upfront capex, or deferred
 revenue that was collected (and spent) in a prior period.
-**Correct use.** "At $800K/month gross burn against $650K/month recognized revenue, net
+**Correct use.** "At $800K/month gross burn against $650K/month collected revenue, net
 burn is $150K/month — with $6M in the bank that's 40 months of runway, not the 7.5 months
 you'd get from dividing cash by gross burn."
 
@@ -531,8 +531,8 @@ three years running with no plan to move either number.
 **Correct use.** "We're at a Rule of 40 score of 38 this year, mostly margin-driven — the
 board's more interested in whether that's trending up or just holding steady."
 
-**Magic Number, briefly.** A SaaS sales-efficiency metric: ((current quarter ARR − prior
-quarter ARR) × 4) / prior-quarter S&M spend. Above roughly 0.75 reads as efficient
+**Magic Number, briefly.** A SaaS sales-efficiency metric: ((current quarter revenue − prior
+quarter revenue) × 4) / prior-quarter S&M spend. Above roughly 0.75 reads as efficient
 go-to-market spend; below roughly 0.5 signals an inefficient S&M engine. **Misuse:**
 reading a low score as "the sales team is bad" — it can equally mean the product isn't
 converting sales investment into revenue, which is a prompt to investigate the whole
@@ -721,7 +721,7 @@ BUY: $54K/year opex, flat regardless of team growth, live in two weeks.
 BUILD: one engineer for one quarter (~$60K loaded) plus ~0.1 FTE/year maintenance
 (~$24K/year loaded), plus opportunity cost — that engineer is off mobile-offline for
 the quarter, delaying it one release cycle.
-NPV over 3 years at 10%: BUY -$134,200; BUILD -$119,600. Build is ~$14,600 cheaper in
+NPV over 3 years at 10%: BUY -$134,300; BUILD -$119,700. Build is ~$14,600 cheaper in
 pure NPV terms — but that ignores the delay's opportunity cost, which sales estimates
 at $80K in at-risk renewal ARR this year.
 RECOMMENDATION: Buy. The NPV gap is smaller than the opportunity cost of the delay, and
@@ -747,11 +747,11 @@ the decision.
 ```text
 DECISION: Ship the free-tier AI-powered search feature as scoped, or gate it to paid
 tiers?
-UNIT ECONOMICS: $0.014/query inference COGS; median free user runs 40 queries/month =
+UNIT ECONOMICS: $0.014/query inference COGS; average free user runs 40 queries/month =
 $0.56/month in COGS per free user against $0 revenue.
 AT CURRENT SCALE (140,000 free users): $940,800/year in COGS with zero offsetting
 revenue — a pure gross-margin drag, since free-to-paid conversion is a measured 2.1%,
-meaning 97.9% of this spend serves users who will likely never pay.
+meaning 97.9% of these users will likely never pay.
 RECOMMENDATION: Gate to 5 queries/month with upgrade prompts past the limit. Modeled
 impact: ~85% COGS reduction (~$800K/year saved) with small conversion impact, since
 heavy users — who convert disproportionately — hit the limit anyway.
@@ -792,7 +792,7 @@ explicitly declined with a reason.
 > and $24K/year after that in maintenance, plus it takes one engineer off the
 > mobile-offline project for a quarter — sales estimates that delay puts $80K of at-risk
 > renewal ARR in play. NPV favors build by about $14.6K over three years, but the
-> opportunity cost of the delay is six times that. I recommend buy.
+> opportunity cost of the delay is more than five times that. I recommend buy.
 
 **What changed:** "doesn't seem that complicated" became two priced options with a real
 NPV calculation and an opportunity cost that changes the recommendation. The weak version
@@ -956,7 +956,7 @@ raw total trains its leadership to react to noise instead of the number that mat
 another engineer hits operating margin instead?**
 **Short:** Production cloud spend is COGS, above the gross-margin line; most engineering salary is R&D opex, below it.
 Cloud infrastructure serving production traffic is Cost of Goods Sold, so a change in
-instance class moves gross margin one-for-one; engineering salary for feature work is
+instance class moves gross profit one-for-one; engineering salary for feature work is
 almost always R&D operating expense, which sits below gross profit and moves operating
 margin instead. This is the single most common line-item confusion in a build-vs-buy
 argument — comparing a vendor's COGS-line fee to an engineer's opex-line salary without
@@ -968,8 +968,8 @@ roughly fixed.
 is usually higher?**
 **Short:** Contribution margin excludes fixed costs gross margin still includes, so it's typically the higher percentage.
 Gross margin is (revenue − COGS) / revenue, including both variable and fixed production
-costs; contribution margin is (revenue − variable costs only) / revenue, so it strips out
-more and is typically a higher percentage for the same company — an 80% contribution
+costs; contribution margin is (revenue − variable costs only) / revenue, so it subtracts
+less and is typically a higher percentage for the same company — an 80% contribution
 margin against a 70% gross margin is a normal gap, not a red flag. The gotcha is
 presenting contribution margin in a context that expects gross margin, which materially
 overstates how healthy the business looks to anyone who doesn't catch the substitution.
@@ -1167,15 +1167,15 @@ lead, Marcus, is asked to explain it in the next board prep cycle, three weeks o
 
 **What Marcus does first.** He pulls total spend by service and finds the obvious
 top-line culprits: the recommendation service (up 3.1x) and a newly launched AI-search
-feature (from $0 to $340K/year in nine months). His first draft slide says "cloud costs
+feature (from $0 to more than $940K/year in nine months). His first draft slide says "cloud costs
 grew due to new AI features and recommendation service scaling" — true, but not yet an
 answer to the CFO's actual question, which is whether the growth is healthy or wasteful.
 
 **What changes the analysis.** A finance partner asks Marcus for cost *per customer*, not
-just total cost. Recomputing: cost per customer was $187/year 18 months ago and is $203/
-year now — a 9% increase against 1.6x revenue growth per customer over the same window,
-meaning the business got meaningfully *more* efficient on a unit basis even while the
-total bill grew. The AI-search feature is the exception: its free-tier usage (Brief 3 in
+just total cost. Recomputing: cost per customer was $187/year 18 months ago and is $217/
+year now — a 16% increase against an 86% increase in the total bill. Without the AI-search
+free tier it is about $139/year, so the rest of the business got meaningfully *more*
+efficient on a unit basis even while the total bill grew. The AI-search feature is the exception: its free-tier usage (Brief 3 in
 §6.1) is running at negative unit economics with a 2.1% conversion rate, costing roughly
 $940K/year against essentially no offsetting revenue from the 97.9% who never convert.
 
@@ -1183,20 +1183,21 @@ $940K/year against essentially no offsetting revenue from the 97.9% who never co
 
 ```text
 TOTAL CLOUD SPEND: $2.6M, up from $1.4M (86% growth) against 1.6x customer growth (60%).
-UNIT ECONOMICS: cost per customer is up only 9% in the same window ($187 -> $203/year) —
-the core business is getting more cost-efficient, not less, despite the alarming total.
+UNIT ECONOMICS: cost per customer is up 16% in the same window ($187 -> $217/year). Without
+free-tier AI search it is down 26% (to $139/year): the core business is getting more
+cost-efficient, not less, despite the alarming total.
 THE EXCEPTION: AI-search free-tier usage — $940K/year in inference COGS against a 2.1%
-free-to-paid conversion rate, with 97.9% of that spend serving users unlikely to ever pay.
+free-to-paid conversion rate, so 97.9% of those users are unlikely to ever pay.
 RECOMMENDATION: gate free-tier AI search to a rate-limited allotment. Modeled impact:
 ~85% COGS reduction (~$800K/year) with small conversion impact, since heavy users convert
-disproportionately anyway — this one change brings cloud growth back in line with
+disproportionately anyway — this one change brings cloud growth back below
 customer growth.
 ASK: approval to ship the gate next sprint, and a standing cost-per-customer metric on the
 board dashboard, so "total spend is up" stops being reported without its denominator.
 ```
 
 **Outcome.** The board approves the gate and the standing metric. The reframe from "total
-spend up 86%" to "cost per customer up 9%, with one specific $940K negative-unit-economics
+spend up 86%" to "cost per customer up 16%, with one specific $940K negative-unit-economics
 feature" changes the conversation from a general cost-cutting mandate across the whole
 platform team — which would have meant cutting things that were working fine — to a single,
 targeted fix. The lesson Marcus's team takes from it, stated in the postmortem of the

@@ -158,11 +158,12 @@ sequenceDiagram
     TRF->>SEC: filterChain.doFilter()
     SEC->>SEC: extract JWT, verify against tenant's signing key (per-tenant KMS key)
     Note over TVI,APP: TenantAuthenticationManagerResolver picks the AuthenticationManager of the tenant
+    Note over C,SEC: On a protected path, a missing or unknown tenant ends here with 401
     SEC->>TVI: DispatcherServlet, preHandle()
     TVI->>TC: getTenantId()
     TVI->>TVI: validate tenant exists and is active in registry
-    alt tenant missing/unknown/suspended
-        TVI-->>C: 400 / 404 / 403
+    alt tenant suspended, or missing/unknown on a public path
+        TVI-->>C: 403 / 400 / 404
     else tenant active
         TVI->>APP: Controller -> Service -> Repository
         APP->>HIB: EntityManager operation
@@ -203,7 +204,7 @@ A plain `ThreadLocal`, not an `InheritableThreadLocal`: an inheritable one copie
 
 ```java
 @Component
-@Order(SecurityProperties.DEFAULT_FILTER_ORDER - 1)   // -101: Boot registers Security at -100
+@Order(SecurityFilterProperties.DEFAULT_FILTER_ORDER - 1)   // -101: Boot registers Security at -100
 public class TenantResolutionFilter extends OncePerRequestFilter {
     private static final String TENANT_HEADER = "X-Tenant-ID";
 
@@ -254,7 +255,7 @@ public class TenantValidationInterceptor implements HandlerInterceptor {
 }
 ```
 
-Filter vs interceptor placement: `TenantResolutionFilter` runs before Spring Security, which Boot registers at filter order -100 (`SecurityProperties.DEFAULT_FILTER_ORDER`), so the filter needs an order below that; `@Order(1)` would run it after Security. `TenantValidationInterceptor` runs after Security, inside the `DispatcherServlet`.
+Filter vs interceptor placement: `TenantResolutionFilter` runs before Spring Security, which Boot registers at filter order -100 (`SecurityFilterProperties.DEFAULT_FILTER_ORDER`), so the filter needs an order below that; `@Order(1)` would run it after Security. `TenantValidationInterceptor` runs after Security, inside the `DispatcherServlet`. On a protected path, Security has already refused a missing or unknown tenant with 401 (§4.5), so the 400 and 404 above answer public paths.
 
 ### 4.4 Hibernate Multi-Tenant SPIs
 
@@ -344,7 +345,7 @@ public class TenantAuthenticationManagerResolver
     @Override
     public AuthenticationManager resolve(HttpServletRequest request) {
         String tenantId = TenantContext.getTenantId();
-        if (tenantId == null) throw new IllegalStateException("No tenant context");
+        if (tenantId == null) throw new BadCredentialsException("No tenant in the request");   // 401
         return managers.computeIfAbsent(tenantId, this::buildAuthMgr);
     }
 
@@ -364,7 +365,10 @@ public class TenantUserDetailsServiceFactory {
     private final TenantProperties tenantProperties;
 
     public UserDetailsService createForTenant(String tenantId) {
-        String schema = tenantProperties.tenants().get(tenantId).schemaName();
+        TenantProperties.TenantConfig config = tenantProperties.tenants().get(tenantId);
+        // Security runs before the interceptor of §4.3, so an unknown tenant must fail here: 401
+        if (config == null) throw new BadCredentialsException("Unknown tenant");
+        String schema = config.schemaName();
         return username -> {
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String sql = "SELECT username, password_hash, role FROM " +
@@ -381,6 +385,8 @@ public class TenantUserDetailsServiceFactory {
     }
 }
 ```
+
+This manager serves the login endpoint, which checks the password and issues the JWT. The API chain uses a second resolver of the same shape, passed to `oauth2ResourceServer(o -> o.authenticationManagerResolver(...))`. It builds a `JwtAuthenticationProvider` with the signing key of the tenant that the request names, so a token of another tenant fails the signature check.
 
 ### 4.6 Flyway per-tenant migration
 
@@ -638,7 +644,7 @@ public List<Order> search(@RequestBody OrderSearchRequest req) {
 }
 ```
 
-FIX — tenant identity always comes from the signed JWT, never request input:
+FIX — the signed JWT decides the tenant; a tenant named in the request (body, header, or subdomain) only has to match it:
 
 ```java
 // FIX: tenant from JWT claim — tamper-proof (signed by tenant's KMS key)
@@ -660,7 +666,7 @@ public List<Order> search(@RequestBody OrderSearchRequest req) {
 
 ### War story 2 — TenantContext leaked across threads via thread pool reuse
 
-**Scenario**: `@Async` method ran on a pooled thread that still held tenant A's context, writing tenant A's data into tenant B's schema. Bug was intermittent — only appeared under load when threads were reused.
+**Scenario**: `@Async` method ran on a pooled thread that still held tenant A's context, writing tenant B's data into tenant A's schema. Bug was intermittent — only appeared under load when threads were reused.
 
 BROKEN — `ThreadLocal` never cleared; `@Async` inherits stale tenant from pool thread:
 
@@ -708,7 +714,7 @@ public TaskDecorator tenantTaskDecorator() {
 | Pool exhausted by noisy tenant | HTTP 503s across all tenant tiers | Per-tier pools + `statement_timeout` | ~5 s with per-tier isolation |
 | Schema migration fails on tenant N | App startup error; mixed schema versions | Fix migration; Flyway re-runs failed version only | On redeploy |
 | TenantContext leaked via thread reuse | Wrong-tenant data; GDPR incident | TaskDecorator on all async executors | On hotfix deploy |
-| Tenant ID from request body | Attacker reads other tenant's data | JWT claim only; never request input | On hotfix deploy |
+| Tenant ID from request body | Attacker reads other tenant's data | JWT claim decides; request input must match it | On hotfix deploy |
 | Missing `search_path` reset on release | Pool connection serves wrong schema | Reset in `releaseConnection()` | On hotfix deploy |
 
 ---
@@ -723,6 +729,9 @@ Total DB connections = pool_size (single shared pool, not per tenant)
 
 8-core PostgreSQL on SSD:  (8 × 2) + 1 = 17 connections
 Add 20% headroom:          17 × 1.2 ≈ 20 connections
+
+Hold time check: 20 connections / 10,000 req/sec = 2 ms of connection time per request on average.
+  Short indexed queries and cached reads fit; a slower mix needs more DB cores or read replicas.
 
 500 tenants × 0 additional connections each = 20 connections total
 vs database-per-tenant: 500 × 20 = 10,000 connections → impossible
@@ -747,7 +756,9 @@ App heap:                  200 × 2 MB + 512 MB baseline = 912 MB → -Xmx1500m
 ### Scaling to 10,000 tenants
 
 ```
-Per-tier pools still work: only 3 pools × 20 connections = 60 DB connections
+Shared tier pools (§2: 60 standard + 5 free = 65 connections) still work when each tier
+  keeps its pool count and more tenants share a pool
+  (dedicated enterprise pools, §2, add 20 per tenant, so keep them for a few tenants)
 But: in-memory TenantProperties, AuthMgr cache, and JWT key cache all grow linearly
   500 tenants × 5 KB = 2.5 MB (trivial)
   10,000 tenants × 5 KB = 50 MB (still fine)

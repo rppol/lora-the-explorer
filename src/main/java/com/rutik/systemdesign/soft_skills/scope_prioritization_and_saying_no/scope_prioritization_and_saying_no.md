@@ -104,8 +104,8 @@ conversation an engineer has:
 
 - **Legible judgment** — a human weighing tradeoffs and writing the reasoning down in a
   form someone else can inspect and argue with.
-- **A number that looks objective but is actually five guesses multiplied together** —
-  which is what happens when a scoring framework's inputs (reach, impact, confidence) are
+- **A number that looks objective but is actually four guesses run through a formula** —
+  which is what happens when a scoring framework's inputs (reach, impact, confidence, effort) are
   all estimated by the same person in the same five minutes with no data behind any of
   them. The framework did not remove the guessing; it hid it behind a decimal point.
 
@@ -424,7 +424,7 @@ weak-to-strong pairs.
 
 **Strong version**
 
-> Here are three ways to get you something real by the 15th. Option A ships all eight
+> Here are three options against the 15th, four weeks out. Option A misses it and ships all eight
 > endpoints in eight weeks with the current team. Option B ships the three endpoints your
 > customer actually needs for integration testing in four weeks, the rest six weeks after
 > that. Option C ships all eight in four weeks, but only if the open headcount req gets
@@ -915,7 +915,7 @@ rather than accepted, because it gives the VP nothing to evaluate.
 
 **What she does instead.** She sizes the fraud-scoring work at roughly four engineer-weeks
 and checks it against the compliance migration's actual slack, which is close to zero —
-the regulator deadline is fixed and the team is already at full capacity against it. She
+the regulator deadline is fixed and all but about one engineer-week is already spent on it. She
 writes a short doc with three options: (A) fraud scoring this quarter, compliance
 migration slips past the regulator deadline — flagged explicitly as not viable; (B) a
 scoped-down version of fraud scoring — rule-based flagging on the three highest-risk

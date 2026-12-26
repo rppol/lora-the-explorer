@@ -110,15 +110,18 @@ flowchart TD
 
 A violation throws `MethodArgumentNotValidException`. A `@ControllerAdvice` class that extends `ResponseEntityExceptionHandler` turns it into the response.
 
-Example `ProblemDetail` body produced on the violation path (`H` → `K` → `L`):
+Example `ProblemDetail` body produced on the violation path (`H` → `K` → `L`). The `detail` is Spring's own text, and the handler of §6.5 adds `violations`:
 
 ```json
 {
-  "type": "about:blank",
   "title": "Bad Request",
   "status": 400,
-  "detail": "name: must not be blank; quantity: must be greater than 0",
-  "instance": "/orders"
+  "detail": "Invalid request content.",
+  "instance": "/orders",
+  "violations": [
+    { "field": "name", "message": "must not be blank" },
+    { "field": "quantity", "message": "must be greater than 0" }
+  ]
 }
 ```
 
@@ -236,6 +239,8 @@ public class UniqueEmailValidator implements ConstraintValidator<UniqueEmail, St
     @Override
     public boolean isValid(String email, ConstraintValidatorContext context) {
         if (email == null) return true;  // let @NotNull handle null case
+        // For a friendly message only: two sign-ups can both pass this check at the same time.
+        // A UNIQUE constraint on users.email stops the second insert.
         return !userRepo.existsByEmail(email);
     }
 }
@@ -362,7 +367,8 @@ public ResponseEntity<Product> create(@Validated(OnCreate.class) @RequestBody Pr
 
 API versioning raises its own client errors: a request with no version fails with `MissingApiVersionException`, and one naming a version no handler declares fails with `InvalidApiVersionException`. Both map to 400 and render as `ProblemDetail` like any other built-in exception. [Request Handling](../request_handling/request_handling.md) owns versioning itself: the resolver choice, `version = "1.2+"` baselines, and deprecation headers.
 
----|---|---|---|
+| Strategy | Example | Advantage | Drawback |
+|---|---|---|---|
 | URI versioning | `/v1/orders`, `/v2/orders` | Explicit, cache-friendly | URL proliferation; clients must update |
 | Header versioning | `Accept: application/vnd.myapi.v2+json` | Clean URIs | Harder to test in browser |
 | Query param | `?version=2` | Simple | Pollutes query strings |
@@ -510,7 +516,7 @@ Validation groups are marker interfaces (empty, by convention). Each constraint 
 **Q: How would you write a custom `ConstraintValidator` that checks a DB-level uniqueness constraint?**
 **Short:** A custom uniqueness ConstraintValidator is a Spring-managed bean that queries the repository inside isValid() and returns true for nulls.
 
-Create an annotation (e.g., `@UniqueEmail`) with `@Constraint(validatedBy = UniqueEmailValidator.class)`. The validator class implements `ConstraintValidator<UniqueEmail, String>`. Spring's `LocalValidatorFactoryBean` creates each validator through `SpringConstraintValidatorFactory`, which autowires its constructor, so injection works inside it with or without `@Component`. The `isValid()` method calls `userRepository.existsByEmail(email)` — if the email exists, return `false` (violation). Important: return `true` for null values (let `@NotNull` handle null — compose constraints rather than duplicating logic). Gotcha: the validator runs inside a request transaction if invoked via Spring MVC, but from a non-transactional context (an `@Async` thread, a scheduled job) nothing is bound to the thread — mark the lookup `@Transactional(readOnly = true)` so the default `REQUIRED` propagation opens one.
+Create an annotation (e.g., `@UniqueEmail`) with `@Constraint(validatedBy = UniqueEmailValidator.class)`. The validator class implements `ConstraintValidator<UniqueEmail, String>`. Spring's `LocalValidatorFactoryBean` creates each validator through `SpringConstraintValidatorFactory`, which autowires its constructor, so injection works inside it with or without `@Component`. The `isValid()` method calls `userRepository.existsByEmail(email)` — if the email exists, return `false` (violation). Important: return `true` for null values (let `@NotNull` handle null — compose constraints rather than duplicating logic). Gotcha: Spring MVC runs the validator before the service method opens its transaction, so no transaction is bound to the thread — mark the lookup `@Transactional(readOnly = true)` so the default `REQUIRED` propagation opens one. The check also cannot stop two sign-ups at the same moment, so keep a unique constraint in the database.
 
 **Q: Where does a `ConstraintViolationException` go when the `@Validated` method is also `@Async`?**
 **Short:** The async interceptor runs first, so validation fails on the executor thread and the caller never sees the exception; a void method only logs it.
@@ -683,13 +689,22 @@ class ValidationProblemHandler {
     // Controller parameter failures: constraints on @RequestParam / @PathVariable
     @ExceptionHandler(HandlerMethodValidationException.class)
     ProblemDetail onMethodInvalid(HandlerMethodValidationException ex) {
-        List<Violation> violations = ex.getAllValidationResults().stream()
-                .flatMap(r -> r.getResolvableErrors().stream()
-                        .map(e -> new Violation(r.getMethodParameter().getParameterName(),
-                                                e.getCodes() == null ? null : e.getCodes()[0],
-                                                e.getDefaultMessage())))
+        List<Violation> violations = ex.getParameterValidationResults().stream()
+                .flatMap(r -> r instanceof ParameterErrors errors
+                        // a @Valid body in a method that also has parameter constraints:
+                        // keep the full path, such as items[0].quantity
+                        ? errors.getFieldErrors().stream()
+                                .map(fe -> new Violation(fe.getField(), fe.getCode(), fe.getDefaultMessage()))
+                        : r.getResolvableErrors().stream()
+                                .map(e -> new Violation(r.getMethodParameter().getParameterName(),
+                                                        constraint(e.getCodes()), e.getDefaultMessage())))
                 .toList();
         return problem(violations);
+    }
+
+    // Codes go from the most specific ("Min.orderController#find.limit") to the plain "Min"
+    private static String constraint(String[] codes) {
+        return codes == null ? null : codes[codes.length - 1];
     }
 
     private ProblemDetail problem(List<Violation> violations) {
@@ -762,6 +777,13 @@ public record OrderRequest(
 
 @PostMapping("/orders")
 ResponseEntity<OrderResponse> place(@Valid @RequestBody OrderRequest req) { ... }
+
+// The batch job sends its whole run in one request. A bad row 17 is reported as
+// orders[17].items[0].quantity, which is the row identity it needs.
+public record BulkOrderRequest(@NotEmpty @Size(max = 5_000) @Valid List<OrderRequest> orders) {}
+
+@PostMapping("/orders/bulk")
+ResponseEntity<BulkOrderResponse> placeAll(@Valid @RequestBody BulkOrderRequest req) { ... }
 ```
 
 `@Valid` on the nested `List<Item>` is what makes `items[0].quantity` appear as a path
@@ -773,7 +795,7 @@ loses its field highlighting for every nested object in the payload.
 | Metric | Before | After |
 |---|---|---|
 | Batch round trips for a 5,000-row file with 40 bad rows | up to 40 submit-fix cycles | 1 |
-| Tenant lookups per request | 1 (uncached DB call in the validator) | 0.0002 (60 s cache, ~1 per 5,000) |
+| Tenant lookups per order | 1 (uncached DB call in the validator) | 0.0002 (60 s cache, ~1 per 5,000) |
 | Partner retry storms on permanently-invalid payloads | recurring | none — `type` distinguishes terminal from retryable |
 | Error-shape variants across the API | 6 | 1 |
 

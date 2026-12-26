@@ -375,8 +375,8 @@ const Signup = z.object({
 
 `z.discriminatedUnion` reads the literal key first and tries exactly one member. A plain
 `z.union` tries all three and, on failure, reports an `invalid_union` issue containing every
-branch's errors — for a 3-member union that is a 12-issue payload where 8 issues are noise about
-branches the input never intended. The discriminated form reports 1.
+branch's errors. For `{ type: "scroll", delta: "5" }` that is 6 issues, and 5 of them are noise
+about branches the input never intended. The discriminated form reports 1.
 
 `.refine()` runs after the base shape parses, so it never sees a malformed object. Cross-field
 rules always belong on the object, never on a field, and `path` is what puts the message under
@@ -778,8 +778,9 @@ schema one-way — if you need to re-encode the domain object, that is Effect Sc
 **Q: Why prefer `z.discriminatedUnion` over `z.union` for tagged shapes?**
 **Short:** Discriminating on a literal key lets the parser try exactly one branch instead of all of them, and the errors name that branch.
 
-A plain `z.union` of three event shapes reports an `invalid_union` issue carrying every branch's
-failures — 12 issues where 8 concern branches the input never intended, and no way to tell a
+A plain `z.union` of the three event shapes in 6.5 reports an `invalid_union` issue carrying every
+branch's failures. A scroll event with a bad `delta` gives 6 issues, 5 of them about branches the
+input never intended, and no way to tell a
 client which field to fix. The discriminated form reads `type` first and reports 1 issue. It is
 also faster, since it stops after one match attempt instead of three.
 

@@ -88,7 +88,8 @@ threads. The memory safety follows from the aliasing discipline, not the other w
 6. **A borrow lasts until its last use.** Non-lexical lifetimes (NLL) end a borrow at the last
    point it is used, not at the closing brace.
 7. **Drop order is defined.** Locals drop in reverse declaration order. Struct fields drop in
-   declaration order. `Vec` and array elements drop front to back. Temporaries drop at the end
+   declaration order. Array elements drop front to back. `Vec` does the same on 1.99.1, but its
+   docs do not guarantee it. Temporaries drop at the end
    of the enclosing statement, with the edition 2024 narrowing for `if let` and tail
    expressions.
 8. **Destructors can be skipped.** `mem::forget`, `Box::leak`, an `Rc` cycle,
@@ -221,7 +222,8 @@ flowchart LR
 ```
 
 Locals drop last-declared first. Inside each local, a struct drops its fields top to bottom and
-a `Vec` drops its elements front to back. Section 6.4 prints this order from running code.
+a `Vec` drops its elements front to back. Section 6.4 prints this order from running code. The
+`Vec` part is what std does on 1.99.1, not a documented guarantee.
 
 ---
 
@@ -808,11 +810,12 @@ guard let a thread outlive borrowed data, and it was removed. `thread::scope` (1
 inside the call instead.
 
 **Q: In what order does Rust drop locals, struct fields and `Vec` elements?**
-**Short:** Locals drop in reverse declaration order, struct fields in declaration order, and `Vec` or array elements from first to last.
+**Short:** Locals drop in reverse declaration order, struct fields in declaration order, and array elements from first to last; `Vec` does the same without a guarantee.
 
 Reverse order for locals lets a later value safely borrow an earlier one, because the borrower
 dies first. Fields drop top to bottom after the struct's own `Drop::drop` runs, if it has one.
-The order is documented in the Reference and stable, so you can depend on it. Reorder fields
+The Reference documents the order for locals, fields and arrays, so you can depend on it. The
+`Vec` docs say that its element order is not guaranteed and may change. Reorder fields
 when one must outlive another, for example a handle that must close before the runtime it
 uses.
 

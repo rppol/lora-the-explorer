@@ -237,7 +237,7 @@ function Row({ compact, id }: { compact: boolean; id: string }) {
 }
 ```
 
-`use(Context)` reads the same value `useContext` would. The difference is that it is exempt from the rules-of-hooks ordering constraint, so it may sit inside a condition, a loop, or an early-return branch. It can also be called inside a `try`/`catch`, which `useContext` cannot. `use()` additionally unwraps promises, which belongs to [Suspense and Error Boundaries](../suspense_and_error_boundaries/suspense_and_error_boundaries.md); here it is simply a conditional context read.
+`use(Context)` reads the same value `useContext` would. The difference is that it is exempt from the rules-of-hooks ordering constraint, so it may sit inside a condition, a loop, or an early-return branch. It cannot be called inside a `try`/`catch`; an error boundary handles the error instead. `use()` additionally unwraps promises, which belongs to [Suspense and Error Boundaries](../suspense_and_error_boundaries/suspense_and_error_boundaries.md); here it is simply a conditional context read.
 
 ### 6.2 Propagation: what a context change actually notifies
 
@@ -519,7 +519,7 @@ The consequence for design: **prefer props for server-to-client data**, since th
 
 **The settings context that re-rendered a data grid.** An admin console kept `{ user, prefs, updatePref }` in one context. Toggling a density preference re-rendered all 41 consumers, including a 2,000-row virtualized grid whose only interest was `updatePref`. A developer added `React.memo` to the grid and the render count stayed at 41. Splitting into `SettingsStateContext` and `SettingsApiContext` took it to 3, and the density toggle went from 210 ms to 9 ms.
 
-**The auth provider that logged everyone in twice a second.** `value={{ user, login, logout }}` sat inline in the JSX of a provider that also owned a 1-second clock for a session-expiry countdown. Every tick re-rendered the provider, allocated a new value object, and re-rendered all 27 consumers once per second on an idle page. The `useMemo` alone dropped it to 0 renders per second; moving the countdown into its own leaf component removed the provider re-render entirely.
+**The auth provider that re-rendered 27 consumers every second.** `value={{ user, login, logout }}` sat inline in the JSX of a provider that also owned a 1-second clock for a session-expiry countdown. Every tick re-rendered the provider, allocated a new value object, and re-rendered all 27 consumers once per second on an idle page. The `useMemo` alone dropped it to 0 renders per second; moving the countdown into its own leaf component removed the provider re-render entirely.
 
 **The drawer that re-rendered a dashboard 60 times.** A layout component owned an `open` boolean and rendered `<Dashboard />` directly. The 400-row dashboard re-created on every animation frame of the drawer, dropping 14 frames per open. Converting `Layout` to take `children` and moving `<Dashboard />` up to `App` reduced dashboard renders per toggle from 60 to 0, with a 4-line diff and no memoization.
 
@@ -594,7 +594,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 ```
 
-The fixed version renders 0 consumers per tick instead of 27, because only the components that actually display the countdown subscribe to the clock.
+The fixed version re-renders none of the 27 auth consumers on a tick. Only the components that display the countdown subscribe to the clock.
 
 **Wrapping a consumer in `React.memo` to stop context re-renders.** It does nothing. Verified on a 41-consumer tree: 41 renders before, 41 after. `memo` compares props, and the context value never arrived as one.
 
@@ -689,7 +689,7 @@ A `Layout` that owns an `open` boolean and renders `<Dashboard />` directly re-c
 **Q: What is the difference between use(Context) and useContext?**
 **Short:** Conditional reads are the difference: use is exempt from the hook-ordering rule, so it can sit inside an if, a loop, or an early-return branch.
 
-Both read the same value from the nearest matching provider. `useContext` is an ordinary hook and must be called unconditionally at the top level of every render, so a component with a compact fast path still pays for the read. `use()` may also be called inside a `try`/`catch`, which `useContext` cannot. `use()` additionally unwraps promises, which is a separate capability belonging to Suspense; for context specifically it is simply a conditional read.
+Both read the same value from the nearest matching provider. `useContext` is an ordinary hook and must be called unconditionally at the top level of every render, so a component with a compact fast path still pays for the read. `use()` cannot sit inside a `try`/`catch`, and the lint rule reports it there. `use()` additionally unwraps promises, which is a separate capability belonging to Suspense; for context specifically it is simply a conditional read.
 
 **Q: How do you type a context that has no sensible default value?**
 **Short:** Throwing from a single guard hook lets the context type be a union with undefined while every consumer receives the narrowed non-optional type.
@@ -745,7 +745,7 @@ Record an interaction, open the flame chart, and select a component — "Why did
 
 ## 14. Case Study
 
-**Problem.** A B2B analytics console kept everything in one `AppContext`: the authenticated user, the current workspace, a theme, a `filters` object, and eight callbacks. 63 components consumed it. Changing any filter chip took 380 ms before the chart updated, and the React Profiler recorded 63 component renders per keystroke in the filter's search box. Two engineers had already added `React.memo` to the 12 heaviest consumers, with no measured change.
+**Problem.** A B2B analytics console kept everything in one `AppContext`: the authenticated user, the current workspace, a theme, a `filters` object, and eight callbacks. 63 components consumed it. Changing any filter chip took 380 ms before the chart updated, and the React Profiler recorded 63 components re-rendering per keystroke in the filter's search box. Two engineers had already added `React.memo` to the 12 heaviest consumers, with no measured change.
 
 **Investigation.** The Profiler's "Why did this render" said *Context changed* on all 63, including the memoized 12 — the first clue that `memo` was the wrong tool. A `console.count` in the provider showed it re-rendering 4 times per keystroke, once for the debounce timer and three times for cascading state updates. And `value` was an inline object literal, so even the theme consumers — 38 components that never read `filters` — re-rendered on every one of those 4 renders.
 
@@ -814,7 +814,7 @@ The 12 `React.memo` wrappers added earlier were deleted; none of them had ever p
 
 **Results.**
 
-- Component renders per filter keystroke: 63 to 2, measured with the Profiler on the same interaction.
+- Components that re-render per filter keystroke: 63 to 2, measured with the Profiler on the same interaction.
 - Filter chip to chart update: 380 ms to 21 ms.
 - Provider renders per keystroke: 4 to 0 — `filters` no longer lives in React state at the provider.
 - Theme toggle: 63 renders to 9, the components that actually read `theme`.

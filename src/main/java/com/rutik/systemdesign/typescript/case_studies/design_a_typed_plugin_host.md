@@ -539,7 +539,7 @@ export function adaptV2(v2) {
 }
 ```
 
-The job runner checks the first value from any `write`:
+The job runner checks what any `write` returns, before it reads the first value:
 
 ```js
 // host: src/run-job.js (excerpt)

@@ -61,7 +61,7 @@ outage has made the wrong trade every time.
 
 **Constraints:** Spring Cloud Gateway 5.1 (Spring Cloud 2026.0) on Spring Boot 4.2 (reactive, WebFlux/Netty —
 the `spring-cloud-starter-gateway-server-webflux` artifact), Redis 8 for rate limiting,
-Resilience4j 2.3 circuit breakers, Java 25 (virtual threads inapplicable — fully reactive
+Resilience4j 2.4 circuit breakers, Java 25 (virtual threads inapplicable — fully reactive
 model).
 
 **Out of scope:** API versioning strategy for backends, GraphQL gateway, service mesh
@@ -91,8 +91,9 @@ That makes the "never block the event loop" rule twice as sharp as it first appe
 ```
 Rate limit key per user: 1 request per token per Redis operation
 Unique active users/sec: ~10,000 (20% of 50k req/sec are unique user windows)
-Redis ops/sec for rate limiter: ~10,000 EVAL (Lua script) ops/sec
-Redis single-thread throughput: ~100,000 ops/sec -> comfortable headroom
+Redis ops/sec for rate limiter: one EVAL (Lua script) per request on a limited route,
+  so up to 50,000 ops/sec at peak
+Redis single-thread throughput: ~100,000 ops/sec -> about half used at peak
 
 Keys per user: request_rate_limiter.{userId}.tokens and request_rate_limiter.{userId}.timestamp
   (~60 bytes each + value + expiry; the {} hash tag keeps both in one Redis Cluster slot)
@@ -249,7 +250,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         "/api/v1/auth/login", "/api/v1/auth/refresh", "/actuator/health");
 
     @Override
-    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+    public Mono<Void> filter(ServerWebExchange incoming, GatewayFilterChain chain) {
+        // Only this filter may set the identity headers: drop any that the client sent
+        ServerWebExchange exchange = incoming.mutate().request(r -> r.headers(h -> {
+            h.remove("X-User-ID");
+            h.remove("X-User-Roles");
+        })).build();
         String path = exchange.getRequest().getURI().getPath();
         if (PUBLIC_PATHS.stream().anyMatch(path::startsWith)) return chain.filter(exchange);
 
@@ -648,13 +654,13 @@ and confirm every span has a downstream child span in the target service.
 **Runbook 2: Circuit breaker in OPEN state for critical route**
 - Symptom: all requests to `/api/v1/payments` return 503 from fallback; `resilience4j.circuitbreaker.state{name=payment-service-cb} == OPEN`
 - Diagnose: resolve the instance from discovery and hit it directly (`curl http://<pod-ip>:8080/actuator/health` — `lb://` is a Spring Cloud scheme, not something curl can resolve); check `payment-service-cb` failure rate in last sliding window (10 calls)
-- Mitigate: if payment service is recovering, wait for half-open probe (3 allowed calls after `wait-duration-in-open-state=60s`); if backends are healthy but gateway has wrong target, refresh routes via `POST /actuator/gateway/refresh`
+- Mitigate: if payment service is recovering, wait for half-open probe (2 allowed calls after `wait-duration-in-open-state=60s`); if backends are healthy but gateway has wrong target, refresh routes via `POST /actuator/gateway/refresh`
 - Resolve: verify CB transitions HALF_OPEN → CLOSED; confirm 200s from payment service
 
 **Runbook 3: Route ordering regression (health checks returning 401)**
 - Symptom: load balancer marks all gateway instances unhealthy; all `GET /actuator/health` return 401; upstream 503 storm
 - Diagnose: `curl -v /actuator/health` from outside — 401 response with `X-Auth-Error` header indicates auth filter matched before the public-path exclusion
-- Mitigate: immediate rollback to previous route configuration (GitOps); if rollback unavailable, add `/actuator/health` to `PUBLIC_PATHS` list and restart
+- Mitigate: immediate rollback to previous route configuration (GitOps); if rollback unavailable, check that the `PUBLIC_PATHS` list still holds `/actuator/health`, restore it, and restart
 - Resolve: add integration test asserting `GET /actuator/health` returns 200 without Authorization header; add to CI pipeline
 
 **Runbook 4: Gateway OOM from response body buffering**
@@ -725,7 +731,7 @@ routes:
       - JwtAuthentication
 ```
 
-**Impact:** 12 minutes of full outage. Resolution: route ordering fix + CI integration test asserting `GET /actuator/health` returns 200 without a token.
+**Impact:** 12 minutes of full outage. Resolution: route ordering fix + CI integration test asserting `GET /api/health` returns 200 without a token.
 
 ### War Story 2: Unbounded Response Buffering — OOM Takes Down All Routes
 
@@ -770,7 +776,7 @@ A team upgraded `spring-boot-starter-parent` to the next Boot minor during a rou
 
 ### War Story 5: Retry Filter Widened to POST — Duplicate Payment Charges
 
-During an incident-response cleanup, an engineer noticed `payment-service` returned occasional `BAD_GATEWAY` errors during backend deploys and added `.setMethods(HttpMethod.GET, HttpMethod.POST)` to the retry filter so checkout requests would "retry through" the blip, without adding an idempotency check (§4.7). Over the following two weeks, 340 customers were charged twice for the same order — the backend had processed the original request and returned a slow response that the gateway's connection timeout treated as `BAD_GATEWAY`, triggering a retry that reached a now-healthy backend instance and processed the charge again.
+During an incident-response cleanup, an engineer noticed `payment-service` returned occasional `BAD_GATEWAY` errors during backend deploys and added `.setMethods(HttpMethod.GET, HttpMethod.POST)` to the retry filter so checkout requests would "retry through" the blip, without adding an idempotency check (§4.7). Over the following two weeks, 340 customers were charged twice for the same order — the backend had processed the original request and returned a response slower than the gateway's response timeout, and the retry filter also retries timeouts by default, triggering a retry that reached a now-healthy backend instance and processed the charge again.
 
 **Impact:** 340 duplicate charges, roughly $28,000 in refunds, and a week of manual reconciliation against payment-processor logs to identify every affected order. **Fix:** reverted the retry filter to GET-only per §4.7, and required an `Idempotency-Key` header on all payment POST requests, checked at the gateway before forwarding and deduplicated by the backend using the key as a database unique constraint.
 
@@ -899,7 +905,7 @@ A: Front regional gateway fleets with a global anycast layer (AWS Global Acceler
 **Q: Should the gateway strip the JWT before forwarding to backends, or keep it?**
 **Short:** It depends on trust: stripping it and forwarding user headers is simpler, while forwarding the JWT lets every backend validate it in a zero-trust model.
 
-A: It depends on the trust model. In a gateway-only auth model, the gateway validates and strips the JWT, forwarding only `X-User-ID` and `X-User-Roles` headers — backends trust these headers implicitly and skip their own JWT validation. This is simpler but creates a trust boundary: any service that can make internal network calls can forge `X-User-ID`. In a zero-trust model, the gateway forwards the original JWT and backends validate independently — more secure but every backend needs JWT validation logic. The design here uses gateway-only auth (strips JWT, adds headers) which is appropriate when internal network access is already controlled.
+A: It depends on the trust model. In a gateway-only auth model, the gateway validates and strips the JWT, forwarding only `X-User-ID` and `X-User-Roles` headers — backends trust these headers implicitly and skip their own JWT validation. This is simpler but creates a trust boundary: any service that can make internal network calls can forge `X-User-ID`. In a zero-trust model, the gateway forwards the original JWT and backends validate independently — more secure but every backend needs JWT validation logic. The design here forwards the JWT next to the headers and backends validate it (§5), which is what makes the fail-open branch of §4.2 safe. Gateway-only auth fits when internal network access is already controlled and the gateway fails closed.
 
 **Q: How do you debug why a specific request is being routed incorrectly?**
 **Short:** Turn on TRACE logging for the gateway package, log the matched route ID in a global filter, and inspect the actuator gateway endpoints.

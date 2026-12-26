@@ -130,7 +130,7 @@ the starter's BOM entry carries.
 management:
   tracing:
     sampling:
-      probability: 0.1           # 10% sample rate in production; 1.0 in dev
+      probability: 0.1           # 10% head sampling; 1.0 in dev and when a Collector tail-samples (§7)
   opentelemetry:
     enabled: true                            # false when a -javaagent already owns instrumentation (§8)
     tracing:
@@ -265,7 +265,7 @@ public class OrderService {
     )
     public Order createOrder(CreateOrderRequest request) {
         // Micrometer Observation wraps this method call:
-        // 1. Starts a span (inherits current traceId from MDC)
+        // 1. Starts a span (child of the current span, if there is one)
         // 2. Starts a Timer.Sample
         // 3. On return: records Timer, closes span
         // 4. On exception: marks span with error tag + closes span
@@ -296,13 +296,15 @@ public class PaymentService {
             .highCardinalityKeyValue("order.id", request.orderId())  // NOT a metric label
             .start();
 
-        try (obs) {
+        try (Observation.Scope scope = obs.openScope()) {   // makes the span current
             ChargeResult result = stripeClient.charge(request);
             obs.lowCardinalityKeyValue("status", result.status());
             return result;
         } catch (PaymentException e) {
             obs.error(e);     // marks span as error + records exception event
             throw e;
+        } finally {
+            obs.stop();       // ends the span and records the timer
         }
     }
 }
@@ -532,9 +534,9 @@ time neither fact exists yet. Anyone describing that policy as head-based has co
 Keeping errors and slow requests requires **tail-based** sampling: buffer all spans of a trace
 until it completes, then decide — which the OTel Collector's `tail_sampling` processor does,
 at the cost of holding traces in memory and requiring all spans of a trace to reach the same
-collector instance. The practical middle ground is `ParentBasedSampler` wrapping a
-`TraceIdRatioBased` sampler for a low baseline, with tail sampling in the collector for the
-anomaly policy — cheap in the app, selective in the pipeline.
+collector instance. A trace that a head sampler drops never reaches the collector, so tail
+sampling needs the app to export every span (`probability: 1.0`). The collector then keeps
+errors, slow requests, and a small `probabilistic` share of the rest.
 
 ### Grafana Labs — Exemplars linking metrics to Loki logs and Tempo traces
 
@@ -630,10 +632,11 @@ needs an explicit `ContextExecutorService.wrap()` call.
 
 100% sampling on a 10,000 req/s service generates 10,000 spans/s. At ~1 KB per span serialised
 to OTLP: 10 MB/s of trace data → 864 GB/day. Even at 10× compression: 86 GB/day of storage.
-At cloud storage costs, that's $2,500/month for traces alone. Use 1–10% head-based sampling in
-production, and keep every error trace with a `status_code` policy in the OTel Collector's
-`tail_sampling` processor. A head sampler in the app cannot do this, because it decides before
-the request has failed.
+At cloud storage costs, that's $2,500/month for traces alone. Store 1 to 10% of normal traces. When
+losing most error traces is acceptable, a head sampler in the app does this. To keep every error
+trace, export all spans to the OTel Collector and let its `tail_sampling` processor store errors
+(`status_code` policy) plus a `probabilistic` share of 1 to 10%. A head sampler cannot do this, because
+it decides before the request has failed.
 
 ---
 
@@ -774,22 +777,21 @@ request that was slow." Micrometer Tracing automatically attaches exemplars to `
 `_bucket` series, so the timer needs `publishPercentileHistogram()`.
 
 **Q: What sampling strategy would you use for a service handling 50,000 requests/minute?**
-**Short:** Sample 5% at the head with ParentBased(TraceIdRatioBased), and keep errors, slow requests and flagged requests with tail sampling in the Collector.
+**Short:** Export every span to the Collector and let its tail sampling keep errors, slow requests, flagged requests and 5% of the rest.
 
 At 50,000 req/min, 100% sampling generates 50,000 spans/min ≈ 833 spans/sec. At ~1 KB/span,
 that's 50 MB/min of trace data — likely acceptable for a day or two but expensive long-term.
-A practical strategy: (1) Head-based sampling at 5% for normal requests: record 2,500 traces/min.
-(2) Force-sample (100%) all requests resulting in HTTP 5xx errors — critical for debugging.
-(3) Force-sample all requests taking > P99 latency threshold (e.g., >500ms) using a dynamic
-sampler that examines response time. (4) Force-sample all requests with `tracestate: priority=1`
+A practical strategy: (1) Keep 5% of normal requests: 2,500 traces/min.
+(2) Keep all requests resulting in HTTP 5xx errors — critical for debugging.
+(3) Keep all requests taking > P99 latency threshold (e.g., >500ms).
+(4) Keep all requests with `tracestate: priority=1`
 (propagated from a client that wants its request traced — e.g., a support engineer reproducing
-a bug). Implementation: in the app, a `ParentBased(TraceIdRatioBased(0.05))` sampler for the
-baseline, plus a small custom `Sampler` that returns `RECORD_AND_SAMPLE` when the incoming
-`tracestate` carries `priority=1`. Rules (2) and (3) depend on the outcome, so a head sampler
-cannot apply them: export every span to the OTel Collector and let its `tail_sampling` processor
-keep traces that match a `status_code` (ERROR) or `latency` (>500ms) policy. All spans of one
-trace must reach the same Collector instance, usually through a `loadbalancing` exporter keyed
-on trace ID.
+a bug). Rules (2) and (3) depend on the outcome, so a head sampler cannot apply them, and a trace
+that the app drops never reaches the Collector. Implementation: set the app to probability 1.0,
+export every span to the OTel Collector, and let its `tail_sampling` processor keep traces that
+match a `status_code` (ERROR), `latency` (>500ms), `trace_state` or 5% `probabilistic` policy.
+All spans of one trace must reach the same Collector instance, usually through a `loadbalancing`
+exporter keyed on trace ID.
 
 **Q: How do you add observability to a Kafka consumer without losing trace context?**
 **Short:** Turn on Spring Kafka observation so traceparent travels in record headers, or inject and extract it yourself with a TextMapPropagator.
@@ -875,7 +877,8 @@ assert that the exporter captured a span with the expected name, attributes, and
   as metric tags. Put them in spans only.
 - **Sample errors at 100%** — never sample away error requests; they are the most valuable
   traces for debugging.
-- **Set `management.tracing.sampling.probability=0.1`** in production; `1.0` in dev/staging.
+- **Set `management.tracing.sampling.probability=1.0`** when a Collector tail-samples, and in
+  dev/staging; use `0.1` in production when head sampling is the only sampler.
 - **Include `traceId` in HTTP error responses** — return it in the response body or a
   `X-Trace-Id` header so clients can reference it in support tickets.
 - **Use OTel Collector in front of backends** — decouples service instrumentation from backend

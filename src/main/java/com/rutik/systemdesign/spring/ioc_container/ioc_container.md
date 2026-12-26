@@ -293,7 +293,7 @@ Same outcome, no `BeanDefinition`, no `BeanDefinitionBuilder`, and — because b
 // WITHOUT shutdown hook: @PreDestroy and DisposableBean.destroy() NOT called
 ApplicationContext ctx = new AnnotationConfigApplicationContext(AppConfig.class);
 // ...app runs...
-// JVM exits: beans NOT destroyed, DB connections NOT closed, schedulers still running!
+// JVM exits: @PreDestroy never runs, DB sessions drop without a clean close, scheduled work is cut off!
 
 // WITH shutdown hook: graceful shutdown guaranteed
 ConfigurableApplicationContext ctx =
@@ -486,7 +486,7 @@ A child `ApplicationContext` can see all beans from its parent but the parent ca
 **Q: Why should you register a shutdown hook with ApplicationContext?**
 **Short:** A shutdown hook ensures @PreDestroy and DisposableBean callbacks run on JVM exit instead of leaking resources.
 
-Without a shutdown hook, JVM exit does not trigger `@PreDestroy` methods, `DisposableBean.destroy()`, or `destroyMethod` on beans. This leaks resources: database connections remain open, Kafka consumers do not commit final offsets, scheduled tasks continue in background threads. `ctx.registerShutdownHook()` registers a JVM shutdown hook that calls `ctx.close()`, triggering orderly bean destruction. Spring Boot registers this automatically via `SpringApplication`.
+Without a shutdown hook, JVM exit does not trigger `@PreDestroy` methods, `DisposableBean.destroy()`, or `destroyMethod` on beans. Nothing is shut down cleanly: database sessions drop without a close, Kafka consumers do not commit final offsets, and scheduled tasks stop halfway. `ctx.registerShutdownHook()` registers a JVM shutdown hook that calls `ctx.close()`, triggering orderly bean destruction. Spring Boot registers this automatically via `SpringApplication`.
 
 **Q: What is the BeanFactoryPostProcessor and when does it run?**
 **Short:** It runs after bean definitions load but before any bean is instantiated, and can modify that metadata.
@@ -546,7 +546,7 @@ The container publishes: `ContextRefreshedEvent` (refresh complete), `ContextSta
 
 ### Scenario: Plugin-Based Analytics Platform with Runtime Bean Registration
 
-**Context.** A multi-tenant analytics SaaS lets each tenant connect its own warehouse (Postgres, Snowflake, BigQuery). Tenant `DataSource` beans cannot be known at compile time — they are registered **programmatically at runtime** the first time a tenant makes a request, using `DefaultListableBeanFactory.registerBeanDefinition()`. The platform holds **~50 tenant-specific `DataSource` beans** live, each cached for the tenant's session lifetime. Peak: 3,000 tenant queries/sec across 50 active warehouses.
+**Context.** A multi-tenant analytics SaaS gives each tenant its own warehouse. Most are databases on one Postgres server that the platform hosts; a few tenants bring Snowflake or BigQuery. Tenant `DataSource` beans cannot be known at compile time — they are registered **programmatically at runtime** the first time a tenant makes a request, using `DefaultListableBeanFactory.registerBeanDefinition()`. The platform holds **~50 tenant-specific `DataSource` beans** live, each cached for the tenant's session lifetime. Peak: 3,000 tenant queries/sec across 50 active warehouses.
 
 ### Architecture
 
@@ -563,9 +563,10 @@ flowchart LR
     Request(["Request: X-Tenant-Id=acme"]) --> Registry["Tenant registry\nTenantDataSourceRegistry"]
     Registry --> Register["Register ds-acme\nonly if it is not there yet"]
     Register --> DLBF["Bean factory\nDefaultListableBeanFactory,\nsingleton scope"]
-    DLBF --> GetBean["getBean(ds-acme)\nevery request"]
-    GetBean --> BPP["TenantContextBPP\ninjects TenantContext\ninto every tenant bean"]
+    DLBF --> BPP["First getBean(ds-acme)\ncreates the pool,\npost-processors run once"]
+    DLBF --> GetBean["Later getBean(ds-acme)\nreturns the cached pool"]
     BPP --> Jdbc["JdbcTemplate"] --> Warehouse(["tenant warehouse"])
+    GetBean --> Jdbc
 
     class Request req
     class Registry base
@@ -594,17 +595,23 @@ public class TenantDataSourceRegistry {
     public DataSource forTenant(TenantConfig cfg) {
         String beanName = "ds-" + cfg.id();
         if (!beanFactory.containsBeanDefinition(beanName)) {
-            BeanDefinition def = BeanDefinitionBuilder
-                .genericBeanDefinition(HikariDataSource.class)
-                .addPropertyValue("jdbcUrl", cfg.jdbcUrl())
-                .addPropertyValue("username", cfg.username())
-                .addPropertyValue("password", cfg.password())
-                .addPropertyValue("maximumPoolSize", 5)
-                .setScope(BeanDefinition.SCOPE_SINGLETON)   // one pool per tenant, reused
-                .getBeanDefinition();
-            beanFactory.registerBeanDefinition(beanName, def);   // container now manages it
+            register(beanName, cfg);
         }
         return beanFactory.getBean(beanName, DataSource.class);  // lazily instantiated on first get
+    }
+
+    // synchronized with a second check: two first requests of one tenant must not both register
+    private synchronized void register(String beanName, TenantConfig cfg) {
+        if (beanFactory.containsBeanDefinition(beanName)) return;
+        BeanDefinition def = BeanDefinitionBuilder
+            .genericBeanDefinition(HikariDataSource.class)
+            .addPropertyValue("jdbcUrl", cfg.jdbcUrl())
+            .addPropertyValue("username", cfg.username())
+            .addPropertyValue("password", cfg.password())
+            .addPropertyValue("maximumPoolSize", 5)
+            .setScope(BeanDefinition.SCOPE_SINGLETON)   // one pool per tenant, reused
+            .getBeanDefinition();
+        beanFactory.registerBeanDefinition(beanName, def);   // container now manages it
     }
 }
 ```
@@ -693,12 +700,12 @@ public class GoodBFPP implements BeanFactoryPostProcessor {
 }
 ```
 
-**Pitfall 2 — `@Autowired` on a `BeanFactoryPostProcessor` causes a circular bootstrap.**
+**Pitfall 2 — `@Autowired` on a `BeanFactoryPostProcessor` leaves the field null.**
 ```java
-// BROKEN: BFPPs run before normal beans exist; autowiring forces early creation of dependencies
-// and emits "is not eligible for getting processed by all BeanPostProcessors" warnings
+// BROKEN: the container creates BFPPs before it registers the BeanPostProcessor that handles
+// @Autowired, so nobody fills the field
 public class TenantBFPP implements BeanFactoryPostProcessor {
-    @Autowired DataSource dataSource;   // pulled in too early, proxying skipped
+    @Autowired DataSource dataSource;   // null when postProcessBeanFactory runs, no error at startup
 }
 ```
 ```java

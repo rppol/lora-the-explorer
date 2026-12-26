@@ -18,7 +18,7 @@ all of it involves writing what already happened in a completely different order
 Payments Platform team at a mid-size logistics-software company, through eighteen months of
 real brag-doc entries, a first packet draft that reads impressively and answers nothing,
 the scope-shaped rewrite that replaces it, and the calibration room where five people who
-have never met Noor decide whether the evidence clears the bar for Staff. The outcome is
+do not manage Noor decide whether the evidence clears the bar for Staff. The outcome is
 not the clean win the rewrite earns on paper — and the specific, narrow, honest reason it
 isn't is the most useful thing in this file.
 
@@ -46,8 +46,8 @@ Alvarez, nominates her for the July cycle. The packet is due in three weeks. Wha
 actually at stake: Staff at Halyard is not a title bump on the same job — it changes what
 decisions Noor can make without sign-off, what she is expected to notice before being
 asked, and, per Halyard's compensation bands, a meaningful base-and-equity increase. The
-calibration committee that will read the packet is five engineering managers who do not
-manage Noor and, in four of five cases, have never worked with her directly. Everything
+calibration committee that will read the packet is four engineering managers and one Staff
+engineer. None of them manages Noor, and four of the five have never worked with her directly. Everything
 they know about eighteen months of her work will come from what fits on the page.
 
 ---
@@ -61,7 +61,7 @@ they know about eighteen months of her work will come from what fits on the page
 | **Emeka Obi** | SRE lead, corroborator | Accurate credit for Noor's specific role in the reliability work, not overclaimed or underclaimed on either side |
 | **Sana Vaidya** | Product manager, corroborator | The packet to reflect that the idempotency work was framed and prioritized as a real cross-team initiative, not a side project |
 | **Liam Foster** | Staff engineer on an adjacent team, design reviewer and calibration-room peer | A packet that would actually convince him if he were reading it cold, since he sits on this exact committee for other candidates |
-| **The calibration committee** (five managers, Liam among them) | Committee | A packet organized around the ladder's own axis language, with named, checkable evidence — not a longer story to interpret generously |
+| **The calibration committee** (four managers and Liam) | Committee | A packet organized around the ladder's own axis language, with named, checkable evidence — not a longer story to interpret generously |
 
 Noor is unusually well positioned relative to most first-time Staff candidates: she has
 kept a brag doc for the full eighteen months, following the practice Julia Evans describes
@@ -75,26 +75,26 @@ evidence gap the translation cannot fix.
 ## 3. The Approach
 
 The eighteen months break into three phases: discovering the recurring bug pattern
-(months 1–4), building and proving the fix on Noor's own service (months 5–9), and driving
+(months 1–11), building and proving the fix on Noor's own service (months 12–14), and driving
 adoption of the shared library across the two other services that had the same bug waiting
-to happen (months 10–18, still in progress as the packet is written in month 17).
+to happen (months 15–18, still in progress as the packet is written in month 17).
 
 **The conversation Noor should have had at month twelve, and didn't.** Around month twelve,
-with the library built and proven on her own team but adoption elsewhere not yet started,
+with the library's design just approved but adoption elsewhere not yet started,
 Noor should have asked Diego directly: "Do you think I'm Staff-shaped yet, and if not, what
 is the one specific thing missing?" She didn't — she assumed that finishing enough
 Staff-shaped work would speak for itself by the time nomination season came around, and
 kept building rather than checking. Diego, for his part, assumed Noor would ask if she
 wanted a read. Neither said anything until Diego initiated the July nomination five months
 later. This gap matters concretely in §9: the cross-team adoption work that turns out to be
-the packet's one real weakness started in month 10, not month 12, because nobody flagged it
+the packet's one real weakness started in month 15, not month 12, because nobody flagged it
 as the piece the ladder would care about most until the packet was already being drafted.
 
 **The packet-writing process at Halyard**, matching the calibration mechanics described in
 [Engineering Career Ladders](../engineering_career_ladders/engineering_career_ladders.md)
 §6: Noor self-nominates evidence to Diego, Diego writes the manager narrative mapping that
 evidence onto Halyard's own Staff scope statement, and a cross-manager calibration
-committee — five managers who do not manage Noor, reading against a leveling guide of
+committee — four managers and a Staff engineer, none of whom manages Noor, reading against a leveling guide of
 anonymized past Staff promotions — reads the resulting packet and decides.
 
 ```mermaid
@@ -109,7 +109,7 @@ flowchart LR
     brag(18 months<br/>of brag-doc entries) --> draft1(Activity-shaped<br/>first draft)
     draft1 --> rewrite(Scope-shaped<br/>rewrite)
     rewrite --> manager(Diego's manager<br/>narrative)
-    manager --> committee(Calibration committee<br/>5 managers)
+    manager --> committee(Calibration committee<br/>5 reviewers)
     committee --> gap{Weakest<br/>section found}
     gap --> deferred(Deferred one cycle,<br/>named gap)
     gap --> approved(Approved)
@@ -162,9 +162,9 @@ Week of Feb 23 — Library v0.1 merged and live behind a flag on
 Payments Platform's own authorization service only. No other team
 using it yet.
 
-Week of Mar 9 — Flipped the flag to 100% on our own service. Zero
-duplicate-charge incidents in the three weeks since, versus roughly
-one every ten days before. Wrote up the before/after in the team
+Week of Mar 9 — Flipped the flag to 100% on our own service. Added
+three weeks later: zero duplicate-charge incidents since, versus
+roughly one every ten days before. Wrote up the before/after in the team
 channel.
 
 Week of Mar 23 — Code review on a peer's PR for the refunds service
@@ -188,7 +188,7 @@ incident cost rather than an abstract "shared pattern" pitch — we
 pulled the last six months of duplicate-charge and duplicate-notification
 tickets across both teams and showed the actual number: 34 incidents,
 roughly 40 engineering-hours of incident response total. That number
-landed much better than the design doc alone did in April.
+landed much better than the design doc alone did on April 6.
 
 Week of May 4 — Refunds team committed to adopting the library,
 starting migration this quarter. Notifications-delivery team still
@@ -200,9 +200,9 @@ through their first migration PR against the library — not writing it
 for them, reviewing and unblocking. Both shipped their pieces
 independently by end of week.
 
-Week of Jun 1 — Refunds migration live in production. Zero
-duplicate-processing incidents on refunds in the three weeks since
-cutover, versus roughly two a month before.
+Week of Jun 1 — Refunds migration live in production. Added
+three weeks later: zero duplicate-processing incidents on refunds
+since cutover, versus roughly two a month before.
 
 Week of Jun 15 — Notifications-delivery team's tech lead confirmed
 they'll adopt next quarter, citing refunds' clean migration as the
@@ -252,7 +252,7 @@ engineer and would like to be considered for promotion in the July
 cycle.
 ```
 
-Nine bullets, every one of them true, every one of them shipped. It also does not answer a
+Nine bullets, every one of them true, eight of them finished work. It also does not answer a
 single question a calibration committee will actually ask: what decision did Noor make that
 nobody else could have made? Who outside her own team would notice if she left? How much of
 this was handed to her versus how much did she notice and propose herself? The draft reads
@@ -284,8 +284,8 @@ Evidence:
 - Refunds service: migrated and live, duplicate-processing incidents
   ~2/month -> zero, sustained since cutover (per Emeka Obi, SRE lead,
   who tracks the underlying incident data independently of Noor's team)
-- Combined incident cost avoided across the two migrated services,
-  measured over the six months preceding the pitch: 34 incidents, ~40
+- Combined incident cost of the bug class on refunds and
+  notifications-delivery, measured over the six months preceding the pitch: 34 incidents, ~40
   engineering-hours of incident response (source: Sana Vaidya's Q2
   pitch-deck pull from the incident tracker, go/q2-idempotency-pitch)
 
@@ -346,8 +346,8 @@ clearest evidence of Staff-shaped judgment is what she chose to do
 with an unglamorous, easy-to-ignore pattern: instead of fixing her own
 team's instance of the bug and moving on, she named it as a shared
 problem before being asked to, built the fix as a reusable platform
-component, and is now two-thirds of the way through getting the other
-two affected teams onto it. The one place I'd flag directly for the
+component, and has now moved one of the other two affected teams onto
+it. The one place I'd flag directly for the
 committee, in the interest of not overselling: the third team's
 migration (notifications-delivery) has committed but not yet started.
 I believe the trajectory and the reasoning behind their commitment are
@@ -365,7 +365,7 @@ with full information rather than discovering the gap themselves.
 
 ### The calibration room, transcribed
 
-Five managers, including Liam Foster, meet for ninety minutes to review six packets,
+Four managers and Liam Foster meet for ninety minutes to review six packets,
 Noor's third on the agenda. Diego presents; Noor is not in the room, per Halyard's process.
 
 ```text
@@ -391,7 +391,7 @@ Diego:       Refunds, directly — their migration exists because she drove
              they didn't build a fourth version of this bug because she
              walked their tech lead through the incident history
              herself.
-A second manager: The refunds numbers are solid. I want to push on the
+A manager: The refunds numbers are solid. I want to push on the
              third team, notifications-delivery. The packet says they
              "committed," but also says the migration hasn't started.
              How much of the credit is real versus projected?
@@ -406,7 +406,7 @@ Liam:        So the third leg of the multiplier story is a forecast, not
              talked out of a redundant build — are both real,
              finished, corroborated evidence. The third is real
              momentum but not yet finished evidence.
-A third manager: I don't think that sinks it. Two of three is still
+A second manager: I don't think that sinks it. Two of three is still
              strong cross-team adoption for a first Staff packet.
 Liam:        I agree it's strong. I don't think it's disqualifying
              either. But I want to be precise about what we're actually
@@ -427,7 +427,7 @@ Liam:        I'd defer one cycle, specifically and only on that third
              rather approve a packet with a completed third leg in
              January than approve one today on a forecast we're asking
              this room to trust.
-A second manager: Agreed. And I'd want that written back to Noor and
+A manager: Agreed. And I'd want that written back to Noor and
              Diego specifically — this isn't "not ready," it's one
              named, nearly-finished piece of evidence.
 Facilitator: Diego, are you good relaying that framing rather than a
@@ -588,7 +588,7 @@ quadrantChart
 Plotted against the additive-vs-multiplier quadrant from
 [Scope, Impact & Ownership](../scope_impact_and_ownership/scope_impact_and_ownership.md)
 §5, the pattern in the calibration room's decision becomes visible: everything Noor has
-already completed sits solidly in the upper half of the chart. The one point still
+completed with other teams sits in the upper half of the chart. The one point still
 migrating toward the top-right — full cross-team, fully realized — is the
 notifications-delivery commitment, which is exactly the point the committee named as
 forecast rather than result.
@@ -617,7 +617,7 @@ For an **engineer building toward a promotion packet**:
   bug that produced no incident — since these are frequently the cleanest multiplier
   evidence available, precisely because they don't show up on a dashboard by default.
 - Ask directly and early whether your work reads as the next level's shape, rather than
-  assuming enough shipped work will make the case on its own — Noor's twelve-month gap
+  assuming enough shipped work will make the case on its own — Noor's skipped month-twelve talk
   cost real time on exactly the piece that turned out to matter most.
 - Organize the packet around the ladder's own criteria as headings, not chronologically —
   a reader should never have to do the axis-translation work themselves.

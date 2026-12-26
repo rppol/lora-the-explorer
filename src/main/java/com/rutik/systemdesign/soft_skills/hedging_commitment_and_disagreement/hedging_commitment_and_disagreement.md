@@ -750,8 +750,8 @@ Marcus confirms. Priya now has a steelmanned, checkable version of the actual
 disagreement instead of a vague "won't scale."
 
 The design review ends not with a decision but with a concrete follow-up: Priya runs a
-load test at 2,000 writes/second and reports p99 latency by Thursday — an
-outcome-by-date commitment (Section 4's third level), not a vague "I'll look into it."
+load test at 2,000 writes/second and reports p99 latency by Thursday — a
+deliverable-by-date commitment (Section 4's second level), not a vague "I'll look into it."
 
 **The follow-up message, Thursday:**
 

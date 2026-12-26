@@ -22,7 +22,7 @@ Versions verified 2026-09-04: React 19.2, Tailwind CSS v4, MUI v9 (current 9.4),
 
 **Mental model**: ask where a style rule *becomes text*. In CSS Modules, Tailwind, vanilla-extract and Panda, it becomes text during `vite build` — the class name is decided by a compiler, and the browser receives a finished stylesheet it can parse in parallel with the HTML. In runtime CSS-in-JS, it becomes text during render, in a JavaScript function, on a machine that must therefore be running JavaScript. Every downstream consequence — RSC compatibility, bundle size, whether a prop can change a colour — follows from that one question.
 
-**Why it matters**: the answer decides whether your design system can live in a Server Component at all. A styled kit that requires `"use client"` at the leaf pushes the boundary up through every parent that renders it, and the boundary is where server-only data access stops. Teams discover this when a `ThemeProvider` at the root turns an entire App Router application back into a client-rendered one, and 240 kB of component library ships to the browser to render a static marketing page.
+**Why it matters**: the answer decides whether your design system can live in a Server Component at all. A styled kit that requires `"use client"` sends every styled component and all its imports to the browser, and server-only data access stops inside them. Teams discover this when 240 kB of component library ships to the browser to render a static marketing page.
 
 **Key insight**: **a design system is a naming problem wearing a styling problem's clothes.** Whatever engine you pick, the thing that survives a rebrand, a dark mode, a white-label deployment and a five-year lifespan is a small vocabulary of semantic tokens that consumers reference by intent. `--color-action-primary` outlives three CSS engines. `#3b82f6` copy-pasted into 400 components outlives nothing.
 
@@ -30,7 +30,7 @@ Versions verified 2026-09-04: React 19.2, Tailwind CSS v4, MUI v9 (current 9.4),
 
 ## 3. Core Principles
 
-- **Compile styles, do not execute them.** If a class name is computed at render time, it cannot exist in a Server Component and cannot be in the HTML on first paint.
+- **Compile styles, do not execute them.** A library that generates CSS rules during render through context or state cannot run in a Server Component. Choosing between compiled class names during render can.
 - **Tokens are the contract; the engine is an implementation detail.** Migrating Tailwind to vanilla-extract is a week if tokens are semantic and a quarter if they are hex codes.
 - **Semantic naming is what survives a rebrand.** A token named for its value must be renamed when the value changes. A token named for its role never does.
 - **CSS custom properties are the runtime carrier.** They let a theme change without React re-rendering anything, because the browser's style engine resolves them, not your components.
@@ -58,7 +58,7 @@ Versions verified 2026-09-04: React 19.2, Tailwind CSS v4, MUI v9 (current 9.4),
 
 ### 4.2 Where the boundary actually falls
 
-A runtime library is not banned from a React 19.2 application — it is confined. Marking a styled leaf `"use client"` works, but every ancestor that renders it stays a client component too, and the provider that supplies the theme has to sit above all of them. In practice that means the boundary lands one or two levels below the root, which is the opposite of what App Router is for.
+A runtime library is not banned from a React 19.2 application — it is confined. Marking a styled leaf `"use client"` works, and the Server Components that render it stay on the server. But every styled component and every module it imports ships to the browser, and the provider that supplies the theme must be a client component above all of them. In an application where most markup is styled this way, most markup becomes client code, which is the opposite of what App Router is for.
 
 ### 4.3 The three token tiers
 
@@ -228,7 +228,7 @@ The build fails before any styling question is reached:
 
 > `Error: createContext only works in Client Components. Add the "use client" directive at the top of the file to use it.`
 
-That error is the visible symptom of a deeper thing. `styled` needs three capabilities at render time: React context to read the theme, a stateful sheet object to accumulate rules, and a document to flush them into. A Server Component has none of the three, and the fix — `"use client"` — does not just annotate the file. It moves the file and every module it imports into the client bundle, and it forces every ancestor that renders it to be a client component too, which is where server-only data access stops. The boundary rules are owned by [Server Components and Server Functions](../server_components_and_server_functions/server_components_and_server_functions.md).
+That error is the visible symptom of a deeper thing. `styled` needs three capabilities at render time: React context to read the theme, a stateful sheet object to accumulate rules, and a document to flush them into. A Server Component has none of the three, and the fix — `"use client"` — does not just annotate the file. It moves the file and every module it imports into the client bundle, and a component in that bundle has no server-only data access. Its ancestors can stay Server Components and pass the data down as props. The boundary rules are owned by [Server Components and Server Functions](../server_components_and_server_functions/server_components_and_server_functions.md).
 
 The second blocker survives even inside a client component under SSR. A streamed response flushes in chunks and the `head` goes out first. Next.js exposes `useServerInsertedHTML` so a styled-components registry can push collected rules into the stream, and it works — but it collects rules per flush boundary, so a component that renders in a later Suspense chunk gets its `style` element inserted mid-body, after the elements it styles have already been painted. On a 4G connection with a 400 ms streaming gap that is a visible restyle.
 
@@ -388,7 +388,7 @@ export function useTheme() {
 }
 ```
 
-Flipping one attribute restyles the entire document with **zero React re-renders**, because custom properties are resolved by the browser's style engine and inherit down the tree. That is the payoff for putting colours in variables rather than in a JavaScript theme object: a context-based theme change re-renders every consumer, and on a 3,000-node page that is 40-90 ms of scripting for something the browser does in a single style recalculation. Context re-render cost is owned by [Context and Component Communication](../context_and_component_communication/context_and_component_communication.md).
+Flipping one attribute restyles the entire document, and **only the component that calls `useTheme` re-renders**, because custom properties are resolved by the browser's style engine and inherit down the tree. That is the payoff for putting colours in variables rather than in a JavaScript theme object: a context-based theme change re-renders every consumer, and on a 3,000-node page that is 40-90 ms of scripting for something the browser does in a single style recalculation. Context re-render cost is owned by [Context and Component Communication](../context_and_component_communication/context_and_component_communication.md).
 
 ### 6.6 Composition: merge order, variants, and slots
 
@@ -495,7 +495,7 @@ Visual regression (Chromatic, or Playwright's `toHaveScreenshot`) screenshots ea
 
 ## 7. Real-World Examples
 
-**The provider that unmade an App Router migration.** A B2B analytics product moved to Next.js App Router expecting a smaller client bundle. Its design system was built on Emotion with a root `ThemeProvider`, so the provider needed `"use client"`, which made the root layout a client component and every page under it client-rendered. The client bundle went from 412 kB to 438 kB — it grew. Rewriting the theme as CSS custom properties on `:root` and the components as CSS Modules took eleven weeks and brought first-load JS to 96 kB, because the marketing and docs routes stopped shipping any component-library code at all.
+**The provider that unmade an App Router migration.** A B2B analytics product moved to Next.js App Router expecting a smaller client bundle. Its design system was built on Emotion with a root `ThemeProvider`, and the team put `"use client"` on the root layout to make the provider work, which made the layout and everything it imported client code on every route. The client bundle went from 412 kB to 438 kB — it grew. Rewriting the theme as CSS custom properties on `:root` and the components as CSS Modules took eleven weeks and brought first-load JS to 96 kB, because the marketing and docs routes stopped shipping any component-library code at all.
 
 **41 greys.** A fintech design team audited a four-year-old CSS Modules codebase and found 41 distinct grey hex values across 190 module files, 12 of them within 2% of each other. Nothing was broken and nothing was enforceable — CSS Modules scope names, not values. They introduced a semantic token layer and a lint rule banning raw hex outside the primitive file, then migrated over two quarters. The follow-on dark mode took nine days instead of the estimated quarter, because the work was redefining 31 semantic tokens rather than editing 190 files.
 
@@ -515,7 +515,7 @@ Visual regression (Chromatic, or Playwright's `toHaveScreenshot`) screenshots ea
 | vanilla-extract over both | tokens are types and a missing one is a compile error | a second module graph in the build, and a smaller ecosystem |
 | `@theme` over a JS config file | tokens land as real custom properties usable outside Tailwind | no JavaScript access to the token values at runtime |
 | Semantic over primitive token names | a rebrand is a four-line change | one more indirection to trace when debugging a colour |
-| CSS custom properties over a JS theme object | a theme flip costs zero React re-renders | no type checking on a variable name, and a typo is silent |
+| CSS custom properties over a JS theme object | a theme flip re-renders no styled component | no type checking on a variable name, and a typo is silent |
 | Blocking inline theme script | no flash of the wrong theme | roughly 380 bytes of render-blocking script in every document |
 | `tailwind-merge` in `cn()` | the caller's class actually wins | about 6 kB gzipped and string work on every render |
 | Headless primitives over a styled kit | exact visual control, RSC-native styling | you build and maintain forty components |
@@ -633,7 +633,7 @@ const statusClass = { ok: "text-green-500", warn: "text-amber-500", err: "text-r
 **Q: Why does styled-components struggle with React Server Components?**
 **Short:** Runtime style injection needs a JavaScript engine executing during render, and a Server Component has neither that nor a single flush point in a streamed response to inject into.
 
-Two independent blockers. `styled` reads its theme from React context and accumulates rules in a stateful sheet object, so the file needs `"use client"` — which pulls it and every ancestor rendering it into the client bundle, exactly where server-only data access stops. Even inside a client component under SSR, a streamed response flushes the `head` first, so a rule discovered while rendering a later Suspense chunk gets inserted mid-body after its elements have painted. Its maintainers put the library in maintenance mode in January 2024 on precisely this reasoning, and every compiled alternative sidesteps both problems by emitting a plain class-name string that serializes.
+Two independent blockers. `styled` reads its theme from React context and accumulates rules in a stateful sheet object, so the file needs `"use client"` — which pulls it and everything it imports into the client bundle, where server-only data access stops. Even inside a client component under SSR, a streamed response flushes the `head` first, so a rule discovered while rendering a later Suspense chunk gets inserted mid-body after its elements have painted. Its maintainers put the library in maintenance mode in January 2024 on precisely this reasoning, and every compiled alternative sidesteps both problems by emitting a plain class-name string that serializes.
 
 **Q: Tailwind produces unreadable class strings. What is the honest answer to that?**
 **Short:** Long class strings are real, and the fix is component extraction with a typed variant API — not a wrapper class that fuses utilities back into bespoke names.
@@ -747,7 +747,7 @@ Adding an optional prop or a new variant value is a minor. Changing a default, r
 
 ```tsx
 // BROKEN: three defects, none of which throws.
-// 1. Runtime engine, so the file needs "use client" and drags its parents along.
+// 1. Runtime engine, so the file and all its imports ship to the browser.
 // 2. Colour read from a JS theme object, so a theme change is a React re-render.
 // 3. The caller's className is joined, not merged, so it loses to source order.
 "use client";

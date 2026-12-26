@@ -184,7 +184,7 @@ stateDiagram-v2
     failed --> [*]
 ```
 
-Every arrow is a scheduler-enacted row update. The `deferred → scheduled` loop is the deferrable-operator path; the zombie arrow is a worker that stopped heartbeating and is reaped after `scheduler_zombie_task_threshold` (300s default).
+Every arrow is an update of the `task_instance` row. The scheduler makes the scheduling moves, and the worker reports `running` and the result state (directly in 2.x, through the Task Execution API in 3.0). The `deferred → scheduled` loop is the deferrable-operator path; the zombie arrow is a worker that stopped heartbeating and is reaped after `scheduler_zombie_task_threshold` (300s default).
 
 ### 5.3 Deferrable operator hand-off
 
@@ -240,7 +240,7 @@ The run "for the 14th" cannot start until the 14th is over — only then is that
 
 ### 6.1 The scheduler loop
 
-The scheduler runs a tight loop every `scheduler_heartbeat_sec` (5s default). Two intervals govern DAG file freshness, handled by the **DAG processor** (a separate process in 3.0, a subprocess in 2.x):
+The scheduler runs its loop continuously: a pass that did work starts the next one at once, and an idle pass sleeps at most `scheduler_idle_sleep_time` (1s default). `scheduler_heartbeat_sec` (5s default) sets how often it records that it is alive. Two intervals govern DAG file freshness, handled by the **DAG processor** (a separate process in 3.0, a subprocess in 2.x):
 
 - `min_file_process_interval = 30` (s) — a DAG file is re-parsed at most every 30s. Heavy top-level code therefore re-executes every 30s (the "parse storm", §10).
 - `dag_dir_list_interval = 300` (s) — the DAGs folder is re-scanned for new/removed files every 5 minutes.
@@ -260,7 +260,7 @@ SELECT * FROM task_instance
 
 There is no elected coordinator — correctness comes entirely from `SELECT ... FOR UPDATE SKIP LOCKED` (Postgres/MySQL 8+; **SQLite cannot run HA schedulers**). Add schedulers up to the point the metadata DB's write throughput saturates — in practice 2–3 schedulers serve thousands of DAGs. This is the HA design (§12).
 
-**Mini-scheduler fast-follow.** Waiting a full loop for a downstream task to notice its upstream just finished wastes up to `scheduler_heartbeat_sec` on every hop of a long chain. To avoid that, a worker that just finished a task runs a small "mini-scheduler" pass (`schedule_after_task_execution`, on by default) that immediately checks its own DAG run for any direct downstream tasks now eligible to schedule, and schedules them right away instead of waiting for the next scheduler loop. This shaves latency off chains of short, sequential tasks without touching the main critical-section loop's throughput.
+**Mini-scheduler fast-follow.** Waiting a full loop for a downstream task to notice its upstream just finished wastes up to one loop pass on every hop of a long chain. To avoid that, a worker that just finished a task runs a small "mini-scheduler" pass (`schedule_after_task_execution`, on by default) that immediately checks its own DAG run for any direct downstream tasks now eligible to schedule, and schedules them right away instead of waiting for the next scheduler loop. This shaves latency off chains of short, sequential tasks without touching the main critical-section loop's throughput.
 
 ### 6.2 Config defaults + performance-tuning cookbook
 
@@ -275,7 +275,7 @@ dagbag_import_timeout = 30.0          ; kill a DAG file parse exceeding 30s
 default_pool_task_slot_count = 128    ; slots in the auto-created default_pool
 
 [scheduler]
-scheduler_heartbeat_sec = 5           ; loop cadence
+scheduler_heartbeat_sec = 5           ; liveness heartbeat, not the loop cadence
 min_file_process_interval = 30        ; re-parse a file at most every 30s
 dag_dir_list_interval = 300           ; re-scan DAGs folder every 5 min
 parsing_processes = 2                 ; parallel DAG-parse workers
@@ -344,11 +344,11 @@ Raise only the per-DAG ceiling and watch which term takes over:
       ceil(200 / 64) = 4 waves -> 4 x 60 s = 240 s = 4.0 min
 ```
 
-Three edits, each unlocking the next bottleneck: 13.0 min, 7.0 min, 4.0 min. Stopping after the first edit and concluding "Airflow does not scale" is the trap.
+Two edits, each unlocking the next bottleneck: 13.0 min falls to 7.0 min, then to 4.0 min. Stopping after the first edit and concluding "Airflow does not scale" is the trap.
 
 **Why `pool_slots > 1` breaks the naive count.** A pool's capacity is measured in slots, not tasks, so a task declaring `pool_slots: 4` against a 5-slot `warehouse` pool leaves room for exactly one more single-slot task, not four. This is deliberate — it is how you express "this Spark submit costs as much warehouse capacity as four small queries." Forget it and the pool looks under-utilized in the UI while tasks queue behind it.
 
-**Why sensor mode dominates all four ceilings.** A `poke` sensor occupies one of these scarce slots for its entire wait; 1,000 concurrent S3 waits consume 1,000 slots against a `parallelism` of 32, so the cluster deadlocks before any real work is scheduled. `reschedule` frees the slot between pokes, and `deferrable` holds **zero** — which is why the triggerer changes the capacity equation rather than merely tuning it.
+**Why sensor mode dominates all four ceilings.** A `poke` sensor occupies one of these scarce slots for its entire wait; 1,000 concurrent S3 waits ask for 1,000 slots against a `parallelism` of 32, so 32 sensors can hold every slot while the other 968 queue and no real work starts. `reschedule` frees the slot between pokes, and `deferrable` holds **zero** — which is why the triggerer changes the capacity equation rather than merely tuning it.
 
 ### 6.3 Connections and provider hooks
 
@@ -593,7 +593,7 @@ curl -X POST https://airflow/api/v2/dags/sales_etl/dagRuns \
   -H "Authorization: Bearer $JWT" -d '{"logical_date": "2026-07-14T00:00:00Z"}'
 ```
 
-RBAC is role-based: **[2.x]** used Flask-AppBuilder (FAB) roles — `Admin`, `Op`, `User`, `Viewer`, `Public` — plus per-DAG permissions (`can_read on DAG:sales_etl`). **[3.0]** introduces the pluggable **auth manager** interface (FAB remains the default; enterprises swap in an external one). Access control is per-DAG, but note the multi-tenancy caveat in §6.18.
+RBAC is role-based: **[2.x]** used Flask-AppBuilder (FAB) roles — `Admin`, `Op`, `User`, `Viewer`, `Public` — plus per-DAG permissions (`can_read on DAG:sales_etl`). **[3.0]** introduces the pluggable **auth manager** interface (Simple Auth is the default; set `auth_manager` to `FabAuthManager` for FAB roles, or to an external one). Access control is per-DAG, but note the multi-tenancy caveat in §6.18.
 
 ### 6.15 Plugins, listeners, and notifications
 
@@ -605,7 +605,7 @@ BashOperator(task_id="x", bash_command="...",
              on_failure_callback=SlackNotifier(slack_conn_id="slack", text="failed"))
 ```
 
-`on_failure_callback`, `on_retry_callback`, and `on_success_callback` cover per-task-outcome alerting; reusable **Notifier** classes (Slack, PagerDuty, SMTP) replace ad-hoc callback functions. **[2.x] SLA callbacks** let a task declare an `sla` duration and fired `sla_miss_callback` when a run exceeded it — but only if/when the scheduler got around to checking, and never for a run that simply hung forever. **`sla` and `sla_miss_callback` were removed in Airflow 3.0.** **[3.1+] Deadline Alerts** (AIP-86) are the replacement, and they work differently: a `DeadlineAlert` attaches a reference point (e.g. `DeadlineReference.DAGRUN_QUEUED_AT`), an interval, and a callback to the **DAG run** (not a single task), and every scheduler pass compares `reference + interval` against now — so the callback fires within roughly one `scheduler_heartbeat_sec` (5s default) of the deadline actually expiring, rather than waiting for the run to finish first.
+`on_failure_callback`, `on_retry_callback`, and `on_success_callback` cover per-task-outcome alerting; reusable **Notifier** classes (Slack, PagerDuty, SMTP) replace ad-hoc callback functions. **[2.x] SLA callbacks** let a task declare an `sla` duration and fired `sla_miss_callback` when a run exceeded it — but only if/when the scheduler got around to checking, and never for a run that simply hung forever. **`sla` and `sla_miss_callback` were removed in Airflow 3.0.** **[3.1+] Deadline Alerts** (AIP-86) are the replacement, and they work differently: a `DeadlineAlert` attaches a reference point (e.g. `DeadlineReference.DAGRUN_QUEUED_AT`), an interval, and a callback to the **DAG run** (not a single task), and every scheduler pass compares `reference + interval` against now — so the callback fires within about one scheduler loop pass (an idle pass sleeps at most 1 s) of the deadline actually expiring, rather than waiting for the run to finish first.
 
 ### 6.16 Metrics and observability
 
@@ -636,7 +636,7 @@ The metadata DB schema is versioned by Alembic migrations. `airflow db migrate` 
 
 ### 6.18 Multi-tenancy limits
 
-Airflow is **not truly multi-tenant**. Per-DAG RBAC controls *who can see/trigger* a DAG, but every worker shares one Python environment and can read every Connection and Variable — a task in team A's DAG can import team B's credentials at run time. The DAG processor parses all files in one interpreter, so one team's slow import degrades everyone's scheduling. Real isolation requires *separate Airflow deployments* per tenant (the managed-service and Astronomer approach). **[3.0]**'s Task Execution API narrows the blast radius — workers no longer reach the DB directly — but shared connections and shared parsing keep hard multi-tenancy out of scope. Do not put untrusted tenants in one cluster.
+Airflow is **not truly multi-tenant**. Per-DAG RBAC controls *who can see/trigger* a DAG, but every worker shares one Python environment and can read every Connection and Variable — a task in team A's DAG can import team B's credentials at run time. The DAG processor parses every team's files with one small shared pool of processes (`parsing_processes`, 2 by default), so one team's slow import delays the parsing of everyone's DAGs. Real isolation requires *separate Airflow deployments* per tenant (the managed-service and Astronomer approach). **[3.0]**'s Task Execution API narrows the blast radius — workers no longer reach the DB directly — but shared connections and shared parsing keep hard multi-tenancy out of scope. Do not put untrusted tenants in one cluster.
 
 ### 6.19 Testing
 
@@ -1122,7 +1122,7 @@ One earlier run of that task failed, or was manually cleared and never re-run, a
 
 **Q: What replaced SLAs in Airflow 3, and how do Deadline Alerts differ from the old sla_miss_callback?**
 **Short:** Deadline Alerts attach a time threshold to the whole DAG run, unlike the old per-task sla_miss_callback.
-`sla` and `sla_miss_callback` were removed outright in Airflow 3.0, and **Deadline Alerts** (AIP-86) arrived later, in 3.1, as their experimental replacement. The old SLA was per-task and only checked once the scheduler evaluated that task, so a run that simply hung was never flagged; a Deadline Alert attaches a reference point plus interval to the **DAG run** as a whole, and every scheduler pass compares that deadline against now, firing the callback within about one `scheduler_heartbeat_sec` of expiry regardless of whether the run ever finishes. Migrate SLA-based alerting to a `DeadlineAlert` on `DeadlineReference.DAGRUN_QUEUED_AT` or `DAGRUN_LOGICAL_DATE` rather than assuming the old per-task callback still exists.
+`sla` and `sla_miss_callback` were removed outright in Airflow 3.0, and **Deadline Alerts** (AIP-86) arrived later, in 3.1, as their experimental replacement. The old SLA was per-task and only checked once the scheduler evaluated that task, so a run that simply hung was never flagged; a Deadline Alert attaches a reference point plus interval to the **DAG run** as a whole, and every scheduler pass compares that deadline against now, firing the callback within about one scheduler loop pass of expiry (an idle pass sleeps at most 1 s) regardless of whether the run ever finishes. Migrate SLA-based alerting to a `DeadlineAlert` on `DeadlineReference.DAGRUN_QUEUED_AT` or `DAGRUN_LOGICAL_DATE` rather than assuming the old per-task callback still exists.
 
 **Q: You upgraded to Airflow 3 for DAG versioning, but past runs still show today's DAG. What did you miss?**
 **Short:** Only GitDagBundle is versioned; the default LocalDagBundle records no code version, so DAG versioning has nothing to pin.
@@ -1188,11 +1188,11 @@ Rarely because it wins on any single axis — Dagster models data better with ty
 
 ## 14. Case Study
 
-**Daily ELT + weekly retrain platform.** A data team runs 500 pipelines feeding a warehouse plus a weekly model retrain, on Airflow 3.0 atop Kubernetes.
+**Daily ELT + asset-driven retrain platform.** A data team runs 500 pipelines feeding a warehouse plus a model retrain after each feature refresh, on Airflow 3.0 atop Kubernetes.
 
 **Requirements.** 500 DAGs, average 20 tasks each; most tasks trigger external systems (dbt, Snowflake, Spark) and do little work in-process; freshness SLA of a few hours; a retrain DAG must run whenever curated feature tables are refreshed, not on a fixed clock.
 
-**Architecture.** **KubernetesExecutor** gives each task its own pod — heavy Spark submits request 8 GB pods, light SQL triggers request 512 MB, and there is zero idle worker cost overnight (the 10–60s pod cold start is negligible against multi-minute tasks). Ingestion DAGs use **deferrable sensors** to wait for source-file arrival, so even thousands of concurrent waits hold zero worker slots on a single triggerer. dbt transforms are rendered per-model via **Cosmos** so a single failing model retries alone. The weekly retrain DAG is **asset-driven**: it declares `schedule=[Asset("s3://warehouse/features/customer")]` and runs automatically when the upstream ELT DAG's producing task marks that asset updated — decoupling the retrain from any clock. It trains on a GPU pod, evaluates against a holdout, and registers to MLflow only if it beats the incumbent (a branch on a `ShortCircuitOperator`).
+**Architecture.** **KubernetesExecutor** gives each task its own pod — heavy Spark submits request 8 GB pods, light SQL triggers request 512 MB, and there is zero idle worker cost overnight (the 10–60s pod cold start is negligible against multi-minute tasks). Ingestion DAGs use **deferrable sensors** to wait for source-file arrival, so even thousands of concurrent waits hold zero worker slots on a single triggerer. dbt transforms are rendered per-model via **Cosmos** so a single failing model retries alone. The retrain DAG is **asset-driven**: it declares `schedule=[Asset("s3://warehouse/features/customer")]` and runs automatically when the upstream ELT DAG's producing task marks that asset updated — decoupling the retrain from any clock. It trains on a GPU pod, evaluates against a holdout, and registers to MLflow only if it beats the incumbent (a branch on a `ShortCircuitOperator`).
 
 **Data flow sketch:**
 

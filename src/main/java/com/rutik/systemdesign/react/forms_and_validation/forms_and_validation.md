@@ -278,7 +278,7 @@ const form = useForm<Values>({
 
 Three timing rules that are not negotiable. **The submit gate always runs the whole schema**, because a field the user never focused was never blurred and therefore never validated. **Async validation never runs on change** — it runs debounced, and again on blur (§6.7). And **an error is removed as eagerly as it is added**: a rule that only clears on blur leaves a red field the user has already fixed, which is the fastest way to make people distrust the form.
 
-A form doing custom validation should also carry `noValidate` so the browser's own bubble does not fire first and fight the React error, while the inputs keep `required` and `type="email"` for the no-JS path.
+A form doing custom validation should also carry `noValidate` so the browser's own bubble does not fire first and fight the React error, while the inputs keep `required` and `type="email"` for assistive technology and mobile keyboards. The attribute also turns the browser's check off when no JavaScript runs, so the server's own validation covers the no-JS path.
 
 ### 6.3 One schema, shared, behind Standard Schema
 

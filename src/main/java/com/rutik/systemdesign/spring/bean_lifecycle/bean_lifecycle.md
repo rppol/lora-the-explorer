@@ -465,8 +465,8 @@ public class DataMigrationService {
     @PostConstruct
     @Transactional  // This annotation has NO EFFECT here!
     public void migrate() {
-        repo.save(new User("admin"));  // Runs WITHOUT a transaction
-        // If save fails partway through, no rollback occurs
+        repo.save(new User("admin"));  // No transaction spans migrate(): each save commits alone
+        // If a later save fails, the earlier ones are not rolled back
     }
 }
 
@@ -724,8 +724,8 @@ A `BeanPostProcessor` wraps every `DataSource` bean with a metrics proxy at step
 ```java
 @Component
 public class DataSourceMetricsProcessor implements BeanPostProcessor {
-    private final MeterRegistry registry;
-    DataSourceMetricsProcessor(MeterRegistry registry) { this.registry = registry; }
+    private final ObjectProvider<MeterRegistry> registry;   // a direct reference creates the registry too early
+    DataSourceMetricsProcessor(ObjectProvider<MeterRegistry> registry) { this.registry = registry; }
 
     @Override
     public Object postProcessAfterInitialization(Object bean, String name) {
@@ -735,7 +735,7 @@ public class DataSourceMetricsProcessor implements BeanPostProcessor {
                 new Class<?>[]{DataSource.class},
                 (proxy, method, args) -> {
                     if ("getConnection".equals(method.getName())) {
-                        registry.counter("datasource.borrow", "bean", name).increment();
+                        registry.getObject().counter("datasource.borrow", "bean", name).increment();
                     }
                     return method.invoke(ds, args);
                 });
@@ -818,6 +818,11 @@ public class TempBuffer implements AutoCloseable {
     @Autowired B b;
     @EventListener(ContextRefreshedEvent.class)   // both beans guaranteed initialized
     void onReady() { b.value(); }
+}
+@Component class B {
+    @Autowired @Lazy A a;                         // lazy proxy: no bean cycle for Boot to reject
+    @EventListener(ContextRefreshedEvent.class)
+    void onReady() { a.value(); }
 }
 ```
 

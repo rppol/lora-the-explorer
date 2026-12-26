@@ -52,8 +52,9 @@ spot (see §10).
   time perfecting the acronym and none on the underlying facts — that is backwards.
 - **Action is the answer; Situation is the setup.** An interviewer scoring you is grading
   what you decided and did, not the backstory. Time budgets in §4 make this concrete.
-- **A story with no number is an anecdote, not evidence.** Scale, time, people, money,
-  errors, latency — pick at least one and know it cold.
+- **A story with no number and no visible change is an anecdote, not evidence.** Scale, time,
+  people, money, errors, latency — pick at least one and know it cold. §6.4 lists what can
+  stand in for a number.
 - **One good story covers several competencies.** The twelve-story portfolio in §7 exists
   precisely so you never have to invent a new story mid-interview.
 - **Never fabricate the story you don't have.** §9 gives the exact honest alternative,

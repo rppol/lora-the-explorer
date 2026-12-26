@@ -36,7 +36,7 @@ The candidate who starts drawing a `FeedList` component in minute two has alread
 
 - LCP under 2.5 s, INP under 200 ms, CLS under 0.1 — all at **p75** of real users on the target device, which is the threshold definition Core Web Vitals actually uses.
 - A 20-minute session must not exceed a **250 MB** JavaScript heap or **1,500 DOM elements**, regardless of how many posts were scrolled past.
-- Under 2 MB of total transfer for an 8-minute session (§2 derives 1.7 MB).
+- Under 2 MB of total transfer for an 8-minute session (§2 derives 1.85 MB).
 - The feed must render text posts and remain scrollable when image requests fail entirely.
 
 **Explicitly out of scope:**
@@ -371,7 +371,7 @@ export function FeedList({ posts }: { posts: Post[] }) {
 }
 ```
 
-**The estimated-height problem, quantified.** With `estimateSize: () => 420` and a true mean of 520 px, a 400-post feed reports a total height of 168,000 px when the truth is 208,000 px — a 24% error. The visible symptom is a scrollbar thumb that shrinks as the reader descends, and a "scroll to 80%" gesture that lands somewhere else entirely. Measuring corrects it row by row, but only for rows that have been mounted, so the error decays as the reader scrolls and never reaches zero for a feed they have not fully traversed. The mitigation is a *typed* estimate rather than a global one: a `mediaType` on each post lets `estimateSize` return 180 for text, 640 for a single 4:5 image, and 700 for a carousel, which took the measured error on this feed from 24% to under 6% before any row was mounted.
+**The estimated-height problem, quantified.** With `estimateSize: () => 420` and a true mean of 520 px, a 400-post feed reports a total height of 168,000 px when the truth is 208,000 px — a 19% error. The visible symptom is a scrollbar thumb that shrinks as the reader descends, and a "scroll to 80%" gesture that lands somewhere else entirely. Measuring corrects it row by row, but only for rows that have been mounted, so the error decays as the reader scrolls and never reaches zero for a feed they have not fully traversed. The mitigation is a *typed* estimate rather than a global one: a `mediaType` on each post lets `estimateSize` return 180 for text, 640 for a single 4:5 image, and 700 for a carousel, which took the measured error on this feed from 19% to under 6% before any row was mounted.
 
 **Overscan is a latency budget, not a taste preference.** `overscan: 3` mounts three rows above and below the window. At a 360 px viewport and 420 px rows, three rows is about 1,260 px of runway — roughly 700 ms of fast scrolling on a phone, which is comfortably longer than the 16 ms the browser has to paint a newly mounted row. Raising it to 10 pushes mounted rows from 16 to 30, nearly doubles the DOM cost, and buys latency the reader cannot perceive.
 
@@ -410,7 +410,7 @@ stateDiagram-v2
 ```tsx
 // src/feed/scrollLedger.ts
 type Ledger = {
-  cursors: (string | null)[]; // every page param the cache held, in order
+  cursors: (string | null)[]; // every page param the cache held; restore uses the count
   anchorId: string;           // the post at the top of the viewport
   anchorOffset: number;       // pixels scrolled past that post's top edge
   savedAt: number;
@@ -439,7 +439,7 @@ useEffect(() => {
 }, []);
 ```
 
-Two independent failures live in those four lines. The scroll fires before the query cache has replayed pages 2-4, so the document is one page tall and the offset is clamped. And even after the pages are replayed the offset is meaningless: it was measured against the *real* heights of rows the reader had scrolled through, and on restore those rows are unmounted, so the virtualizer is using **estimates** again. A 24% height error over 30 rows puts the reader 3,000 px away from where they were.
+Two independent failures live in those four lines. The scroll fires before the query cache has replayed pages 2-4, so the document is one page tall and the offset is clamped. And even after the pages are replayed the offset is meaningless: it was measured against the *real* heights of rows the reader had scrolled through, and on restore those rows are unmounted, so the virtualizer is using **estimates** again. That 19% height error, 100 px per row, over 30 rows puts the reader 3,000 px away from where they were.
 
 <!-- clip feed-back-restores-anchor -->
 
@@ -486,6 +486,8 @@ export function FeedRoute() {
   // ...
 }
 ```
+
+A full reload empties the query cache, so the pages load again from a null cursor in a new ranking session. If the anchor post is not in those pages, `findIndex` returns -1 and the reader stays at the top.
 
 **The layout-shift risk is the subtle half.** Restoring position places row 37 at the top of the viewport. Its image is not in the decoded cache any more; it downloads again and, if the row does not reserve its space, the row grows by 640 px *after* the scroll lands and everything below it slides. The aspect-ratio box in §4.6 is therefore not a CLS nicety — it is the precondition that makes restoration correct at all. With `aspect-ratio` on every media slot, the restored layout has the same geometry as the layout the ledger was written against, and the anchor holds.
 
@@ -814,7 +816,7 @@ Switching a feed to windowing changes what is in the DOM for every user simultan
 
 ### 8.4 Runbook: the feed API returns 409 for everyone
 
-A ranking-session TTL that is shorter than real session lengths turns every deep scroll into a restart from the top. Symptoms: the 409 rate alert fires, session depth drops, and the duplicate-post metric stays clean (the cursor logic is *working*, the token is just expiring). Remediation is server-side — raise the TTL — but the client must degrade correctly in the meantime: on 409, keep the loaded pages and the reader's position, restart pagination from a null cursor, and de-duplicate the incoming page against ids already in the cache. A client that clears the list and scrolls to the top on 409 converts a server misconfiguration into a user-visible outage.
+A ranking-session TTL that is shorter than real session lengths turns every deep scroll into a restart from the top. Symptoms: the 409 rate alert fires, session depth drops, and the duplicate-post metric stays under its 0.1% threshold (the cursor logic is *working*, the token is just expiring). Remediation is server-side — raise the TTL — but the client must degrade correctly in the meantime: on 409, keep the loaded pages and the reader's position, restart pagination from a null cursor, and de-duplicate the incoming page against ids already in the cache. A client that clears the list and scrolls to the top on 409 converts a server misconfiguration into a user-visible outage.
 
 ### 8.5 Runbook: images fail while JSON succeeds
 
@@ -895,13 +897,13 @@ Offset addresses a position in a result set the server recomputes per request, s
 The cursor is an opaque, server-issued token carrying the sort key of the last row delivered — for a ranked feed that is a score plus a unique, stable tiebreaker — along with a ranking session id and an issue time with a TTL. The ranking session id is the part a post id alone cannot provide: scores are recomputed continuously, so without pinning page 2 to the same materialized ranking as page 1, a post whose score rose between requests can legitimately appear on both pages even though every cursor was used correctly. The tiebreaker matters for the same reason at a smaller scale: two posts with identical float scores and no secondary sort will swap order between requests. The client must treat the token as opaque so that the server can change its internal shape without a client release.
 
 **Q: How do you virtualize rows whose heights you cannot know in advance?**
-Give the virtualizer an estimate for unmounted rows, measure real heights with a `ResizeObserver` as rows mount, and let the measurements progressively correct the total scroll height. The estimate quality is what the reader feels: with a flat 420 px estimate against a true mean of 520 px, a 400-post feed under-reports its height by 24%, so the scrollbar thumb visibly shrinks as they descend. Making the estimate typed — 180 px for text, 640 px for a single 4:5 image, 700 px for a carousel, chosen from a `mediaType` already in the payload — took that error under 6% before any row mounted. The measurement cache must be keyed by post id, never by index, or prepending a page reassigns every measured height to the wrong row.
+Give the virtualizer an estimate for unmounted rows, measure real heights with a `ResizeObserver` as rows mount, and let the measurements progressively correct the total scroll height. The estimate quality is what the reader feels: with a flat 420 px estimate against a true mean of 520 px, a 400-post feed under-reports its height by 19%, so the scrollbar thumb visibly shrinks as they descend. Making the estimate typed — 180 px for text, 640 px for a single 4:5 image, 700 px for a carousel, chosen from a `mediaType` already in the payload — took that error under 6% before any row mounted. The measurement cache must be keyed by post id, never by index, or prepending a page reassigns every measured height to the wrong row.
 
 **Q: What does virtualization break, and how do you answer a product manager who asks about Ctrl+F?**
 Browser find-in-page cannot match text that is not in the DOM, so `Ctrl+F` finds only the mounted window; the same applies to printing, to `#post-id` anchor links, and to the screen-reader item count, which will announce a set size that is both wrong and constantly changing. The honest answer to the product manager is that find-in-page cannot be recovered — the browser control has no extension point — so you ship an in-app search over the cached page data and accept that it is a different feature. The anchor case *is* recoverable: resolve the id to an index on the server, seed the virtualizer's initial offset, then scroll. For accessibility, use `role="feed"` with `aria-busy` during loading and `aria-setsize="-1"` to declare the set indeterminate, which is exactly what an infinite feed is.
 
 **Q: Walk through restoring scroll position on back-navigation. Why is it harder than it sounds?**
-Three things must be restored, in order. First take control: set `history.scrollRestoration = "manual"`, because the browser's automatic restoration fires against a client-rendered document that is still one page tall and silently clamps. Second, replay the *pages*: the reader was at post 37, which lives in page 4, so positions cannot be restored until pages 2, 3 and 4 are back in the cache. Third, position by identity rather than by pixel: store the anchor post's id and the intra-row offset, find that post's current index, and use the virtualizer's `scrollToIndex`. Storing a raw `scrollY` fails even after the page replay, because the rows above the anchor are unmounted and their heights are estimates again — a 24% estimate error over 30 rows puts the reader 3,000 px from where they were. React 19.2's `<Activity mode="hidden">` skips all of this by keeping the route mounted, but it does not survive a reload, so the ledger stays as the base mechanism.
+Three things must be restored, in order. First take control: set `history.scrollRestoration = "manual"`, because the browser's automatic restoration fires against a client-rendered document that is still one page tall and silently clamps. Second, replay the *pages*: the reader was at post 37, which lives in page 4, so positions cannot be restored until pages 2, 3 and 4 are back in the cache. Third, position by identity rather than by pixel: store the anchor post's id and the intra-row offset, find that post's current index, and use the virtualizer's `scrollToIndex`. Storing a raw `scrollY` fails even after the page replay, because the rows above the anchor are unmounted and their heights are estimates again — a 19% estimate error, 100 px per row, over 30 rows puts the reader 3,000 px from where they were. React 19.2's `<Activity mode="hidden">` skips all of this by keeping the route mounted, but it does not survive a reload, so the ledger stays as the base mechanism.
 
 **Q: What is the layout-shift risk during restoration specifically?**
 Restoration places a row at the top of the viewport whose image is no longer decoded. It downloads again, and if the media slot does not reserve its space, the row grows on decode and pushes everything below it — after the scroll has already landed. The reader is now looking at a different post than the one they left. Aspect-ratio boxes are therefore a correctness precondition for restoration, not just a CLS optimization: they guarantee that the geometry the ledger was written against is the geometry it is replayed into. §9.2 measured this at an average 620 px displacement and a p75 CLS of 0.28 before the boxes were added.

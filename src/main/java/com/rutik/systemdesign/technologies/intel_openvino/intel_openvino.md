@@ -170,7 +170,7 @@ lists what's present.
 |--------|---------|----------|----------------------|-------|
 | **CPU** | oneDNN + oneTBB | x86-64 (AVX2/AVX-512/**VNNI**/**AMX**) and ARM64 | INT8 (VNNI/AMX), BF16 (AMX) | The default, always available; dynamic ISA dispatch at runtime |
 | **GPU** | OpenCL / Level Zero + oneDNN | Intel iGPU + Arc/Flex/Max discrete | FP16 (default), INT8 (**XMX** on Arc) | Compiles kernels at `compile_model` time — the cold-start cost |
-| **NPU** | Level Zero, compiler-in-driver | Core Ultra "AI Boost" `[2023.2+]` | INT8, low-power sustained loads | Prefers **static shapes**; perf-per-watt play for client/edge |
+| **NPU** | Level Zero, `Compiler-In-Plugin` preferred since 2026.1, else `Compiler-In-Driver` | Core Ultra "AI Boost" `[2023.2+]` | INT8, low-power sustained loads | Prefers **static shapes**; perf-per-watt play for client/edge |
 
 **Removed devices (don't cite as current):** MYRIAD / Neural Compute Stick 2 and HDDL
 were removed in `[2023.0]`; **GNA** (the low-power audio accelerator) was deprecated in
@@ -531,12 +531,13 @@ The GPU plugin compiles OpenCL / Level-Zero kernels **at `compile_model` time** 
 is the seconds-long cold start that `cache_dir` (§6.14) exists to eliminate. GPU
 inference precision defaults to **FP16**. For video pipelines, **remote tensors**
 (`ov::RemoteTensor`) let you keep a decoded frame in GPU memory and infer on it with
-**zero host-copy** (§6.25).
+**zero host-copy** (§6.26).
 
 ### 6.9 NPU Plugin
 
 The NPU plugin `[2023.2+]` targets the Core Ultra "AI Boost" accelerator through a
-**Level Zero** driver with a **compiler in the driver**. It prefers **static shapes**
+**Level Zero** driver. The plugin's own compiler (`Compiler-In-Plugin`) is preferred since 2026.1,
+and the **compiler in the driver** is the fallback. The NPU prefers **static shapes**
 (dynamic-shape models may fail to compile or fall back), and it wins on **sustained,
 power-constrained** small-model workloads — the perf-per-watt target for AI-PC
 scenarios where running the CPU/GPU flat-out would drain the battery.
@@ -666,7 +667,9 @@ A model can carry dynamic dimensions (`-1`) or **bounded** ones (`Dimension(1, 5
 Dynamism costs performance — the plugin can't specialize kernels to a fixed shape — so
 if your input size is actually fixed, `reshape()` to a **static** shape for the fastest
 kernels. The **NPU in particular needs static shapes**; feeding it a dynamic model is a
-common cause of NPU compile failure.
+common cause of NPU compile failure. Bounded dims work there only as a preview: Lunar Lake or
+newer, Windows driver 32.0.100.4621 or Linux driver 1.30 or newer, the `Compiler-In-Plugin`
+compiler type, and vision models only.
 
 ### 6.17 Stateful Models (LLM KV-Cache)
 
@@ -1006,7 +1009,8 @@ OVMS deployment as CV models.
   thread left the GPU 60% idle. Baking resize/normalize into the graph with
   `PrePostProcessor` fixed the pipeline throughput.
 - **Dynamic-shape model on the NPU.** The NPU compile failed (or silently fell back)
-  because the model had `-1` dims. `reshape()` to static shapes or use bounded dims.
+  because the model had `-1` dims. `reshape()` to static shapes. Bounded dims
+  work only as a preview, with the limits in §6.16.
 - **AUTO silently landed on CPU.** The container was missing `/dev/dri` and the render
   group, so the GPU plugin wasn't visible; AUTO quietly used the CPU. Check
   `core.available_devices` at startup and pin `AUTO:GPU,CPU` explicitly.
@@ -1249,7 +1253,8 @@ Dynamic dimensions prevent the plugin from **specializing kernels** to a fixed s
 inference is slower and memory planning is looser. If your real input size is fixed,
 `reshape()` to a static shape for the fastest kernels; if it varies within a range, use
 **bounded** dims (`Dimension(1, 512)`) to bound the specialization. The NPU in
-particular needs static shapes.
+particular needs static shapes; it takes bounded dims only as a preview, for vision models on
+Lunar Lake or newer.
 
 **Q: FP16 compression is on by default — when can it hurt, and how do you disable it?**
 **Short:** FP16 compression is safe for almost any model but can be disabled with ovc --compress_to_fp16=False when needed.

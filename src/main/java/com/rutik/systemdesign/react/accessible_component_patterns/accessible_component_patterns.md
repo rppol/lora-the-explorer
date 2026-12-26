@@ -163,13 +163,13 @@ stateDiagram-v2
     open --> closing: Escape, backdrop click, or the close button
     closing --> closed: restore focus to the saved trigger
     note right of open
-        The browser traps Tab by itself.
-        inert is what removes the background
-        from the accessibility tree.
+        showModal traps Tab and makes
+        the background inert by itself.
+        A custom overlay must set inert.
     end note
 ```
 
-Two separate guarantees. `showModal()` traps the Tab key, `inert` removes the background from the accessibility tree so a virtual cursor cannot read it either.
+Two separate guarantees, and `showModal()` gives both: it traps the Tab key, and it makes the background inert so a virtual cursor cannot read it either. An overlay that is not a native modal dialog gets neither, and must set `inert` itself.
 
 ### Why an announcement disappears inside a transition
 
@@ -280,7 +280,7 @@ export function CurrencySelect({ value, onValueChange }: CurrencySelectProps) {
 
 Radix reads almost identically with `asChild` where Base UI uses `render`, and React Aria Components exposes the same widget through `Select`, `Button`, `Popover` and `ListBox` with `react-aria` hooks underneath if you want to keep the DOM entirely. Radix is not deprecated, and the single `radix-ui` package is the current install shape. The differences that matter in practice are ecosystem, not correctness: Base UI is where shadcn's generated code lands today, React Aria carries the deepest internationalisation and touch handling, Radix has the largest body of existing code.
 
-**Now the honest part.** Everything in `className` above is yours, and that is where the failures are. `.btn` with `outline: none` and no `:focus-visible` replacement removes the only signal a keyboard user has. `.item` at `#8a8a8a` on `#2c313a` is 3.1:1 and fails WCAG 2.2 AA's 4.5:1 for body text. A `Select.Value` with `placeholder="Currency"` and no associated `label` gives the trigger an accessible name only while it is empty — once a value is chosen, the trigger announces "USD, button" and the user is never told what USD is *for*. And a popup rendered into a portal sits at the end of `document.body`, so DOM order and visual order diverge unless the primitive restores the relationship, which is exactly what its `aria-controls` and focus-return logic do — and why hand-rolled portals so often break it. Portals and focus across boundaries belong to [Refs and Focus Management](../refs_and_focus_management/refs_and_focus_management.md).
+**Now the honest part.** Everything in `className` above is yours, and that is where the failures are. `.btn` with `outline: none` and no `:focus-visible` replacement removes the only signal a keyboard user has. `.item` at `#8a8a8a` on `#2c313a` is 3.8:1 and fails WCAG 2.2 AA's 4.5:1 for body text. A `Select.Value` with `placeholder="Currency"` and no associated `label` gives the trigger an accessible name only while it is empty — once a value is chosen, the trigger announces "USD, button" and the user is never told what USD is *for*. And a popup rendered into a portal sits at the end of `document.body`, so DOM order and visual order diverge unless the primitive restores the relationship, which is exactly what its `aria-controls` and focus-return logic do — and why hand-rolled portals so often break it. Portals and focus across boundaries belong to [Refs and Focus Management](../refs_and_focus_management/refs_and_focus_management.md).
 
 ### 6.3 The combobox, the hardest common widget
 
@@ -355,7 +355,7 @@ function onKeyDown(e: React.KeyboardEvent) {
       if (open) setOpen(false); else setQuery("");
       break;
     case "Tab":
-      setOpen(false);                                     // Tab commits and leaves, no preventDefault
+      if (open) choose(active);                           // Tab commits and leaves, no preventDefault
       break;
     // Home and End are deliberately absent: in an editable combobox they move
     // the text caret, which is what the APG specifies and what users expect.
@@ -369,9 +369,9 @@ Announcing the count is a separate obligation and the one most often skipped. A 
 
 ### 6.4 Dialogs: the native element, `inert`, and when a hand-rolled trap still earns its place
 
-The native `dialog` element with `showModal()` is Baseline across all engines and gives you five things at once: the top layer (so no `z-index` fight and no `overflow: hidden` clipping), a `::backdrop` pseudo-element, Escape via the `cancel` event, a Tab trap the browser enforces, and focus restored to the previously focused element on close.
+The native `dialog` element with `showModal()` is Baseline across all engines and gives you six things at once: a background the browser makes inert, the top layer (so no `z-index` fight and no `overflow: hidden` clipping), a `::backdrop` pseudo-element, Escape via the `cancel` event, a Tab trap the browser enforces, and focus restored to the previously focused element on close.
 
-React cannot drive it declaratively, and this is the trap. Rendering `<dialog open>` produces a *non-modal* dialog with none of those five behaviours — no top layer, no trap, no backdrop. You must call the method:
+React cannot drive it declaratively, and this is the trap. Rendering `<dialog open>` produces a *non-modal* dialog with none of those behaviours — no inert background, no top layer, no trap, no backdrop. You must call the method:
 
 ```tsx
 export function ConfirmDialog({ open, onClose, children }: ConfirmDialogProps) {
@@ -401,11 +401,11 @@ export function ConfirmDialog({ open, onClose, children }: ConfirmDialogProps) {
 
 The backdrop-click handler works because a click on the backdrop targets the `dialog` element itself, while a click on any child targets the child — one comparison instead of a `contains` walk.
 
-**`inert` is the second half, and it is not optional.** `showModal()` traps the Tab key, but a screen reader's virtual cursor is not the Tab key: VoiceOver and NVDA can still read the page behind the dialog by swiping or arrowing through the buffer. `inert` on a subtree removes it from the tab order *and* from the accessibility tree, and it is Baseline since March 2023. Applying it to the app root while a dialog is open closes the gap:
+**`inert` is the second half, and it is not optional when the overlay is not a native modal dialog.** `showModal()` makes the rest of the document inert for you. A `<div role="dialog">` with a Tab trap does not, and a screen reader's virtual cursor is not the Tab key: VoiceOver and NVDA can still read the page behind that overlay by swiping or arrowing through the buffer. `inert` on a subtree removes it from the tab order *and* from the accessibility tree, and it is Baseline since April 2023. Render the overlay in a portal outside the app root, and set `inert` on the app root while the overlay is open:
 
 ```tsx
-// Everything outside the dialog is removed from the accessibility tree, not just
-// from the tab order. Base UI, Radix and React Aria all do this for you.
+// For an overlay that is not opened with showModal(). The app root leaves the
+// accessibility tree and the tab order. Primitives hide the background for you.
 function useInertBackground(active: boolean) {
   useEffect(() => {
     if (!active) return;
@@ -440,7 +440,7 @@ export function Announcer({ message }: { message: string }) {
 
 **Concurrent rendering adds a second failure that is specific to React.** Updates inside `startTransition` are low priority and interruptible, so React may collapse two successive messages into one commit — "Searching" followed 40 ms later by "12 results available" produces a single DOM mutation and only the second string is ever spoken, or the first is spoken and then immediately replaced mid-utterance. Worse, if the message happens to equal its previous value ("12 results available" twice in a row after two different queries), React writes nothing at all and the user hears silence where a sighted user saw the list change.
 
-Three fixes, in order of preference. Set the announcement **outside** the transition so it commits at urgent priority while the expensive list render stays deferred. Give each announcement a **monotonic key** so that an identical string still produces a mutation. And keep the region **outside any Suspense boundary or `<Activity>` subtree**, because a boundary that falls back unmounts the region and the next announcement re-registers a fresh one — which, per the first rule, announces nothing.
+Three fixes, in order of preference. Set the announcement **outside** the transition so it commits at urgent priority while the expensive list render stays deferred. Give each announcement a **monotonic key** so that an identical string still produces a mutation. And keep the region **outside any Suspense boundary or `<Activity>` subtree**, because a boundary that falls back hides the region with `display: none`. That takes it out of the accessibility tree, and a region that comes back together with new text announces nothing, per the first rule.
 
 ```tsx
 function Search() {
@@ -505,7 +505,7 @@ Two lines in there are the ones that get omitted. `onFocus` syncing the index me
 
 Every relationship attribute in this module — `htmlFor`, `aria-labelledby`, `aria-describedby`, `aria-controls`, `aria-activedescendant` — is an id pointing at another node. The ids therefore have to be unique per instance, stable across re-renders, and **identical on the server and the client**.
 
-That last requirement is what kills every hand-rolled generator. A module-level counter starts at zero in a fresh Node process for each request and at zero again in the browser, but the two never traverse the tree in the same order once streaming SSR or Suspense is involved. `Math.random()` and `crypto.randomUUID()` differ by construction. Either way React reports an SSR hydration mismatch and throws away the server HTML for that subtree:
+That last requirement is what kills every hand-rolled generator. A module-level counter keeps counting across requests in the Node process and starts at zero in the browser, and the two do not traverse the tree in the same order once streaming SSR or Suspense is involved. `Math.random()` and `crypto.randomUUID()` differ by construction. Either way React reports an SSR hydration mismatch in development and does not patch the attribute, so the DOM keeps the server's id while the client props hold another one:
 
 > `A tree hydrated but some attributes of the server rendered HTML didn't match the client properties.`
 
@@ -558,9 +558,9 @@ test("the combobox exposes its state and its active option", async () => {
   expect(input).toHaveAttribute("aria-expanded", "true");
 
   await user.keyboard("{ArrowDown}");
-  const [first] = within(list).getAllByRole("option");
-  expect(input).toHaveAttribute("aria-activedescendant", first.id);
-  expect(first).toHaveAttribute("aria-selected", "true");
+  const [, second] = within(list).getAllByRole("option");   // typing made the first active
+  expect(input).toHaveAttribute("aria-activedescendant", second.id);
+  expect(second).toHaveAttribute("aria-selected", "true");
 
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
@@ -595,7 +595,7 @@ So the pyramid is: role-based unit tests as the specification, axe in CI as the 
 
 **The announcement nobody heard.** A support tool moved its search to `startTransition` for input responsiveness and moved the "N results" announcement into the same transition. Median input latency improved from 180 ms to 24 ms, and the result count stopped being announced entirely — two consecutive searches returning the same count produced no DOM mutation at all. It was caught eleven weeks later by a screen-reader user, not by CI. Splitting the announcement out of the transition and appending a monotonic counter restored it without giving back the latency win.
 
-**The 900-row grid that took 90 seconds to leave.** An analytics table rendered every cell as a focusable element with no roving `tabindex`, so a keyboard user tabbing past the grid to the pagination control needed roughly 900 presses. One user reported it as "the export button doesn't work". Converting to a single tab stop with two-dimensional arrow navigation took the traversal to one press and cut the initial commit by 41 ms, because 899 fewer nodes carried `tabindex`.
+**The 900-cell grid that took 90 seconds to leave.** An analytics table rendered every cell as a focusable element with no roving `tabindex`, so a keyboard user tabbing past the grid to the pagination control needed roughly 900 presses. One user reported it as "the export button doesn't work". Converting to a single tab stop with two-dimensional arrow navigation took the traversal to one press and cut the initial commit by 41 ms, because 899 fewer nodes carried `tabindex`.
 
 ---
 
@@ -607,7 +607,7 @@ So the pyramid is: role-based unit tests as the specification, axe in CI as the 
 | Headless primitive over hand-rolled | keyboard, focus, ARIA and positioning correct by default | 8-30 kB per widget family, and a library you must track |
 | `aria-activedescendant` over roving `tabindex` | a text input keeps its caret, and 500 focus moves become zero | you style the active item yourself, and weaker AT support |
 | Native `dialog` over a portal plus a trap | top layer, backdrop, Escape, trap and restore for free | imperative `showModal()` from an effect, not an `open` prop |
-| `inert` on the background | the virtual cursor cannot read behind the dialog | a second mechanism to remember alongside the Tab trap |
+| `inert` on the background | the virtual cursor cannot read behind the overlay | `showModal()` does it for you; a custom overlay needs it alongside the Tab trap |
 | Announcing counts in a live region | the change is perceivable without sight | an utterance queue you must debounce or it becomes noise |
 | `assertive` over `polite` | the user cannot miss it | it interrupts mid-word, which makes routine use hostile |
 | `useId` over a hand-rolled counter | server and client agree, so no SSR hydration mismatch | ids are opaque and unusable as selectors |
@@ -750,7 +750,7 @@ That is the combobox case: move real focus into the listbox and the caret leaves
 **Q: Why does my aria-live region announce nothing?**
 **Short:** A live region has to exist in the accessibility tree before its content changes, because screen readers register regions on appearance and then watch them for mutations.
 
-Rendering `{message && <div role="status">{message}</div>}` mounts the region and its text in the same commit, which the reader sees as an appearance rather than a change, so nothing is spoken. Mount the region empty at the app root and write into it. The second cause is an identical string: React writes nothing when the text has not changed, so two searches returning the same count produce silence. Keep the region outside any Suspense boundary too, since a fallback unmounts it and the next announcement re-registers a fresh region that then announces nothing.
+Rendering `{message && <div role="status">{message}</div>}` mounts the region and its text in the same commit, which the reader sees as an appearance rather than a change, so nothing is spoken. Mount the region empty at the app root and write into it. The second cause is an identical string: React writes nothing when the text has not changed, so two searches returning the same count produce silence. Keep the region outside any Suspense boundary too, since a fallback hides it with `display: none`, and a region that returns together with new text announces nothing.
 
 **Q: How does concurrent rendering break announcements specifically?**
 **Short:** Transitions can batch two successive messages into one commit, so the first is never spoken or is cut off mid-utterance by the second.
@@ -762,15 +762,15 @@ Setting the results and the announcement inside the same `startTransition` is th
 
 The React trap is that you cannot drive it declaratively — rendering `<dialog open>` produces a *non-modal* dialog with none of those behaviours, so you call `showModal()` from an effect against a ref. Handle Escape through the `cancel` event rather than a keydown listener, and detect a backdrop click by comparing `e.target` to the dialog element itself. A hand-rolled trap still earns its place for a non-modal surface that must contain focus, for content portaled outside the dialog element, and for nested surfaces whose restore chain must unwind in order.
 
-**Q: If showModal traps Tab, why do we still need inert?**
-**Short:** Marking the background inert removes it from the accessibility tree, while the Tab trap only stops one key — a screen reader's virtual cursor is not the Tab key.
+**Q: When does a dialog need inert as well as a Tab trap?**
+**Short:** Any overlay not opened with showModal needs inert on the background, because a Tab trap stops one key and a screen reader's virtual cursor is not the Tab key.
 
-VoiceOver and NVDA users navigate by swiping or arrowing through a buffer of the whole page, so without `inert` they can read the content behind an open dialog even though they cannot Tab to it. `inert` on a subtree removes it from the tab order and from the accessibility tree at once, and it has been Baseline since March 2023. React 19 exposes it as a real DOM property, so `root.inert = true` in an effect is the whole implementation. Base UI, Radix and React Aria all apply it for you, which is one more thing a primitive genuinely buys.
+VoiceOver and NVDA users navigate by swiping or arrowing through a buffer of the whole page, so without `inert` they can read the content behind a custom overlay even though they cannot Tab to it. `showModal()` makes the rest of the document inert by itself. `inert` on a subtree removes it from the tab order and from the accessibility tree at once, and it has been Baseline since April 2023. React 19 exposes it as a real DOM property, so `root.inert = true` in an effect is the whole implementation. Base UI, Radix and React Aria all hide the background for you, which is one more thing a primitive genuinely buys.
 
 **Q: Why can't we generate ids ourselves for label association?**
-**Short:** Server and client render in different processes with different traversal orders, so any hand-rolled generator produces different ids on each side and React discards the server HTML.
+**Short:** Server and client render in different processes with different traversal orders, so a hand-rolled generator gives different ids on each side, and React leaves the server's id in the DOM.
 
-A module-level counter restarts at zero per request and again in the browser, and streaming SSR plus Suspense means the two never visit components in the same order. `Math.random()` and `crypto.randomUUID()` differ by construction. The result is the SSR hydration mismatch warning about server-rendered attributes not matching client properties, and a subtree re-rendered from scratch. `useId` derives the id from tree position so both sides agree, and it stays unique across multiple React roots on one page. Call it once per component and suffix it rather than calling it three times.
+A module-level counter keeps counting across requests on the server and starts at zero in the browser, and streaming SSR plus Suspense means the two do not visit components in the same order. `Math.random()` and `crypto.randomUUID()` differ by construction. The result is the SSR hydration mismatch warning about server-rendered attributes not matching client properties, and React does not patch the attribute, so the DOM keeps the server's id. `useId` derives the id from tree position so both sides agree, and it stays unique across multiple React roots on one page. Call it once per component and suffix it rather than calling it three times.
 
 **Q: How does a screen reader know the size of a virtualized list?**
 **Short:** It cannot count rows that are not in the DOM, so each rendered row must carry aria-setsize and aria-posinset, or aria-rowcount and aria-rowindex in a grid.
@@ -817,7 +817,7 @@ shadcn/ui has defaulted to Base UI since July 2026, so new shadcn code lands the
 - Give a composite widget exactly one tab stop, with roving `tabindex` unless a text input must keep the caret.
 - Mount one empty live region at the app root, write into it, and keep it outside every Suspense boundary.
 - Set announcements outside `startTransition`, debounce them to about 500 ms, and reserve `assertive` for what blocks progress.
-- Drive a native `dialog` with `showModal()` from an effect, and set `inert` on the background as well as trusting the Tab trap.
+- Drive a native `dialog` with `showModal()` from an effect, and set `inert` on the background yourself when the overlay is not a native modal.
 - Generate every relationship id with one `useId` call per component and build `aria-describedby` only from ids that are actually rendered.
 - Write component tests with `getByRole` and a name, and treat a query that needs a test id as a defect in the component.
 - Run axe in CI on the *open* state of each widget, and pair it with a keyboard pass and an NVDA or VoiceOver pass before shipping.
@@ -874,7 +874,7 @@ function SupplierPicker({ announce }: { announce: (s: string) => void }) {
 }
 ```
 
-The other three: a six-line `:focus-visible` rule replacing the reset; the approvals grid converted to a single tab stop with two-dimensional arrow navigation and `aria-activedescendant`, since 900 rows sat past the roving-`tabindex` threshold; and `aria-label` added to nine icon buttons with names naming the row, not the action alone.
+The other three: a six-line `:focus-visible` rule replacing the reset; the approvals grid converted to a single tab stop with two-dimensional arrow navigation and `aria-activedescendant`, since 900 cells sat past the roving-`tabindex` threshold; and `aria-label` added to nine icon buttons with names naming the row, not the action alone.
 
 CI was changed in the same release to run `@axe-core/playwright` against a real browser with each widget in its **open** state, and a role-based test was added per component asserting `aria-expanded`, `aria-activedescendant` and focus restore.
 
@@ -887,4 +887,4 @@ CI was changed in the same release to run `@axe-core/playwright` against a real 
 - CI catch rate on a deliberately reintroduced defect set of 12: 4 caught before the change, 9 after — the remaining 3 needed a human.
 - Contract renewed.
 
-**Lesson.** Fifty-one of the 61 findings came from two lines of CSS and one missing `preventDefault`, and both had been in the codebase for over a year behind a green build. The automation was not wrong, it was measuring the wrong state: a collapsed combobox and a jsdom tree with no styles. Scanning components in the state where their ARIA relationships actually exist, in a browser where contrast and focus rings are real, moved the catch rate from 4 of 12 to 9 of 12 — and the honest reading of that number is that a quarter of the defects were never going to be caught by a machine at all.
+**Lesson.** Forty-five of the 61 findings came from one CSS rule and one hand-rolled combobox, and both had been in the codebase for over a year behind a green build. The automation was not wrong, it was measuring the wrong state: a collapsed combobox and a jsdom tree with no styles. Scanning components in the state where their ARIA relationships actually exist, in a browser where contrast and focus rings are real, moved the catch rate from 4 of 12 to 9 of 12 — and the honest reading of that number is that a quarter of the defects were never going to be caught by a machine at all.

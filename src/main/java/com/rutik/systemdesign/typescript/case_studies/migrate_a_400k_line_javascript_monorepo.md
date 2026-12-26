@@ -401,11 +401,11 @@ if (process.argv.includes("--update") || !failed) {
 process.exit(failed ? 1 : 0);
 ```
 
-Counts only go down. The codemod raises a package's baseline in the same commit that converts its files, so the ratchet guards against new suppressions written by hand, not against conversions.
+Outside a conversion, counts only go down. The codemod raises a package's baseline in the same commit that converts its files, so the ratchet guards against new suppressions written by hand, not against conversions.
 
 The touch-to-convert rule for feature teams is narrow on purpose: convert a JS file you edit if it has fewer than 200 lines or is a leaf. Otherwise add `// @ts-check` and fix what it reports. A rule that forces a 900-line conversion into a feature PR gets ignored within a month.
 
-TypeScript 7.0 reads less JSDoc than 6.0, so the ~200 JSDoc-typed files get a separate pass before the compiler upgrade: `@enum` on an object, `@class` on a function, Closure-style function types and value names used as types all stop working. That table is in [module 14](../typescript_in_large_codebases/typescript_in_large_codebases.md) §6.6. Fixing it first keeps each conversion diff a pure rename.
+TypeScript 7.0 reads less JSDoc than 6.0, so the ~200 JSDoc-typed files get a separate pass before the compiler upgrade: `@enum` on an object, `@class` on a function, Closure-style function types and value names used as types all stop working. That table is in [module 14](../typescript_in_large_codebases/typescript_in_large_codebases.md) §6.6. Fixing it first keeps JSDoc repairs out of the conversion diffs.
 
 ### 4.5 Phase 2: `strictNullChecks` by allowlist
 

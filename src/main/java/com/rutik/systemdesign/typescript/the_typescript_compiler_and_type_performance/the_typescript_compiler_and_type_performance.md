@@ -87,7 +87,7 @@ Causes, in the order they usually bite:
 | Cause | Typical symptom | First move |
 |-------|-----------------|------------|
 | A wide `include` glob | `Files: 4,182` when the app has 900 | narrow `include`, add `exclude` |
-| `skipLibCheck: false` | `Lines of Library` in the millions | set `skipLibCheck: true` |
+| `skipLibCheck: false` | a trial run with it on takes 10-40% less time | set `skipLibCheck: true` |
 | Deep generic or recursive types | `Instantiations` over 5,000,000 | `--generateTrace`, then restructure |
 | Union and intersection blowup | one file's check time in the seconds | break the union, annotate explicitly |
 | Heavy dependency `.d.ts` | slow *cold* build, fast rebuild | narrow imports, check `types` array |
@@ -400,9 +400,14 @@ Check time:                   14.87s
 Total time:                   17.59s
 ```
 
+The sample is from `tsc6`, which splits the line count by kind. The native `tsc` prints one `Lines`
+total, and `--listFiles` shows which declaration files are in it.
+
 Read it in this order. **`Files`** — is it the number you expected? 1,284 for a 900-file app
-means the glob is wrong. **`Lines of Library`** — 41,229 is normal; millions means
-`skipLibCheck` is off or a dependency ships an enormous `.d.ts`. **`Check time` as a fraction
+means the glob is wrong. **`Lines of Library`** — 41,229 is normal, these are the
+compiler's own `lib.*.d.ts` files. `tsc6` counts other declaration files as `Lines of Definitions`, and
+millions there means a dependency ships an enormous `.d.ts`. `skipLibCheck` lowers neither count,
+because the files are still parsed. **`Check time` as a fraction
 of `Total`** — 85% here, which is healthy in the sense that the time is where it should be.
 **`Instantiations`** — 1.9M for 198K lines is roughly 10 per line and fine; 50M is a type
 problem you can find. **`Memory used`** — near 4 GB means an OOM is coming on a smaller runner.
@@ -657,7 +662,7 @@ flowchart LR
     classDef ok   fill:#2c313a,stroke:#98c379,color:#abb2bf
     s(["the build<br/>is slow"]) --> diag("run tsc with<br/>extendedDiagnostics")
     diag --> files("is Files larger<br/>than expected?") --> narrow(["narrow include,<br/>add exclude"])
-    diag --> lib("is Lines of Library<br/>huge?") --> skip(["set skipLibCheck true"])
+    diag --> lib("does listFiles name<br/>large .d.ts files?") --> skip(["narrow imports,<br/>check the types array"])
     diag --> inst("are Instantiations<br/>over 5 million?") --> trace(["generateTrace,<br/>then restructure"])
     diag --> none("all three look fine") --> scale(["it is scale:<br/>references and checkers"])
     class s src
@@ -665,8 +670,8 @@ flowchart LR
     class narrow,skip,trace,scale ok
 ```
 
-**Reach for `--generateTrace` when** `Instantiations` is disproportionate to `Lines of
-TypeScript` — over roughly 30 per line. **Reach for project references when** one package's
+**Reach for `--generateTrace` when** `Instantiations` is disproportionate to your lines
+of TypeScript — over roughly 30 per line. **Reach for project references when** one package's
 change re-checks packages that do not depend on it. **Reach for `--checkers` when** the runner
 has 8 or more cores and the program is over about 1,000 files.
 
@@ -803,9 +808,10 @@ extension.
 **Q: Which numbers in `--extendedDiagnostics` do you read first?**
 **Short:** Check time as a fraction of total, plus Files and Instantiations, because those three separate a configuration problem from a type-design problem in one glance.
 
-`Files` larger than your real source count means a bad `include`. `Lines of Library` in the
-millions means `skipLibCheck` is off. `Check time` at 85% of total is where the time should
-be; `Parse time` dominating means you are compiling files you do not own. `Instantiations`
+`Files` larger than your real source count means a bad `include`. `--listFiles` names the
+`.d.ts` files that a dependency brings in, and `wc -l` on them shows the enormous ones; `tsc6`
+also counts them as `Lines of Definitions`.
+`Check time` at 85% of total is where the time should be; `Parse time` dominating means you are compiling files you do not own. `Instantiations`
 over roughly 30 per line of TypeScript is the signal to run `--generateTrace`, and under it,
 the fix is configuration, not types.
 
@@ -949,7 +955,7 @@ A component library, 38 components and a 214-token theme, publishes to 60 intern
 CI enforces a 10-minute ceiling. Over four months the type-check crept from 55 seconds to
 9m 40s with no single commit visibly to blame, and the team's plan was to raise the ceiling.
 
-`tsc --noEmit --extendedDiagnostics` settled the argument in one run:
+`tsc --noEmit --extendedDiagnostics`, on TypeScript 6.0, settled the argument in one run:
 
 ```
 Files:                          1622
@@ -962,7 +968,7 @@ Check time:                  571.30s
 Total time:                  580.02s
 ```
 
-94,118 lines producing 61.9M instantiations is 658 per line, twenty times the healthy ratio,
+94,118 lines producing 61.9M instantiations is 658 per line, about 66 times the usual 10,
 with `Files` and `Lines of Library` both normal. That is a type problem, not a configuration
 problem, and memory at 3.9 GB meant an OOM was one component away.
 
@@ -970,7 +976,7 @@ problem, and memory at 3.9 GB meant an OOM was one component away.
 named the type:
 
 ```ts
-// BROKEN — every component name crossed with every theme token, re-inferred per call site.
+// BROKEN — every component name crossed with every theme token.
 type Component = "Button" | "Card" | /* ... 38 total ... */ "Tooltip";
 type Token     = "color.fg.default" | "space.2" | /* ... 214 total ... */ "z.modal";
 
@@ -979,7 +985,7 @@ type StyleProps = {
 }[Component];
 
 export function styled(p: StyleProps) { /* ... */ }
-// 38 x 214 = 8,132 constituents, re-derived at all 119 call sites.
+// 38 members x 214 keys = 8,132 optional properties, and all 119 calls compare with that union.
 ```
 
 ```ts
@@ -999,7 +1005,7 @@ export function styled<C extends Component>(p: Styled<C>): Styled<C> { return p;
 ```
 
 Each call site now instantiates exactly one `C` against two small unions instead of
-materialising the full 8,132-member product. Nothing about call-site safety changed: passing
+comparing with a union that holds 8,132 optional properties. Nothing about call-site safety changed: passing
 `as: "Button"` with an invalid token is still an error, with a shorter message.
 
 **Result.** `Instantiations` fell from 61,904,338 to 3,118,904 — a factor of 19.8.

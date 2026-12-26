@@ -612,30 +612,31 @@ The runtime row hides a second choice. Node gives the full standard library and 
 
 ## 10. Common Pitfalls
 
-**`"use client"` on a layout to fix a context error.** It works, and it drags every route below it into the client bundle with no warning at all.
+**`"use client"` on a layout to fix a context error.** It works, and it moves everything the layout file imports into the client bundle with no warning at all. Pages passed in as `children` stay on the server.
 
 ```tsx
-// BROKEN: the layout is a door into the client graph. Every page, every component and every
-// import below this file is now client code, including the ORM types and the 210 KB
-// currency table that only a Server Component ever needed.
+// BROKEN: the layout is a door into the client graph. Every module this file imports,
+// directly or through another module, is now client code, including the ORM types and
+// the 210 KB currency table that only a Server Component ever needed.
 "use client";
 import { ThemeProvider } from "@/providers/theme";
+import { AccountSummary } from "@/features/account";   // reaches the ORM types and the table
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <ThemeProvider>{children}</ThemeProvider>;
+  return <ThemeProvider><AccountSummary />{children}</ThemeProvider>;
 }
 ```
 
 ```tsx
 // FIX: the provider is a 5-line client file. The layout stays a Server Component, so
-// everything inside {children} stays on the server.
+// AccountSummary and its imports stay on the server.
 "use client";
 export function Providers({ children }: { children: React.ReactNode }) {
   return <ThemeProvider>{children}</ThemeProvider>;
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <Providers>{children}</Providers>;
+  return <Providers><AccountSummary />{children}</Providers>;
 }
 ```
 
@@ -797,13 +798,14 @@ Astro 7 — released 2026-06-22, with a Rust compiler and Rust Markdown pipeline
 **Root cause.** Structure in the wrong files. A shell that was not a layout, a directive on a layout, a modal with no route, and a cache invalidation that ran too late to be seen.
 
 ```tsx
-// BROKEN: the layout is a door into the client graph, so every route below ships the ORM
-// types and the currency table. The shell is a component inside each page, so it remounts
-// on every navigation and re-runs its 340 ms query.
+// BROKEN: the layout is a door into the client graph, so every route below ships what the
+// layout imports: the ORM types and the currency table. The shell is a component inside
+// each page, so it remounts on every navigation and re-runs its 340 ms query.
 "use client";
 import { ThemeProvider } from "@/providers/theme";
+import { AccountSummary } from "@/features/account";   // reaches both
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <ThemeProvider>{children}</ThemeProvider>;
+  return <ThemeProvider><AccountSummary />{children}</ThemeProvider>;
 }
 
 // app/(dashboard)/shipments/page.tsx
@@ -848,7 +850,7 @@ The lightbox became a `@modal` parallel slot with a `(..)shipment/[id]` intercep
 
 **Results.**
 
-- Navigation between two shipment pages: 1.9 s to 240 ms, because three serial queries became one.
+- Navigation between two shipment pages: 1.9 s to 240 ms. Three serial queries (582 ms) became one (180 ms), and the shell no longer remounts and renders again.
 - Saved-views query executions per session: once per navigation to once, roughly 40 to 1.
 - First Load JS on the shipments route: 540 KB to 96 KB, with identical rendered output.
 - Filter sidebar state lost per navigation: every time to never.
@@ -856,4 +858,4 @@ The lightbox became a `@modal` parallel slot with a `(..)shipment/[id]` intercep
 - Renames showing a stale name: fixed by `updateTag`, one line.
 - Files changed: 7, one of which deleted a single directive line.
 
-**Lesson.** Not one of these was a performance bug in the usual sense, and nothing was optimised. A shell that was not a layout re-ran its query 40 times a session; a directive on the wrong file quadrupled the bundle; a modal with no route generated support tickets; and an invalidation that was correct for the next reader was wrong for this one. Routing is structure, and in a meta-framework structure is a runtime property — which file a thing lives in decides what re-renders, what ships, what has a URL and what a user sees.
+**Lesson.** Not one of these was a performance bug in the usual sense, and nothing was optimised. A shell that was not a layout re-ran its query 40 times a session; a directive on the wrong file made the bundle more than five times larger; a modal with no route generated support tickets; and an invalidation that was correct for the next reader was wrong for this one. Routing is structure, and in a meta-framework structure is a runtime property — which file a thing lives in decides what re-renders, what ships, what has a URL and what a user sees.

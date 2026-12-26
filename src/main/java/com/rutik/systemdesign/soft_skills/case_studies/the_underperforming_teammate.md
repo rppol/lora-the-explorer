@@ -8,7 +8,7 @@
 
 This case study follows Renee Okafor, a Senior Engineer on Meridian Pay's Ledger
 Platform team, through six months of watching a well-liked colleague's work quietly cost
-the team money and morale, and the eleven weeks it took her to say something, fix what
+the team money and morale, and the seventeen weeks it took her to say something, fix what
 she could, and escalate what she couldn't. Renee is not Dmitri's manager. Dmitri is
 better liked than she is, has been at the company two years longer, and nothing about
 this situation gives her formal authority to change anything. Handled badly, this
@@ -52,8 +52,8 @@ able to say precisely how long she'd been waiting when someone asked.
   6 days on one PR, 4 on another — pushing her own quarterly deliverable past its date
   and costing her, in her own performance review five months later, a "delivered slightly
   late" note that made no mention of why.
-- Six months of nobody saying anything directly to Dmitri had already cost the team, by
-  Renee's own later accounting (§9): roughly 96 engineer-hours in review-wait time above
+- The six months of slow reviews and missed dates cost the team, by
+  Renee's own later accounting (§9): roughly 96 engineer-hours of work lost to review waits above
   the team median, one extended customer-impact window, and at least one missed
   promotion case for a different engineer whose project also stalled behind a slow review.
 
@@ -83,7 +83,7 @@ neither to drop the issue out of sympathy nor to hold the line as if she hadn't 
 
 ## 3. The Approach
 
-Renee's plan had four parts, built roughly in this order over eleven weeks: **separate
+Renee's plan had four parts, built roughly in this order over seventeen weeks: **separate
 observation from conclusion, in writing, before saying anything out loud** (§4.1);
 **open with a direct, specific, low-drama ask rather than a permission-seeking
 preamble** (§4.2); **let the explanation land without either collapsing into pure
@@ -116,7 +116,7 @@ flowchart LR
     class f,h,i good
 ```
 
-*Caption: the distance between node a and node c — six months to eleven weeks to a first
+*Caption: the distance between node a and node c — a nine-week log before a first
 direct conversation — is the actual cost center in this story. Everything from c onward
 took less calendar time than the silence that preceded it.*
 
@@ -150,7 +150,7 @@ Two entries, shown with the interpretation she caught herself writing first and 
 out:
 
 ```text
-2026-02-11
+2026-02-12
 OBSERVED: PR #4021 (my change to ledger-service's balance-reconciliation
 job) opened 09:14 Feb 9. First comment from Dmitri: 14:02 Feb 12. Elapsed:
 3 days, 5 hours. Team's rolling median first-comment time (per our repo's
@@ -160,7 +160,7 @@ STRUCK: "Dmitri doesn't care about unblocking people."
 KEPT INSTEAD: elapsed time, against the team median, nothing else.
 
 ---
-2026-03-24
+2026-04-02
 OBSERVED: ledger-service paged at 02:11 on 2026-04-02 (reconciliation job
 stuck). No runbook exists in the team wiki or the service's README for
 this alert. On-call (David Kim, not Dmitri) spent 40 minutes reading
@@ -207,8 +207,8 @@ Full transcript, in Dmitri's office, doors closed, 20 minutes booked:
 Renee: Thanks for making time. I want to start with something specific,
 not a general impression. In the last two months, nine of my PRs went to
 you for review. The team's median time to a first comment, per our repo
-dashboard, is about 6 hours. Yours to mine averaged 3.4 days - the
-longest was PR 4021, which sat 3 days 5 hours. I'm not asking you to
+dashboard, is about 6 hours. Yours to mine averaged 3.4 days - PR
+4021, for one, sat 3 days 5 hours. I'm not asking you to
 defend every one individually. I want to understand what's happening,
 because it's affecting my ability to hit my own dates.
 
@@ -580,12 +580,11 @@ identity was resisting.
 
 ## 9. What Went Wrong & What It Cost
 
-**What six months of silence had already cost, before the first conversation happened, by
-Renee's own later accounting:**
+**What the pattern cost from February to August, by Renee's own later accounting:**
 
 | Cost | Estimate |
 |---|---|
-| Review-wait time above team median, across the team, Feb-Aug (9 of Renee's PRs plus 6 more from two other engineers who separately raised similar delays to Priya after the June escalation) | ~96 engineer-hours |
+| Work lost to review waits above team median, across the team, Feb-Aug (9 of Renee's PRs plus 6 more from two other engineers who separately raised similar delays to Priya after the June escalation), at about 6.4 lost hours per PR, not elapsed wait | ~96 engineer-hours |
 | Extended on-call incident response (the April page, no runbook) | 25 minutes of added customer-impact time on a single incident |
 | Renee's own delivery date slip, directly attributable to review wait | 6 days on one deliverable, noted in her performance review as "delivered slightly late" with no context recorded |
 | A second engineer's promotion packet, delayed one cycle because a project central to the packet stalled behind the same slow-review pattern | One full promotion cycle (6 months) |
@@ -596,7 +595,7 @@ February, when the pattern was already visible in the data she was quietly loggi
 raised it in April, after two more months of the same cost accruing, partly because she
 was genuinely unsure whether she had standing to say anything as a peer, and partly
 because "that's just Dmitri" from two colleagues had made her doubt whether the pattern
-was really as consequential as her own numbers said it was. The eleven weeks from the
+was really as consequential as her own numbers said it was. The eight weeks from the
 first conversation to the escalation were handled well; the two months before it — where
 the evidence existed and nobody, including Renee, acted on it — were not free, and the
 96-hour figure above includes real cost accrued during exactly that gap.

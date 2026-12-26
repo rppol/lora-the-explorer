@@ -15,9 +15,9 @@ it is invisible to every runtime test you own, because the values were never wro
 
 | What a consumer experiences | Where it comes from | What silently destroys it |
 |-----------------------------|---------------------|---------------------------|
-| Autocomplete on your exports | `dist/*.d.ts` reached through the `types` condition | a dropped `export` on a type alias |
+| Autocomplete on your exports | `dist/*.d.ts` reached through the `types` condition | a `types` condition that no resolver reaches |
 | Go-to-definition landing in your source | `declarationMap` plus the `.ts` files inside the tarball | a `files` array that excludes `src/` |
-| An error on a wrong argument | the annotations the emitter was able to *name* | an inferred type widened to `any` |
+| An error on a wrong argument | the parameter and return types in the `.d.ts` | an `any` that the source inferred |
 | Types at all, for CJS consumers | a `.d.cts` describing the CJS shape | one `.d.ts` serving both formats |
 
 The target is **TypeScript 7.1** (2026-12-17, on the native Go compiler from 7.0); `isolatedDeclarations`
@@ -46,17 +46,16 @@ and npm publishing in
 **Mental model.** The declaration emit is a *second compiler pass with a much smaller
 vocabulary*. The checker knows every type in your program, including anonymous ones it
 inferred and local ones you never exported; the declaration writer may only use names a
-consumer could also write. When those vocabularies disagree, the default give is your public
-type getting wider.
+consumer could also resolve. When those vocabularies disagree, the emit writes the type out in
+full or stops with an error. An inferred `any` needs no name, so it goes through in silence.
 
 **Why it matters.** Consumers cannot see your source. Everything they know arrives through a
 generated file and a resolution path, both of which break while every unit test stays green
 and the package installs cleanly.
 
-**Key insight.** Every failure in this module is the same failure: **a type that was correct
-in your source did not survive the trip into someone else's editor.** It got widened by the
-emitter, blocked by a resolver, overwritten by an augmentation, or narrowed by a "harmless"
-patch release. Nothing threw.
+**Key insight.** Every failure in this module is the same failure: **the type you meant did not
+reach someone else's editor.** It was already an inferred `any` in your source, or it was blocked
+by a resolver, overwritten by an augmentation, or narrowed by a "harmless" patch release. Nothing threw.
 
 ---
 
@@ -65,8 +64,9 @@ patch release. Nothing threw.
 1. **The declaration is generated, not authored.** `declaration: true` derives it from the
    implementation, so the two cannot drift; a hand-written `.d.ts` for your own code is a
    second source of truth with no compiler holding it to the first.
-2. **The emitter can only use names it can reference.** If a public signature's type is not
-   exported the emitter must error or widen — the single most common way a library ships `any`.
+2. **The emitter can only use names it can reference.** If a public signature needs an
+   unexported interface of another module, the emit stops with an error. An inferred `any` needs
+   no name, so it ships with no error at all.
 3. **`isolatedDeclarations` `[5.5]` converts that whole class of bug into a compile error**
    by requiring every export to carry an explicit annotation.
 4. **Declarations merge; implementations do not.** Two `interface Foo` in one scope become one
@@ -147,7 +147,7 @@ flowchart LR
 
 The `.map` is optional; the `types` condition is not — miss it and the whole package is `any`.
 
-### The naming decision that widens your API
+### What the emitter writes for an inferred type
 
 ```mermaid
 flowchart LR
@@ -156,16 +156,17 @@ flowchart LR
     classDef ok   fill:#2c313a,stroke:#98c379,color:#abb2bf
     classDef bad  fill:#2c313a,stroke:#e06c75,color:#abb2bf
     p(["a public export<br/>with an inferred type"]) --> q("can the emitter<br/>name that type?")
-    q --> yes("exported from<br/>this package") --> write(["written as-is<br/>into the .d.ts"])
+    q --> yes("exported, or declared<br/>in the same file") --> write(["written as-is<br/>into the .d.ts"])
     q --> anon("anonymous but<br/>structural") --> inline(["inlined literally,<br/>often enormous"])
-    q --> no("local, or from an<br/>unimported module") --> hard(["error ts 4023<br/>or a widened any"])
+    q --> no("unexported interface<br/>of another module") --> hard(["error ts 4058,<br/>4053 or 4023"])
+    q --> any("inferred as any") --> silent(["any is written,<br/>no error"])
     class p src
-    class q,yes,anon,no step
+    class q,yes,anon,no,any step
     class write ok
-    class inline,hard bad
+    class inline,hard,silent bad
 ```
 
-Only the first outcome is what you meant; the middle one is why a `.d.ts` can run 9,000 lines
+Only the first outcome is what you meant; the second is why a `.d.ts` can run 9,000 lines
 for a 300-line module.
 
 ### What `isolatedDeclarations` changes
@@ -284,32 +285,35 @@ build. The one legitimate case is describing JavaScript you do not own.
 ### 6.2 The emit trap: a type the declaration cannot name
 
 The checker resolves types across the whole program; the declaration writer may only use
-names a consumer's checker can also resolve. When a public signature depends on something
-unexported, you get an error — or, where the emitter can widen instead, silence:
+names a consumer's checker can also resolve. An unexported alias in the same file is no
+problem: the emitter writes it into the `.d.ts` as a local declaration. An inferred type that
+needs an unexported interface of another module stops the emit:
 
 ```ts
-// src/api.ts
-type Envelope<T> = { data: T; requestId: string };   // NOT exported
+// src/http.ts
+interface Envelope<T> { data: T; requestId: string }   // NOT exported
+export async function request<T>(id: string): Promise<Envelope<T>> { /* ... */ }
 
-export function fetchUser(id: string) {              // inferred return
-  return request<Envelope<{ id: string; name: string }>>(id);
+// src/api.ts
+export function fetchUser(id: string) {                // inferred return
+  return request<{ id: string; name: string }>(id);
 }
 ```
 
 ```
-error TS4023: Exported variable 'fetchUser' has or is using name 'Envelope' from external
-module "/src/api" but cannot be named.
+error TS4058: Return type of exported function has or is using name 'Envelope' from external
+module "/src/http" but cannot be named.
 
 error TS4053: Return type of public method from exported class has or is using name
-'Envelope' from external module "/src/types" but cannot be named.
+'Envelope' from external module "/src/http" but cannot be named.
 
 error TS9007: Function must have an explicit return type annotation with
 --isolatedDeclarations.
 ```
 
-`ts(4023)` and `ts(4053)` are the loud form, fixed by adding the `export`. The dangerous form
-is where the emitter has a fallback: an inferred type that resolved to `any` upstream
-propagates outward, the declaration is written with `any` in it, and **no error is produced
+`ts(4058)`, `ts(4053)` and `ts(4023)` (an exported variable) are the loud form, fixed by adding
+the `export`. The dangerous form has no name to miss: an inferred type that resolved to `any`
+upstream propagates outward, the declaration is written with `any` in it, and **no error is produced
 at all** — every runtime test passes, because the values were always correct.
 `../testing_typed_code/testing_typed_code.md` §14 tells that story from the consumer's side;
 §10 below tells it from yours. `ts(9007)` is the third message above: what
@@ -318,10 +322,9 @@ boundary at all. That is the `tsc6` code for a function; a method gets `ts(9008)
 7.0 compiler reports both as `ts(9013)`, "Expression type can't be inferred".
 
 ```ts
-// FIX — export the type and annotate the boundary
-export type Envelope<T> = { data: T; requestId: string };
+// FIX — export the interface from src/http.ts and annotate the boundary
 export function fetchUser(id: string): Promise<Envelope<User>> {
-  return request<Envelope<User>>(id);
+  return request<User>(id);
 }
 ```
 
@@ -429,8 +432,8 @@ build, and setting it at all switches off the default "include every `@types` pa
 
 Ship `RetryOptions.backoff` narrowed from `string` to `"fixed" | "exponential"` in a patch and
 every consumer passing a computed string fails on `npm ci`, with no line of their code and no
-line of your runtime having changed. The last row is the one teams argue about: tightening a
-wrongly-`any` return is an improvement *and* breaks builds, so it goes in a major. To make the
+line of your runtime having changed. The wrongly-`any` row is the one teams argue about:
+tightening that return is an improvement *and* breaks builds, so it goes in a major. To make the
 strict version available sooner, ship it as a **new export name** in a minor.
 
 ### 6.7 Publishing the declarations correctly
@@ -465,8 +468,8 @@ npx @arethetypeswrong/cli ./acme-sdk-4.0.0.tgz       # resolve types as node10/n
 npx tsc --noEmit -p tsconfig.dist-test.json          # a consumer-shaped project against dist
 ```
 
-Run all four in the release job, against the tarball. `tsc --noEmit` over `src/` exercises
-none of them: it checks the sources, not the declarations, resolution or packaging.
+Run all four in the release job. `publint` and `attw` read the tarball, and the last command
+type-checks a consumer project against the built `dist`. `tsc --noEmit` over `src/` does none of this: it checks the sources, not the declarations, resolution or packaging.
 
 ### 6.8 Type tests are the regression guard
 
@@ -549,9 +552,9 @@ A design-system package, 640 source files, 210 public exports, 41-second declara
 Enabling the flag produced **387 `ts(9007)` and `ts(9008)` errors** in one run. The team split them:
 
 1. 291 were mechanical — an obvious return type; the codemod annotated them in one commit.
-2. 78 needed a local `type` alias exported, which is the bug the flag exists to find. Three
-   of those sat behind methods whose declarations had been emitting `any` for **fourteen
-   months**, unnoticed by 240 runtime tests.
+2. 78 needed a type that the signature could name, so the team wrote or imported one. Three of
+   those were methods whose bodies inferred `any`, which is the bug the flag exists to find. Their
+   declarations had been emitting `any` for **fourteen months**, unnoticed by 240 runtime tests.
 3. 18 were awkward generic returns, annotated by hand over two days.
 
 Declaration emit dropped from 41s to 9s once each file could be emitted independently. The
@@ -621,28 +624,26 @@ also runs in browsers; it forces `@types/node` into their build.
 
 ## 10. Common Pitfalls
 
-### Pitfall 1: one missing `export` widens a public method to `any` (BROKEN → FIX)
+### Pitfall 1: one dropped return annotation ships `any` (BROKEN → FIX)
 
 ```ts
-// BROKEN — a refactor extracted this alias and dropped the export keyword
-type PaymentResult = { id: string; status: "settled" | "pending"; amountMinor: number };
+export type PaymentResult = { id: string; status: "settled" | "pending"; amountMinor: number };
 
+// BROKEN — a refactor moved the call into a helper and dropped the return annotation
 export class Payments {
-  // The emitter cannot name PaymentResult from the declaration file, and here it has a
-  // fallback rather than an error: the emitted method returns Promise<any>.
-  async charge(cents: number) { return this.post<PaymentResult>("/charge", cents); }
+  // post() returns what JSON.parse gave it, so the emitted method returns Promise<any>.
+  async charge(cents: number) { return this.post("/charge", cents); }
 }
 
-// FIX — export the type, and annotate the boundary so the emit cannot drift again
-export type PaymentResult = { id: string; status: "settled" | "pending"; amountMinor: number };
+// FIX — annotate the boundary so the emit cannot drift again
 export class Payments {
   async charge(cents: number): Promise<PaymentResult> {
-    return this.post<PaymentResult>("/charge", cents);
+    return this.post("/charge", cents);
   }
 }
 ```
 
-The diff that caused it removes six characters. Every runtime test passes — the *values* were
+The diff that caused it removes one annotation. Every runtime test passes — the *values* were
 never wrong — while every consumer loses autocomplete and every guard on `status`. Two things
 catch it: `isolatedDeclarations` at build time, and `not.toBeAny()` against `dist` in CI.
 
@@ -698,12 +699,13 @@ the dangling reference; `tsc` never will, because from inside your repo the file
 ## 12. Interview Questions with Answers
 
 **Q: A public method's return type silently became `any` after a refactor with no error anywhere. What happened?**
-**Short:** The emitter cannot name a type the declaration file has no way to reference, so it fell back to any and every runtime test still passed.
+**Short:** The method lost its return annotation, the body infers any from an untyped call, and the emitter writes that any into the declaration with no error.
 
-Something in the signature — usually a `type` alias that lost its `export` during an extraction
-— is unreachable from the `.d.ts`. Where the emitter can error it reports `ts(4023)`; where it
-has a fallback it writes `any` quietly, so tests stay green while every consumer loses
-autocomplete. Export the type, annotate the boundary, and assert `not.toBeAny()` against `dist`.
+The usual source is a helper that returns the result of `JSON.parse` or `res.json()`. The
+emitter prints what the checker inferred, and `any` needs no import, so nothing fails. A type the
+emitter cannot name is a different case, and that one stops the build with `ts(4058)`. Tests stay
+green while every consumer loses autocomplete. Annotate the boundary, turn on
+`isolatedDeclarations`, and assert `not.toBeAny()` against `dist`.
 
 **Q: What does `isolatedDeclarations` actually buy a library author?**
 **Short:** Every export needs an explicit annotation, so an inferred type that would have shipped as any becomes a build error: TS9007 or TS9008 on tsc6, TS9013 on 7.0.
@@ -713,7 +715,7 @@ function and `ts(9008)` for a method, "must have an explicit return type annotat
 --isolatedDeclarations"; the 7.0 compiler reports `ts(9013)`, "Expression type can't be
 inferred". The advertised win is that each file's
 `.d.ts` comes from that file alone — parallel, cacheable, roughly 4x on emit time in a 640-file
-package. The real win is that silent widening is impossible; the cost is 300-500 annotations.
+package. The real win is that an inferred `any` cannot ship in silence; the cost is 300-500 annotations.
 
 **Q: Which changes to a type surface are breaking, given identical runtime behaviour?**
 **Short:** Narrowing a parameter, widening a return, and making an optional property required all break consumer builds without changing a byte of emitted JavaScript.
@@ -735,8 +737,9 @@ roughly 30-60% more download. Shipping the map without the sources is worse than
 **Short:** A referenced type lives somewhere the declaration file cannot import from, so the emitter refuses to write a name a consumer could not resolve.
 
 The full text is `has or is using name 'X' from external module "..." but cannot be named`,
-with `ts(4053)` as the method-return variant. Almost always the cause is a missing `export`
-on a type alias used in a public signature, so export it. Inlining the type or annotating the
+for an exported variable, with `ts(4058)` as the function-return and `ts(4053)` as the
+method-return variant. Almost always the cause is a missing `export` on an interface in another
+module that a public signature uses, so export it. Inlining the type or annotating the
 export with an already-public type work too; silencing it with `any` does not.
 
 **Q: Why is hand-writing a `.d.ts` for your own TypeScript a mistake?**
@@ -886,7 +889,7 @@ sources together or neither — a dangling map is a broken jump, and only `publi
 
 ## 14. Case Study
 
-### The patch release that broke 1,900 builds and changed nothing at runtime
+### The patch release that broke 1,180 builds and changed nothing at runtime
 
 **The package.** `@acme/feature-flags`, 1,900 dependent repositories inside one company. A
 `4.7.2` patch shipped with a commit titled "tighten flag typings" and no JavaScript diff at

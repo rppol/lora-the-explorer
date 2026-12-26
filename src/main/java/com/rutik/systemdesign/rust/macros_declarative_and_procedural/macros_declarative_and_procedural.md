@@ -380,8 +380,8 @@ fn main() {
 `count!` is a "tt muncher": each step consumes one token and recurses. Each step is one
 level of expansion depth, and the default `recursion_limit` is 128, so 200 tokens fail
 with "recursion limit reached". `#![recursion_limit = "256"]` raises it, at a compile-time
-cost that grows with the input. `count_flat!` expands in one step into a slice of units
-whose length is a constant, which has no depth limit. Prefer the flat form for anything
+cost that grows with the input. `count_flat!` expands into a slice of units whose length
+is a constant. Its expansion depth is the same for 6 tokens and for 6,000, so the limit does not apply. Prefer the flat form for anything
 users can feed with long input.
 
 ### 6.6 A derive macro
@@ -1000,7 +1000,7 @@ critical path returned to roughly its previous length.
 
 **Lessons.**
 
-- A `macro_rules!` template that names an item without `$crate` works only where it was
-  written. Test macros from a second module.
+- A `macro_rules!` template that names an item of its own crate without `$crate` works only
+  where it was written. Test macros from a second module.
 - Choose a proc macro for an enforcement property, not to save keystrokes.
 - Every proc macro is a build-time dependency on the critical path. Measure it.

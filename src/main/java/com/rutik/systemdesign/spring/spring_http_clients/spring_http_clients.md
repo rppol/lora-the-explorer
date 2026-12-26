@@ -20,7 +20,7 @@ All four eventually delegate the actual socket work to one of a small number of 
 
 **Why it matters:** a bare `new RestTemplate()` has an infinite connect timeout and an infinite read timeout. A downstream partner that accepts your TCP connection and then simply never writes a response byte will hold the calling thread forever — not for a long time, forever. Multiply that by a Tomcat thread pool of 200 (Spring Boot's default) and one degraded dependency exhausts the entire application's request-handling capacity, including endpoints that never call the slow partner.
 
-**Key insight:** timeouts and pool limits are two *independent* safety nets, not one. A call can have a perfectly-tuned 3-second response timeout and still hang forever if there is no separate timeout on *acquiring a connection from the pool* and every connection in that pool is already checked out. Most "we set a timeout and it still hung" incidents trace back to exactly this gap.
+**Key insight:** timeouts and pool limits are two *independent* safety nets, not one. A call can have a perfectly-tuned 3-second response timeout and still wait for minutes if there is no short timeout on *acquiring a connection from the pool* and every connection in that pool is already checked out. Most "we set a timeout and it still hung" incidents trace back to exactly this gap.
 
 ---
 
@@ -155,7 +155,7 @@ sequenceDiagram
     App->>Pool: return the connection to the pool
 ```
 
-Each window is enforced by a different setting and fails with a different exception (a pool-acquire timeout, `ConnectTimeoutException`, or `SocketTimeoutException`/response-timeout). Setting only two of the three still leaves one path to an indefinite hang.
+Each window is enforced by a different setting and fails with a different exception (a pool-acquire timeout, `ConnectTimeoutException`, or `SocketTimeoutException`/response-timeout). Setting only two of the three still leaves one path to a long hang.
 
 ### Thread-pool occupancy: infinite timeouts vs. a bounded, timed-out pool
 
@@ -233,7 +233,7 @@ public RestTemplate restTemplate(ClientHttpRequestFactory partnerRequestFactory)
 }
 ```
 
-Now a stalled partner fails after 3 seconds with a `ResourceAccessException` wrapping a timeout instead of hanging forever, and the pool caps concurrent in-flight calls to that partner at 100 instead of growing unbounded.
+Now a stalled partner fails after 3 seconds with a `ResourceAccessException` wrapping a timeout instead of hanging forever, and the pool caps concurrent in-flight calls to that partner at 20 (`maxPerRoute`) instead of growing unbounded.
 
 **Put simply.** "The three timeouts are sequential stages of one call, so the number that
 actually bounds your latency is their *sum*, not the largest of them." Everyone quotes the 3
@@ -623,10 +623,10 @@ See Section 6.1 for the full broken/fixed pair. The short version: `new RestTemp
 RequestConfig requestConfig = RequestConfig.custom()
     .setConnectTimeout(Timeout.ofSeconds(2))
     .setResponseTimeout(Timeout.ofSeconds(3))
-    // connectionRequestTimeout left unset -- defaults to an indefinite wait for a free connection
+    // connectionRequestTimeout left unset -- defaults to a 3-minute wait for a free connection
     .build();
 ```
-With `maxPerRoute` at Apache's default of 5, the sixth concurrent caller to the same host waits for a pooled connection to free up — and if all 5 in-flight calls are themselves stuck (each individually bounded to 3 seconds, but constantly replaced by new incoming requests), the sixth caller can wait far longer than any single call's own timeout suggests, because nothing bounds *the wait for a slot*.
+With `maxPerRoute` at Apache's default of 5, the sixth concurrent caller to the same host waits for a pooled connection to free up — and if all 5 in-flight calls are themselves stuck (each individually bounded to 3 seconds, but constantly replaced by new incoming requests), the sixth caller can wait far longer than any single call's own timeout suggests, because Apache HttpClient 5 allows *the wait for a slot* to last 3 minutes by default.
 
 **Fixed:**
 ```java
@@ -812,7 +812,7 @@ No — `RestClient` is built on `RestTemplate`'s synchronous `ClientHttpRequestF
 
 **Q: What is the difference between a connect timeout, a response (read) timeout, and a connection-request (pool-acquisition) timeout?**
 **Short:** They bound pool-acquisition wait, TCP/TLS handshake time, and time waiting for response bytes.
-They bound three separate waits inside a single HTTP call: time to lease a connection out of the pool, time for the TCP/TLS handshake, and time waiting for response bytes once the request has been sent. Apache HttpClient 5 exposes all three explicitly (`setConnectionRequestTimeout`, `setConnectTimeout`, `setResponseTimeout`); the JDK's plain `HttpURLConnection` only exposes the last two, because it has no real configurable pool to wait on. A caller that sets only connect and read timeouts is still exposed to an indefinite hang if every pooled connection is checked out and nothing bounds the wait for a free one.
+They bound three separate waits inside a single HTTP call: time to lease a connection out of the pool, time for the TCP/TLS handshake, and time waiting for response bytes once the request has been sent. Apache HttpClient 5 exposes all three explicitly (`setConnectionRequestTimeout`, `setConnectTimeout`, `setResponseTimeout`); the JDK's plain `HttpURLConnection` only exposes the last two, because it has no real configurable pool to wait on. A caller that sets only connect and read timeouts is still exposed to a long hang if every pooled connection is checked out: Apache HttpClient 5 then waits up to 3 minutes for a free one.
 
 **Q: Does `new RestTemplate()` automatically start using Apache HttpClient 5 just because it is on the application's classpath?**
 **Short:** No, new RestTemplate() always builds a SimpleClientHttpRequestFactory regardless of the classpath.
@@ -848,8 +848,8 @@ They determine which concrete client executes an `@HttpExchange` interface's cal
 Size the pool from the dependency's observed p99 latency and the caller's required throughput. A pool needs at least `throughput (req/s) x p99 latency (s)` connections in flight to avoid queuing, with headroom for latency spikes. Apache HttpClient 5's own defaults — 25 total, 5 per route — are safe starting points for low-volume integrations but are routinely too small for a single high-traffic partner and need to be raised explicitly, as in Section 6.1's 100/20 example. Oversizing carries its own risk (see the pool-size question below); undersizing manifests as pool-acquisition timeouts and artificially serialized traffic that should run in parallel.
 
 **Q: What happens when Apache HttpClient 5's connection pool is exhausted and no `connectionRequestTimeout` has been set?**
-**Short:** Every additional caller queues indefinitely for a free connection since the wait is unbounded.
-Every additional caller past the pool's `maxPerRoute` limit queues indefinitely waiting for a connection to free up, because the default behavior with no `connectionRequestTimeout` configured is to wait without a bound. If the connections currently checked out are themselves stuck (slow or hung responses), new callers pile up behind them with no visible error until the surrounding application's own thread pool or request timeout intervenes at a much coarser, later layer. Setting an explicit, short `connectionRequestTimeout` turns a silent, cascading queue into a fast, attributable failure.
+**Short:** Every additional caller queues for a free connection for up to 3 minutes, the default wait in Apache HttpClient 5.
+Every additional caller past the pool's `maxPerRoute` limit queues for up to 3 minutes waiting for a connection to free up, because that is the default `connectionRequestTimeout`. For a web request that is as bad as no bound at all. If the connections currently checked out are themselves stuck (slow or hung responses), new callers pile up behind them with no visible error until the surrounding application's own thread pool or request timeout intervenes at a much coarser, later layer. Setting an explicit, short `connectionRequestTimeout` turns a silent, cascading queue into a fast, attributable failure.
 
 **Q: How do you unit-test code that calls `RestTemplate` or `RestClient` without hitting the network?**
 **Short:** Bind a MockRestServiceServer to the client and register request/response expectations up front.
@@ -892,7 +892,7 @@ It does not implement real, application-managed pooling in the first place. Inst
 ## 13. Best Practices
 
 1. **Never ship a client bean built with a zero-argument constructor.** `new RestTemplate()`, `WebClient.create()`, and `RestClient.create()` are fine for prototypes and tests; production beans need an explicit, pooled `ClientHttpRequestFactory`/`ClientHttpConnector` with all applicable timeouts set.
-2. **Set all three timeout windows, not just two.** Pool-acquisition, connect, and response timeouts each fail differently; skipping the pool-acquisition timeout leaves an indefinite-hang path open even when the other two are tuned.
+2. **Set all three timeout windows, not just two.** Pool-acquisition, connect, and response timeouts each fail differently; skipping the pool-acquisition timeout leaves a wait of 3 minutes (the Apache HttpClient 5 default) open even when the other two are tuned.
 3. **Size pools from measured latency and throughput, not defaults.** Apache HttpClient 5's 25/5 defaults and Reactor Netty's 500-per-host default are starting points, not sizing decisions — compute from `throughput x p99 latency` plus headroom.
 4. **Reuse one client/factory instance per downstream dependency.** Construct `RestTemplate`/`RestClient`/`WebClient` (and their backing factories) once as singleton beans; constructing them per-request defeats pooling and leaks sockets.
 5. **Prefer `RestClient` for new blocking code and reserve `WebClient` for genuine reactive/streaming needs.** Do not adopt WebFlux end-to-end merely to get a nicer fluent API.
@@ -911,7 +911,7 @@ It does not implement real, application-managed pooling in the first place. Inst
 
 **Context.** A checkout service calls three partner integrations synchronously on every order: a fraud-check service, a card-network authorization service, and a loyalty-points ledger. All three were originally called through hand-constructed `new RestTemplate()` instances scattered across three different `@Service` classes, none configured with timeouts. Traffic peaks at **1,200 checkout requests/second**; the application runs on Tomcat with the default **200-thread** pool.
 
-**The incident.** During a routine deploy, the card-network authorization partner's load balancer briefly (roughly 90 seconds) accepted connections but stopped responding to any of them. Because the authorization `RestTemplate` had no read timeout, every checkout request touching it blocked indefinitely. Within 40 seconds, all 200 Tomcat threads were parked waiting on the authorization call, and the fraud-check and loyalty endpoints — which had nothing to do with the incident — began returning 503s because no worker thread was ever free to accept their requests either.
+**The incident.** During a routine deploy, the card-network authorization partner's load balancer briefly (roughly 90 seconds) accepted connections but stopped responding to any of them. Because the authorization `RestTemplate` had no read timeout, every checkout request touching it blocked indefinitely. In less than a second, all 200 Tomcat threads were parked waiting on the authorization call, and the fraud-check and loyalty endpoints — which had nothing to do with the incident — began returning 503s because no worker thread was ever free to accept their requests either.
 
 **Goals for the redesign:**
 - Bound every downstream call with an explicit connect/response/pool-acquisition timeout triad.
@@ -993,7 +993,8 @@ class PartnerClientConfig {
 
 public interface CardAuthClient {
     @PostExchange("/authorize")
-    AuthorizationResult authorize(@RequestBody AuthorizationRequest request);
+    AuthorizationResult authorize(@RequestHeader("Idempotency-Key") String idempotencyKey,
+                                  @RequestBody AuthorizationRequest request);
 }
 ```
 
@@ -1006,7 +1007,9 @@ public class CheckoutService {
     @CircuitBreaker(name = "cardAuth", fallbackMethod = "authFallback")
     @Retry(name = "cardAuth")
     public AuthorizationResult authorize(AuthorizationRequest request) {
-        return cardAuthClient.authorize(request);   // 2s response timeout, 80-connection isolated pool
+        // Same key on every retry, so the partner authorizes the card once.
+        // 2s response timeout, 80-connection isolated pool
+        return cardAuthClient.authorize("auth-" + request.orderId(), request);
     }
 
     private AuthorizationResult authFallback(AuthorizationRequest request, Exception ex) {

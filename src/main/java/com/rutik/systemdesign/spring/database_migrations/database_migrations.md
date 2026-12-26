@@ -201,11 +201,11 @@ Phase 1  EXPAND            (V20__add_phone_e164_nullable.sql)
 
 Phase 2  BACKFILL          (batched, outside the migration transaction)
   columns:  customer_phone, customer_phone_e164 (fully populated)
-  old pods: read/write customer_phone       new pods: write BOTH, read e164
+  old pods: write BOTH, read customer_phone new pods: write BOTH, read e164
 
 Phase 3  ENFORCE + CUTOVER (V22, V22.1, V22.2: CHECK NOT VALID, VALIDATE, SET NOT NULL)
   columns:  customer_phone (idle), customer_phone_e164 NOT NULL
-  old pods: retired                         new pods: read/write e164 only
+  old pods: write BOTH, read e164           new pods: read/write e164 only
 
 Phase 4  CONTRACT          (V23__drop_phone.sql)
   columns:  customer_phone_e164 NOT NULL only
@@ -267,7 +267,7 @@ By default Flyway requires strictly increasing version order; `out-of-order` all
 
 ```sql
 -- afterMigrate.sql — runs after every successful migrate() call
-REFRESH MATERIALIZED VIEW CONCURRENTLY customer_ltv_summary;
+REFRESH MATERIALIZED VIEW CONCURRENTLY daily_order_totals;
 ```
 
 ```java
@@ -412,7 +412,7 @@ All three are functionally identical to Liquibase: same `id`+`author`+`filepath`
 
 ```properties
 spring.liquibase.contexts=prod
-spring.liquibase.labels=!experimental
+spring.liquibase.label-filter=!experimental
 ```
 
 - **Contexts** are boolean tags (`context="!test"`) traditionally used to gate a changeset by deployment environment or purpose — exclude test-only seed data from a production run, for example.
@@ -452,11 +452,13 @@ public class Order {
 -- for tables small enough that a single UPDATE is safe (roughly under a few million rows),
 -- a plain versioned migration is fine:
 -- V21__backfill_phone_e164_small_table.sql  (Deploy 2 -- MIGRATE DATA)
+-- Start only when every pod runs Deploy 1. IS DISTINCT FROM also repairs rows that a pod of the
+-- version before Deploy 1 changed after a new pod had filled the new column.
 UPDATE orders SET customer_phone_e164 = to_e164(customer_phone)
-WHERE customer_phone_e164 IS NULL;
+WHERE customer_phone_e164 IS DISTINCT FROM to_e164(customer_phone);
 ```
 
-At 80,000,000 rows that single `UPDATE` would hold one transaction open for hours and generate an enormous amount of WAL — deliberately *not* something to embed in a Flyway migration. Instead the backfill runs as a separate, resumable, batched job outside the migration's transaction scope:
+At 80,000,000 rows that single `UPDATE` would hold one transaction open for hours and generate an enormous amount of WAL — deliberately *not* something to embed in a Flyway migration. Instead the backfill runs as a separate batched job, safe to run again, outside the migration's transaction scope:
 
 ```java
 @Component
@@ -473,7 +475,8 @@ public class PhoneE164BackfillRunner {
         while (lastId < maxId) {
             int updated = jdbc.update("""
                 UPDATE orders SET customer_phone_e164 = to_e164(customer_phone)
-                WHERE id > ? AND id <= ? AND customer_phone_e164 IS NULL
+                WHERE id > ? AND id <= ?
+                  AND customer_phone_e164 IS DISTINCT FROM to_e164(customer_phone)
                 """, lastId, lastId + BATCH_SIZE);
             lastId += BATCH_SIZE;
             sleepBriefly();   // paces writes, keeps replica lag under control
@@ -488,7 +491,7 @@ public class PhoneE164BackfillRunner {
 |--------|------------|
 | `80,000,000` | Rows in `orders` that need the new column populated |
 | `BATCH_SIZE = 10_000` | Rows updated inside one autocommit transaction — one lock/WAL unit |
-| `lastId` | Resumable cursor. A crashed job restarts from here, not from row 0 |
+| `lastId` | Loop cursor, held in memory. A restarted job begins at 0 again, but finished rows no longer match the `WHERE` clause, so it only reads them |
 | `sleepBriefly()` | The pacing knob. Deliberately idle time that lets replicas catch up |
 | `3h 40m` | The wall-clock budget quoted in the case study's results table |
 
@@ -506,7 +509,7 @@ public class PhoneE164BackfillRunner {
 ```
 
 The job runs for nearly four hours but only about seven minutes of that is database work.
-The other 99% is deliberate idling — that is the whole point. Replica lag stays under the
+The other 97% is deliberate idling — that is the whole point. Replica lag stays under the
 200 ms target because writes arrive in small, spaced bursts rather than one continuous
 flood.
 
@@ -517,11 +520,23 @@ prevent, and a long-running transaction that blocks vacuum on a hot table. Dropp
 100 gives 800,000 round trips, and per-statement overhead starts dominating the actual
 work. Ten thousand rows sits in the flat middle of that curve.
 
+```java
+// Deploy 2 code, shipped after the backfill -- reads move to the new column, writes still go to both,
+// because Deploy 1 pods read the legacy column until the rollout ends
+@Entity
+public class Order {
+    @Column(name = "customer_phone") private String customerPhone;              // legacy, write-only now
+    @Column(name = "customer_phone_e164") private String customerPhoneE164;     // new, read from here
+}
+```
+
 A bare `SET NOT NULL` would scan all 80,000,000 rows under an `ACCESS EXCLUSIVE` lock, blocking reads and writes for the whole scan. Split it into three migrations so no step holds that lock for longer than a catalog update:
 
 ```sql
 -- V22__enforce_phone_e164_not_null.sql  (Deploy 3 -- ENFORCE + CUTOVER, step 1)
--- Run only after verifying: SELECT count(*) FROM orders WHERE customer_phone_e164 IS NULL -> 0
+-- Run only when this count is 0 (rows that are empty, or stale because a pod wrote only the old column):
+--   SELECT count(*) FROM orders WHERE customer_phone_e164 IS NULL
+--      OR customer_phone_e164 IS DISTINCT FROM to_e164(customer_phone)
 SET LOCAL lock_timeout = '3s';
 ALTER TABLE orders ADD CONSTRAINT orders_phone_e164_not_null
     CHECK (customer_phone_e164 IS NOT NULL) NOT VALID;      -- brief lock, no scan
@@ -575,17 +590,28 @@ class FlywayMigrationTest {
     }
 
     @Test
-    void validateDetectsNoChecksumDrift() {
-        Flyway flyway = Flyway.configure()
+    void releasedMigrationsWereNotEdited() {
+        // CI copies db/migration of the last release tag into this folder first
+        Flyway released = Flyway.configure()
             .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-            .locations("classpath:db/migration")
+            .schemas("released")
+            .locations("filesystem:build/released-migrations")
             .load();
-        flyway.migrate();
+        released.migrate();     // records the checksums that production has
 
-        assertThatCode(flyway::validate).doesNotThrowAnyException();
+        Flyway branch = Flyway.configure()
+            .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+            .schemas("released")
+            .locations("classpath:db/migration")
+            .ignoreMigrationPatterns("*:pending")   // new files are fine, edited ones are not
+            .load();
+
+        assertThatCode(branch::validate).doesNotThrowAnyException();
     }
 }
 ```
+
+The second test needs the released files: a run from an empty schema that migrates and validates the same files compares each checksum with itself, so it can never see an edited migration.
 
 Running this against the same database engine and major version as production — not an in-memory substitute — is the entire point: it catches dialect-specific failures (`CREATE INDEX CONCURRENTLY`, JSON operators, partitioning syntax) that pass silently against H2 but fail against real Postgres, plus catches checksum drift before it reaches a shared environment. See [Spring Testing](../spring_testing/spring_testing.md) for the general `@DataJpaTest` + `@ServiceConnection` Testcontainers patterns this migration-CI gate builds on.
 
@@ -756,7 +782,7 @@ spring:
     enabled: true
     change-log: classpath:db/changelog/db.changelog-master.yaml
     contexts: prod
-    labels: "!experimental"
+    label-filter: "!experimental"
     default-schema: public
 
   jpa:
@@ -801,7 +827,7 @@ A migration's checksum is fixed the moment it first runs, so any later edit — 
 **Q: Why does adding a `NOT NULL` column in one migration break a live rolling deployment, and what fixes it?**
 **Short:** Old-code pods keep running against the same schema during a rollout, so a single breaking migration crashes them mid-deploy.
 
-A single migration that adds a required column, or renames or drops one, breaks any old-code pod still running against that schema the instant it commits. During a rolling deployment, old-code pods keep running against the same database for the entire rollout window, so the schema must satisfy both versions at once. The fix is the expand-contract pattern: add the column as nullable first (old code unaffected), backfill it in batches, deploy code that writes both old and new columns, cut reads over once the backfill is verified complete, then enforce `NOT NULL` and drop the old column only after nothing references it. Never ship a schema change and a breaking code change as a single atomic step when more than one application version can be live at once.
+A single migration that adds a required column, or renames or drops one, breaks any old-code pod still running against that schema the instant it commits. During a rolling deployment, old-code pods keep running against the same database for the entire rollout window, so the schema must satisfy both versions at once. The fix is the expand-contract pattern: add the column as nullable first (old code unaffected), deploy code that writes both old and new columns, backfill the existing rows in batches, cut reads over once the backfill is verified complete, then enforce `NOT NULL` and drop the old column only after nothing references it. Never ship a schema change and a breaking code change as a single atomic step when more than one application version can be live at once.
 
 **Q: Why does `CREATE INDEX CONCURRENTLY` fail inside a Flyway migration, and how do you run it safely?**
 **Short:** PostgreSQL rejects it inside a transaction; Flyway runs a file holding only that statement outside one, but rejects a file that mixes it with transactional DDL.
@@ -851,7 +877,7 @@ It depends on whether the database has transactional DDL. On PostgreSQL and SQL 
 **Q: How do you keep a broken migration from ever reaching production?**
 **Short:** Run the full migration set against a real database engine via Testcontainers as a CI gate on every pull request.
 
-Run the full migration set against a real database engine — the same major version as production — as a CI gate on every pull request. Use Testcontainers, not an in-memory substitute like H2, applying every migration from empty and asserting a clean `validate()`. This catches dialect-specific failures (`CREATE INDEX CONCURRENTLY`, JSON operators, partitioning syntax) that pass silently against H2 but fail against real Postgres or MySQL, plus catches checksum drift before it reaches a shared environment. Treat a red migration-CI job exactly like a failing unit test: it blocks merge, full stop.
+Run the full migration set against a real database engine — the same major version as production — as a CI gate on every pull request. Use Testcontainers, not an in-memory substitute like H2, applying every migration from empty. This catches dialect-specific failures (`CREATE INDEX CONCURRENTLY`, JSON operators, partitioning syntax) that pass silently against H2 but fail against real Postgres or MySQL. To catch checksum drift before it reaches a shared environment, apply the migrations of the last release first, then run `validate()` with the branch's files. Treat a red migration-CI job exactly like a failing unit test: it blocks merge, full stop.
 
 **Q: What are Flyway callbacks, and what are they typically used for?**
 **Short:** Callbacks are lifecycle hooks like `beforeMigrate` and `afterMigrate` used for metrics, view refreshes, or validation.
@@ -923,15 +949,19 @@ flowchart TD
 The migration files, dual-write entity, and batched backfill runner are exactly the broken-vs-fixed sequence from Section 6.11 (`V20` add-nullable, out-of-band batched backfill, `V22` enforce-and-cutover, `V23` drop) applied to this specific table. The migration step itself runs once via the Kubernetes Job in the diagram above rather than racing across 12 pods, per the tradeoff in Section 8. CI gating uses the exact `FlywayMigrationTest` from Section 6.12, run against `postgres:16-alpine` so a `CREATE INDEX CONCURRENTLY`- or dialect-specific failure never reaches the release pipeline.
 
 ```java
-// Validation gate before Deploy 3 (V22) is allowed to proceed
+// Validation gate: must pass before Deploy 2 moves the reads, and again before Deploy 3 (V22)
 @Component
 public class BackfillCompletionCheck {
     private final JdbcTemplate jdbc;
     public BackfillCompletionCheck(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public boolean backfillComplete() {
-        Long remaining = jdbc.queryForObject(
-            "SELECT count(*) FROM orders WHERE customer_phone_e164 IS NULL", Long.class);
+        // an empty row fails SET NOT NULL, a stale row would serve an old phone number
+        Long remaining = jdbc.queryForObject("""
+            SELECT count(*) FROM orders
+            WHERE customer_phone_e164 IS NULL
+               OR customer_phone_e164 IS DISTINCT FROM to_e164(customer_phone)
+            """, Long.class);
         return remaining != null && remaining == 0L;
     }
 }
@@ -962,7 +992,7 @@ public class BackfillCompletionCheck {
 
 **Why use a dedicated migration Job instead of letting each of the 12 pods auto-migrate on boot?** Twelve pods racing for the same lock serializes eleven of them behind the twelfth for no benefit, adds startup latency to every rollout, and couples migration timing to pod scheduling instead of to a single, observable release step.
 
-**How do you know the backfill is safe to cut over from?** The `BackfillCompletionCheck` query is the gate — cutover to `V22` (enforce `NOT NULL`) only proceeds once it returns zero remaining nulls, not on a fixed timer.
+**How do you know the backfill is safe to cut over from?** The `BackfillCompletionCheck` query is the gate. The reads move to the new column (Deploy 2), and later `V22` enforces `NOT NULL`, only when it counts zero rows that are empty or differ from `to_e164(customer_phone)`, not on a fixed timer.
 
 **What would you do differently if this were a `DROP TABLE` instead of a column rename?** The same expand-contract discipline applies at a coarser grain: stop all writes to the table from new code first (write to its replacement instead), verify zero reads remain via query logging or a feature flag, and only then schedule the drop — the four-phase shape does not change, only the size of what moves between phases.
 

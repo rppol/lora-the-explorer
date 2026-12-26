@@ -10,7 +10,7 @@
 
 An `unsafe` block is a promise from the author to the compiler: "I checked the rules you cannot check here." Soundness is the property that makes that promise useful to everyone else. A safe API is sound when no safe caller, with any input and any interleaving, can cause undefined behavior through it. One unsound function in a dependency means a safe caller of that crate can hit UB with no unsafe code of its own.
 
-The compiler checks nothing inside the promise. Miri, sanitizers and fuzzers check some executions. Review is the only step that checks the argument itself: what invariant the code relies on, where that invariant is established, and whether any safe path can break it. This file turns that review into a checklist that a team can apply the same way on every pull request.
+The compiler still checks types and borrows inside the block, but it does not check the promise. Miri, sanitizers and fuzzers check some executions. Review is the only step that checks the argument itself: what invariant the code relies on, where that invariant is established, and whether any safe path can break it. This file turns that review into a checklist that a team can apply the same way on every pull request.
 
 The checklist has five parts:
 
@@ -579,7 +579,7 @@ pub fn append_from(v: &mut Vec<u32>, it: impl Iterator<Item = u32>) {
 }
 ```
 
-An iterator whose `size_hint` returns `(0, None)` and then yields 1,000 items writes past the allocation. That is the smallvec bug from §7. The fix has no unsafe:
+An iterator whose `size_hint` returns `(0, None)` and then yields 1,000 items writes past the allocation when `v` has fewer than 1,000 spare slots. That is the smallvec bug from §7. The fix has no unsafe:
 
 ```rust
 pub fn append_from(v: &mut Vec<u32>, it: impl Iterator<Item = u32>) {

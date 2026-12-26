@@ -711,10 +711,10 @@ spring:
       prod-us: prod-common,metrics
 ```
 
-**Pitfall 3 — `@Value` resolved before its `PropertySource` is loaded.**
+**Pitfall 3 — a static field filled by a `@Value` setter is read too early.**
 ```java
-// BROKEN: a @Value used in a static or early-initialized context reads before the source is registered,
-// yielding the literal placeholder "${external.url}" instead of the value
+// BROKEN: the setter runs when the container creates EarlyBean. Code that reads EarlyBean.URL
+// before that, such as another bean's constructor, sees null
 @Component
 class EarlyBean {
     static String URL;
@@ -722,10 +722,10 @@ class EarlyBean {
 }
 ```
 ```java
-// FIXED: read the value through @ConfigurationProperties (bound after all PropertySources load),
-// or inject via constructor on a normal singleton so resolution happens after the Environment is ready
+// FIXED: no static field. Inject the properties bean through the constructor, so the container
+// creates and binds it before any bean that reads it
 @ConfigurationProperties(prefix = "external")
-class ExternalProps { private String url; /* bound once Environment is complete */ }
+class ExternalProps { private String url; /* getter and setter */ }
 ```
 
 ### Interview Q&A
@@ -763,7 +763,8 @@ public class AppConfig {
     }
 }
 
-// FIX: inject via method parameter (Spring resolves the cycle via CGLIB proxy)
+// FIX: remove one side of the cycle, here ServiceB no longer needs ServiceA.
+// Method parameters alone do not help: Spring still finds the cycle and fails at startup.
 @Configuration
 public class AppConfig {
     @Bean
@@ -790,7 +791,7 @@ public class ProdSecurityConfig { @Bean SecurityFilter securityFilter() { ... } 
 @SpringBootTest
 class ServiceTest { @Autowired SecurityFilter filter; }  // fails in test
 
-// FIX: provide a test double with @Profile("!prod") or use @ConditionalOnMissingBean
+// FIX: provide a test double with @Profile("!prod")
 @Configuration
 @Profile("!prod")
 public class TestSecurityConfig {

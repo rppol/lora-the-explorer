@@ -34,7 +34,7 @@ The other half of the architecture is the **render/commit split**. The render ph
 - **The render phase must be pure.** It runs zero to N times per commit, can be discarded mid-flight, and in `StrictMode` development builds is deliberately run twice to make impurity visible.
 - **The commit phase is atomic.** Once React starts mutating the DOM it does not yield until refs are attached and layout effects have run. The user never observes a partially applied tree.
 - **Priority is a set, not a number.** Lanes are a 31-bit bitmask, so React can express "render these two unrelated updates and skip that one" — something the single-number expiration-time model could not represent.
-- **Skipping work is the fast path, not an optimization.** `childLanes` lets `beginWork` prune an entire subtree in one bitmask test, which is why an update deep in a 5,000-fiber tree costs a walk of the path to it, not a walk of the tree.
+- **Skipping work is the fast path, not an optimization.** `childLanes` lets `beginWork` prune an entire subtree in one bitmask test, which is why an update deep in a 5,000-fiber tree costs a walk of the path to it and the siblings on that path, not a walk of the tree.
 
 ---
 
@@ -72,7 +72,7 @@ Every fiber is a plain object created by `createFiber()`. These are the fields t
 | `current` | Exactly what is on screen. Reachable from `root.current`. | Never |
 | `workInProgress` | The tree being built. Reachable from `root.current.alternate`. | Freely — nothing observes it yet |
 
-Commit is a single pointer swap: `root.current = finishedWork`. The tree that was on screen becomes the scratch buffer for the next update.
+Commit applies the DOM changes and makes the new tree current with a single pointer swap: `root.current = finishedWork`. The tree that was on screen becomes the scratch buffer for the next update.
 
 ### 4.3 Lanes
 
@@ -233,7 +233,7 @@ flowchart TD
     Q4 -->|"yes"| CL(["clone children<br/>descend to the one that changed"]):::cloneC
 ```
 
-The `childLanes` test at the bottom is the reason a state update in one leaf of a 5,000-fiber tree costs a walk of the ~12 fibers on the path from the root to that leaf, plus that leaf's own subtree — not 5,000 `beginWork` calls.
+The `childLanes` test at the bottom is the reason a state update in one leaf of a 5,000-fiber tree costs a walk of the ~12 fibers on the path from the root to that leaf and their siblings, plus that leaf's own subtree — not 5,000 `beginWork` calls.
 
 ---
 
@@ -407,7 +407,7 @@ flowchart LR
     E --> I(["anything left in the Map<br/>gets ChildDeletion"]):::p2
 ```
 
-The first pass is the common case: append, or change one item's props, and the loop never breaks, so no `Map` is allocated. The second pass runs only on a genuine reorder or a mid-list removal. `lastPlacedIndex` is a monotonic watermark — a reused fiber whose old index is below it must have moved and gets a `Placement` flag; everything else stays put, which is how React marks a *minimal* set of moves rather than repositioning every node after an insertion.
+The first pass is the common case: append, or change one item's props, and the loop never breaks, so no `Map` is allocated. The second pass runs only when a key differs before the end of the list: a reorder, or an insertion or removal in the middle. `lastPlacedIndex` is a monotonic watermark — a reused fiber whose old index is below it must have moved and gets a `Placement` flag; everything else stays put, which is how React avoids repositioning every node after an insertion. The set of moves is not always minimal: `A B C` to `C A B` marks `A` and `B`, where moving `C` alone would do.
 
 ### 6.7 Why index-as-key corrupts state
 
@@ -537,7 +537,7 @@ function recursivelyTraverseLayoutEffects(root, parent: Fiber, lanes) {
 }
 ```
 
-The cost model is close to the old one. A commit that changes one leaf in a 5,000-fiber tree visits only the fibers on the path from the root to that leaf, because every sibling branch fails the mask test, which matches what the list gave. In return, every commit sub-phase can use tree order: deletions run parent first, mount effects run child first ([Effects and Synchronization §6.8](../effects_and_synchronization/effects_and_synchronization.md) shows the trace), and hidden trees can be skipped or reconnected by checking one fiber's tag.
+The cost model is close to the old one. A commit that changes one leaf in a 5,000-fiber tree visits only the fibers on the path from the root to that leaf and their siblings. Each sibling's own subtree fails the mask test and is skipped, so the work stays close to what the list gave. In return, every commit sub-phase can use tree order: deletions run parent first, mount effects run child first ([Effects and Synchronization §6.8](../effects_and_synchronization/effects_and_synchronization.md) shows the trace), and hidden trees can be skipped or reconnected by checking one fiber's tag.
 
 ---
 
@@ -758,11 +758,11 @@ immediately. A fiber is created once per element position and reused for the lif
 describe *what*; fibers track *the work of getting there*.
 
 **Q: Why does React maintain two fiber trees instead of one?**
-**Short:** Double buffering keeps the painted tree untouched while a scratch tree is built, so an interrupted render costs nothing and commit is a single pointer swap.
+**Short:** Double buffering keeps the painted tree untouched while a scratch tree is built, so an interrupted render never shows on screen, and one pointer swap in the commit makes the new tree current.
 
 `current` is what is on screen and is never mutated during render; `workInProgress` is the tree being built, and `fiber.alternate` cross-links the pair.
-Because the painted tree is intact, abandoning a render needs no rollback — React simply drops the `workInProgress` pointer. Commit is `root.current =
-finishedWork`, so the UI is never observed half-updated. There are exactly two trees, never more: `createWorkInProgress` recycles the existing alternate, so
+Because the painted tree is intact, abandoning a render needs no rollback — React simply drops the `workInProgress` pointer. Commit applies the DOM changes in one
+uninterrupted task and sets `root.current = finishedWork`, so the UI is never observed half-updated. There are exactly two trees, never more: `createWorkInProgress` recycles the existing alternate, so
 re-rendering an unchanged tree shape allocates zero fibers.
 
 **Q: Walk through how the work loop traverses the tree without recursion.**
@@ -788,7 +788,7 @@ The tradeoff is that random access to the nth child is O(n), which reconciliatio
 Each `setState` walks `return` pointers to the root, ORing its lane into every ancestor's `childLanes`. On the way down, `beginWork` first checks that props
 are referentially equal, context is unchanged and `fiber.lanes` has nothing in the render lanes. If all three hold it calls `bailoutOnAlreadyFinishedWork`,
 which tests `childLanes`: no overlap returns `null` and the subtree is never visited. That is why a state update in one leaf of a 5,000-fiber tree costs a
-walk of the dozen fibers on the root-to-leaf path plus that leaf's own subtree, not 5,000 `beginWork` calls.
+walk of the dozen fibers on the root-to-leaf path and their siblings, plus that leaf's own subtree, not 5,000 `beginWork` calls.
 
 **Q: What is didReceiveUpdate and when does it flip?**
 **Short:** It is a module-level reconciler flag set true when props are referentially different, context changed, or a hook produced a value that is not Object.is-equal.
@@ -865,7 +865,7 @@ to a different shipment whenever a row was removed by the live feed.
 **Investigation.** The Profiler showed a single commit at 118 ms, well past the 16.67 ms frame
 budget, with all 800 `ShipmentRow` fibers re-rendering on every websocket message. Performance Tracks attributed the long task to the commit phase, not the
 render phase — so slicing could not help, and `flushSync` was not involved. The state-corruption bug reproduced deterministically: filter to 12 rows, type
-into the third row's notes field, let the feed remove the first row, and the typed text appeared in the row above.
+into the third row's notes field, let the feed remove the first row, and the typed text stayed in the third row, which now showed the next shipment.
 
 **Root cause.** Both bugs came out of the same code.
 
@@ -886,7 +886,7 @@ export function ShipmentTable({ shipments, filter }: Props) {
 ```
 
 Two independent defects. The `key={i}` made identity mean position inside an array whose membership changed on every feed message and on every keystroke in
-the filter box, so removing a row shifted every fiber below it up one slot — carrying its DOM node, its uncontrolled input text and its `useState` with it.
+the filter box, so removing a row shifted the shipments below it up one slot, while every fiber stayed in its slot with its DOM node, its uncontrolled input text and its `useState`.
 Separately, `actions={{ onOpen, onArchive }}` allocated a fresh object on every render, so `oldProps === newProps` failed for all 800 rows, `didReceiveUpdate`
 went true, and no row ever reached `bailoutOnAlreadyFinishedWork`.
 

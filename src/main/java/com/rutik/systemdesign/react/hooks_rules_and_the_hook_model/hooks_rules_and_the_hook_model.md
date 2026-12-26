@@ -6,7 +6,7 @@
 
 A hook looks like a named API — `useState`, `useRef`, `useEffect` — and it is not. Nothing about the name reaches React. When your component body runs, React is walking a **singly linked list of hook objects** hanging off the fiber's `memoizedState` field, one node per hook call, matched **by call order and nothing else**. The first `useState` you write gets slot 0 on every render for as long as that fiber lives; the second gets slot 1. Rename the variable, rename the hook, move the file — the slot does not care. Change the *order*, and slot 1's stored value gets handed to whatever hook now occupies position 1.
 
-That single implementation fact generates every rule you have been told to obey. "Only call hooks at the top level" means "do not let the call sequence differ between renders". "Only call hooks from React functions" means "the dispatcher is only installed while a component body is executing". Neither rule is a style preference, and neither is enforceable by anything except the linter and a pair of development-only warnings.
+That single implementation fact generates every rule you have been told to obey. "Only call hooks at the top level" means "do not let the call sequence differ between renders". "Only call hooks from React functions" means "the dispatcher is only installed while a component body is executing". Neither rule is a style preference. React throws when the number of hook calls changes or a hook runs outside a render. Only the linter and a development-only warning catch a changed order.
 
 The second fact is the **dispatcher**. React does not export a working `useState`; it exports a shim that reads `ReactSharedInternals.H` and forwards the call. React installs `HooksDispatcherOnMount` before a fiber's first render, `HooksDispatcherOnUpdate` before every later one, and a throwing `ContextOnlyDispatcher` the instant rendering ends. That is *why* a hook called from a click handler throws a clear error instead of quietly corrupting a neighbouring component's state.
 
@@ -35,7 +35,7 @@ This module is about the machine, so the rules stop being arbitrary. It assumes 
 - **A dependency array is a cache key compared with `Object.is`.** A new object, array or arrow literal is a new key every render, so the memo never hits.
 - **A custom hook composes calls, it does not share state.** Two components calling `useToggle()` allocate two independent slot chains on two different fibers. Code is shared; storage never is.
 - **`use()` is not a hook in the dispatcher sense.** It reads a promise or context through a per-render counter that resets on every render attempt, so it is legal inside conditions and loops.
-- **The linter is the only enforcement at build time.** Production React performs no order check at all; the two order warnings are development-only.
+- **The linter is the only enforcement at build time.** Production React compares only the number of hooks; the check on their order and type is development-only.
 
 ---
 
@@ -395,7 +395,7 @@ if (fiber.lanes === NoLanes && (alternate === null || alternate.lanes === NoLane
 }
 ```
 
-So `setStatus("idle")` when the status is already `"idle"` costs nothing — the component body does not even run. But `setFilters({ q: "" })` allocates a new object, fails `Object.is`, and always renders. The bailout only applies when the queue was empty, which is why the *second* `setCount(0)` in the same handler still schedules work even though the first one bailed.
+So `setStatus("idle")` when the status is already `"idle"` costs nothing — the component body does not even run. But `setFilters({ q: "" })` allocates a new object, fails `Object.is`, and always renders. The bailout only applies when no update is pending. With `count` at 0, `setCount(1)` followed by `setCount(0)` in one handler still schedules a render, because the first call left an update in the queue. Two `setCount(0)` calls both bail out, since a call that bails leaves nothing pending.
 
 One consequence surprises people: React may render the component **once more** after a bailout, then discard the result. The eager check happens at dispatch time; if a re-render was already in flight, the equality is re-checked during the render and React bails out of the children instead. Seeing one extra render in the Profiler after a no-op setter is expected.
 
@@ -475,7 +475,7 @@ export function useToggle(initial = false) {
 
 `Sidebar` calling `useToggle()` and `Dialog` calling `useToggle()` allocate slots on two different fibers. Closing the sidebar does nothing to the dialog. If two components must agree, the state has to live somewhere they both reach — lifted to a common parent, in context, or in an external store read through `useSyncExternalStore`, which [Context and Component Communication](../context_and_component_communication/context_and_component_communication.md) owns along with tearing.
 
-The `use` prefix is **load-bearing for tooling, not for the runtime**. `eslint-plugin-react-hooks` decides whether a function is a component or a hook purely from its name: capitalised means component, `use` followed by an uppercase letter means hook, anything else is a plain function where hook calls are errors. Name it `getToggle` and every call inside it is reported as a violation; name a plain helper `useFormatDate` and the linter stops checking that its callers obey the rules.
+The `use` prefix is **load-bearing for tooling, not for the runtime**. `eslint-plugin-react-hooks` decides whether a function is a component or a hook purely from its name: capitalised means component, `use` followed by an uppercase letter means hook, anything else is a plain function where hook calls are errors. Name it `getToggle` and every call inside it is reported as a violation; name a plain helper `useFormatDate` and the linter applies the hook rules to every call of it, so a call in a loop or a condition is reported for no reason.
 
 Two rules for the returned API. Return a **tuple** when the caller should rename the values (`useToggle`, `useState`-alike, at most three items) and an **object** otherwise, because an object with five fields is unreadable positionally. And keep the returned identities stable — wrap returned callbacks so a consumer can put them in a dependency array without re-firing every render. The React Compiler handles this automatically in a compiled codebase; write it by hand in a published library, which cannot assume its consumers compile.
 
@@ -528,11 +528,11 @@ Since 7.0 the `recommended` preset turns the whole set on, and `recommended-late
 
 | Design choice | Bought | Paid |
 |---------------|--------|------|
-| Position-indexed hooks over named slots | No key bookkeeping, no per-hook string, ~5 fields per node | Order is load-bearing, and production performs no order check |
+| Position-indexed hooks over named slots | No key bookkeeping, no per-hook string, ~5 fields per node | Order is load-bearing, and production checks only the count |
 | A single global dispatcher | A hook call is one property read plus one call | Two copies of React in a bundle break every component |
 | Closures capturing per-render values | Renders are reproducible and testable in isolation | Stale closures wherever a callback outlives its render |
 | `Object.is` on dependency arrays | O(1) comparison regardless of value size | Any object, array or inline function dependency never matches |
-| Eager state with a bailout | A no-op setter costs zero renders | Only fires when the queue was empty, so it is easy to misread in a profile |
+| Eager state with a bailout | A no-op setter costs zero renders | Only fires when no update is pending, so it is easy to misread in a profile |
 | `baseQueue` replay of skipped updates | Low-priority updates are never lost or misapplied | Updaters may run more than once, so impure ones corrupt state |
 | The linter as the enforcement layer | Zero runtime cost, catches violations before a build | A disable comment silently removes the protection |
 
@@ -749,7 +749,7 @@ For context, `use()` delegates to `readContext`, which walks up the provider cha
 **Q: Why does the use prefix on a custom hook matter?**
 **Short:** It is how the ESLint plugin classifies a function, since the runtime has no concept of a custom hook at all.
 
-`eslint-plugin-react-hooks` decides from the name alone: a capitalised identifier is a component, `use` followed by an uppercase letter is a hook, everything else is a plain function where hook calls are reported as violations. Name a real hook `getToggle` and every internal `useState` is flagged. Name a plain helper `useFormatDate` and the linter starts trusting it, so it stops checking that its callers obey the rules — the more dangerous of the two mistakes. React itself never reads the name.
+`eslint-plugin-react-hooks` decides from the name alone: a capitalised identifier is a component, `use` followed by an uppercase letter is a hook, everything else is a plain function where hook calls are reported as violations. Name a real hook `getToggle` and every internal `useState` is flagged. Name a plain helper `useFormatDate` and the linter treats each call as a hook call, so it reports a harmless call inside a loop or a condition. React itself never reads the name.
 
 **Q: What fields does a hook object hold, and what is missing from it?**
 **Short:** Five fields — memoizedState, baseState, baseQueue, queue and next — with no name, no key and no stored slot number anywhere.
@@ -769,7 +769,7 @@ The choice is one condition: `current === null || current.memoizedState === null
 **Q: How does React decide a setter call needs no work at all?**
 **Short:** When the queue is empty it computes the next value eagerly at dispatch time and returns without scheduling if Object.is says nothing changed.
 
-`dispatchSetState` checks that the fiber and its alternate have no pending lanes, then runs `lastRenderedReducer(lastRenderedState, action)` immediately, stores the answer on the update as `eagerState`, and compares. `setStatus("idle")` on an already-idle component therefore never runs the body. A fresh object literal fails the comparison every time, which is why `setFilters({ q: "" })` always renders. The bailout only applies to an empty queue, so a second setter in the same handler still schedules even if the first one bailed.
+`dispatchSetState` checks that the fiber and its alternate have no pending lanes, then runs `lastRenderedReducer(lastRenderedState, action)` immediately, stores the answer on the update as `eagerState`, and compares. `setStatus("idle")` on an already-idle component therefore never runs the body. A fresh object literal fails the comparison every time, which is why `setFilters({ q: "" })` always renders. The bailout only applies when no update is pending, so a setter that follows a scheduled one in the same handler always schedules, even if it restores the old value.
 
 **Q: Why does an object in a dependency array defeat memoization entirely?**
 **Short:** Dependencies are compared with Object.is, which is reference equality for objects, so a literal built in the render body is a new key every time.
@@ -889,7 +889,7 @@ The `regionRef` was deleted rather than kept, because it existed only to hold th
 
 **Results.**
 
-- Header count: frozen at 1 to advancing every 30 seconds, matching the row count exactly.
+- Header count: frozen at 1 to advancing on every 30-second tick.
 - Wrong-region orders after a filter switch: from every message for up to 4 hours, to zero.
 - Reconnects introduced: 1 per region switch, at 180 ms — an average of 3 per session.
 - `eslint-disable` comments for `exhaustive-deps` in the repository: 14 to 0 over the following sprint, which surfaced 2 more stale-closure bugs of the same shape.

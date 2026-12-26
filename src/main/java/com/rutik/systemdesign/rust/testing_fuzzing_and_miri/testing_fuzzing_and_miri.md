@@ -9,7 +9,7 @@
 ## 1. Concept Overview
 
 The Rust compiler removes whole classes of bugs before a test runs: use-after-free, data
-races, null dereferences and unchecked error paths in safe code. That moves the job of
+races and null dereferences in safe code. That moves the job of
 testing. Rust tests spend less effort on memory errors and more on four things the type
 system cannot check:
 

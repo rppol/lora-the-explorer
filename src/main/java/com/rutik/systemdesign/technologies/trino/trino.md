@@ -209,7 +209,7 @@ sizes.
 |---|---|---|
 | `BROADCAST` | Smaller (build) side copied whole to every node running the join | Build side small enough to fit under `join-max-broadcast-table-size` (100MB default) |
 | `PARTITIONED` | Both sides hash-redistributed by join key | Build side too large to broadcast safely |
-| `AUTOMATIC` (default) | Cost-based choice between the two, using table statistics when available | Statistics present; falls back to `PARTITIONED` without them |
+| `AUTOMATIC` (default) | Cost-based choice between the two, using table statistics when available | Always the starting point; without statistics it uses the known size of the source tables, and `PARTITIONED` when no size is known |
 
 ### 4.5 Resource group scheduling policies
 
@@ -445,9 +445,11 @@ supporting it (Iceberg, Hive) persist and the optimizer consumes on later querie
   it as cheaper, to bound the risk of a bad estimate blowing up every node's memory at once.
 
 **Missing statistics defeats the CBO silently.** A table nobody has ever run `ANALYZE` on, or one
-behind a connector that doesn't support statistics at all, forces `join-distribution-type` back
-onto rough heuristics — the planner may broadcast a table that is actually far larger than 100MB
-if its size estimate is wrong, or fail to reorder a join that would trivially benefit from it. The
+behind a connector that doesn't support statistics at all, takes the cost comparison
+away from `join-distribution-type`. The planner then broadcasts a side only when the connector
+reports a source size under 100MB, and picks `PARTITIONED` when no size is known, so a join that
+would gain from a broadcast or a new order does not get it. The dangerous case is a **wrong**
+number: a table that has grown since its last `ANALYZE` can be broadcast at far more than 100MB. The
 query still runs; it just runs however the optimizer's best guess says to, and there's no error to
 tell you the guess was wrong until a worker runs out of memory.
 
@@ -533,9 +535,11 @@ normal in-cluster exchange regardless of how well either side's individual scan 
 
 **This is where cross-catalog joins hurt.** Pushdown depth and statistics availability vary
 wildly by connector — a mature connector to a columnar warehouse might push complex predicates and
-report real statistics; a generic or read-only connector might report neither. Join a
-poorly-filtered, stats-less source against a well-pruned Iceberg table, and the planner has no
-signal that the first side is enormous: it can choose `BROADCAST`, pull the entire un-filtered
+report real statistics; a generic or read-only connector might report neither. A source with no
+statistics at all is not broadcast: Trino broadcasts the other side when that is under 100MB, else
+it chooses `PARTITIONED`, which is slow but bounded per node (§6.6). A source with
+outdated statistics is worse. Join it against a well-pruned Iceberg table, and the planner gets a
+false signal that the first side is small: it can choose `BROADCAST`, pull the entire un-filtered
 table across the network into every worker's memory, and take the whole cluster down with it —
 correctly, by the numbers it had, and wrongly, by what actually happened.
 
@@ -543,8 +547,8 @@ A concrete example of the shape:
 
 ```sql
 -- lakehouse.warehouse.orders lives in Iceberg, well-partitioned and analyzed.
--- legacy_pg.public.customers is a plain PostgreSQL table the JDBC connector
--- cannot report statistics for.
+-- legacy_pg.public.customers is a PostgreSQL table that was last analyzed in
+-- PostgreSQL when it held a few thousand rows. Trino reads those statistics.
 SELECT o.order_id, o.total_amount, c.customer_name
 FROM lakehouse.warehouse.orders o
 JOIN legacy_pg.public.customers c
@@ -552,10 +556,10 @@ JOIN legacy_pg.public.customers c
 WHERE o.order_date >= DATE '2026-08-01';
 ```
 
-The `orders` side prunes cleanly to a handful of Iceberg partitions. The `customers` side has no
-statistics for the optimizer to reason about, so `join_distribution_type=AUTOMATIC` may guess it
-is small enough to broadcast — and if `legacy_pg.public.customers` is actually a multi-million-row
-table nobody expected a SQL analyst to full-scan, every worker just received a full copy of it.
+The `orders` side prunes cleanly to a handful of Iceberg partitions. The `customers` side reports a
+size far below 100MB, so `join_distribution_type=AUTOMATIC` may choose to broadcast it — and if
+`legacy_pg.public.customers` is actually a multi-million-row table nobody expected a SQL analyst
+to full-scan, every worker just received a full copy of it.
 `EXPLAIN` (§6.10) run before scheduling this as a recurring report is the way to catch this before
 production does.
 
@@ -605,9 +609,8 @@ job. `query.max-planning-time` is the tighter one by design: a query still stuck
 
 Two different mechanisms both look like "settings" and are easy to conflate. **Configuration
 properties** (`etc/config.properties`, `etc/catalog/<name>.properties`) are set once per node at
-startup and require a restart to change — `retry-policy`, `query.max-memory`, and everything else
-this section has covered so far is one of these. **Session properties** are set per query or per
-client session with `SET SESSION property = value` and take effect immediately with no restart —
+startup and require a restart to change — `retry-policy` and `query.max-memory` are two of the
+ones covered so far. **Session properties** are set per query or per client session with `SET SESSION property = value` and take effect immediately with no restart —
 `join_distribution_type`, `enable_dynamic_filtering`, and a catalog-qualified property like
 `<catalog>.dynamic_filtering_wait_timeout` are all session properties, and many (not all) config
 properties have a session-property twin that lets a single query override the cluster-wide
@@ -865,20 +868,22 @@ files. The Trino-side symptom looks like "the cluster got slow" when the actual 
 on the Iceberg maintenance side, which is why §6.8's table procedures need their own operational
 cadence, not a one-time cleanup.
 
-**One bad query kills the cluster.** Without resource groups, any single query can consume
-`query.max-memory`'s full ceiling on every node it touches simultaneously, and with no
-`maxQueued`/`hardConcurrencyLimit` in place, nothing stops a burst of similarly heavy queries from
-queueing behind each other and starving every other workload. The fix is resource groups: give
+**One bad query kills the cluster.** Without resource groups, a single query can take up to
+`query.max-memory` (20GB) across the cluster and up to `query.max-memory-per-node` on each node it
+touches. With no `hardConcurrencyLimit`/`maxQueued` in place, nothing stops a burst of similarly
+heavy queries from running at once and starving every other workload. The fix is resource groups: give
 interactive analysts and batch/reporting tenants separate groups with their own
 `hardConcurrencyLimit`, `softMemoryLimit`, and `maxQueued`, so one team's runaway query queues
 inside its own group's limits instead of starving everyone else's (§14 shows a working config).
 
-**Missing table statistics defeats the CBO.** A table nobody ever ran `ANALYZE` on gets whatever
-size estimate the connector can produce without real statistics — often wrong by an order of
-magnitude — and `join-distribution-type=AUTOMATIC` can decide to broadcast a table that is
-actually far over the `join-max-broadcast-table-size` (100MB) threshold it was implicitly assuming.
+**Outdated table statistics mislead the CBO.** A table that has grown a lot since its last
+`ANALYZE` still reports its old size — often wrong by an order of magnitude — and
+`join-distribution-type=AUTOMATIC` can decide to broadcast a table that is actually far over the
+`join-max-broadcast-table-size` (100MB) threshold.
 The failure mode is every worker running low on memory at once, roughly simultaneously, for a
-join that a single `ANALYZE` run would have planned correctly.
+join that a fresh `ANALYZE` run would have planned correctly. A table with no statistics at all fails
+the other way: in an equality join it is not broadcast, even when it is small and that would be
+faster (§6.6).
 
 **Cross-catalog joins pushing everything through the coordinator.** §6.9's mechanism means a join
 against a poorly-instrumented connector can pull an entire un-filtered remote table into Trino's
@@ -1005,7 +1010,7 @@ Trino has exactly one coordinator per cluster, and planning, scheduling, and dyn
 
 **Q: One analyst's runaway query is starving every other team's dashboard — what config would have prevented it?**
 **Short:** Resource groups with a `hardConcurrencyLimit`, `softMemoryLimit`, and `maxQueued` isolating that team from everyone else.
-Without resource groups, any single query can consume up to `query.max-memory`'s full ceiling on every node it touches, and nothing stops several such queries from queueing behind each other and blocking the whole cluster. Resource groups, configured via `resource-groups.configuration-manager` (`file` or `db`), let you give each team or workload class its own `hardConcurrencyLimit`, `softMemoryLimit`, and `maxQueued`, so a runaway query in one group queues or gets rejected inside that group's own limits instead of starving everyone else's. The fix is proactive segmentation by workload type before the first incident, not a reactive kill after one team's query takes the cluster down.
+Without resource groups, a single query can consume up to `query.max-memory` (20GB by default) across the cluster, and nothing stops several such queries from running at once and blocking everyone else. Resource groups, configured via `resource-groups.configuration-manager` (`file` or `db`), let you give each team or workload class its own `hardConcurrencyLimit`, `softMemoryLimit`, and `maxQueued`, so a runaway query in one group queues or gets rejected inside that group's own limits instead of starving everyone else's. The fix is proactive segmentation by workload type before the first incident, not a reactive kill after one team's query takes the cluster down.
 
 **Q: A low-memory kill removed a completely unrelated, well-behaved query instead of the one that actually caused the pressure — how is that possible?**
 **Short:** The default `query.low-memory-killer.policy` of `total-reservation-on-blocked-nodes` kills the biggest consumer on blocked nodes, not the cause.
@@ -1020,8 +1025,8 @@ Adding workers increases aggregate cluster capacity but does nothing to a fixed 
 This is an Iceberg-side maintenance gap surfacing as a Trino-side symptom: `optimize` (Trino's entrypoint to Iceberg's `rewrite_data_files`) writes new, larger files but leaves every file a still-retained older snapshot points to untouched, so file count — and the manifest entries Trino's planner has to evaluate before a query even starts — keeps growing regardless of how often compaction runs. `expire_snapshots` (default `retention_threshold` of `7d`, invoked as `ALTER TABLE t EXECUTE expire_snapshots`) is the separate step that actually removes files no retained snapshot references any more, and it has to be scheduled alongside compaction, not assumed to happen automatically. See `apache_iceberg.md` §10 for the full mechanics of why this happens.
 
 **Q: A cross-catalog join between a small, well-filtered Iceberg table and a large, un-filtered PostgreSQL table takes the whole cluster down — what actually happened?**
-**Short:** The planner had no statistics for the PostgreSQL side, guessed it was small, and broadcast the entire un-filtered table to every worker.
-A cross-catalog join can never be pushed down as a join — both sides must land in Trino's own compute layer and shuffle through a normal in-cluster exchange, because two different backing systems have no way to shuffle data directly between each other. When the PostgreSQL connector can't supply real table statistics, `join-distribution-type=AUTOMATIC` has no reliable signal that the table is actually huge, and if its estimate lands under `join-max-broadcast-table-size` (100MB default) it will happily broadcast the whole thing to every node running the join, exhausting memory across the cluster simultaneously. The mitigation is filtering aggressively on the poorly-instrumented side in the query itself, or forcing `join_distribution_type='PARTITIONED'` as a session override when statistics can't be trusted.
+**Short:** The planner had outdated statistics for the PostgreSQL side, took it for a small table, and broadcast the entire un-filtered table to every worker.
+A cross-catalog join can never be pushed down as a join — both sides must land in Trino's own compute layer and shuffle through a normal in-cluster exchange, because two different backing systems have no way to shuffle data directly between each other. The PostgreSQL connector reports the statistics that PostgreSQL collected. When they are from a time when the table was small, `join-distribution-type=AUTOMATIC` gets an estimate under `join-max-broadcast-table-size` (100MB default), and it will happily broadcast the whole thing to every node running the join, exhausting memory across the cluster simultaneously. With no statistics at all Trino would not broadcast the PostgreSQL table: it broadcasts the Iceberg side when that is under 100MB, else it chooses `PARTITIONED`. The mitigation is running `ANALYZE` in PostgreSQL, filtering aggressively on the poorly-instrumented side in the query itself, or forcing `join_distribution_type='PARTITIONED'` as a session override when statistics can't be trusted.
 
 **Q: A team enables `retry-policy=TASK` for a long batch cluster and the cluster won't start (or task retries silently don't work) — what's missing?**
 **Short:** An exchange manager — `TASK` retry mandates spooling intermediate exchange data externally, and it isn't configured by default.
@@ -1109,7 +1114,7 @@ Trino itself has no license cost, but running it well requires provisioning and 
 
 **Q: What's the practical difference between choosing `join_distribution_type='PARTITIONED'` as a manual override versus trusting `AUTOMATIC`?**
 **Short:** `PARTITIONED` guarantees predictable, bounded-per-node memory use regardless of estimate accuracy; `AUTOMATIC` can be faster but bets on statistics being right.
-`AUTOMATIC` (the default) chooses `BROADCAST` when its cost estimate puts the smaller side under `join-max-broadcast-table-size` (100MB default), which is faster when the estimate is correct because it avoids redistributing the larger side entirely — but a wrong estimate, from missing or stale statistics, can broadcast a table that's actually enormous. Forcing `PARTITIONED` manually gives up that potential speed win in exchange for redistributing both sides by hash regardless of estimated size, which bounds per-node memory use predictably even when statistics are absent or untrustworthy — exactly the situation §6.9's cross-catalog join war story describes. The practical rule: trust `AUTOMATIC` on well-analyzed, statistics-rich tables; override to `PARTITIONED` explicitly when joining against a connector you know has poor or missing statistics.
+`AUTOMATIC` (the default) chooses `BROADCAST` when its cost estimate puts the smaller side under `join-max-broadcast-table-size` (100MB default), which is faster when the estimate is correct because it avoids redistributing the larger side entirely — but a wrong estimate, from stale statistics, can broadcast a table that's actually enormous. Forcing `PARTITIONED` manually gives up that potential speed win in exchange for redistributing both sides by hash regardless of estimated size, which bounds per-node memory use predictably even when statistics are absent or untrustworthy — exactly the situation §6.9's cross-catalog join war story describes. The practical rule: trust `AUTOMATIC` on well-analyzed, statistics-rich tables; override to `PARTITIONED` explicitly when joining against a connector you know has poor or outdated statistics.
 
 **Q: A recurring report query is scheduled to start regressing badly, but nobody notices until it's already timing out in production — how could it have been caught earlier?**
 **Short:** `EXPLAIN ANALYZE` on the query before scheduling it, comparing estimated versus actual rows at each stage.
@@ -1273,7 +1278,7 @@ holding capacity for it continuously on EC2.
   join without a join key stalled the shared cluster for roughly 40 minutes, blocking every other
   team's dashboard. Resource groups (above) were added the same week.
 - **No `ANALYZE` cadence.** The reconciliation job's join against a large, freshly-loaded ledger
-  table broadcast an un-analyzed 4GB table under a stale small-table estimate, exhausting memory
+  table broadcast a 4GB table under a stale small-table estimate, exhausting memory
   on every batch-cluster worker simultaneously. A scheduled `ANALYZE` run after each nightly load,
   before the reconciliation query runs, fixed it.
 - **Batch and interactive sharing one cluster initially.** The reconciliation job's first

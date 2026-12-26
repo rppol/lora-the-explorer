@@ -338,10 +338,11 @@ Owen:   Okay. Then let me say mine and you tell me if I've got that
         carts. I want an architecture where Inventory's health simply
         cannot make checkout slow, full stop.
 
-Renata: That's fair, and I don't actually disagree that unbounded
-        slowness is bad -- I think a 300ms timeout with a breaker gets
-        you "fails fast" without needing "fails invisibly." Can I ask
-        you something that's not really about the architecture?
+Renata: So for you, an Inventory problem must never reach checkout at
+        all, because November cost real carts. That's fair, and I don't
+        actually disagree that unbounded slowness is bad -- I think a
+        300ms timeout with a breaker gets you "fails fast" without
+        needing "fails invisibly." Can I ask you something that's not really about the architecture?
 
 Owen:   Sure.
 

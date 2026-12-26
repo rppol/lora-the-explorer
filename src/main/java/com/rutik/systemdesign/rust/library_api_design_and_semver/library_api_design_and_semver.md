@@ -24,8 +24,8 @@ The type system also leaks more than people expect. These are all breaking chang
 - a tighter bound on a generic parameter
 - a private type change that makes a returned `impl Iterator` lose its `Send` impl
 
-None of them change a function signature in the source. Each one makes some caller fail to
-compile.
+None of them change a function's name, its argument count or its written return type. Each one
+makes some caller fail to compile.
 
 This module covers how to shape a public API (naming, inputs, outputs, builders, sealed traits,
 `#[non_exhaustive]`) and how to evolve it under semver (what counts as major, how
@@ -554,7 +554,7 @@ back, and whether a bump is minor) is in
 
 ### 6.9 Deprecation path
 
-A rename is three releases, not one:
+A rename takes two releases, not one:
 
 ```rust
 pub fn connect_timeout_ms(ms: u64) -> u64 {
@@ -756,7 +756,8 @@ impl lib_v2::Storage for MemStore {
 }
 ```
 
-A default body makes the addition minor. A default that panics is honest only if the docs say
+A default body makes the addition minor in most cases. The Cargo guide still calls it
+possibly breaking, because the new name can clash with a method of another trait. A default that panics is honest only if the docs say
 so. A better default often exists, such as `delete` writing an empty tombstone through `put`.
 
 ### Other incidents in the same family
@@ -1083,7 +1084,8 @@ every 3 weeks to `cargo update` on their own schedule.
 **Lessons.**
 
 - The first major release is the cheapest moment to add `#[non_exhaustive]` and private
-  fields. After 1.0 each of those additions is itself a major change.
+  fields. After 1.0, a struct with only public fields cannot get either one
+  without a major release.
 - A semver bot pays for itself the first time it blocks a `Send` regression that review missed.
 - Shrinking the public surface was the largest single win. Every type removed from it is a type
   that cannot cause a break.

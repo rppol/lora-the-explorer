@@ -338,7 +338,7 @@ top-k search always returns exactly k chunks, even for a question your corpus sa
 about — the model then answers from four irrelevant chunks and confabulates. The threshold
 lets the result come back empty, which is what makes "answer only from the provided
 context, otherwise say you don't know" an achievable instruction rather than wishful
-prompting. This is the pitfall the Section 14 case study fixes by moving `0.7` to `0.75`.
+prompting. This is the pitfall in the Section 14 case study: its first version has no threshold, and the fix adds `0.75`.
 
 #### Modular RAG with `RetrievalAugmentationAdvisor`
 
@@ -980,11 +980,14 @@ void ingestChanged(List<Document> changed) {       // only changed docs (hash co
 }
 
 @CircuitBreaker(name = "llm", fallbackMethod = "fallback")
-@TimeLimiter(name = "llm")
-String ask(String q) {
-    return docsClient.prompt().user(q).call().content();
+@TimeLimiter(name = "llm")                        // needs a future or reactive return type
+CompletableFuture<String> ask(String q) {
+    return CompletableFuture.supplyAsync(
+        () -> docsClient.prompt().user(q).call().content(), llmExecutor);
 }
-String fallback(String q, Throwable t) { return "The assistant is temporarily unavailable."; }
+CompletableFuture<String> fallback(String q, Throwable t) {
+    return CompletableFuture.completedFuture("The assistant is temporarily unavailable.");
+}
 ```
 
 **Outcomes:**

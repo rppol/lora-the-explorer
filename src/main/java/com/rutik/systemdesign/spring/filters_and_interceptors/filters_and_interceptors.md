@@ -108,7 +108,7 @@ The `HttpServletRequest` body is a stream. Once it is read (by `@RequestBody` de
 
 ### 4.5 AsyncHandlerInterceptor
 
-Extends `HandlerInterceptor` with `afterConcurrentHandlingStarted()`, which fires when the handler starts an async operation (e.g., returns `DeferredResult` or `CompletableFuture`). The normal `postHandle` and `afterCompletion` are then called on the async thread.
+Extends `HandlerInterceptor` with `afterConcurrentHandlingStarted()`, which fires when the handler starts an async operation (e.g., returns `DeferredResult` or `CompletableFuture`). The normal `postHandle` and `afterCompletion` are then called on the thread of the async dispatch.
 
 ### 4.6 Spring Security FilterChainProxy
 
@@ -159,15 +159,17 @@ flowchart TD
     classDef io    fill:#61afef,stroke:#2e86c1,color:#1a1a1a,font-weight:bold
 
     A["Handler throws RuntimeException"] --> B["postHandle() SKIPPED - critical pitfall"]
-    B --> C["ExceptionResolver resolves error"]
-    C --> D["afterCompletion() called with non-null Exception - always runs"]
-    D --> E["@ExceptionHandler / BasicErrorController"]
+    B --> C{"HandlerExceptionResolver<br/>finds an @ExceptionHandler?"}
+    C -->|"yes"| D["Error response written"]
+    D --> E["afterCompletion() called<br/>ex is null"]
+    C -->|"no"| F["afterCompletion() called<br/>ex is the exception"]
+    F --> G["Exception leaves the servlet<br/>BasicErrorController answers /error"]
 
     class A lossN
     class B lossN
-    class C train
-    class D train
-    class E io
+    class C io
+    class D,E,F train
+    class G io
 ```
 
 ### OncePerRequestFilter Dispatch Detection
@@ -769,7 +771,7 @@ Spring Security must intercept requests before any handler resolution happens �
 **Q: When is postHandle NOT called?**
 **Short:** `postHandle` is skipped whenever the handler method throws an exception, jumping straight to `afterCompletion`.
 
-`postHandle` is not called when the handler method throws an exception. Spring MVC skips `postHandle` and jumps directly to `afterCompletion`. This means any cleanup or resource release that relies on `postHandle` will be silently skipped on error paths. Always use `afterCompletion` for cleanup code, checking the `Exception ex` parameter for null to detect whether the request succeeded.
+`postHandle` is not called when the handler method throws an exception. Spring MVC skips `postHandle` and jumps directly to `afterCompletion`. This means any cleanup or resource release that relies on `postHandle` will be silently skipped on error paths. Always use `afterCompletion` for cleanup code. Its `Exception ex` parameter holds only an exception that no `@ExceptionHandler` resolved, so check the response status as well to detect whether the request succeeded.
 
 **Q: What is OncePerRequestFilter and why is it needed?**
 **Short:** It guarantees a filter's logic executes exactly once per logical request, even across internal forward or include dispatches.
@@ -829,12 +831,12 @@ Timing in a filter wraps `chain.doFilter(request, response)` with `System.nanoTi
 **Q: What happens to a Spring Security filter that is ordered too early in the security filter chain?**
 **Short:** A filter placed before `SecurityContextHolderFilter` sees a null `SecurityContext` because authentication hasn't run yet.
 
-Spring Security's `SecurityFilterChain` is itself a `Filter` registered in the Servlet filter chain at `SecurityProperties.DEFAULT_FILTER_ORDER` (-100 by default). Within the security chain, filters have a fixed order defined by `FilterOrderRegistration`. If you insert a custom filter too early (e.g., `addFilterBefore(myFilter, UsernamePasswordAuthenticationFilter.class)`) when your filter depends on the `SecurityContext` being populated, the context will not be set yet — `SecurityContextHolder.getContext().getAuthentication()` returns null. The correct pattern: know the security filter order, place authentication-dependent filters after `SecurityContextHolderFilter` (which restores the context from the session). Use `HttpSecurity.addFilterAfter` / `addFilterBefore` with precise reference filters.
+Spring Security's `SecurityFilterChain` is itself a `Filter` registered in the Servlet filter chain at `SecurityFilterProperties.DEFAULT_FILTER_ORDER` (-100 by default). Within the security chain, filters have a fixed order defined by `FilterOrderRegistration`. If you insert a custom filter too early (e.g., `addFilterBefore(myFilter, SecurityContextHolderFilter.class)`) when your filter depends on the `SecurityContext` being populated, the context will not be set yet — `SecurityContextHolder.getContext().getAuthentication()` returns null. The correct pattern: know the security filter order, place authentication-dependent filters after `SecurityContextHolderFilter` (which restores the context from the session), or just before `AuthorizationFilter` when the request authenticates itself with a login form, Basic, or a token. Use `HttpSecurity.addFilterAfter` / `addFilterBefore` with precise reference filters.
 
 **Q: How does `AsyncContext` and async servlet processing affect `HandlerInterceptor.afterCompletion`?**
 **Short:** `afterCompletion` fires on a different thread than `preHandle` for async requests, so thread-local state like MDC does not carry over.
 
-When a controller starts async processing (`DeferredResult`, `Callable`, `@Async` with `SseEmitter`), the servlet container thread that handled the request is released before the response is committed. Spring MVC's `HandlerInterceptor.afterCompletion` is called when the response is finally committed — but on a *different* thread than `preHandle` and `postHandle`. Implication: any thread-local state set in `preHandle` (e.g., in `MDC`) is not automatically available in `afterCompletion` unless you use `CallableProcessingInterceptor` or `DeferredResultProcessingInterceptor`, which provide explicit callbacks for the async processing lifecycle. For accurate async request timing, instrument `DeferredResult.setResult()` or the `Callable` body directly rather than relying on `afterCompletion` timing.
+When a controller starts async processing (`DeferredResult`, `Callable`, `@Async` with `SseEmitter`), the servlet container thread that handled the request is released before the response is committed. Spring MVC's `HandlerInterceptor.afterCompletion` is called in a second dispatch of the same request, after the async result is ready. `postHandle` and `afterCompletion` both run there, usually on a *different* thread than the first `preHandle` call. Implication: any thread-local state set in `preHandle` (e.g., in `MDC`) is not automatically available in `afterCompletion` unless you use `CallableProcessingInterceptor` or `DeferredResultProcessingInterceptor`, which provide explicit callbacks for the async processing lifecycle. For accurate async request timing, instrument `DeferredResult.setResult()` or the `Callable` body directly rather than relying on `afterCompletion` timing.
 
 ---
 
@@ -844,7 +846,7 @@ When a controller starts async processing (`DeferredResult`, `Callable`, `@Async
 
 **Register filters with FilterRegistrationBean instead of @Component when you need URL pattern restrictions.** Attaching `@Component` auto-registers the filter for all `/*`, including actuator health checks and static assets. `FilterRegistrationBean` lets you scope to `/api/*` precisely.
 
-**Put all cleanup logic in afterCompletion, not postHandle.** `afterCompletion` is the finally block of the interceptor lifecycle — it runs even when the handler throws. Pass-through the `Exception ex` parameter to distinguish success from error paths.
+**Put all cleanup logic in afterCompletion, not postHandle.** `afterCompletion` is the finally block of the interceptor lifecycle — it runs even when the handler throws. Read the response status to distinguish success from error paths: `Exception ex` is null when an `@ExceptionHandler` resolved the error.
 
 **Keep filters lean.** Tomcat's default 200 threads can each be held inside your filter. A filter that does synchronous I/O (database call, HTTP call to another service) reduces throughput proportionally. If you must do I/O in a filter, consider offloading to a queue or use non-blocking I/O.
 
@@ -871,7 +873,7 @@ When a controller starts async processing (`DeferredResult`, `Callable`, `@Async
 ```mermaid
 sequenceDiagram
     participant Client as External Client
-    participant TF as TraceIdFilter (Order -100)
+    participant TF as TraceIdFilter (Order -101)
     participant Sec as Spring Security FilterChain
     participant DS as DispatcherServlet
     participant AI as AuditInterceptor
@@ -895,13 +897,13 @@ sequenceDiagram
     TF-->>Client: HTTP Response with X-Trace-Id header, MDC cleared
 ```
 
-Everything below `DispatcherServlet` is Spring MVC's own layer; the filter (`TraceIdFilter`) and the interceptor (`AuditInterceptor`) sandwich it from the outside and the inside respectively — the filter's `finally` block guarantees the trace header and MDC cleanup happen no matter what the handler does.
+Everything below `DispatcherServlet` is Spring MVC's own layer; the filter (`TraceIdFilter`) and the interceptor (`AuditInterceptor`) sandwich it from the outside and the inside respectively — the filter sets the trace header before the chain runs, and its `finally` block guarantees the MDC cleanup no matter what the handler does.
 
 **Implementation:**
 
 ```java
 @Component
-@Order(-100)
+@Order(SecurityFilterProperties.DEFAULT_FILTER_ORDER - 1)   // -101: Spring Security sits at -100
 public class TraceIdFilter extends OncePerRequestFilter {
 
     private static final String TRACE_HEADER = "X-Trace-Id";
@@ -917,11 +919,11 @@ public class TraceIdFilter extends OncePerRequestFilter {
         }
         MDC.put(MDC_KEY, traceId);
         request.setAttribute(MDC_KEY, traceId);
+        response.setHeader(TRACE_HEADER, traceId);  // before the chain: a committed response drops headers
 
         try {
             chain.doFilter(request, response);
         } finally {
-            response.setHeader(TRACE_HEADER, traceId);
             MDC.remove(MDC_KEY);  // CRITICAL: prevents MDC leak into next request on same thread
         }
     }
@@ -952,7 +954,7 @@ public WebClient webClient() {
 **Outcome:** After deployment, the operations team can take any `X-Trace-Id` from a client error report, search all 12 service logs simultaneously, and reconstruct the complete call graph for that request. Mean time to diagnose production incidents dropped from 45 minutes to under 3 minutes. The implementation required zero changes to any controller or service class.
 
 **Key lessons:**
-- The filter must be ordered before Spring Security (`Order: -100`) so that MDC is populated before Spring Security logs authentication events for the same request
+- The filter must be ordered before Spring Security (order -101, Security has -100) so that MDC is populated before Spring Security logs authentication events for the same request
 - MDC cleanup in `finally` is mandatory — Tomcat thread pools reuse threads; without cleanup, thread 47 processing request 1001 will log with the trace ID from request 1000
 - The `afterCompletion` approach in the interceptor works for audit records; the filter's `finally` block works for cross-cutting concerns tied to the raw response
 
@@ -983,10 +985,13 @@ public class RequestLogFilter extends OncePerRequestFilter {
 public class RequestLogFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(...) {
+        boolean failed = true;
         try {
             filterChain.doFilter(request, response);
+            failed = false;
         } finally {
-            log.info("Request: {} -> {}", request.getRequestURI(), response.getStatus());
+            // An unhandled exception is still on its way out: the container sets 500 later
+            log.info("Request: {} -> {}", request.getRequestURI(), failed ? 500 : response.getStatus());
         }
     }
 }
@@ -1015,7 +1020,7 @@ public boolean preHandle(HttpServletRequest req, HttpServletResponse res,
 }
 ```
 
-**Pitfall: Ordering filters via @Order vs Spring Security's filter chain.** Filters registered with `@Component` + `@Order` are added to the embedded servlet container's filter chain. Spring Security's `SecurityFilterChain` is a separate chain managed by `DelegatingFilterProxy`. A logging filter at `@Order(1)` runs before Spring Security — meaning it logs requests that Security will eventually reject. Usually correct for logging, wrong for auth-gating.
+**Pitfall: Ordering filters via @Order vs Spring Security's filter chain.** Filters registered with `@Component` + `@Order` are added to the embedded servlet container's filter chain. Spring Security's `SecurityFilterChain` is a separate chain managed by `DelegatingFilterProxy`. A logging filter at `@Order(1)` runs after Spring Security (order -100), so it never logs a request that Security rejects. Give it an order below -100 to log every request, and keep a filter that needs the authenticated user above -100.
 
 **Additional interview Q&As:**
 

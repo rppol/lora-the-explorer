@@ -710,6 +710,6 @@ exchange took six minutes.
 
 **The lesson Priya took from it, stated the way she later told it to her own reports:** the
 first meeting failed for a structural reason, not a content reason — the same information,
-in the same person's head, produced a wasted thirty minutes once and a six-minute yes the
+in the same person's head, produced a wasted eight-minute meeting once and a six-minute yes the
 second time, because the second version was built to survive an interruption at minute one
 instead of built to be watched start to finish.

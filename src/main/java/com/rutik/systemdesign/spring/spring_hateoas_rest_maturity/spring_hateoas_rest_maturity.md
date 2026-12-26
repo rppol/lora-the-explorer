@@ -745,7 +745,7 @@ order.getLink("pay").ifPresent(pay ->
 ### Metrics
 
 - Route relocation from `/api/orders/{id}/pay` to `/api/v2/orders/{id}/pay`: **zero partner changes** — link-following clients picked up the new `href` automatically.
-- Illegal transitions (e.g. paying an already-shipped order) rejected with **409 `application/problem+json`** in **<1ms**, before touching the domain service.
+- Illegal transitions (e.g. paying an already-shipped order) rejected with **409 `application/problem+json`** by a status check in the domain service, before it calls the payment provider.
 - HAL payload overhead: `_links` added **~180 bytes/response**; acceptable at 3,000 req/sec for a partner API where evolvability was the priority.
 
 **What this actually says.** "The hypermedia tax is a fixed number of bytes added to every response, so its real size is that constant multiplied by your request rate — and whether it is 'acceptable' depends entirely on how large your responses already were." Quoting 180 bytes without the rate or the baseline payload size makes the tradeoff impossible to judge.

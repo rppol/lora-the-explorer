@@ -312,7 +312,7 @@ calibration conversation.
 
 **Strong version**
 
-> I am the Tech Lead for Checkout. In the last two quarters I designed and drove adoption
+> I am the Architect for ledger consistency. In the last two quarters I designed and drove adoption
 > of the idempotency-key standard now used by 14 services, cutting duplicate-charge
 > incidents from six per quarter to zero.
 
@@ -603,7 +603,7 @@ other three are.
 **Q: Give an example of a sentence that correctly identifies a Staff engineer's archetype
 from a promo packet, versus one that doesn't.**
 **Short:** A correct one names the archetype and a metric; "strong technical contributor" names neither.
-"I am the Tech Lead for Checkout; I drove the idempotency-key standard now used by 14
+"I am the Architect for ledger consistency; I drove the idempotency-key standard now used by 14
 services, cutting duplicate-charge incidents from six per quarter to zero" names the
 archetype, the artifact, and a before/after number a calibration committee can weigh
 against another candidate. "I am a strong technical contributor who is well respected by my

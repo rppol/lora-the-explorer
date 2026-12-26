@@ -615,8 +615,8 @@ const user = await Promise.race([fetchUser(id), timeout]);   // type: User
 ```
 
 The type is right and the behavior is wrong. When the timer wins, `fetchUser` keeps running and
-holds its socket, and when `fetchUser` wins, the timer still fires and rejects a promise nobody
-listens to. Pass `AbortSignal.timeout(2_000)` to `fetchUser` instead, so the work itself stops.
+holds its socket, and when `fetchUser` wins, the timer still runs to its end and keeps the process
+alive for up to 2 seconds. Pass `AbortSignal.timeout(2_000)` to `fetchUser` instead, so the work itself stops.
 
 ### Pitfall 3: `allSettled` results read without narrowing
 
@@ -742,7 +742,7 @@ shutdown time does, register one `defer` on an `AsyncDisposableStack` that runs
 `Promise.all` over the closes.
 
 **Q: Why is `Promise.race` with a timer a poor way to add a timeout?**
-**Short:** The race settles the outer promise but cancels nothing, so the slow operation keeps its socket and work, and the timer rejection may go unhandled.
+**Short:** The race settles the outer promise but cancels nothing, so the slow operation keeps its socket and work, and a losing timer still runs to its end.
 
 The result type is correct, which is why it passes review. Real cancellation needs the
 operation to accept an `AbortSignal` and stop. Pass `AbortSignal.timeout(ms)` down to

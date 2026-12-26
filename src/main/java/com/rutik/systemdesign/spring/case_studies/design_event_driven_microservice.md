@@ -69,9 +69,10 @@ Target consumer concurrency: 8 threads per service × 2 HA instances = 16 active
 Partition count per topic:  16 partitions (never reduce — key ordering breaks)
 Replication factor:         3 (tolerate 1 broker loss without data loss)
 Retention:                  7 days for at-least-once replay
-Topic count:                8 (order.created, order.confirmed, payment.completed,
-                               payment.failed, payment.refund.requested, payment.refunded,
-                               inventory.reserved, inventory.failed)
+Topic count:                10 (order.created, order.confirmed, order.failed,
+                                payment.completed, payment.failed, payment.refund.requested,
+                                payment.refunded, inventory.reserved, inventory.failed,
+                                fulfillment.shipped)
 ```
 
 **Storage:**
@@ -79,7 +80,7 @@ Topic count:                8 (order.created, order.confirmed, payment.completed
 Event payload avg:   2 KB (JSON with order ID, customer ID, amount, timestamps)
 Peak event rate:     280 events/sec × 2 KB = 560 KB/sec
 Daily volume:        560 KB/sec × 86,400s = 47 GB/day across all topics
-Retention at 7 days: 330 GB total across Kafka cluster
+Retention at 7 days: 330 GB per copy, ~990 GB across the cluster with 3 replicas
 PostgreSQL outbox:   < 1 GB (published rows pruned after 7 days)
 ```
 
@@ -253,18 +254,21 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
     private final OutboxEventRepository outboxEventRepository;
+    private final SagaCompensationService sagaCompensationService;   // §4.5
     private final ObjectMapper objectMapper;
 
     public OrderService(OrderRepository orderRepository,
                         OutboxEventRepository outboxEventRepository,
+                        SagaCompensationService sagaCompensationService,
                         ObjectMapper objectMapper) {
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
+        this.sagaCompensationService = sagaCompensationService;
         this.objectMapper = objectMapper;
     }
 
     @Transactional
-    public Order createOrder(String customerId, BigDecimal totalAmount) throws Exception {
+    public Order createOrder(String customerId, BigDecimal totalAmount) {
         Order order = Order.create(customerId, totalAmount);
         orderRepository.save(order);
 
@@ -284,6 +288,11 @@ public class OrderService {
     public void handlePaymentCompleted(String orderId) {
         Order order = orderRepository.findById(UUID.fromString(orderId))
             .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+        if (order.getStatus() == OrderStatus.FAILED) {
+            // inventory.failed came first: the customer is charged now, so give the money back
+            sagaCompensationService.requestRefund(order, "order_already_failed");
+            return;
+        }
         order.transitionTo(OrderStatus.PAYMENT_CONFIRMED);
         orderRepository.save(order);
     }
@@ -315,11 +324,11 @@ it post-commit:
 @Transactional
 public void createOrder(OrderRequest req) {
     Order order = orderRepository.save(toEntity(req));
-    paymentService.charge(req);
     outboxRepository.save(new OutboxEvent(
         "orders", order.getId().toString(),
         serialize(new OrderCreatedEvent(order)))); // commits or rolls back with order
     // No kafkaTemplate.send here. Outbox poller publishes after commit is durable.
+    // No charge here either: the Payment Service charges when it consumes the event.
 }
 ```
 
@@ -503,27 +512,33 @@ public class InventoryEventConsumer {
 public class SagaCompensationService {
 
     @Transactional
-    public void compensateForInventoryFailure(String orderId, String reason) throws Exception {
+    public void compensateForInventoryFailure(String orderId, String reason) {
         Order order = orderRepository.findById(UUID.fromString(orderId))
             .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
 
         if (order.getStatus() == OrderStatus.PAYMENT_CONFIRMED) {
             order.transitionTo(OrderStatus.COMPENSATION_IN_PROGRESS);
             orderRepository.save(order);
-
-            String refundPayload = objectMapper.writeValueAsString(Map.of(
-                "orderId", orderId,
-                "customerId", order.getCustomerId(),
-                "amount", order.getTotalAmount().toString(),
-                "reason", "inventory_unavailable: " + reason
-            ));
-
-            outboxEventRepository.save(OutboxEvent.of(
-                order.getId(), "Order", "PAYMENT_REFUND_REQUESTED", refundPayload));
-        } else {
+            requestRefund(order, "inventory_unavailable: " + reason);
+        } else if (order.getStatus() == OrderStatus.PENDING) {
+            // No charge seen yet. If payment.completed arrives later, §4.1 asks for the refund.
             order.transitionTo(OrderStatus.FAILED);
             orderRepository.save(order);
         }
+    }
+
+    @Transactional
+    public void requestRefund(Order order, String reason) {
+        // Jackson 3: writeValueAsString throws only the unchecked JacksonException
+        String refundPayload = objectMapper.writeValueAsString(Map.of(
+            "orderId", order.getId().toString(),
+            "customerId", order.getCustomerId(),
+            "amount", order.getTotalAmount().toString(),
+            "reason", reason
+        ));
+
+        outboxEventRepository.save(OutboxEvent.of(
+            order.getId(), "Order", "PAYMENT_REFUND_REQUESTED", refundPayload));
     }
 }
 ```
@@ -747,11 +762,10 @@ public void createOrder(OrderRequest req) {
 @Transactional
 public void createOrder(OrderRequest req) {
     Order order = orderRepository.save(toEntity(req));
-    paymentService.charge(req);
     outboxRepository.save(new OutboxEvent(
         "orders", order.getId().toString(),
         serialize(new OrderCreatedEvent(order))));
-    // No kafkaTemplate.send here.
+    // No kafkaTemplate.send here, and no charge: the Payment Service charges on the event.
 }
 ```
 
@@ -761,7 +775,7 @@ Resolution: migrated to transactional outbox. Phantom shipments dropped to zero.
 
 **Scenario:** A developer configured `AckMode.MANUAL_IMMEDIATE` but acknowledged the offset at the start of the handler before calling the downstream database. When a pod was killed mid-deployment, the committed offset was ahead of the last successfully processed message — those events were never reprocessed.
 
-**Impact:** ~200 payment.completed events lost per deployment cycle (weekly deployments). Caused 200 orders per week stuck in PAYMENT_CONFIRMED with no subsequent SHIPPED state transition. Discovered 3 weeks later via customer support escalations.
+**Impact:** ~200 payment.completed events lost per deployment cycle (weekly deployments). Caused 200 orders per week stuck in PENDING although the customer was charged. Discovered 3 weeks later via customer support escalations.
 
 ```java
 // BROKEN: ack at the start, then crash half-way through
@@ -827,13 +841,13 @@ committed to, not a spare-capacity purchase.
 
 ```
 Target ingest:            10,000 events/sec (headroom for 70 orders/sec × 4 fanout × 35×)
-Consumer groups (fanout): 5 services consume order.created
-Handler invocations:      10,000 x 5 = 50,000 handler calls/sec across fleet
+Consumer groups (fanout): 2 services consume order.created (payment, inventory)
+Handler invocations:      10,000 x 2 = 20,000 handler calls/sec across fleet
 
 Per handler budget (DB upsert + idempotency check): ~2ms average
-Required parallelism:     50,000 x 0.002s = 100 concurrent handlers
+Required parallelism:     20,000 x 0.002s = 40 concurrent handlers
 Per-instance concurrency: 8 (Kafka listener concurrency=8)
-Consumer instances needed: ceil(100 / 8) = 13 instances across all 5 services
+Consumer instances needed: ceil(40 / 8) = 5 instances across the 2 services
 ```
 
 ### Outbox poller capacity
@@ -886,7 +900,7 @@ A: A nightly `@Scheduled` job deletes rows where `published = true AND published
 
 **Q: How does the Saga handle simultaneous payment and inventory failure?**
 
-A: In choreography, both `payment.failed` and `inventory.failed` events arrive independently. Each handler checks current order status — if status is already FAILED, the second handler is a no-op. The first consumer wins the status transition. No compensation is needed for `payment.failed` because no money was charged. The design is idempotent: receiving either event in any order leads to the correct terminal FAILED state.
+A: In choreography, both `payment.failed` and `inventory.failed` events arrive independently. Each handler checks current order status — if status is already FAILED, the second handler is a no-op. The first consumer wins the status transition. No compensation is needed for `payment.failed` because no money was charged. The design is idempotent: receiving either event in any order leads to the correct terminal FAILED state. One order needs care: when `inventory.failed` arrives before `payment.completed`, the order is already FAILED but the customer has been charged, so `handlePaymentCompleted` requests a refund instead of a status change.
 
 **Q: Why prefer at-least-once plus idempotency over Kafka exactly-once for payment events?**
 

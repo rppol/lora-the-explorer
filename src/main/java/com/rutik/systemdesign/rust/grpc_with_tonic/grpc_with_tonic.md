@@ -221,7 +221,8 @@ sequenceDiagram
 ```
 
 The 160 ms on the second hop exists only because the handler computed it and called
-`set_timeout`. Without that line the inventory call runs with no deadline at all.
+`set_timeout`. Without that line the inventory call carries no deadline, and the
+inventory service cannot know how much time is left.
 
 ---
 

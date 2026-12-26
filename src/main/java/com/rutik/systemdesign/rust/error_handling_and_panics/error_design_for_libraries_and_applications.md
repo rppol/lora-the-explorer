@@ -77,7 +77,8 @@ sites that will handle it, not from the list of things that can go wrong inside.
    meaning (the Rust API guidelines say the same). The chain printer adds the rest.
 
 7. **Errors must be `'static + Send + Sync` to travel.** An error that borrows its input cannot
-   be boxed, sent to another thread, or wrapped by `anyhow`.
+   become a returned `Box<dyn Error + Send + Sync>`, move into a spawned thread, or be wrapped
+   by `anyhow`.
 
 ---
 
@@ -759,7 +760,7 @@ large applications that want typed layers without the boilerplate of wrapping en
 seam.
 
 **Q: Why can an error type that borrows its input be a problem?**
-**Short:** It is not 'static, so it cannot be boxed into dyn Error, wrapped by anyhow, sent to another thread, or returned past the input's lifetime.
+**Short:** It is not 'static, so it cannot be boxed into a 'static dyn Error, wrapped by anyhow, moved into a spawned thread, or returned past the input's lifetime.
 
 `ParseError<'a> { rest: &'a str }` is cheap to build but ties the error to the input buffer. The
 moment a caller wants `?` into `Box<dyn Error + Send + Sync>` or `anyhow::Error`, the borrow

@@ -35,8 +35,8 @@ decides when an old build is finally safe to kill.
 
 A workflow execution started in March. It is still `Running` in August. In between, its code
 changed six times — a new activity, a renamed field, a library upgrade that changed how a struct
-serializes. Every one of those six deploys will, at some point, be replayed against this
-execution's event history by whichever worker picks up its next task. **This is not an edge
+serializes. Unless the execution is pinned to the version it started on (§4.4), each deploy that
+is live when a worker picks up its next task gets this execution's event history to replay. **This is not an edge
 case you might hit; it is the steady state of any Temporal deployment with executions that
 outlive a deploy cycle**, and it is exactly the population the two-plane architecture creates:
 because workers are processes you redeploy on your own schedule while the Service keeps every
@@ -432,7 +432,8 @@ temporal workflow reset with-workflow-update-options \
 
 ### 6.3 Drainage — the four states, and the ceiling nobody budgets for
 
-Every version moves through **Inactive → Active → Draining → Drained** (§5.2). Watch it with
+A version that is promoted moves through **Inactive → Active → Draining → Drained** (§5.2). One
+that is never promoted stays Inactive. Watch it with
 `temporal worker deployment describe-version`:
 
 ```bash

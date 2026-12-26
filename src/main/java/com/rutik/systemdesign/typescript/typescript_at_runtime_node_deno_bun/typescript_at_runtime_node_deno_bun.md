@@ -24,9 +24,9 @@ into production three weeks later.
 | **Transpilation** | `tsc`, SWC, Babel, Node 24's `--experimental-transform-types` | JavaScript, possibly downlevelled | syntax errors only |
 | **Bundling** | esbuild, Rollup, Rolldown | one or more output chunks | unresolved imports |
 
-Only the first row reads more than one file at a time, and only the first row can fail on a
-type. Everything else is a per-file text transform that has never seen your `tsconfig.json`'s
-`strict` block.
+Type checking and bundling follow imports from file to file, and only type checking can fail on a
+type. Stripping and transpiling are per-file transforms, and nothing below the first row acts on
+your `tsconfig.json`'s `strict` block.
 
 This page owns the runtime boundary. `tsconfig`, `strict` and the erasure-vs-emit distinction
 belong to
@@ -96,7 +96,7 @@ Enums fail loudly at the first boundary. Missing type errors fail silently at th
 | **Runtime with a checker** | `deno run` after `deno check`, `bun run --check` | yes, explicitly | none | check runs before the program |
 | **Ahead-of-time build** | `tsc`, esbuild, Rolldown | yes, if `tsc` | `dist/` | zero at runtime |
 
-Rows one, two and four are the same transform with different packaging; row three is the only
+Row one only deletes types; rows two and four can also rewrite syntax such as `enum`. Row three is the only
 one where the runtime's own toolchain will refuse to proceed on a type error — and even that
 one checks what Deno resolves, not a mixed repository.
 

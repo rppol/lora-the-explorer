@@ -83,10 +83,11 @@ needs, not only the ones Vault happens to broker.
   party can fetch `https://token.actions.githubusercontent.com/.well-known/openid-configuration`
   and check the signature itself — the trust is in the math and the published keys, not in
   GitHub's word alone.
-- **Verification requires network reachability to the issuer, always.** Every mechanism in
-  §1 needs the verifier (a cloud IAM service, Vault, an API server) to reach the issuer's
-  JWKS endpoint, whether by HTTPS fetch or by having the keys pre-loaded. An air-gapped or
-  network-partitioned verifier cannot validate a token it cannot fetch keys for — this is
+- **Verification requires the issuer's public keys.** Most mechanisms in §1 fetch them over
+  HTTPS from the issuer's JWKS endpoint, so the verifier (a cloud IAM service, Vault, an API
+  server) must reach it. The other way is to load the keys or a trust bundle into the verifier
+  and to update them at each rotation (§6.4). A verifier that has neither the network path nor
+  the loaded keys cannot validate a token — this is
   the same constraint [the parent's §6.8a](hashicorp_vault.md) flags for Vault's own WIF.
 - **A broker is not a trust root; it is a translator.** Vault, a cloud IAM service, and a
   SPIRE server all do the same job in this frame: they accept one form of proven identity
@@ -563,7 +564,7 @@ fleet — the mirror image of the cloud-native manager's curve.
   entirely (issuing certs, encrypting data) rather than brokering someone else's credential.
 - **A credential must cross a boundary neither side controls** — a cross-organization
   integration, an air-gapped environment reachable only by a hand-carried token — where
-  federation's JWKS-fetch requirement (§3) cannot be satisfied.
+  the verifier can neither fetch the issuer's keys nor have them loaded (§3).
 
 **You genuinely do not need a store for a given credential when:**
 
@@ -744,8 +745,8 @@ Probably not, at least not as the primary broker: that single cloud's own Kubern
 The risk is a credential with none of the properties this whole page is built around: it never expires, so a leak found six months later is exactly as dangerous as one found the same day, and it is mounted automatically into every pod using that ServiceAccount, so its blast radius is every workload in the namespace rather than one request. It typically survives because an older Helm chart or manually created ServiceAccount predates the cluster's move to `BoundServiceAccountTokenVolume` as the default (Kubernetes 1.22+, sole default from 1.24), and nobody explicitly migrated it. Treat the mere presence of a `kubernetes.io/service-account-token` Secret as a finding worth investigating regardless of whether logs show it being used — unused-but-present is not the same claim as harmless.
 
 **Q: Why does a cloud provider need to reach Vault's (or any issuer's) network endpoint to validate a federated token, and what breaks if it can't?**
-**Short:** The verifier fetches the issuer's JWKS to check the token's signature, so an unreachable issuer means federation cannot start.
-Because signature verification for an OIDC-style token requires the verifier to fetch the issuer's public signing keys — the JWKS — either live over HTTPS from the issuer's discovery endpoint or from a cache seeded that way, and without those keys the verifier has no way to confirm the token was not forged. An air-gapped or purely internal issuer (an internal-only Vault cluster, a SPIRE server with no route out) cannot federate outward to any system that needs to fetch its JWKS across that boundary, which is exactly the constraint the parent module raises for Vault's own WIF secret sync and generalizes to every mechanism in §4.1. Teams typically discover this only after designing an entire migration around federation and then hitting the network topology fact at the end, which is why it belongs in the requirements conversation, not the implementation one.
+**Short:** The verifier needs the issuer's public keys to check the signature, so an unreachable issuer blocks federation unless the keys are loaded into the verifier.
+Because signature verification for an OIDC-style token requires the verifier to fetch the issuer's public signing keys — the JWKS — live over HTTPS from the issuer's discovery endpoint, from a cache seeded that way, or from keys loaded into the verifier by hand, and without those keys the verifier has no way to confirm the token was not forged. An air-gapped or purely internal issuer (an internal-only Vault cluster, a SPIRE server with no route out) cannot federate outward to any system that needs to fetch its JWKS across that boundary (loaded keys avoid the fetch, but must be updated at each rotation), which is exactly the constraint the parent module raises for Vault's own WIF secret sync and generalizes to every mechanism in §4.1. Teams typically discover this only after designing an entire migration around federation and then hitting the network topology fact at the end, which is why it belongs in the requirements conversation, not the implementation one.
 
 **Q: Your org's `sub`-claim `bound_claims` rule for a GitHub Actions role stopped matching for some repositories but not others — what changed?**
 **Short:** GitHub's immutable, ID-based `sub` format for repositories created after 2026-07-15 no longer matches a rule written for the old name-based string.
@@ -777,7 +778,8 @@ A trust root is the thing that can make the first claim about a workload's ident
   auth mounts serving human identities — entity deletion alone does not revoke a token
   already issued.
 - **Verify JWKS reachability as a requirement, before designing a federation architecture
-  around it** — an air-gapped or internal-only issuer cannot federate outward, and this
+  around it** — an air-gapped or internal-only issuer cannot federate outward unless its
+  keys can be loaded into the verifier and updated at each rotation, and this
   should be a topology question asked in week one, not discovered at rollout.
 - **Pick the fewest identity mechanisms that match the trust roots actually present in your
   environment** — running Vault's Kubernetes auth, a cloud's native Workload Identity, and
@@ -793,7 +795,8 @@ A trust root is the thing that can make the first claim about a workload's ident
 ## 14. Case Study — Retiring 4,000 Static Secrets Across CI, Kubernetes and Cloud
 
 **The starting inventory.** A mid-size fintech's secret store — a mix of Vault KV and a
-handful of CI secret variables — holds roughly **4,000 distinct static credentials**: 1,400
+handful of CI secret variables — holds roughly **4,000 entries that the first sweep counted
+as static credentials**: 1,400
 Kubernetes-to-database and Kubernetes-to-cloud credentials (many of them already dynamic
 Vault database leases, but a sizeable minority still static, pre-dating the platform team's
 push into dynamic secrets), 900 CI/CD deploy keys (one long-lived cloud access key per

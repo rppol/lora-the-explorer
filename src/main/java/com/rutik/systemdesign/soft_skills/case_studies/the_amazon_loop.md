@@ -10,8 +10,8 @@
 and completely different jobs. Each is holding two or three of Amazon's sixteen named
 Leadership Principles and nothing else — not "was this person good," just "did I collect
 specific, individually-attributable evidence against exactly these principles." Nobody
-scores holistically until the debrief, and by then the only thing left of the ninety
-minutes anyone actually spent with the candidate is what got typed down.
+scores holistically until the debrief, and by then the only thing left of the
+time each of them actually spent with the candidate is what got typed down.
 
 **Why it matters.** This case study follows one candidate, Dana Okafor, through a full
 five-interview loop for an L6 Senior SDE role on AWS's Elastic Container Service (ECS)
@@ -22,7 +22,7 @@ reason is entirely legible if you read the five written debriefs in order.
 
 **Key insight.** The most consequential fact about this loop's design is invisible from
 the candidate's chair: two interviewers were independently assigned the same principle,
-using different questions, in different rooms, three hours apart. Neither knew what the
+using different questions, in different rooms, two hours apart. Neither knew what the
 other asked. When their two notes turned out to say the same thing, that stopped being
 one weak answer and became one signal, collected twice — which is exactly the distinction
 that decides this candidate's outcome.
@@ -95,7 +95,7 @@ internally, assembled by Maya and Kenji the week before the loop.
 | 4 (1:00 p.m.) | Sofia Petrov, cross-team | Have Backbone; Disagree and Commit, Bias for Action | An interviewer from an adjacent, frequently-conflicting team is best positioned to judge whether a candidate holds a real position under real disagreement |
 | 5 (2:00 p.m.) | Marcus Chen, director | Think Big, Deliver Results | The most senior person in the room owns the two principles about direction and delivery at scale |
 
-Eight of the sixteen principles are covered across the five rounds; the remaining eight
+Nine of the sixteen principles are covered across the five rounds; the remaining seven
 are not probed at all in this loop, which is normal — Amazon does not require every
 principle to be evidenced in every loop, only that the assigned ones are.
 
@@ -105,7 +105,7 @@ Ownership is the principle most often inflated by "we" language — a candidate 
 like they are answering it while giving the interviewer nothing individually
 attributable. Kenji, as Bar Raiser, specifically re-assigns himself Ownership in addition
 to his own Are Right, A Lot slot, using a different question from Maya's, in a different
-room, three hours later, with no knowledge of what Maya asked or heard. If both
+room, two hours later, with no knowledge of what Maya asked or heard. If both
 independently arrive at the same gap, that is not one weak answer counted twice — it is
 one signal, collected twice, by two people with no way to have coordinated.
 
@@ -127,7 +127,7 @@ flowchart LR
     dec --> l6(L6, target level)
     dec --> l5(L5, one rung down)
 
-    class r1 warn
+    class r1 bad
     class r2 good
     class r3 warn
     class r4 calm
@@ -277,7 +277,7 @@ Dana:  Raising it was a mitigation, not the actual fix, so I'd planned
        becomes a latency incident again. I shipped both: pool size
        went from 20 to 60 based on projected peak concurrency plus
        headroom, and I added the alert. P99 dropped from 480ms to
-       about 60ms and has stayed there for the two months since.
+       about 60ms and has stayed there for the five months since.
 ```
 
 **Rahul's written debrief:**
@@ -296,7 +296,7 @@ first hypothesis (downstream bank API) using trace data before
 assuming it. Survived two specific follow-ups (why the pool was
 undersized historically; what the fallback plan was if the fix hadn't
 worked) with consistent, technically coherent detail both times.
-Quantified before/after (480ms -> 60ms, sustained two months).
+Quantified before/after (480ms -> 60ms, sustained five months).
 
 PRINCIPLE: Insist on the Highest Standards — candidate didn't stop at
 the mitigation (raising pool size), added a leading-indicator alert
@@ -397,7 +397,7 @@ just hadn't looked") rather than diffusing it into team language. This
 is what the Ownership answers above are missing.
 
 FLAG FOR DEBRIEF: Two interviewers, independently, using two different
-questions in two different rooms three hours apart, arrived at the
+questions in two different rooms two hours apart, arrived at the
 same specific gap on the same principle via the same probe. That is
 not two weak data points — it is one signal, collected twice, with no
 possibility of the interviewers having coordinated. I am bringing the
@@ -626,14 +626,14 @@ Kenji:  I want to slow down on that specifically, because "interview
 Maya:   "What was YOUR specific contribution, separate from the team's?"
         Answer: "I was pretty involved throughout... I'd say it was a
         group call."
-Kenji:  My probe, worded differently, three hours later, no idea what
+Kenji:  My probe, worded differently, two hours later, no idea what
         Maya had asked: "What was YOUR specific contribution to that
         pitch, separate from whoever else was involved?" Her answer:
         "It wasn't really a solo effort though, our tech lead drove most
         of the actual conversation."
 Marcus: Okay. That is a closer match than I expected.
 Kenji:  That's the point of assigning it twice. Two interviewers, two
-        different questions, three hours and two rooms apart, reaching
+        different questions, two hours and two rooms apart, reaching
         for the same follow-up and getting the same answer shape — that
         isn't two weak rounds, it's one signal we happened to collect
         twice, independently, with no way the interviewers coordinated.
@@ -650,9 +650,9 @@ Kenji:  Agreed, and I think that's actually the most useful data point
         real gap for an L6 bar, even if it's a narrower and more
         fixable one than "doesn't actually have the experience."
 Rahul:  So where does that leave us on level?
-Kenji:  My read: strong Dive Deep, strong Are Right A Lot, strong
-        Backbone, strong Bias for Action, strong Think Big, strong
-        Deliver Results — six clean principles. Ownership specifically
+Kenji:  My read: strong Dive Deep, strong Highest Standards, strong Are
+        Right A Lot, strong Backbone, strong Bias for Action, strong
+        Think Big, strong Deliver Results — seven clean principles. Ownership specifically
         did not clear the bar across two independent rounds, and
         Ownership carries real weight on our rubric for L6 scheduler
         work, because L6 here means being trusted to make calls nobody
@@ -787,13 +787,13 @@ quadrantChart
 
 Plotting all six probed answers on the specificity-versus-ownership quadrant from the
 [Behavioural Interview Systems](../behavioral_interview_systems/behavioral_interview_systems.md)
-module makes the pattern visible in one picture: two points cluster in "hides behind the
-team" (both Ownership questions), four cluster toward "strong signal." The quadrant is not
+module makes the pattern visible in one picture: two points cluster in "weak
+answer" (both Ownership questions), four sit to the right, three of them in "strong signal." The quadrant is not
 predicting six different skill levels — it is showing one narrow, specific, repeatable gap
-sitting next to five points that all say the underlying capability is present.
+sitting next to four points that all say the underlying capability is present.
 
 **The rubric mechanics applied here, precisely.** Amazon assigns two to three principles
-per interviewer rather than a holistic "how did they do" score — this loop covered eight of
+per interviewer rather than a holistic "how did they do" score — this loop covered nine of
 sixteen. The written-evidence-before-debrief discipline is what let Kenji's flag in §4 be a
 side-by-side comparison of exact wording rather than a dueling-memories argument. And the
 Bar Raiser's role, per §6, is confirmed to be outsized debrief influence exercised through
@@ -960,8 +960,8 @@ consensus, not a quoted company policy.
 **Short:** The loop scores per-principle evidence, not a headcount vote across interviewers.
 A Leadership-Principle loop isn't a vote-counting exercise — each interviewer's
 recommendation is evidence about specific assigned principles, not a ballot on the whole
-candidate. Four strong rounds on six different principles don't cancel out a real,
-independently-confirmed gap on a seventh; they coexist with it, which is exactly why the
+candidate. Strong evidence on the other principles doesn't cancel out a real,
+independently-confirmed gap on Ownership; the two coexist, which is exactly why the
 outcome here was a downleveled offer rather than either a clean hire or a no-hire.
 
 **Q: Marcus was the most senior person in the room and pushed hardest for L6. Why didn't his seniority decide it?**
@@ -973,7 +973,7 @@ the actual notes rather than accepted on authority, which is the mechanism that 
 own read once he saw Maya's and Kenji's quotes side by side.
 
 **Q: How did Kenji's Round 3 differ from Maya's Round 1, and why did that matter?**
-**Short:** Different question, different room, three hours apart, same result — that independence is the evidence.
+**Short:** Different question, different room, two hours apart, same result — that independence is the evidence.
 Maya asked about ownership outside normal responsibilities; Kenji asked about owning an
 outcome that failed — a different angle on the same principle, asked with zero knowledge of
 what Maya had asked or heard. The value of the finding comes entirely from that
@@ -984,9 +984,9 @@ tied to that literal question rather than to the principle itself.
 **Q: What's the practical difference between "no hire" and the L5-with-a-path-back outcome the room actually chose?**
 **Short:** A no-hire says the bar wasn't met at all; a downlevel says a different, lower bar was.
 A no-hire recommendation would say the evidence didn't clear the bar for the role at any
-level. The room's actual conclusion was narrower: six of the seven assigned principles
-cleared cleanly at L6, and the room judged the underlying capability behind the seventh
-(Ownership) was very likely present given Round 4, just not evidenced clearly enough,
+level. The room's actual conclusion was narrower: every assigned principle except
+Ownership cleared at L6, and the room judged the underlying capability behind
+Ownership was very likely present given Round 4, just not evidenced clearly enough,
 twice, to justify L6 today — which is a fundamentally different, more specific claim than
 "this candidate isn't good enough," and it's why the recommendation came with a named path
 back rather than a flat rejection.

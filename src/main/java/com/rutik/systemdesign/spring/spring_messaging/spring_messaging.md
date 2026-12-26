@@ -65,7 +65,7 @@ Key insight: The hardest problem in messaging is not sending messages — it is 
 
 ### Kafka Delivery Modes
 
-- **Auto-commit (enable.auto.commit=true)**: offsets committed on a schedule. Risk: message processed but not committed if crash between processing and commit. Also risk: offset committed before processing completes if commit interval fires early.
+- **Auto-commit (enable.auto.commit=true)**: offsets committed on a schedule. The Java consumer commits inside a later `poll()`, so records processed on the listener thread are done by then. Risk: message processed but not committed if crash between processing and commit. Also risk: when the listener hands records to another thread, the offset is committed before processing completes.
 - **Manual commit (enable.auto.commit=false)**: application controls when to commit. Use `Acknowledgment.acknowledge()` after successful processing.
 - **Batch commit**: commit once per poll batch.
 
@@ -94,9 +94,11 @@ still applies: a listener that stalls past it is still removed from the group.
 
 ### RabbitMQ Acknowledgement Modes
 
-- **AUTO**: broker removes message immediately on delivery. At-most-once.
+These are the Spring AMQP names:
+
+- **AUTO** (default): the listener container acks when the listener returns and nacks when it throws. At-least-once.
 - **MANUAL**: consumer explicitly calls `channel.basicAck()` or `channel.basicNack()`. At-least-once.
-- **NONE**: equivalent to AUTO in Spring AMQP.
+- **NONE**: broker removes the message as soon as it is delivered (`autoAck` in the RabbitMQ client). At-most-once.
 
 ### Spring Cloud Stream Functional Model
 
@@ -337,8 +339,8 @@ public class OrderConsumer {
             processOrder(record.value());
             ack.acknowledge(); // commit offset only after successful processing
         } catch (Exception e) {
-            // do NOT ack — message will be redelivered after rebalance or restart
-            // or configure DefaultErrorHandler for retry
+            // do NOT ack. DefaultErrorHandler seeks back and tries the record 10 times by default,
+            // then logs it and moves on, so give it a dead-letter recoverer
             log.error("Failed processing order", e);
             throw e;
         }
@@ -852,7 +854,7 @@ public void onOrder(OrderEvent event) {
     // slow: calls external API with 1000ms average latency
     externalApiClient.enrich(event); // can take >1000ms under load
     orderRepo.save(event);
-    // No ack control — auto-commit fires before processing completes
+    // The commit after the rebalance fails: this consumer no longer owns the partition
 }
 ```
 
@@ -1126,7 +1128,7 @@ Kafka 4.0 made the KIP-848 protocol GA and enabled it on brokers by default; cli
 A DLX is a regular exchange designated to receive messages that are rejected by a queue. A message is sent to the DLX when it is NACK'd with requeue=false, when it expires (message TTL or queue-level x-message-ttl), or when the queue is full and x-overflow=reject-publish-dlx is set. The dead-lettered message is published to the DLX with the original routing key (or an x-dead-letter-routing-key if configured on the source queue) and routed to the Dead Letter Queue (DLQ). From the DLQ, operators can inspect, replay, or discard messages. Without a DLX, NACK'd messages with requeue=false are simply discarded.
 
 **Q: What is the difference between @RabbitListener with AcknowledgeMode.AUTO vs MANUAL?**
-**Short:** AUTO acks automatically on success or failure, while MANUAL lets the listener choose ack or nack per exception type.
+**Short:** AUTO acks when the listener returns and nacks when it throws, while MANUAL lets the listener choose ack or nack per exception type.
 
 In AUTO mode, Spring AMQP automatically acknowledges the message when the listener method returns without exception, and automatically NACK's (with requeue configured by the container) on exception. This is simpler but less flexible — you cannot conditionally NACK based on the exception type. In MANUAL mode, the consumer controls acknowledgement by injecting Channel and the delivery tag, then explicitly calling channel.basicAck() or channel.basicNack(). MANUAL mode is required when you need to differentiate transient failures (requeue=true) from permanent failures (requeue=false, route to DLX), or when you need to ack only after a side-effect (DB write) succeeds.
 
@@ -1177,7 +1179,7 @@ The DLQ is consumed by a separate listener for manual review or republish after 
 
 **Consumer group IDs**: Each independent consumer group must have a unique group ID. Sharing a group ID between services means they compete for the same partitions — usually unintended.
 
-**Manual acknowledgement over auto-commit for critical consumers**: Auto-commit can commit offsets before processing completes (if the commit timer fires) or after processing but before committing (if the JVM crashes). Manual ack gives precise control.
+**Manual acknowledgement over auto-commit for critical consumers**: Auto-commit commits on a later `poll()`: a JVM crash before it redelivers records that are already processed, and records handed to another thread are committed before they are done. Manual ack gives precise control.
 
 **Set max.poll.records conservatively**: Start at 10–50 records, measure processing time, then increase. A rebalance under load is far more disruptive than slightly lower throughput.
 
@@ -1197,7 +1199,7 @@ The DLQ is consumed by a separate listener for manual review or republish after 
 
 ### Scenario: Event-Driven Order Processing at 10k Events/sec with Exactly-Once Effects
 
-**Context.** An e-commerce platform consumes order events from Kafka at **10,000 events/sec** across a 24-partition topic. Each event must update the order ledger exactly once — a duplicate charge or a lost order is unacceptable. The consumer writes the ledger row and the event ID in one database transaction. The container commits the offset afterwards, in a separate step, so a crash between the two redelivers the event and the event ID stops the second write. Failures retry 3 times, then route to a dead-letter topic. A fire-and-forget notification is dispatched with `@Async`.
+**Context.** An e-commerce platform consumes order events from Kafka at **10,000 events/sec** across a 24-partition topic. Each event must update the order ledger exactly once — a duplicate charge or a lost order is unacceptable. The consumer writes the ledger row and the event ID in one database transaction. The container commits the offset afterwards, in a separate step, so a crash between the two redelivers the event and the event ID stops the second write. Failures retry 3 times, then route to a dead-letter topic. About 1% of the events confirm an order, and each of those dispatches a fire-and-forget notification with `@Async`.
 
 ### Architecture
 
@@ -1213,7 +1215,7 @@ flowchart TD
 
     topic(["orders topic\n24 partitions, 10k events/sec"]) --> factory["Listener container factory\nconcurrency=24, 1 per partition\nAckMode=RECORD"]
     factory -- "@KafkaListener" --> process["@Transactional process()\nledger row + event ID, one DB commit\nthen the container commits the offset"]
-    process -- success --> notify["@Async notify\nemail, SMS"]
+    process -- "success<br/>(order confirmed)" --> notify["@Async notify\nemail, SMS"]
     process -- "failure<br/>(3 retries)" --> handler["Error handler\nDefaultErrorHandler"]
     handler --> dlt["Dead-letter topic\norders-dlt"]
 
@@ -1265,7 +1267,9 @@ public class OrderListener {
             return;
         }
         ledger.apply(event);                                // row + event ID, unique constraint
-        notifier.sendConfirmation(event);                   // fire-and-forget @Async
+        if (event.confirmsOrder()) {                        // about 1% of the events
+            notifier.sendConfirmation(event);               // fire-and-forget @Async
+        }
     }
 }
 ```
@@ -1286,54 +1290,58 @@ public class Notifier {
 
 ### Metrics
 
-- Throughput: **10,200 events/sec** sustained, p99 process latency **45ms**.
+- Throughput: **10,200 events/sec** sustained. One event keeps its listener thread busy for **2.2ms** on average, the database transaction and the offset commit included, and **45ms** at p99.
 - Duplicate writes: **0** (event ID under a unique constraint).
 - DLT volume: **<0.01%** of traffic, all alerted and replayable.
-- Notification thread pool: 8 core / 32 max, queue 500; rejection rate **0** after sizing.
+- Notification thread pool: 8 core / 32 max, queue 500. About 102 emails/sec at 200 ms each keep about 20 threads busy, so the rejection rate is **0**.
 
-**Read it like this.** "Throughput and latency together tell you how many events are in flight at any instant — and that number, not the throughput figure, is what your thread pool and partition count have to cover."
+**Read it like this.** "Throughput and mean latency together tell you how many events are being processed at any instant — and that number, not the throughput figure, is what your listener threads and partition count have to cover."
 
-This is Little's Law (`L = λ x W`) applied to a consumer group. Reporting 10,200 events/sec without the latency figure hides the concurrency the system actually needs.
+This is Little's Law (`L = λ x W`) applied to a consumer group. `W` is the mean, not the p99. Reporting 10,200 events/sec without the latency figure hides the concurrency the system actually needs.
 
 | Symbol | What it is |
 |--------|------------|
 | `λ` (lambda) | Arrival/completion rate — here **10,200 events/sec** sustained |
-| `W` | Time one event spends being processed — here **45 ms** p99 |
-| `L` | Events in flight simultaneously. `λ x W` |
+| `W` | Mean time one event keeps its listener thread busy, offset commit included: here **2.2 ms** |
+| `L` | Events processed simultaneously, so listener threads that are busy. `λ x W` |
 | `concurrency = 24` | Listener threads in the group, one per partition of the 24-partition topic |
 
 **Walk one example.** Turn the two reported numbers into a concurrency requirement:
 
 ```
-  L = lambda x W = 10,200 events/sec x 0.045 sec = 459 events in flight
+  L = lambda x W = 10,200 events/sec x 0.0022 sec = 22.4 threads busy
 
-  Split across the 24 listener threads (one per partition):
-    10,200 / 24 = 425 events/sec per thread
-       459 / 24 =  19.1 events in flight per thread
-
-  Sanity check the other way -- 19.1 in flight per thread at 45 ms each is
-    19.1 / 0.045 = 425 events/sec per thread, and 425 x 24 = 10,200.  Consistent.
+  A listener thread handles one record at a time, so 24 threads are the limit:
+    22.4 / 24       = 93% busy
+    24 / 0.0022 sec = 10,909 events/sec, the most this group can do
+    24 / 0.045  sec = 533 events/sec, if every event took the p99 time
 
   Partition floor: concurrency cannot exceed partition count, so
     concurrency = 24  ->  the topic must have at least 24 partitions.
     Raise concurrency to 32 on this topic and 8 threads sit permanently idle.
 ```
 
-459 concurrent in-flight events is the number that sizes everything downstream — connection pools, the 8/32 notification pool, and the DB. It is also why the notification send was pushed to `@Async`: had it stayed inline at, say, 200 ms per email, `W` would jump from 45 ms to 245 ms and `L` from 459 to 2,499, a five-fold rise in required concurrency for the same 10,200 events/sec.
+24 busy listener threads is the number that sizes the database side: the connection pool needs at least 24 connections. It is also why the notification send was pushed to `@Async`: had it stayed inline at 200 ms per email for 1% of the events, `W` would grow from 2.2 ms to `2.2 + 0.01 x 200 = 4.2` ms, and 24 threads would process at most about 5,700 events/sec instead of 10,200.
 
 **Why the partition count is a hard ceiling.** Kafka assigns each partition to exactly one consumer in a group, so any thread beyond the partition count is permanently idle — it will never receive an assignment. Raising `concurrency` past the partition count buys nothing; the throughput ceiling is set at topic-creation time, which is why the Best Practices section says to choose the partition count up front rather than adding partitions later.
 
 ### Pitfalls
 
-**Pitfall 1 — Auto-commit before processing completes (at-most-once on crash).**
+**Pitfall 1 — Auto-commit with work on another thread (at-most-once on crash).**
 ```java
-// BROKEN: offset is committed on a timer BEFORE the DB write; a crash mid-process loses the event
-spring.kafka.consumer.enable-auto-commit: true   // commits every 5s regardless of success
+// BROKEN: the listener returns at once, so a later poll() commits the offset (every 5 s) while
+// the DB write is still queued; a crash then loses the event
+spring.kafka.consumer.enable-auto-commit: true
+@KafkaListener(topics = "orders")
+public void onOrder(OrderEvent e) { pool.submit(() -> ledger.apply(e)); }
 ```
 ```java
-// FIXED: the container commits after the listener returns, so the DB transaction commits first
+// FIXED: process on the listener thread. The container commits after the listener returns,
+// so the DB transaction commits first
 spring.kafka.consumer.enable-auto-commit: false
 spring.kafka.listener.ack-mode: record           // at-least-once, the event ID removes duplicates
+@KafkaListener(topics = "orders")
+public void onOrder(OrderEvent e) { ledger.apply(e); }
 ```
 
 **Pitfall 2: the default error handler drops a record that keeps failing.**
@@ -1383,7 +1391,7 @@ ThreadPoolTaskExecutor notifyExecutor() {
 
 **Why does `@Async` lose the trace context, and how do you fix it?** `@Async` runs the method on a different thread, and `MDC` is thread-local, so the worker thread starts with an empty MDC and logs lose the `traceId`. Context propagation is opt-in. For Boot's auto-configured `@Async` executor, set `spring.task.execution.propagate-context=true` (Boot 4.1); for an executor you build yourself, set a `ContextPropagatingTaskDecorator`, which captures the caller's observation with the Micrometer Context Propagation library and restores it on the worker, so Micrometer Tracing writes the `traceId` back into MDC.
 
-**How do you size the consumer's `max.poll.records` and `max.poll.interval.ms`?** Set `max.poll.records` so that batch processing time stays well under `max.poll.interval.ms`; otherwise the broker considers the consumer dead and triggers a rebalance storm. At ~45ms/event, a poll of 50 records (~2.3s) is safely under the default 5-minute interval.
+**How do you size the consumer's `max.poll.records` and `max.poll.interval.ms`?** Set `max.poll.records` so that batch processing time stays well under `max.poll.interval.ms`; otherwise the broker considers the consumer dead and triggers a rebalance storm. Even if every event took the p99 time of 45 ms, a poll of 50 records (~2.3s) is safely under the default 5-minute interval.
 
 ---
 

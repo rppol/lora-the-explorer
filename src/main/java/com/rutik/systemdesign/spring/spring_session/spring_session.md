@@ -176,8 +176,8 @@ sequenceDiagram
     F->>R: findById('old') → anonymous session
     S->>S: authenticate() succeeds
     S->>F: new session id<br/>(stops fixation)
-    F->>R: DEL spring:session:sessions:old
-    F->>R: SET spring:session:sessions:new
+    F->>R: RENAME spring:session:sessions:old to :new
+    F->>R: HSET changed attributes
     F-->>B: Set-Cookie:<br/>new id (Base64)
     Note over B,R: next request may land on a different node
     B->>F: GET /account<br/>cookie: new id
@@ -298,7 +298,7 @@ SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-`changeSessionId()` calls `HttpSession.changeSessionId()`, which the Spring Session wrapper implements by generating a new id, copying attributes, deleting the old Redis key, and saving under the new key. This defeats fixation: any id an attacker fixed before login is discarded at authentication.
+`changeSessionId()` calls `HttpSession.changeSessionId()`, which the Spring Session wrapper implements by generating a new id and renaming the Redis key to it, so all attributes stay in place. This defeats fixation: any id an attacker fixed before login is discarded at authentication.
 
 ### Concurrent-session control across the cluster
 
@@ -573,11 +573,11 @@ Also remember Redis does not deliver expired notifications instantly — the eve
 
 ```java
 // BROKEN: a session attribute changes shape between deploys with JDK serialization.
-public class CartV1 implements Serializable { private List<Long> items; }        // deployed Monday
-// Tuesday's build:
-public class CartV2 implements Serializable { private List<Long> items; private String coupon; }
-// Old sessions in Redis were serialized as CartV1. Deserializing into CartV2 throws
-// InvalidClassException (serialVersionUID / incompatible-class), 500-ing existing users.
+public class Cart implements Serializable { private List<Long> items; }          // deployed Monday
+// Tuesday's build, same class, one more field and no fixed serialVersionUID:
+public class Cart implements Serializable { private List<Long> items; private String coupon; }
+// Old sessions in Redis carry Monday's generated serialVersionUID. Reading them throws
+// InvalidClassException, 500-ing existing users.
 ```
 
 ```java
@@ -690,8 +690,8 @@ Because `RedisIndexedSessionRepository` publishes expiration events from Redis k
 `RedisSessionRepository` (Boot's Redis default) stores one key per session and relies purely on Redis TTL — it is cheapest but offers no principal index, no expiration events, and no concurrent-session control. `RedisIndexedSessionRepository` stores extra index keys and runs a cleanup task, enabling `findByPrincipalName`, `SessionExpiredEvent`, max-sessions, and logout-everywhere, at the cost of more Redis writes and required keyspace notifications. Choose indexed only when you need those cluster-wide features.
 
 **Q: How does Spring Session protect against session fixation, and does `changeSessionId` work with an external store?**
-**Short:** changeSessionId() rotates the id in the external store, copying attributes and deleting the old key.
-On login, Spring Security's default `sessionFixation().changeSessionId()` rotates the session id, defeating fixation. Spring Session implements that rotation against the external store by generating a new id, copying attributes, deleting the old Redis key, and saving under the new one, so any id an attacker fixed before login is discarded. Modern Spring Session fully supports `changeSessionId()`; you do not need to fall back to `migrateSession()`. The rotated id then resolves from Redis on subsequent requests on any node.
+**Short:** changeSessionId() rotates the id in the external store: Spring Session renames the Redis key, so the old id finds nothing.
+On login, Spring Security's default `sessionFixation().changeSessionId()` rotates the session id, defeating fixation. Spring Session implements that rotation against the external store by generating a new id and renaming the Redis key to it, so any id an attacker fixed before login is discarded. Modern Spring Session fully supports `changeSessionId()`; you do not need to fall back to `migrateSession()`. The rotated id then resolves from Redis on subsequent requests on any node.
 
 **Q: How do you enforce "at most one active session per user" across a cluster of instances?**
 **Short:** Back concurrent-session control with SpringSessionBackedSessionRegistry so limits apply across the cluster.
@@ -833,11 +833,12 @@ flowchart TD
     USERS([Clients]) --> LB{"L7 LB\nround-robin"}
     LB --> APP1["app-1 to app-12\nstateless Spring MVC"]
     APP1 --> SR["Session filter\nSpring Session\nwraps the request"]
-    SR --> SENTINEL
-    SENTINEL --> PRIMARY
+    SR -->|"session reads and writes"| PRIMARY
+    SR -.->|"asks for the primary's address"| SENTINEL
+    SENTINEL -.->|"monitors"| PRIMARY
     SENTINEL -.->|"promotes on failure"| REPLICA
 
-    SENTINEL@{ icon: "logos:redis", form: "square", label: "Redis Sentinel", pos: "b", h: 44 }
+    SENTINEL@{ icon: "logos:redis", form: "square", label: "3 Redis Sentinels<br/>(quorum 2)", pos: "b", h: 44 }
     PRIMARY@{ icon: "logos:redis", form: "square", label: "Redis Primary", pos: "b", h: 44 }
     REPLICA@{ icon: "logos:redis", form: "square", label: "Redis Replica", pos: "b", h: 44 }
 

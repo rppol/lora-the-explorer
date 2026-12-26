@@ -628,13 +628,11 @@ spec:
           address: http://prometheus.monitoring:9090
           query: |
             (
-              sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="canary",status=~"5.."}[5m]))
+              (sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="canary",status=~"5.."}[5m])) or vector(0))
               / sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="canary"}[5m]))
-              or vector(0)
             ) - (
-              sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="stable",status=~"5.."}[5m]))
+              (sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="stable",status=~"5.."}[5m])) or vector(0))
               / sum(rate(http_server_requests_seconds_count{service="{{args.service}}",track="stable"}[5m]))
-              or vector(0)
             )
 ```
 
@@ -644,7 +642,7 @@ Server errors are only half of the signal. A Boot 4 service that writes a new en
 - dead-letter messages in the consumer groups that read its topics
 - its own 4xx rate, because stricter reading turns into 400 responses
 
-Check the metric names on the first pilot. If a dashboard goes blank after the upgrade, the analysis has no data, and "no data" must count as a failure.
+Check the metric names on the first pilot. If a dashboard goes blank after the upgrade, the analysis has no data, and "no data" must count as a failure. That is why `or vector(0)` covers only the 5xx count: with no request series at all the query returns nothing, and the measurement ends in an error.
 
 **Wave halt.** A wave stops, for every service, when one of these is true:
 

@@ -29,7 +29,7 @@ Mental model: Spring Boot's test framework answers the question "how much of the
 
 Why it matters: Loading the full ApplicationContext takes 5–30 seconds depending on the application. A test suite with 200 tests that each load a fresh context is unusable. Spring Boot's context caching, slice tests, and @MockitoBean infrastructure exist to make large test suites run in seconds, not minutes.
 
-Key insight: @MockitoBean is the single biggest performance enemy in test suites. Every @MockitoBean annotation creates a context variation that cannot be shared with other tests — it forces a new context load. Minimizing @MockitoBean usage (prefer constructor injection with interface types, test in isolation) is the most impactful test performance optimization.
+Key insight: @MockitoBean is the single biggest performance enemy in test suites. Every different set of @MockitoBean declarations is a different context variation — it forces a new context load, while classes with the same set share one context. Minimizing @MockitoBean usage (prefer constructor injection with interface types, test in isolation) is the most impactful test performance optimization.
 
 ---
 
@@ -272,7 +272,9 @@ class OrderControllerTesterTest {
 
         assertThat(mvc.post().uri("/orders")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("""{"itemId":"item-1","qty":3}"""))
+                .content("""
+                    {"itemId":"item-1","qty":3}
+                    """))
             .hasStatus(HttpStatus.CREATED)
             .bodyJson().extractingPath("$.status").isEqualTo("CONFIRMED");
     }
@@ -476,6 +478,7 @@ class OrderApiE2ETest {
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureWebTestClient   // Boot 4: @SpringBootTest alone provides no client
 class ReactiveOrderApiTest {
 
     @Autowired
@@ -754,9 +757,9 @@ class OrderResponseJsonTest {
 - Prefer @Transactional rollback or @Sql cleanup for test isolation
 - Reserve @DirtiesContext for tests that mutate global Spring state (e.g., change ApplicationContext, test @ConditionalOnMissingBean behavior)
 
-### Do NOT use @MockitoBean in a base class shared by many test classes:
-- Every class that inherits the @MockitoBean declaration creates a unique context signature
-- If 50 test classes share a base class with @MockitoBean(ServiceA), all 50 use the same cached context — this is acceptable
+### Do NOT vary the @MockitoBean set from class to class:
+- Classes that inherit the same @MockitoBean declaration have the same context signature
+- If 50 test classes share a base class with @MockitoBean(ServiceA), all 50 use the same cached context
 - But if 10 test classes have different @MockitoBean combinations, that is 10 different contexts
 
 ---
@@ -810,18 +813,17 @@ class PaymentServiceTest extends BaseIntegrationTest {
 
 ```java
 // BROKEN: test passes on H2 but fails in production with PostgreSQL
-// PostgreSQL uses different SQL syntax: boolean literals are 'true'/'false', not 1/0
-// jsonb operators, array_agg, unnest, pg_trgm — none work on H2
+// The gap goes the other way too: jsonb operators and pg_trgm fail on H2, so nobody tests them
 
 @DataJpaTest  // uses H2 by default
 class OrderRepositoryTest {
 
     @Test
-    void findByJsonbAttribute_returnsOrders() {
-        // This query uses PostgreSQL jsonb: WHERE metadata->>'type' = 'express'
-        // On H2: passes because the JPQL falls back to a basic comparison
-        // On PostgreSQL in production: native query uses ->> operator, which H2 doesn't support
-        List<Order> orders = repo.findExpressOrders(); // silently broken
+    void findStaleOrders_returnsOrders() {
+        // Native query: WHERE DATEDIFF(DAY, created_at, CURRENT_DATE) > 30
+        // H2 has DATEDIFF, so the test is green
+        // PostgreSQL has no such function, so the same query fails in production
+        List<Order> orders = repo.findStaleOrders();
     }
 }
 ```
@@ -844,8 +846,8 @@ class OrderRepositoryTest {
     }
 
     @Test
-    void findByJsonbAttribute_worksOnRealPostgres() {
-        List<Order> orders = repo.findExpressOrders(); // tests against actual PostgreSQL
+    void findStaleOrders_worksOnRealPostgres() {
+        List<Order> orders = repo.findStaleOrders(); // tests against actual PostgreSQL
         assertThat(orders).isNotEmpty();
     }
 }
@@ -1133,7 +1135,7 @@ Create `src/test/java/.../TestMyApplication` whose `main` calls `SpringApplicati
 A Spring Boot microservice had 180 test classes. The CI pipeline was taking 22 minutes to run the test suite, blocking developer productivity. The root causes were:
 
 1. Every test class annotated with @SpringBootTest was creating its own ApplicationContext because each had a slightly different combination of @MockitoBeans — 47 unique context configurations across 180 test classes.
-2. 15 @DataJpaTest classes used H2 but the service was running on PostgreSQL. Several queries with PostgreSQL-specific operators were passing on H2 but failing in production with syntax errors.
+2. 15 @DataJpaTest classes used H2 but the service was running on PostgreSQL. Several native queries used functions that H2 has and PostgreSQL has not, so they passed in tests and failed in production.
 3. 8 test classes used @DirtiesContext to ensure clean state after tests, each forcing a context reload.
 4. Async consumer tests used Thread.sleep(2000) to wait for Kafka message processing — adding 2 seconds per test.
 
@@ -1143,7 +1145,7 @@ The team ran the test suite with JVM test logging enabled and counted Applicatio
 - 47 unique context keys were found
 - 12 were caused by @MockitoBean(EmailService.class) appearing in some classes but not others
 - 8 were caused by @DirtiesContext
-- Context startup averaged 8 seconds: 47 * 8s = 376 seconds of context startup alone
+- Context startup averaged 23 seconds: 47 * 23s = 1,081 seconds of context startup alone
 
 **In plain terms.** "CI time is not driven by how many tests you have — it is driven by
 how many *distinct context configurations* you have, because the cache key is the
@@ -1154,28 +1156,29 @@ are the entire bill.
 |------|------------|
 | `180` | Test classes. Does not appear in the cost formula at all |
 | `47` | Unique context keys — distinct combinations of config, profiles, and `@MockitoBean` sets |
-| `8s` | Measured average time to build one `ApplicationContext` |
-| `47 x 8s` | Total context-building cost; every cache *miss* pays the full 8 seconds |
+| `23s` | Measured average time to build one `ApplicationContext` |
+| `47 x 23s` | Total context-building cost; every cache *miss* pays the full 23 seconds |
 | cache hit | A class reusing an existing key pays `0s` — this is why key count is what matters |
 
 **Walk one example.** Trace where the 22-minute pipeline actually goes:
 
 ```
-                          keys   x  8s   =  context cost     share of 22 min (1320s)
-  before consolidation      47      8      376 s               28.5%
-  after  consolidation       3      8       24 s                1.8%
+                          keys   x 23s   =  context cost     share of 22 min (1320s)
+  before consolidation      47     23    1,081 s               81.9%
+  after  consolidation       3     23       69 s                5.2%
                                           -------
-  saved by key reduction                  352 s   = 5.9 minutes
+  saved by key reduction                1,012 s   = 16.9 minutes
 
   plus Thread.sleep removal      46 s -> ~3 s     =   43 s
                                                   -------
+  saved in total                        1,055 s   = 17.6 minutes
   measured end result       22 min -> 4.5 min     = 79.5% reduction
 ```
 
 Note that reducing 47 keys to 3 does not delete a single test — the same 180 classes
 run, they just share three contexts. The saving is pure cache-hit rate.
 
-**Why one stray `@MockitoBean` costs 8 seconds.** The context cache key includes the set of
+**Why one stray `@MockitoBean` costs 23 seconds.** The context cache key includes the set of
 mocked bean types, so `@MockitoBean(EmailService.class)` on some classes and not others
 splits one key into two. That is the mechanism behind the 12 keys attributed to
 `EmailService` above: a one-line annotation difference is indistinguishable, to the
@@ -1193,7 +1196,7 @@ public abstract class BaseIntegrationTest {
     // All integration test classes extend this
 }
 // Result: 47 context variations reduced to 3 (base, slice tests, no-mock unit-style)
-// Context loads: 3 * 8s = 24s instead of 376s
+// Context loads: 3 * 23s = 69s instead of 1,081s
 ```
 
 ### Fix 2 — Replace H2 with Testcontainers PostgreSQL for repository tests
@@ -1202,9 +1205,8 @@ public abstract class BaseIntegrationTest {
 // Single shared PostgreSQL container via base class
 @DataJpaTest
 public abstract class BaseRepositoryTest {
-    @Container
-    static final PostgreSQLContainer POSTGRES =
-        new PostgreSQLContainer("postgres:19-alpine").withReuse(true); // Testcontainers reuse
+    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:19-alpine");
+    static { POSTGRES.start(); }   // one container for all test classes of this JVM
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("spring.datasource.url", POSTGRES::getJdbcUrl);
@@ -1246,9 +1248,9 @@ The key insight was that test performance is a first-class concern. Every @Mocki
 
 **Expanded Case Study: Test Strategy for a Multi-Tenant Order Management System**
 
-**Scenario:** An order management system (OMS) for a B2B marketplace has 14 Spring MVC controllers, 6 Spring Data JPA repositories, 2 Kafka listeners, 1 scheduled batch job, and 3 external REST integrations (inventory, shipping, payment). The team ships twice weekly. Full `@SpringBootTest` context starts in 45 seconds and takes 12 minutes for the full suite — CI is a bottleneck. The goal: restructure the test pyramid so CI finishes under 4 minutes without sacrificing coverage.
+**Scenario:** An order management system (OMS) for a B2B marketplace has 14 Spring MVC controllers, 6 Spring Data JPA repositories, 2 Kafka listeners, 1 scheduled batch job, and 3 external REST integrations (inventory, shipping, payment). The team ships twice weekly. Full `@SpringBootTest` context starts in 45 seconds and takes 14 minutes for the full suite — CI is a bottleneck. The goal: restructure the test pyramid so CI finishes under 4 minutes without sacrificing coverage.
 
-**Scale:** 14 controllers, 6 repos, 3 external clients, 1 batch job, 2 Kafka listeners → 3 test layers × ~150 tests each = ~450 tests total.
+**Scale:** 14 controllers, 6 repos, 3 external clients, 1 batch job, 2 Kafka listeners → 350 unit, 120 integration, and 5 E2E tests = 475 tests total.
 
 Test pyramid for the OMS:
 
@@ -1263,7 +1265,7 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     E2E["E2E / Contract tests (5)\nTestcontainers (Postgres+Kafka full)\n~45s each, run nightly"]
-    INT["Integration tests (120)\n@WebMvcTest, @DataJpaTest\nMockMvc + Testcontainers (single DB)\n~3s each"]
+    INT["Integration tests (120)\n@WebMvcTest, @DataJpaTest\nMockMvc + Testcontainers (single DB)\n~5s each"]
     UNIT["Unit tests (350)\nPlain JUnit 6 + Mockito\nno Spring context, ~20ms each"]
 
     E2E --> INT --> UNIT
@@ -1273,7 +1275,7 @@ flowchart TD
     class UNIT io
 ```
 
-Total CI target: (350 × 20ms) + (120 × 3s) + (5 × 45s) = 7s + 360s + 225s ≈ 10min. After slicing: (350 × 20ms) + (120 × 1.5s) + (5 × 45s) = 7s + 180s + 225s ≈ 6.9min. With context caching: reduces to ~4min.
+Full suite before the change: (350 × 20ms) + (120 × 5s) + (5 × 45s) = 7s + 600s + 225s ≈ 14min. With shared contexts, the integration tests take 195s: 7s + 195s + 225s ≈ 7.1min. With the E2E tests moved to a nightly run, CI takes 7s + 195s = 202s ≈ 3.4min.
 
 **The idea behind it.** "Total suite time is the sum, per pyramid layer, of test count
 times per-test cost — so the layer you must attack is whichever product is largest, not
@@ -1283,30 +1285,30 @@ whichever layer has the most tests." Here the 350 unit tests are 74% of the test
 | Term | What it is |
 |------|------------|
 | `350 × 20ms` | Unit layer: many tests, no Spring context, negligible per-test cost |
-| `120 × 3s` | Integration layer: test slices. The dominant term before optimization |
+| `120 × 5s` | Integration layer: slices and full contexts, start time included. The dominant term before optimization |
 | `5 × 45s` | E2E layer: few tests, full Testcontainers stack, expensive each |
-| `3s → 1.5s` | Effect of slicing (`@WebMvcTest`/`@DataJpaTest` instead of `@SpringBootTest`) |
+| `600s → 195s` | Effect of shared contexts on the integration layer (last table below) |
 | the sum | Wall-clock only if tests run serially; parallel executors divide it |
 
 **Walk one example.** Which layer is worth optimizing:
 
 ```
-  layer          count   each      subtotal    share of 592s
-  unit             350    0.020s       7 s        1.2%
-  integration      120    3.000s     360 s       60.8%
-  e2e                5   45.000s     225 s       38.0%
+  layer          count   each      subtotal    share of 832s
+  unit             350    0.020s       7 s        0.8%
+  integration      120    5.000s     600 s       72.1%
+  e2e                5   45.000s     225 s       27.0%
                                     -------
-  total                              592 s  = 9.87 min  (~10 min)
+  total                              832 s  = 13.87 min  (~14 min)
 
-  halving the integration layer (3.0s -> 1.5s):
-    120 x 1.5s = 180 s   ->   total 412 s = 6.87 min  (~6.9 min)
-    saved 180 s = 3.0 min for one change
+  sharing contexts in the integration layer (600 s -> 195 s):
+    total 427 s = 7.12 min  (~7.1 min)
+    saved 405 s = 6.75 min for one change
 
   halving the unit layer instead (20ms -> 10ms):
     350 x 0.010s = 3.5 s ->   saved 3.5 s.  Not worth doing.
 ```
 
-The integration row is 60.8% of the budget on 25% of the tests — that is where slicing
+The integration row is 72.1% of the budget on 25% of the tests — that is where the work
 pays. Optimizing the 350 unit tests, the layer that *looks* biggest, would buy back
 three and a half seconds.
 
@@ -1485,10 +1487,10 @@ class OrderServiceIntegrationTest {
 | Phase | Before | After |
 |---|---|---|
 | Unit tests (350) | 7s | 7s |
-| @WebMvcTest (60) | 180s (3 contexts × 45s) | 45s (1 shared context) |
-| @DataJpaTest (40) | 120s | 60s (Testcontainers reused) |
+| @WebMvcTest (60) | 180s (60 × 3s) | 45s (60 × 0.75s, shared context) |
+| @DataJpaTest (40) | 120s (40 × 3s) | 60s (40 × 1.5s, one container per test class) |
 | @SpringBootTest (20) | 300s | 90s (1 context, @MockitoBean consolidated) |
-| Total CI | ~607s | ~202s |
+| Total CI, without the 5 nightly E2E tests | ~607s | ~202s |
 
 **Interview discussion points:**
 

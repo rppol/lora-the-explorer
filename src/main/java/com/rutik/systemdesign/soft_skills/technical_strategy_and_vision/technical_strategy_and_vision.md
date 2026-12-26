@@ -134,7 +134,7 @@ flowchart LR
 
 *Rumelt's kernel of good strategy (Good Strategy/Bad Strategy, 2011). Diagnosis
 constrains the policy; the policy constrains the actions; the actions must support each
-other. A document missing the diagnosis is a goal; one missing the actions is a wish.*
+other. A document missing the diagnosis is a mandate; one missing the actions is a wish.*
 
 ```mermaid
 flowchart LR

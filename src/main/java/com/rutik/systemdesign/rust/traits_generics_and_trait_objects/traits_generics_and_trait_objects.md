@@ -54,7 +54,8 @@ wearing it.
 
 **Mental model.** Every trait question has three parties: the crate that defines the trait,
 the crate that defines the type, and the crate that writes the `impl`. The orphan rule
-says the `impl` must live with one of the first two. Every dispatch question has two
+says the `impl` must live with one of the first two, or with a type that the trait takes as an
+argument. Every dispatch question has two
 moments: compile time, when the compiler may know the concrete type, and run time, when
 only the vtable knows. Generics push the decision to compile time. `dyn` pushes it to run
 time.
@@ -79,7 +80,7 @@ rarer than in Java or Go.
 2. **One impl per (trait, type) pair.** Coherence forbids overlap (E0119). Stable Rust has
    no specialization; `#![feature(specialization)]` fails on the stable channel with E0554.
 3. **The orphan rule protects downstream crates.** You may implement a trait for a type
-   only if the trait or the type is local to your crate (E0117). The workaround is a newtype.
+   only if the trait, the type or a type argument of the trait is local to your crate (E0117). The workaround is a newtype.
 4. **Associated types express "one answer per implementor"; generic parameters express
    "many".** `Iterator::Item` is fixed by the iterator. `From<T>` can be implemented many
    times for one type.
@@ -213,7 +214,7 @@ flowchart LR
 
     impl(["impl Trait for Type<br/>in your crate"]) --> t{"Trait is local?"}
     t -->|yes| ok1(["allowed"])
-    t -->|no| ty{"Type is local?"}
+    t -->|no| ty{"Type, or a type<br/>argument of the trait,<br/>is local?"}
     ty -->|yes| ok2(["allowed"])
     ty -->|no| err(["E0117<br/>use a newtype"])
 
@@ -223,9 +224,8 @@ flowchart LR
     class err lossN
 ```
 
-The full rule also lets a local type appear as a type parameter of a foreign trait
-(`impl From<MyType> for Vec<u8>` is allowed), as long as it comes before any uncovered type
-parameter. The two-question version above catches nearly every real case.
+A type argument counts only when it comes before any uncovered type parameter:
+`impl From<MyType> for Vec<u8>` is allowed. The two-question version above catches nearly every real case.
 
 ---
 
@@ -829,7 +829,7 @@ Hash the lowercase form whenever `eq` compares it.
 **Q: Why can you not write `impl Display for Vec<u8>` in your crate?**
 **Short:** The orphan rule forbids it because both the trait and the type are foreign; wrap the vector in a local newtype and implement the trait on that.
 
-The orphan rule requires that the trait or the type be local to the crate writing the impl,
+The orphan rule requires that the trait, the type or a type argument of the trait be local to the crate writing the impl,
 and the compiler rejects this with E0117. The rule exists for coherence: if two crates could
 both implement `Display` for `Vec<u8>`, a third crate that depends on both would have two
 impls and no way to pick. The fix is a newtype, `struct Hex(Vec<u8>)`, which is local, costs

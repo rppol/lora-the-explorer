@@ -308,11 +308,11 @@ function Measured({ onSize }: { onSize: (w: number) => void }) {
 }
 ```
 
-Two rules the runtime enforces. An **inline** callback is a new function every render, so React detaches and re-attaches on every commit — fine for the trivial `ref={(n) => (myRef.current = n)}` form, expensive when the body creates an observer, so wrap it in `useCallback` or accept the churn deliberately. And returning anything that is not a function is a hard error in 19: `Unexpected return value from a callback ref in <Component>. A callback ref should not return a function.` The classic way to trip it is a concise arrow — `ref={(node) => (myRef.current = node)}` returns the assignment's value, which is why the braces in `ref={(node) => { myRef.current = node; }}` are not optional style.
+Two rules follow. An **inline** callback is a new function every render, so React detaches and re-attaches on every commit — fine for the trivial `ref={(n) => { myRef.current = n; }}` form, expensive when the body creates an observer, so wrap it in `useCallback` or accept the churn deliberately. And the React 19 types reject a callback that returns anything but a cleanup function. The classic way to trip it is a concise arrow — `ref={(node) => (myRef.current = node)}` returns the assignment's value, so TypeScript reports it and the braces are needed. At runtime React calls the returned value only when it is a function.
 
 ### 6.5 Why the ref is null, and the two fixes
 
-Render runs before the DOM node exists, so on the first render `ref.current` is `null` for every ref. React attaches it during commit, before any layout effect runs. Reading it in the component body is therefore always wrong, and reading it in a `useEffect` with `[]` is always right but happens after paint.
+Render runs before the DOM node exists, so on the first render `ref.current` still holds its initial `null` for every ref that points at an element. React attaches it during commit, before any layout effect runs. Reading it in the component body is therefore always wrong, and reading it in a `useEffect` with `[]` is always right but happens after paint.
 
 ```tsx
 // BROKEN: render happens before commit, so this throws on the first render.
@@ -526,7 +526,7 @@ The same ref gives a wrapper-less focus scope: `group.current.focus()` lands on 
 
 **The dashboard that leaked 240 canvases.** An analytics product mounted a charting library into a ref'd div in an effect keyed on `[widgetId]`, with no cleanup. Each filter change created a new instance in a node the previous instance still held. After a 30-switch session across 8 widgets the tab held 240 live chart objects and 240 resize listeners, and scroll frame time went from 8 ms to 210 ms. The fix was one `return () => chart.destroy()` line. StrictMode had been disabled in that repository because it made charts render twice, which was the bug reporting itself. Heap snapshots compared before and after a filter change show this kind of leak as detached nodes kept alive by the old instance. [Client Memory and Performance Debugging](../../frontend_platform/client_memory_and_performance_debugging/client_memory_and_performance_debugging.md) walks through reading the retainer chain.
 
-**The approval queue that cost 14 seconds a row.** A finance tool opened a confirmation modal per row and did not restore focus on close. Every dismissal dropped focus to `body`, so the keyboard user Tabbed from the top of a page with 47 focusable elements before the table. A manager approving 60 rows spent roughly 14 seconds per row on traversal alone. Storing `document.activeElement` before `showModal()` and calling `.focus()` in `onClose` was 2 lines and removed 13 minutes of keypresses from a daily task.
+**The approval queue that cost 14 seconds a row.** A finance tool opened a confirmation modal per row and did not restore focus on close. Every dismissal dropped focus to `body`, so the keyboard user Tabbed from the top of a page with 47 focusable elements before the table. A manager approving 60 rows spent roughly 14 seconds per row on traversal alone. Storing `document.activeElement` before `showModal()` and calling `.focus()` in `onClose` was 2 lines and removed about 14 minutes of keypresses from a daily task.
 
 **The screen reader that never left the previous page.** A documentation site's router changed the URL and the DOM but never moved focus. NVDA users continued reading the old page's content and had no signal a navigation had occurred, and sighted keyboard users pressed Tab and re-entered the top navigation. A `RouteAnnouncer` focusing an `h1` with `tabIndex={-1}` and announcing the title in a polite live region closed both, and closed 4 open accessibility audit findings with 11 lines.
 
@@ -601,7 +601,7 @@ function Confirm({ open, onClose }: Props) {
 
 Restoring in an effect cleanup instead misses the case where the dialog closes because the opener itself unmounted, and it runs at a point where `document.activeElement` has already moved. `onClose` is the single correct hook.
 
-**A concise arrow as a ref callback.** `ref={(node) => (myRef.current = node)}` returns the assignment's value, and React 19 rejects it: `Unexpected return value from a callback ref in <Component>. A callback ref should not return a function.` Use a block body.
+**A concise arrow as a ref callback.** `ref={(node) => (myRef.current = node)}` returns the assignment's value, and the React 19 types reject it, because a returned function counts as the cleanup. Use a block body.
 
 **Reading `ref.current` in the component body.** Always `null` on the first render, and stale on later ones because nothing re-renders when it changes. Move the read into a handler, a ref callback, or a layout effect.
 
@@ -690,7 +690,7 @@ Handing back the raw element instead is the mistake: any consumer can then set `
 
 The callback becomes the same mirrored shape as an effect: `ref={(node) => { ro.observe(node); return () => ro.disconnect(); }}`. No null branch is needed, and attach and detach sit next to each other where they can be checked against one another.
 
-Two rules come with it. An inline callback is a new function every render, so React detaches and re-attaches on every commit — memoize it when the body creates an observer. And returning a non-function is a hard error: `Unexpected return value from a callback ref in <Component>. A callback ref should not return a function.` A concise arrow like `(node) => (myRef.current = node)` returns the assignment's value, which is why the braces are not optional.
+Two rules come with it. An inline callback is a new function every render, so React detaches and re-attaches on every commit — memoize it when the body creates an observer. And the React 19 types accept only a cleanup function or nothing as the return value. A concise arrow like `(node) => (myRef.current = node)` returns the assignment's value, so TypeScript rejects it and the braces are needed.
 
 **Q: How do you restore focus when a modal closes?**
 **Short:** Storing document.activeElement before opening and calling focus on it when the dialog closes is the whole pattern, and it is two lines.

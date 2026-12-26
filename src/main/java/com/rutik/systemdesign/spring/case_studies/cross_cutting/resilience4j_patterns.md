@@ -45,7 +45,7 @@ Think of each pattern as a layer of electrical protection:
 - **Time Limiter** = thermal cutoff: cuts power if it gets too hot (too slow). Prevents lockup.
 
 **Key insight:** A retry without a circuit breaker amplifies load on a failing downstream. If
-50 callers each retry 3 times, a failing service receives 150 calls instead of 50 — making
+50 callers each make 3 attempts, a failing service receives 150 calls instead of 50 — making
 recovery harder. The circuit breaker's open state is what makes retry safe: once the CB trips,
 the inner call is rejected instantly and a fallback is served without touching the network.
 
@@ -355,13 +355,14 @@ flowchart LR
 
     order(["OrderService"]) --> retry(["Retry<br/>payment-service"])
     retry --> cb{"CircuitBreaker<br/>payment-service"}
-    cb -->|"CLOSED"| tl(["TimeLimiter<br/>3s"])
+    cb -->|"CLOSED"| rl(["RateLimiter<br/>100 per second"])
     cb -->|"OPEN"| fallback(["Retry fallback<br/>PaymentResult.pending<br/>no network call"])
+    rl --> tl(["TimeLimiter<br/>3s"])
     tl --> bh(["Bulkhead<br/>max 20 concurrent"])
     bh --> http(["HTTP POST<br/>/payment/charge"])
 
     class order req
-    class cb,retry,tl,bh mathOp
+    class cb,retry,rl,tl,bh mathOp
     class http io
     class fallback mathOp
 ```
@@ -599,7 +600,7 @@ A single `payment-service` circuit breaker instance counts failures from ALL end
 
 | Tool | Role | Notes |
 |------|------|-------|
-| resilience4j-spring-boot3 | Spring Boot auto-configuration | Still the artifact name at 2.3.0, the latest release; no `spring-boot4` artifact exists. Includes all 5 patterns + Actuator integration |
+| resilience4j-spring-boot4 | Spring Boot auto-configuration | The Boot 4 artifact, published from 2.4.0; `resilience4j-spring-boot3` serves Boot 3. Includes all 5 patterns + Actuator integration |
 | resilience4j-micrometer | Metrics integration | Publishes CB state, call metrics to Micrometer |
 | resilience4j-reactor | Reactive support | Decorates `Mono`/`Flux` with CB/Retry for WebFlux |
 | Spring Cloud Circuit Breaker | Vendor-neutral abstraction (Resilience4j is the reference implementation; the Hystrix binding was dropped) | `CircuitBreakerFactory` for portability |
@@ -715,10 +716,10 @@ needed for metrics. Key metrics: `resilience4j.circuitbreaker.calls` (tag `kind`
 with specific slow requests.
 
 **Q: What happens when both the circuit breaker and the rate limiter are applied? Which fires first?**
-**Short:** The inner RateLimiter fires first, and its RequestNotPermitted counts as a breaker failure unless the breaker is told to ignore it.
+**Short:** The outer breaker decides first, then the RateLimiter, whose RequestNotPermitted counts as a breaker failure unless the breaker is told to ignore it.
 
-With the correct composition (CB outer, RateLimiter inner), the request reaches the RateLimiter
-first (innermost). If the rate limit is exceeded, `RequestNotPermitted` is thrown — the CB
+With the correct composition (CB outer, RateLimiter inner), the request reaches the breaker first.
+An open breaker rejects it, and a closed one passes it to the RateLimiter. If the rate limit is exceeded, `RequestNotPermitted` is thrown — the CB
 counts this as a failure (unless you configure `ignoreExceptions` to exclude it). If allowed
 by RateLimiter, the actual call is made; its outcome updates the CB's sliding window. The key
 consequence: if your service is calling a dependency faster than the rate limit allows, the

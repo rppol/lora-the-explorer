@@ -56,7 +56,7 @@ This module covers the mechanism, `use()` `[19]`, boundary granularity, streamin
 
 | Shape | Time to first useful pixel | Failure blast radius | Layout-shift risk |
 |-------|---------------------------|----------------------|-------------------|
-| One boundary per route | Slowest query, 1,400 ms on a dashboard | The whole page | None — one swap |
+| One boundary per route | Slowest query, 1,400 ms on a dashboard | The whole page | One swap at most |
 | One per region (3-5 boundaries) | Slowest query in the region | One region | Low, if regions are fixed height |
 | One per widget (8-12) | Fastest query, 120 ms | One widget | High without reserved heights |
 | Nested, region inside route | Shell at 90 ms, regions after | Graded | Low — the shell never moves |
@@ -144,7 +144,7 @@ sequenceDiagram
     Note over U,L3: Three serial round trips, 540 ms. Started together they finish at 180 ms.
 ```
 
-Each level cannot even ask for its data until the level above committed. Depth is the multiplier, so a four-level page on a 180 ms link costs 720 ms of pure serialization.
+Each level cannot even ask for its data until the read above it has resolved and React has rendered down to it. Depth is the multiplier, so a four-level page on a 180 ms link costs 720 ms of pure serialization.
 
 ### Choosing granularity
 
@@ -319,7 +319,7 @@ function Page({ id }: { id: string }) {
 }
 ```
 
-Only `orgP` truly depends on the user, and even that overlaps with `feedP`. The three-level page drops from 540 ms to 360 ms; making `orgP` independent by passing the org id in the route drops it to 180 ms. Preloading is the same move applied earlier — `preload` / `preinit` `[19]` for assets, a router-level loader, or a framework `prefetch` on link hover, all of which start the request before the component that needs it renders.
+Only `orgP` truly depends on the user, so it starts at 180 ms. `feedP` starts at 0 ms, beside the user request. The three-level page drops from 540 ms to 360 ms; making `orgP` independent by passing the org id in the route drops it to 180 ms. Preloading is the same move applied earlier — `preload` / `preinit` `[19]` for assets, a router-level loader, or a framework `prefetch` on link hover, all of which start the request before the component that needs it renders.
 
 **This module names the problem and stops there.** Caching, deduplication, `staleTime`, retry, and the query-library and Server-Component patterns that solve it belong to [Server State and Data Fetching](../server_state_and_data_fetching/server_state_and_data_fetching.md).
 
@@ -426,7 +426,7 @@ createRoot(el, {
 
 ### 6.7 Combining the two, and resetting
 
-The canonical arrangement is error boundary outside, `Suspense` inside. Outside-in means a rejected read renders the error fallback rather than a permanent skeleton; the reverse order leaves a failed subtree spinning forever, because the throw passes the boundary that would have caught it on the way up only after passing the `Suspense`.
+The canonical arrangement is error boundary outside, `Suspense` inside. A rejected read reaches the nearest error boundary in either order, as long as that boundary wraps the component that reads. The outer position adds one thing: it also catches an error that the `Suspense` fallback itself throws.
 
 ```tsx
 import { ErrorBoundary } from "react-error-boundary";
@@ -533,7 +533,7 @@ The cross-fade itself is CSS on the `::view-transition-*` pseudo-elements, so it
 |---------------|--------|------|
 | Suspending by throwing | Components stay free of loading branches | The body runs at least twice, so impure render code breaks |
 | Boundary owns the loading UI | Placement is composable and centrally reviewable | The component cannot customize its own wait |
-| One boundary per route | One swap, zero layout shift | Slowest query gates every pixel |
+| One boundary per route | One swap, so at most one layout shift | Slowest query gates every pixel |
 | One boundary per widget | First useful pixel at the fastest query | Layout shift unless every height is reserved |
 | Suspense as SSR flush points | 90 ms shell instead of 1,400 ms Time to First Byte | Streamed HTML complicates status codes and caching |
 | Error boundaries as classes | Works unchanged since React 16 | A class in every codebase, or a dependency |
@@ -596,7 +596,7 @@ React 19 warns `A component was suspended by an uncached promise. Creating promi
 
 **A fallback that throws.** The boundary cannot catch itself, so the error propagates upward and typically unmounts the whole app. Top-level fallbacks must be static markup with no data reads and no formatting of the error object.
 
-**Error boundary inside the Suspense instead of outside.** A rejected read then renders the skeleton forever, because the error passes the `Suspense` on the way to a boundary that is below it. Error boundary outside, `Suspense` inside.
+**Error boundary inside the Suspense instead of outside.** It still catches a rejected read below it, but an error thrown by the `Suspense` fallback passes it by and takes down whatever the next boundary up covers. Error boundary outside, `Suspense` inside.
 
 **Resetting the boundary without clearing the cache.** The children re-read the rejected entry and throw in the same tick, so the retry button appears dead. Evict in `onReset`, or remount with a changed `key`.
 
@@ -728,7 +728,7 @@ That is the whole distinction — same value, same subscription, same re-render 
 
 ## 13. Best Practices
 
-- Place error boundary outside, `Suspense` inside, so a rejected read shows an error rather than a permanent skeleton.
+- Place error boundary outside, `Suspense` inside, so one boundary covers a rejected read and a fallback that throws.
 - Draw boundaries around units that should appear and fail together, and expect three to five per page rather than one or twelve.
 - Reserve the resolved height in every fallback, and skip the fallback entirely for waits under 100 ms.
 - Never create the promise you pass to `use()` during render — hand it down from a Server Component, a cache, or a query library.
@@ -745,7 +745,7 @@ That is the whole distinction — same value, same subscription, same re-render 
 
 **Problem.** A B2B analytics dashboard had a Largest Contentful Paint of 1,900 ms at p50 despite every one of its eight API endpoints reporting under 200 ms at p99 — except a cohort query at 1,400 ms p50. Separately, a failed widget blanked the entire route to a generic error page, and support could not tell which widget had failed because the boundary logged only `error.message`. The retry button on that page had a 0% success rate.
 
-**Investigation.** The network waterfall showed a three-step staircase: the org request started at 0 ms, the dashboard config at 190 ms, and the eight widget queries at 375 ms. So 375 ms of the 1,900 ms was serialization and the rest was the cohort query gating a single route-level boundary. The error page came from one `ErrorBoundary` at the router, and its fallback re-read the failed query to show a message — so the fallback itself threw and the error escaped to the root.
+**Investigation.** The network waterfall showed a three-step staircase: the org request started at 0 ms, the dashboard config at 190 ms, and the eight widget queries at 375 ms. So of the 1,900 ms, 375 ms was serialization, 1,400 ms was the cohort query gating a single route-level boundary, and the last 125 ms was rendering and paint. The error page came from one `ErrorBoundary` at the router, and its fallback re-read the failed query to show a message — so the fallback itself threw and the error escaped to the root.
 
 **Root cause.** One boundary of each kind at the top of the tree, plus nested reads.
 
@@ -803,7 +803,7 @@ function Grid({ configP, orgId }: { configP: Promise<Config>; orgId: string }) {
 **Results.**
 
 - Largest Contentful Paint p50: 1,900 ms to 420 ms, with no backend change.
-- Request start times: a 0 / 190 / 375 ms staircase to two parallel starts at 0 ms.
+- Request start times: a 0 / 190 / 375 ms staircase to two steps, the config at 0 ms and the widgets when it arrives.
 - Cumulative Layout Shift: 0.31 to 0.02, from reserving each card's real height.
 - Blast radius of one failing widget: the whole route to one card, with seven others live.
 - Retry success rate: 0% to 71%, once `onReset` evicted the rejected cache entry.

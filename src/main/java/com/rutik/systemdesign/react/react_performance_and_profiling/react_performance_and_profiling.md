@@ -8,7 +8,7 @@ Almost every React performance conversation starts in the wrong place: someone w
 
 React gives you two instruments and they answer different questions. The **React DevTools Profiler** records commits: how many there were, how long each took, which components were inside, and — if you enabled it before recording — why each one re-rendered. **React Performance Tracks** `[19.2]` put React's own scheduling and component work directly onto the Chrome DevTools performance timeline, beside the long tasks, layout, style recalculation and paint that the Profiler cannot see. The Profiler tells you which component was slow. The tracks tell you what else the browser was doing while it was slow, and whether the work was blocking input.
 
-Underneath both is a distinction that decides which fix is even applicable. A janky interaction is one of exactly three things: **too many renders** (60 commits where 2 were needed), **one expensive render** (a single component doing 34 ms of work in its body), or **an expensive commit** (React mutating 4,000 DOM nodes and running layout effects across them). Memoization only addresses the first. Applied to the second it changes nothing; applied to the third it makes the profile worse by adding comparison cost to a phase that was never the bottleneck. Conflating the three is the most common reason a performance pass produces no measurable win.
+Underneath both is a distinction that decides which fix is even applicable. A janky interaction is one of exactly three things: **too many renders** (60 commits where 2 were needed), **one expensive render** (a single component doing 34 ms of work in its body), or **an expensive commit** (React mutating 4,000 DOM nodes and running layout effects across them). `React.memo` only addresses the first. Applied to the second it changes nothing, because there the computation itself needs a `useMemo`, a split or a move; applied to the third it makes the profile worse by adding comparison cost to a phase that was never the bottleneck. Conflating the three is the most common reason a performance pass produces no measurable win.
 
 This module is deliberately placed **before** [The React Compiler](../the_react_compiler/the_react_compiler.md), and that ordering is the point. React Compiler 1.0 (stable 2025-10-07) auto-memoizes most of what people used to write by hand, which means manual `useMemo`, `useCallback` and `React.memo` are now escape hatches rather than the default technique. But "the compiler helped" is a claim, and `"use no memo"` is a decision to opt a component out of it — both require the measurement taught here. Learn the instruments first, then the tool whose effect you must verify with them.
 
@@ -20,11 +20,11 @@ Scope boundaries: [Fiber and Reconciliation](../fiber_and_reconciliation/fiber_a
 
 > **One-line analogy**: profiling React is triage, not surgery. Before you can treat the patient you must know whether they are bleeding from one wound or a hundred scratches — and the treatments are opposites.
 
-**Mental model**: hold two numbers in your head for every interaction — **how many commits** it produced and **how long the longest one took**. A dropdown filter that produces 47 commits of 3 ms each has a re-render problem worth 141 ms. A dropdown filter that produces 1 commit of 280 ms has a single expensive component and memoizing its siblings will do nothing. Same total jank, same user complaint, completely different fix. Every profiling session starts by reading those two numbers off the Profiler's commit bar chart.
+**Mental model**: hold two numbers in your head for every interaction — **how many commits** it produced and **how long the longest one took**. A dropdown filter that produces 47 commits of 3 ms each has a re-render problem worth 141 ms. A dropdown filter that produces 1 commit of 280 ms has a single expensive component and memoizing its siblings will do nothing. Same user complaint, completely different fix. Every profiling session starts by reading those two numbers off the Profiler's commit bar chart.
 
 **Why it matters**: the cost lands on **INP**, whose good threshold is under 200 ms at p75 — and INP measures from the input event all the way to the next paint, so React's render and commit are inside it by construction. A 300 ms synchronous commit is also a single long task, which means every keystroke, click and scroll arriving during it waits. Users do not report "excessive re-renders"; they report that typing feels sticky and the button did not respond, which are the same thing viewed from outside the runtime.
 
-**Key insight**: **memoization does not make anything faster — it makes work not happen.** That is why it is useless against a slow render (the work still happens, once) and counterproductive against a fast one (you added a comparison and a cache entry to skip 0.2 ms). The question is never "should I memoize this?" but "what is the measured cost, and which of the three shapes does it have?"
+**Key insight**: **memoization does not make anything faster — it makes work not happen.** That is why `React.memo` is useless against a slow render (the component's own work still happens) and counterproductive against a fast one (you added a comparison and a cache entry to skip 0.2 ms). The question is never "should I memoize this?" but "what is the measured cost, and which of the three shapes does it have?"
 
 ---
 
@@ -36,7 +36,7 @@ Scope boundaries: [Fiber and Reconciliation](../fiber_and_reconciliation/fiber_a
 - **Manual memoization is an escape hatch in 2026.** React Compiler 1.0 places most of it automatically. Reach for `React.memo` when the compiler bailed out, when a boundary is measured hot, or when you ship a library that cannot assume its consumers compile.
 - **`React.memo` compares props shallowly and knows nothing about context.** A new object, a new array or an inline arrow defeats it, and a context value change reaches consumers regardless.
 - **Rendering less beats rendering faster.** Windowing 8,000 rows down to the 22 on screen is a 360x reduction in commit work that no memoization strategy approaches.
-- **Not rendering at all beats both, when the state must survive.** `<Activity>` `[19.2]` keeps a hidden subtree's state without paying its render cost.
+- **Hiding beats unmounting, when the state must survive.** `<Activity>` `[19.2]` keeps a hidden subtree's state, unmounts its effects, and renders its updates only after everything visible.
 - **The number that matters is the user-visible one.** Component self time is a diagnostic; INP under 200 ms at p75 is the goal.
 
 ---
@@ -68,7 +68,7 @@ Scope boundaries: [Fiber and Reconciliation](../fiber_and_reconciliation/fiber_a
 | `React.memo(Child)` | Child re-rendering when props are shallow-equal | Child re-rendering from its own state, or from a context it consumes | A new object, array, or inline arrow prop |
 | `useMemo(fn, deps)` | Re-running a computation in the same component | The component re-rendering at all | A dependency whose identity changes every render |
 | `useCallback(fn, deps)` | A function prop's identity changing | Anything, on its own — it only matters paired with `memo` or a dependency array | Capturing a value that legitimately changes |
-| `<Activity mode="hidden">` `[19.2]` | Rendering and effects for an off-screen subtree | Its state being retained — that is the feature | Nothing; it is not a props comparison |
+| `<Activity mode="hidden">` `[19.2]` | Effects, and rendering at normal priority, for an off-screen subtree | Its state being retained — that is the feature | Nothing; it is not a props comparison |
 | Windowing | Rendering rows outside the viewport | The cost of the rows that are visible | Rows with variable height and no measurement strategy |
 
 ### 4.4 Choosing a fix, in order of preference
@@ -172,7 +172,7 @@ flowchart LR
     V2 --> V3(["return costs<br/>one re-render"]):::costC
 ```
 
-Both paths stop paying render cost while hidden. Only the lower one keeps the state, and it pays for that in retained memory — roughly 4 MB per hidden tab in a measured dashboard with three heavy panels.
+Neither path makes the visible UI wait for the hidden tab. Only the lower one keeps the state, and it pays for that in retained memory — roughly 4 MB per hidden tab in a measured dashboard with three heavy panels.
 
 ### The lazy-import waterfall
 
@@ -440,7 +440,7 @@ function Tabs({ active }: { active: TabId }) {
   return (
     <>
       <Activity mode={active === "orders" ? "visible" : "hidden"}>
-        <OrdersPanel />        {/* state kept, effects torn down, not rendered while hidden */}
+        <OrdersPanel />        {/* state kept, effects torn down, updates rendered last */}
       </Activity>
       <Activity mode={active === "reports" ? "visible" : "hidden"}>
         <ReportsPanel />
@@ -551,7 +551,7 @@ onINP(({ value, attribution }) => {
 
 Read the split before optimizing. A high `inputDelay` with low `processingDuration` means the culprit is another task entirely — often a third-party script or a `JSON.parse` of a large payload — and no amount of component memoization will move it.
 
-**Client hydration is a render cost that lands on INP, not LCP.** Server-rendered HTML paints early, so LCP looks good, and then React walks the entire tree attaching event listeners. Until a subtree is hydrated its buttons do nothing. On a 1,400-component page, client hydration measured 480 ms on a mid-range Android device — a full 480 ms window in which the page looks interactive and is not, and any click in it records an INP of at least that. The React-level levers are shipping less client JavaScript (Server Components), splitting client hydration into more Suspense boundaries so selective hydration can prioritize the subtree the user touched, and not hydrating static content at all. [Rendering Strategies, Hydration and SEO](../rendering_strategies_hydration_and_seo/rendering_strategies_hydration_and_seo.md) owns the strategy comparison.
+**Client hydration is a render cost that lands on INP, not LCP.** Server-rendered HTML paints early, so LCP looks good, and then React walks the entire tree attaching event listeners. Until a subtree is hydrated its buttons do nothing. On a 1,400-component page, client hydration measured 480 ms on a mid-range Android device — a full 480 ms window in which the page looks interactive and is not, and a click near its start waits for almost all of it. The React-level levers are shipping less client JavaScript (Server Components), splitting client hydration into more Suspense boundaries so selective hydration can prioritize the subtree the user touched, and not hydrating static content at all. [Rendering Strategies, Hydration and SEO](../rendering_strategies_hydration_and_seo/rendering_strategies_hydration_and_seo.md) owns the strategy comparison.
 
 ---
 

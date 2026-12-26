@@ -916,11 +916,8 @@ renameExport("packages/money/src/convert.ts", "toCents", "toMinorUnits");
 for (const ref of convertFn.findReferencesAsNodes()) {
   const call = ref.getParentIfKind(SyntaxKind.CallExpression);
   if (!call || call.getArguments().length !== 1) continue;
-  const scope = call.getFirstAncestorByKind(SyntaxKind.FunctionDeclaration) ?? call.getSourceFile();
-  const currency = scope.getDescendantsOfKind(SyntaxKind.Identifier).find(
-    (id) => id.getText() === "currency" && id.getType().getText(id) === "CurrencyCode",
-  );
-  if (currency) call.addArgument("currency");
+  const currency = call.getSymbolsInScope(SymbolFlags.Variable).find((s) => s.getName() === "currency");
+  if (currency?.getTypeAtLocation(call).getText(call) === "CurrencyCode") call.addArgument("currency");
   else worklist.push(`${ref.getSourceFile().getFilePath()}:${ref.getStartLineNumber()}`);
 }
 ```

@@ -71,7 +71,7 @@ So the practical consequence of the retirement is that a very large share of Kub
 
 Apache 2.0, no relicensing event, no BSL, no open-core split. CNCF **graduated** since November 2018, with maintainers spread across Google, Lyft, Tetrate, Bloomberg, IBM and others — a genuinely multi-vendor project rather than one company's open-source arm, which matters when you are betting a traffic layer on it for a decade.
 
-The release cadence is unusually strict and worth internalizing for planning: a minor release **every quarter on the 15th**, an extended maintenance window of roughly **12 months** per line, and a documented deprecation policy where a field is announced deprecated in release N, runtime-guarded off in N+1, and removed in N+2. `[1.39]` is a live example: `enforce_rsa_key_usage` is deprecated and ignored, with RSA key-usage validation now mandatory.
+The release cadence is unusually strict and worth internalizing for planning: a minor release **every quarter, scheduled for the 15th** (1.40.0 came out on October 13, 2026), an extended maintenance window of roughly **12 months** per line, and a documented deprecation policy where a field is announced deprecated in release N, runtime-guarded off in N+1, and removed in N+2. `[1.39]` is a live example: `enforce_rsa_key_usage` is deprecated and ignored, with RSA key-usage validation now mandatory.
 
 For writing Proxy-Wasm filters and dynamic modules in Rust, see [WebAssembly and WASI from Rust](../../rust/webassembly_and_wasi/webassembly_and_wasi.md) in `rust/`.
 
@@ -129,7 +129,7 @@ If you can restate that sentence and derive those four consequences, you will fi
 - **One binary, many placements.** Edge, sidecar, per-node, egress, middle proxy, mobile — the "universal data plane" claim. What it buys is not code reuse; it is that your incident vocabulary does not change when the traffic moves from the edge to the mesh.
 - **Observability is an output of the request path, not an add-on.** Stats, access logs and spans are emitted by the same filter chain that routes, so they can name internal state (`UO`, `URX`, `DPE`) that no external observer could infer.
 - **Transparent to the application, L7-aware regardless.** Getting traffic into Envoy — iptables REDIRECT, eBPF, a Service VIP, an explicit proxy setting — is somebody else's job. Parsing and deciding is Envoy's.
-- **No locks on the request path.** Worker threads share nothing mutable. Configuration reaches them through thread-local slot updates posted from the main thread, which is why per-worker state (connection pools, local rate-limit buckets) is a recurring source of surprise (§5.3, §6.14, §6.20).
+- **No locks on the request path.** Worker threads share almost no mutable state. Configuration reaches them through thread-local slot updates posted from the main thread, and connection pools are per worker. The exceptions are atomic counters for the whole process: circuit-breaker counts and local rate-limit buckets (§5.3, §6.14, §6.20).
 
 ---
 ## 4. Types / Architectures / Strategies
@@ -401,20 +401,20 @@ This is the page's thesis in one picture. The left column is where the products 
       |  (own fd)     |   |  (own fd)     |       |  (own fd)     |   |  (own fd)     |  the kernel
       +---------------+   +---------------+       +---------------+   +---------------+  balances
       | conn pools    |   | conn pools    |       | conn pools    |   | conn pools    |  PER WORKER
-      | local rl bkts |   | local rl bkts |       | local rl bkts |   | local rl bkts |  PER WORKER
       | cluster view  |   | cluster view  |       | cluster view  |   | cluster view  |  TLS copy
       +---------------+   +---------------+       +---------------+   +---------------+
 
   a connection is assigned to ONE worker at accept() and stays there for its whole life
-  no locks on the request path -- workers share nothing mutable
+  no locks on the request path -- workers share only atomic counters:
+  circuit-breaker counts and local rate-limit buckets, one set per PROCESS
 
   arithmetic that follows:
-      local_rate_limit 100 rps  x  --concurrency 8   ->  ~800 rps admitted
-      max_connections  1024     x  --concurrency 8   ->  8192 upstream conns possible
+      local_rate_limit 100 rps  x  8 proxies         ->  ~800 rps admitted by the fleet
+      max_connections  1024     x  8 proxies         ->  8192 upstream conns possible
       1 hot HTTP/2 connection   ->  1 busy worker, N-1 idle, and NO rebalancing
 ```
 
-Three operational facts fall out of this picture, and all three are §10 war stories. Anything counted "per cluster" is really counted per worker; a single very hot downstream connection pins one core with no way to spread it; and `--concurrency` is therefore not a pure throughput knob, it is a multiplier on several limits you thought were absolute.
+Three operational facts fall out of this picture, and all three are §10 war stories. Anything counted "per cluster" is really counted per Envoy process; a single very hot downstream connection pins one core with no way to spread it; and the number of proxies, not `--concurrency`, is the multiplier on limits you thought were absolute. `--concurrency` multiplies only the connection pools.
 
 ### 5.4 xDS dependency order, and the blackhole separate streams produce
 
@@ -468,7 +468,7 @@ Read the dotted arrows: both are the same failure. On **separate SotW streams th
   |
   arithmetic that bites:
       route timeout 15 s   with per_try_timeout 10 s and num_retries 3
-      -> attempt 1 runs 10 s, attempt 2 is cut off at 15 s: you get 1.5 attempts, not 3
+      -> attempt 1 runs 10 s, attempt 2 is cut off at 15 s: you get 1.5 attempts, not 4
       -> per_try_timeout x (num_retries + 1) must fit INSIDE the route timeout, plus backoff
 ```
 
@@ -901,7 +901,7 @@ health_checks:
   healthy_threshold: 2            # required -- consecutive successes before HEALTHY again
   initial_jitter: 1s              # spread the first check across the fleet
   interval_jitter_percent: 10     # keep checks from synchronizing into a thundering herd
-  no_traffic_interval: 60s        # slower polling for a cluster receiving no requests
+  no_traffic_interval: 60s        # slower polling for a cluster that never had a request
   reuse_connection: true
   always_log_health_check_failures: true
   event_log_path: /dev/stdout     # a dedicated log of every health transition
@@ -913,9 +913,9 @@ health_checks:
 
 The checker families are `http_health_check`, `tcp_health_check` (send bytes, expect bytes — a plain connect if both are empty), `grpc_health_check` (the standard `grpc.health.v1.Health` service), and `custom_health_check` for extensions such as Redis.
 
-**The detection floor is `interval x unhealthy_threshold`.** At 5s and 3 that is 15 seconds during which a dead host keeps receiving its share of traffic. Lowering the interval is almost always a better lever than lowering the threshold, because a threshold of 1 turns a single GC pause into an ejection. The full arithmetic, including how many requests are lost during detection, is worked in [`hld/load_balancing`](../../hld/load_balancing/load_balancing.md) — this module owns the fields, that one owns the sizing.
+**Detection takes between `interval x (unhealthy_threshold - 1)` and `interval x unhealthy_threshold`, plus `unhealthy_threshold x timeout` when the host hangs, because the next interval starts only after the timeout.** At 5s and 3 that is 10 to 15 seconds for a refused connection, and 13 to 18 seconds for a host that hangs with a 1s timeout. A dead host keeps receiving its share of traffic all that time, and the spread depends on how soon the first check comes after the failure. Lowering the interval is almost always a better lever than lowering the threshold, because a threshold of 1 turns a single GC pause into an ejection. The full arithmetic, including how many requests are lost during detection, is worked in [`hld/load_balancing`](../../hld/load_balancing/load_balancing.md) — this module owns the fields, that one owns the sizing.
 
-`no_traffic_interval` (**60s**) is a nice detail: a cluster receiving no real requests is checked ten times less often, so a large mesh with hundreds of mostly-idle clusters does not spend its life health checking.
+`no_traffic_interval` (**60s**) is a nice detail: a cluster that has never had a request is checked once a minute, twelve times less often than at the 5s interval above, so a large mesh with hundreds of unused clusters does not spend its life health checking. The first request switches the cluster to the normal interval for good.
 
 ### 6.10 Outlier detection, and the `enforcing_*` trap
 
@@ -952,7 +952,7 @@ outlier_detection:
 
 **The success-rate detector has a two-part volume gate.** It compares each host's success rate against the fleet mean, but only if at least `success_rate_minimum_hosts` (**5**) hosts each received at least `success_rate_request_volume` (**100**) requests in the interval. A three-replica deployment, or a ten-replica deployment at low traffic, will never trigger it — again silently.
 
-**`max_ejection_percent` is 10 in raw Envoy.** The 50 that appears in Istio examples is an *authored value in that example*, not a default. At 10, a deploy that made half your pods bad leaves five of ten bad pods serving, because Envoy refuses to eject more than 10% of the cluster. Raising it is usually right; leaving it at 10 while believing it is 50 is how a half-bad deploy stays half-bad (§10 pitfall 3).
+**`max_ejection_percent` is 10 in raw Envoy.** The 50 that appears in Istio examples is an *authored value in that example*, not a default. At 10, a deploy that made five of your ten pods bad leaves four of the bad ones serving, because Envoy refuses to eject more than 10% of the cluster. Raising it is usually right; leaving it at 10 while believing it is 50 is how a half-bad deploy stays half-bad (§10 pitfall 3).
 
 **`split_external_local_origin_errors`** decides whether Envoy's own connection failures and timeouts (local origin) are counted as 5xx alongside upstream-returned 5xx. Left `false`, a network problem and an application bug are indistinguishable to the detector. Set `true` and you get separate `consecutive_local_origin_failure` and `local_origin_success_rate` detectors, which is what you want in a mesh where the two have completely different remediations.
 
@@ -1026,7 +1026,7 @@ circuit_breakers:
       min_retry_concurrency: 3           # but always allow at least 3
 ```
 
-`max_retries` is a fixed number that is either too small under load or too large under failure. A budget is a *ratio*: retries may consume at most 20% of the concurrency the cluster is already handling, with a floor of 3 so a low-traffic service can still retry at all. When an upstream fails wholesale, the budget caps amplification at 1.2x instead of letting a 3x retry multiplier turn a partial outage into a total one (§12 Q9).
+`max_retries` is a fixed number that is either too small under load or too large under failure. A budget is a *ratio*: retries may consume at most 20% of the concurrency the cluster is already handling, with a floor of 3 so a low-traffic service can still retry at all. When an upstream fails wholesale, the budget keeps amplification near 1.2x instead of letting `num_retries: 3` send four times the load and turn a partial outage into a total one (§12 Q9). Below about 15 active requests the floor of 3 decides, and the ratio is higher: 5 active requests may get 3 retries.
 
 **Hedging** (`hedge_on_per_try_timeout: true`) sends a *second* attempt when the first exceeds `per_try_timeout`, without cancelling the first, and takes whichever responds. It converts tail latency into extra load — which is exactly the wrong trade when the tail is caused by the dependency being overloaded, and exactly the right one when it is caused by an occasional unlucky host. Hedge only where you have measured that the slow tail is per-host, and never without a budget.
 
@@ -1049,7 +1049,7 @@ circuit_breakers:
 | `drain_timeout` | HCM | **5s** | After a GOAWAY, how long before forcing the connection closed |
 | `delayed_close_timeout` | HCM | **1000 ms** | Lingering close, so the client reliably reads the response before RST |
 
-**The interaction rule that matters more than any single value:** the route `timeout` is a **total** budget spanning all attempts, and it does **not** grow with `num_retries`. Set `per_try_timeout: 10s`, `num_retries: 3` and leave the route timeout at its default 15s, and the second attempt is cut off five seconds in. You configured three attempts and bought one and a half.
+**The interaction rule that matters more than any single value:** the route `timeout` is a **total** budget spanning all attempts, and it does **not** grow with `num_retries`. Set `per_try_timeout: 10s`, `num_retries: 3` and leave the route timeout at its default 15s, and the second attempt is cut off five seconds in. You configured four attempts (one plus three retries) and bought one and a half.
 
 A workable sizing recipe: pick the per-attempt budget from the upstream's p99, multiply by `num_retries + 1`, add the backoff you expect (`base_interval` doubling up to `max_interval`), and set the route timeout above that — then set the client's own timeout above *that*. Every layer's timeout should be strictly larger than the layer beneath it, or the inner layer's retries never get to happen.
 
@@ -1057,7 +1057,7 @@ The other one people miss: **`request_headers_timeout` is disabled by default**,
 
 ### 6.14 Connection pools and protocol normalisation
 
-**Pool identity is `(cluster, priority, protocol, socket options, transport socket) per worker thread.`** The per-worker part is the surprising half: a "per-cluster" connection limit is really per worker, so `--concurrency 8` multiplies it by eight (§5.3).
+**Pool identity is `(cluster, priority, protocol, socket options, transport socket) per worker thread.`** The per-worker part is the surprising half: with `--concurrency 8` a proxy holds up to eight pools for one upstream host, so it opens more connections and reuses each one less. `max_connections` does not multiply: the workers share one count per process (§5.3). Only the guarantee of one connection per host and pool can take the total above it.
 
 | Pool | Key settings | Behaviour |
 |---|---|---|
@@ -1277,7 +1277,7 @@ filter_enabled:  { default_value: { numerator: 100, denominator: HUNDRED }}
 filter_enforced: { default_value: { numerator: 100, denominator: HUNDRED }}
 ```
 
-**The bucket is per worker thread.** With `--concurrency 8`, a configured 100 rps admits roughly 800 rps, because eight independent buckets each grant 100. There is a `local_cluster_rate_limit` variant that divides the budget across the members of a local cluster, but the default behaviour is the one that surprises people, and it is §10 pitfall 4 and §12 Q5.
+**The bucket is per Envoy process.** All workers share it, so `--concurrency` does not change it, but eight gateway replicas with a configured 100 rps admit roughly 800 rps, because eight independent buckets each grant 100. `local_cluster_rate_limit` divides the budget across the members of a local cluster. `local_rate_limit_per_downstream_connection: true` goes the other way and gives each connection its own bucket. The default is the one that surprises people, and it is §10 pitfall 4 and §12 Q5.
 
 **Global rate limiting** delegates the decision to an external service over gRPC, so the quota is shared across every proxy:
 
@@ -1742,9 +1742,9 @@ The DIY option deserves a fair hearing rather than a reflex dismissal. If your r
 1. **The 15-second wall.** A reporting endpoint that legitimately takes 40 seconds starts returning 503 `UT` at exactly fifteen seconds after a migration onto a gateway. Nobody looks at the timeout because **no configuration file anywhere says 15** — it is the route `timeout` default. **Fix:** set the route timeout explicitly on every route, including the ones where the default is fine, so the value is visible in review.
 2. **Outlier detection that ejects nothing.** A team configures `consecutive_gateway_failure` and `failure_percentage_threshold`, watches `ejections_detected_total` climb during an incident, and never sees a single ejection. `enforcing_consecutive_gateway_failure` and `enforcing_failure_percentage` both default to **0**. **Fix:** set every `enforcing_*` you rely on to 100, and alert on the gap between `ejections_detected_total` and `ejections_enforced_total`.
 3. **`max_ejection_percent` left at 10.** A bad deploy makes half the pods return 500s. Outlier detection works perfectly and ejects exactly one pod in ten, because raw Envoy caps ejections at **10%** — the 50 people remember is from an Istio example. **Fix:** set it deliberately, usually 30–50, and understand that the cap exists to stop you ejecting your way into panic mode.
-4. **The rate limit that is eight times too high.** A local rate limit of 100 rps admits roughly 800. The token bucket is **per worker thread** and `--concurrency` was 8. **Fix:** divide by concurrency, or use the global rate-limit service when the number has to be exact.
+4. **The rate limit that is eight times too high.** A local rate limit of 100 rps admits roughly 800. The token bucket is **per Envoy process** and the gateway ran 8 replicas. **Fix:** divide by the replica count with `local_cluster_rate_limit`, or use the global rate-limit service when the number has to be exact.
 5. **Circuit breakers that do not add up.** `max_pending_requests: 1024` on a service that fell over at 4,000 concurrent requests. There were 40 sidecars, each with its own uncoordinated 1,024. **Fix:** size limits as `total ÷ number of proxies`, and re-derive them when the fleet autoscales — or move admission control to a global rate limiter that actually shares state.
-6. **Retries that finished the outage off.** An upstream degrades, `retry_on: 5xx` with `num_retries: 3` triples its load, and a partial outage becomes total. Worse, `5xx` was retrying non-idempotent `POST`s and a customer was charged twice. **Fix:** a `retry_budget` (20% / min 3), and `retry_on` narrowed to `connect-failure,reset,refused-stream` on anything not provably idempotent.
+6. **Retries that finished the outage off.** An upstream degrades, `retry_on: 5xx` with `num_retries: 3` sends up to four times the load, and a partial outage becomes total. Worse, `5xx` was retrying non-idempotent `POST`s and a customer was charged twice. **Fix:** a `retry_budget` (20% / min 3), and `retry_on` narrowed to `connect-failure,reset,refused-stream` on anything not provably idempotent.
 7. **Stats cardinality OOM.** Per-endpoint histograms across a 5,000-endpoint cluster; the proxy is OOM-killed under memory pressure that has nothing to do with traffic. **Fix:** a `stats_matcher` in the bootstrap from day one, plus an overload manager whose `max_heap_size_bytes` matches the container limit.
 8. **The admin interface on `0.0.0.0`.** Someone binds admin to all interfaces to scrape stats from outside the pod. The admin listener has **no authentication**, and `/quitquitquit` is one unauthenticated POST away — as is a full `/config_dump`. **Fix:** bind to `127.0.0.1` or a Unix socket; expose stats through a separate, filtered listener.
 9. **Everyone shares one client IP.** `use_remote_address` was left `false`, so Envoy trusted the incoming XFF. Every rate limit keyed on client IP collapsed onto the upstream load balancer's address, and one noisy tenant throttled the entire platform. **Fix:** `use_remote_address: true` with a correct `xff_num_trusted_hops`, and verify the access log shows real client IPs before you trust any IP-keyed policy.
@@ -1761,7 +1761,7 @@ The DIY option deserves a fair hearing rather than a reflex dismissal. If your r
 
 ### 11.1 Envoy itself
 
-- **Core:** **Envoy** — the Apache 2.0, CNCF-graduated L3/L4/L7 proxy, at 1.40.0, shipping quarterly on the 15th with roughly twelve months of support per line.
+- **Core:** **Envoy** — the Apache 2.0, CNCF-graduated L3/L4/L7 proxy, at 1.40.0, shipping quarterly around the 15th with roughly twelve months of support per line.
 - **The configuration protocol:** **xDS** — the gRPC streaming APIs (LDS, RDS, CDS, EDS, SDS, plus SRDS, VHDS, ECDS, RTDS, LEDS) that carry every listener, route, cluster, endpoint and secret to the proxy, now specified independently under `cncf/xds` and consumed by non-Envoy clients.
 - **Embedded form:** **Envoy Mobile** — the same core compiled into an iOS and Android client library so a phone gets the same retries, mTLS and stats as a server; the standalone repo folded into `envoyproxy/envoy` under `/mobile`.
 - **Transport:** **gRPC** — every xDS stream, ext_authz call, ext_proc session and rate-limit query is gRPC, so anything between Envoy and its control plane must tolerate very long-lived streams.
@@ -1814,7 +1814,7 @@ Envoy's `circuit_breakers` are resource limits, not a failure-rate state machine
 
 **Q: A request fails with a 503 and the access log shows UO — what happened, and what do you change?**
 **Short:** UO means your own circuit-breaker ceiling rejected the request, so the fix is the cluster's limits or its capacity, not the upstream's health.
-`UO` is upstream overflow: one of the cluster's circuit-breaker thresholds — usually `max_pending_requests` or `max_requests` — was already at its limit, so Envoy refused the request without ever contacting the upstream. The upstream may be entirely healthy, which is exactly why a bare 503 is not a diagnosis and the response flag is. Check `cluster.<name>.upstream_rq_pending_overflow` and, if you enabled `track_remaining`, the `remaining_*` gauges to see how close you run normally. Then either raise the ceiling deliberately, remembering it is per proxy and per worker so N proxies multiply it, or accept it as working load shedding and add capacity upstream.
+`UO` is upstream overflow: one of the cluster's circuit-breaker thresholds — usually `max_pending_requests` or `max_requests` — was already at its limit, so Envoy refused the request without ever contacting the upstream. The upstream may be entirely healthy, which is exactly why a bare 503 is not a diagnosis and the response flag is. Check `cluster.<name>.upstream_rq_pending_overflow` and, if you enabled `track_remaining`, the `remaining_*` gauges to see how close you run normally. Then either raise the ceiling deliberately, remembering it is per proxy so N proxies multiply it, or accept it as working load shedding and add capacity upstream.
 
 **Q: You configured outlier detection and nothing has ever been ejected — why?**
 **Short:** Each detector is gated by an enforcing_ percentage, and enforcing_consecutive_gateway_failure, enforcing_failure_percentage and its local-origin twin all default to zero.
@@ -1824,13 +1824,13 @@ Every outlier detector has a companion `enforcing_*` field that is the probabili
 **Short:** The route timeout, which defaults to 15 seconds and is a total budget across all retries rather than a per-attempt one.
 The route-level `timeout` defaults to **15 seconds**, and because no config file states it, nobody looks there. It is also a **total** budget spanning every retry, not a per-attempt limit, so `per_try_timeout: 10s` with `num_retries: 3` gets you one and a half attempts before the total budget expires. The ones worth setting explicitly are the route `timeout`, `per_try_timeout`, the cluster's `connect_timeout` (which has no default at all and is required), `request_headers_timeout` on any internet-facing listener as a slowloris control, and `max_stream_duration` where you need an absolute cap. Size them so each outer layer is strictly larger than the inner one plus its retries and backoff, or the inner retries never happen.
 
-**Q: You set a local rate limit of 100 rps and it is admitting roughly 800 — why?**
-**Short:** The local rate limit's token bucket is per worker thread, so the effective limit is the configured value multiplied by the concurrency setting.
-Envoy's worker threads share nothing mutable on the request path, and the local rate limit filter's token bucket is one of the things they each get their own copy of. At `--concurrency 8` you have eight independent buckets of 100 tokens, so the proxy admits roughly 800 rps. It is not a bug, it is the no-locks-on-the-request-path design showing through. The fixes are to divide the configured value by the worker count, to use the `local_cluster_rate_limit` variant that shares a budget across a local cluster's members, or — when the number must actually be exact and shared across proxies — to use the global rate-limit service, where the counter lives in Redis behind a gRPC call.
+**Q: You set a local rate limit of 100 rps on a gateway with eight replicas and it is admitting roughly 800 — why?**
+**Short:** The local rate limit's token bucket belongs to one Envoy process, so the effective limit is the configured value multiplied by the number of proxies.
+Local means that no proxy asks another one. All worker threads of one Envoy share its token bucket, so `--concurrency` does not matter, but eight replicas hold eight independent buckets of 100 tokens, and the fleet admits roughly 800 rps. It is not a bug, it is the price of a decision without a network call. The fixes are to divide the configured value by the replica count, to use the `local_cluster_rate_limit` variant that shares a budget across a local cluster's members, or — when the number must actually be exact and shared across proxies — to use the global rate-limit service, where the counter lives in Redis behind a gRPC call.
 
 **Q: Your circuit breaker is set to 1,024 pending requests but the upstream sees far more — why?**
 **Short:** Circuit-breaker limits are per Envoy instance with no coordination, so forty sidecars each allowing 1,024 permit forty thousand.
-There is no shared state between proxies. Each Envoy independently counts its own pending requests against its own threshold, so the fleet-wide ceiling is `limit x number of proxies`, and in a mesh that count changes every time something autoscales. The same multiplication applies per worker thread inside each proxy for anything pool-shaped. Size the limit as the total you want divided by the number of proxies you expect, re-derive it when the fleet size changes materially, and when the number genuinely has to be exact, move admission control to a global rate limiter that shares a counter rather than to a circuit breaker that cannot.
+There is no shared state between proxies. Each Envoy independently counts its own pending requests against its own threshold, so the fleet-wide ceiling is `limit x number of proxies`, and in a mesh that count changes every time something autoscales. The worker threads inside one proxy do share the count, so `--concurrency` adds no further factor. Size the limit as the total you want divided by the number of proxies you expect, re-derive it when the fleet size changes materially, and when the number genuinely has to be exact, move admission control to a global rate limiter that shares a counter rather than to a circuit breaker that cannot.
 
 **Q: Envoy is routing to a host the dashboard shows as unhealthy — what is panic mode and why is this correct?**
 **Short:** Once fewer than healthy_panic_threshold percent of a cluster is healthy, default 50, Envoy ignores health status entirely and load-balances across every host.
@@ -1842,7 +1842,7 @@ Panic mode is a deliberate last-resort override. The reasoning is that if 60% of
 
 **Q: Your retries turned a partial outage into a total one — what is a retry budget and what are its defaults?**
 **Short:** A retry budget caps retries as a percentage of active requests rather than a fixed count, defaulting to 20 percent with a floor of three concurrent retries.
-`max_retries` is a fixed concurrency number, which is either too small under normal load or catastrophic during an outage: with `num_retries: 3`, an upstream that starts failing everything suddenly receives up to four times its normal load at the exact moment it can least handle it. A retry budget, configured as `retry_budget` inside the cluster's circuit breakers, instead limits retries to `budget_percent` of the active request count — **20% by default** — with `min_retry_concurrency` (**3**) as a floor so low-traffic services can still retry. That caps amplification at about 1.2x regardless of how bad things get. Pair it with a narrow `retry_on` (`connect-failure`, `reset`, `refused-stream` are the provably safe ones) because `5xx` will cheerfully retry a non-idempotent POST.
+`max_retries` is a fixed concurrency number, which is either too small under normal load or catastrophic during an outage: with `num_retries: 3`, an upstream that starts failing everything suddenly receives up to four times its normal load at the exact moment it can least handle it. A retry budget, configured as `retry_budget` inside the cluster's circuit breakers, instead limits retries to `budget_percent` of the active request count — **20% by default** — with `min_retry_concurrency` (**3**) as a floor so low-traffic services can still retry. That keeps amplification near 1.2x however bad things get, once the cluster has more than about 15 active requests; below that the floor of 3 decides. Pair it with a narrow `retry_on` (`connect-failure`, `reset`, `refused-stream` are the provably safe ones) because `5xx` will cheerfully retry a non-idempotent POST.
 
 **Q: Your Envoy is using several gigabytes of RAM with only 200 clusters — where did it go?**
 **Short:** Almost always stats cardinality: per-endpoint stats and histograms multiply by cluster count, endpoint count and worker count.
@@ -1878,11 +1878,11 @@ A network filter operates on the L4 byte stream of a chosen filter chain: it see
 
 **Q: Describe Envoy's threading model, and why a single hot connection cannot be rebalanced onto an idle worker.**
 **Short:** A main thread handles xDS and admin while N workers each run an event loop, and a connection is bound to one worker at accept and stays there for life.
-The main thread owns xDS streams, configuration parsing, the admin interface and health-check timers, and pushes new configuration to workers through thread-local slot updates. Each worker runs its own event loop and, with `SO_REUSEPORT`, its own copy of the listening socket, so the kernel spreads incoming connections across them. Nothing mutable is shared on the request path, which is why there are no locks — and why a connection assigned at `accept()` stays on that worker for its entire life. One HTTP/2 connection carrying thousands of multiplexed streams therefore pins exactly one core while the others idle, and no amount of tuning moves it. The mitigations are upstream: `max_connection_duration` or `max_requests_per_connection` to force periodic reconnection, or more client connections. The same per-worker structure is why connection pools and local rate-limit buckets multiply by concurrency.
+The main thread owns xDS streams, configuration parsing, the admin interface and health-check timers, and pushes new configuration to workers through thread-local slot updates. Each worker runs its own event loop and, with `SO_REUSEPORT`, its own copy of the listening socket, so the kernel spreads incoming connections across them. Workers share only a few atomic counters on the request path, which is why there are no locks — and why a connection assigned at `accept()` stays on that worker for its entire life. One HTTP/2 connection carrying thousands of multiplexed streams therefore pins exactly one core while the others idle, and no amount of tuning moves it. The mitigations are upstream: `max_connection_duration` or `max_requests_per_connection` to force periodic reconnection, or more client connections. The same per-worker structure is why connection pools multiply by concurrency; local rate-limit buckets and circuit-breaker counts do not, because all workers of a process share them.
 
 **Q: What is the difference between active health checking and outlier detection, and why run both?**
 **Short:** Active health checking sends synthetic probes on a fixed interval, while outlier detection judges hosts by the real responses they are already producing.
-An active health check is Envoy's own request to `/healthz` every `interval`, marking a host unhealthy after `unhealthy_threshold` consecutive failures — so detection has a floor of `interval x threshold`, and the probe is a different request from the ones users send. That is the gap: a backend can answer `/healthz` in two milliseconds while returning 503s to real traffic, and between probes Envoy has no opinion at all. Outlier detection closes both gaps by counting real responses and ejecting a host temporarily for `base_ejection_time`, escalating with repeat offences up to `max_ejection_time`. Run both because they fail differently: active checks catch a host that is down but idle, passive ejection catches one that is up but wrong. Then remember that ejections count toward the healthy fraction driving panic mode, so aggressive ejection can trigger the very mode that ignores it.
+An active health check is Envoy's own request to `/healthz` every `interval`, marking a host unhealthy after `unhealthy_threshold` consecutive failures — so detection takes up to `interval x threshold`, plus one `timeout` per check when the host hangs, and the probe is a different request from the ones users send. That is the gap: a backend can answer `/healthz` in two milliseconds while returning 503s to real traffic, and between probes Envoy has no opinion at all. Outlier detection closes both gaps by counting real responses and ejecting a host temporarily for `base_ejection_time`, escalating with repeat offences up to `max_ejection_time`. Run both because they fail differently: active checks catch a host that is down but idle, passive ejection catches one that is up but wrong. Then remember that ejections count toward the healthy fraction driving panic mode, so aggressive ejection can trigger the very mode that ignores it.
 
 **Q: Ring hash versus Maglev — when do you pick each, and what happens when a host leaves?**
 **Short:** Ring hash builds a configurable Ketama ring and remaps roughly one over N of keys, while Maglev uses a fixed 65537-entry table with near-minimal disruption and O(1) lookups.

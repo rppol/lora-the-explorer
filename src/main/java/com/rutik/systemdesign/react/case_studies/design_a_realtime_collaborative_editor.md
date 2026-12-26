@@ -734,7 +734,7 @@ Claims backed by published documentation carry their primary-source URL inline. 
 
 Divergence is silent by construction: two clients holding different documents both believe they are correct. **You must check for it actively.**
 
-Every 30 seconds, each client computes a cheap hash of its document — the text content plus the structural shape — and sends it with its state vector. The server compares hashes among clients whose state vectors are equal. Equal vectors with unequal hashes is a divergence, and it is an alert, not a metric. The response is to have the divergent client discard its local state and re-sync from the server's copy, which loses nothing because everything it contributed is already in the server's log, and to capture the client's operation history for the bug report — **that capture is the only artefact that will let you reproduce it**, and it is gone the moment the tab closes.
+Every 30 seconds, each client computes a cheap hash of its document — the text content plus the structural shape — and sends it with its state vector and its delete set. A Yjs state vector counts inserts only, so a delete still on the wire leaves it unchanged. The server compares hashes among clients whose state vectors and delete sets are both equal. If both are equal and the hashes are not, that is a divergence, and it is an alert, not a metric. The response is to have the divergent client discard its local state and re-sync from the server's copy, which loses nothing because everything it contributed is already in the server's log, and to capture the client's operation history for the bug report — **that capture is the only artefact that will let you reproduce it**, and it is gone the moment the tab closes.
 
 ### 8.3 The Degradation Ladder
 
@@ -746,7 +746,7 @@ Every 30 seconds, each client computes a cheap hash of its document — the text
 
 ### 8.4 The Divergence Runbook
 
-1. Confirm it is divergence and not lag. Two clients with *different* state vectors are simply not caught up yet, and 200 ms of that is normal. Only equal vectors with unequal hashes qualify.
+1. Confirm it is divergence and not lag. Two clients with *different* state vectors or delete sets are simply not caught up yet, and 200 ms of that is normal. Only equal vectors and equal delete sets with unequal hashes qualify.
 2. Pull both clients' operation logs from the capture in §8.2 and replay them offline in both orders. If the library converges on replay, the bug is in your binding — a plugin writing to the DOM outside the model, or an update applied while `composing` was true (§4.1).
 3. If it does not converge on replay, you have a library-level bug: minimize the operation sequence and report it upstream. This is rare and it is why "the proof is in the library" is worth something.
 4. Recover users immediately by forcing a re-sync from the server copy on the divergent client. Do this before diagnosing, and preserve the capture first.
@@ -762,16 +762,17 @@ test.each(Array.from({ length: 500 }, (_, i) => i))("converges, seed %i", (seed)
   const rng = mulberry32(seed);
   const docs = [new Y.Doc(), new Y.Doc(), new Y.Doc()];
   const ops: Uint8Array[][] = [[], [], []];
+  docs.forEach((doc, i) =>                          // one small update per local edit
+    doc.on("update", (u: Uint8Array, origin: unknown) => { if (origin !== "peer") ops[i].push(u); }));
 
   for (let step = 0; step < 200; step++) {
     const d = Math.floor(rng() * 3);
     randomEdit(docs[d], rng);                       // insert, delete, mark, split, join
-    ops[d].push(Y.encodeStateAsUpdate(docs[d]));
   }
   // Deliver every peer's updates to every other peer in a random order.
   for (const [i, doc] of docs.entries())
     for (const update of shuffle(ops.flatMap((o, j) => (j === i ? [] : o)), rng))
-      Y.applyUpdate(doc, update);
+      Y.applyUpdate(doc, update, "peer");
 
   const rendered = docs.map(d => d.getXmlFragment("prose").toString());
   expect(new Set(rendered).size).toBe(1);           // all three identical
@@ -830,11 +831,11 @@ Presence was held in `useState` in the component that wrapped the editor, so eve
 | Document updates | 27,200 msg/s × 40 B | 1.09 MB/s |
 | Presence at the 100 ms throttle | 3,889 × 70 msg/s × 40 B | 10.9 MB/s |
 | **Presence unthrottled, for comparison** | 3,889 × 422 msg/s × 40 B | **65.6 MB/s** |
-| Sync-step-2 on join, 3,889 docs churning every 16 min | 4 joins/s × 37 KB | 148 KB/s |
-| **Peak egress, as designed** | | **~12.1 MB/s, 97 Mbit/s** |
-| Average egress, at 972 concurrent documents | | ~3.0 MB/s |
-| Monthly egress | 3.0 MB/s × 2,592,000 s | **7.8 TB** |
-| Monthly egress cost at $0.05/GB | | **~$390** |
+| Sync-step-2 on join, 12,444 sockets churning every 16 min | 13 joins/s × 37 KB | 480 KB/s |
+| **Peak egress, as designed** | | **~12.5 MB/s, 100 Mbit/s** |
+| Average egress, at 972 concurrent documents | | ~3.1 MB/s |
+| Monthly egress | 3.1 MB/s × 2,592,000 s | **8.0 TB** |
+| Monthly egress cost at $0.05/GB | | **~$400** |
 
 **One constant — the 100 ms presence throttle — is the difference between 12 MB/s and 66 MB/s**, a 5.4x swing in the system's entire bandwidth bill, for data users cannot perceive the difference in once it is interpolated.
 
@@ -857,11 +858,11 @@ Presence was held in `useState` in the component that wrapped the editor, so eve
 | Line | Monthly |
 |------|---------|
 | 4 application nodes, 8 GB and 4 vCPU | ~$420 |
-| Egress, 7.8 TB | ~$390 |
+| Egress, 8.0 TB | ~$400 |
 | Postgres, 200 GB with the rolling log | ~$180 |
 | Redis, room affinity and cross-node awareness | ~$60 |
 | S3 version blobs, year-one average | ~$18 |
-| **Total** | **~$1,070** |
+| **Total** | **~$1,080** |
 
 **Contrast this deliberately with [`design_an_ai_chat_streaming_ui.md`](design_an_ai_chat_streaming_ui.md), where inference was 99.9% of a $200,000 bill.** A collaborative editor at 200,000 DAU costs about a thousand dollars a month to run. **The cost of this system is entirely engineering cost** — the convergence bugs, the IME handling, the offline merge, the anchor resolution — which is why the design conversation is about correctness and never about unit economics, and why "just use a library that has already solved convergence" is the highest-leverage decision in the whole study.
 
@@ -923,7 +924,7 @@ Store the range as a pair of CRDT relative positions inside the document, not as
 Convergence is a correctness property, not a semantic one — everyone ends up with the same document, and that document may not be what anyone wanted. Character-level concurrency needs no UI at all. The cases that do are structural: someone deletes a paragraph another person is actively editing, so the second person's characters land inside a tombstoned container and are correct in the CRDT and invisible on screen; two people restructure the same section, producing duplicated or interleaved content; one person replaces a table another is filling in. For the deleted-paragraph case, when a remote update removes a block the local user edited within the last 60 seconds, show a non-modal banner naming who did it, with Restore my text and Dismiss. Never use a modal — it freezes one user while three others keep typing, so the state being resolved is stale before it is read. And treat version history as the general fallback: a product with good restore needs a much smaller conflict UI than one without.
 
 **Q: Divergence is silent. How would you ever know?**
-You check for it. Every 30 seconds each client hashes its document content and structure and sends the hash with its state vector. Equal state vectors with unequal hashes is a divergence, and it is an alert rather than a metric — the target is zero and any non-zero value is an incident. On detection, capture the divergent client's operation history before doing anything else, because that capture is the only thing that will let you reproduce it and it is gone when the tab closes, then force a re-sync from the server copy, which loses nothing because everything the client contributed is already in the log. In CI the corresponding test is a fuzz harness that generates random operations across three replicas, delivers them in random orders, and asserts the three rendered documents are identical — asserting identity across replicas, never a specific expected string, because the converged result is deterministic but arbitrary and writing it into the test makes a correct library upgrade fail.
+You check for it. Every 30 seconds each client hashes its document content and structure and sends the hash with its state vector and its delete set, because a delete does not advance the vector. Equal vectors and equal delete sets with unequal hashes is a divergence, and it is an alert rather than a metric — the target is zero and any non-zero value is an incident. On detection, capture the divergent client's operation history before doing anything else, because that capture is the only thing that will let you reproduce it and it is gone when the tab closes, then force a re-sync from the server copy, which loses nothing because everything the client contributed is already in the log. In CI the corresponding test is a fuzz harness that generates random operations across three replicas, delivers them in random orders, and asserts the three rendered documents are identical — asserting identity across replicas, never a specific expected string, because the converged result is deterministic but arbitrary and writing it into the test makes a correct library upgrade fail.
 
 **Q: Google Docs uses OT and Figma does not. What is Figma actually doing, and why is it not a text CRDT?**
 Figma's published multiplayer design is neither: the document is a tree of objects, each property is a last-writer-wins register with a central server assigning ordering, and sibling ordering uses a fractional index between neighbours — a scheme whose flaw they state openly, that repeatedly inserting between the same two siblings grows the index string unboundedly and needs periodic renormalization. Last-writer-wins per property is fine when two people setting the same rectangle's fill means one wins, and fatal when two people typing in the same paragraph means one paragraph wins, which is why text is the exception in their model. The transferable lessons are that a central server assigning order is entirely compatible with commutative operations — a CRDT does not oblige you to go peer-to-peer — and that the right convergence granularity depends on what the data is. Notion's block model and Linear's per-record sync engine are the same judgement made for structured data: when your objects are records rather than prose, last-writer-wins with optimistic local mutation and rollback is simpler than both OT and a CRDT, and it works because record operations can be rejected while text operations cannot.

@@ -56,7 +56,7 @@ Think of Spring Boot's configuration as a layered cake. The bottom layers are de
 | IDE autocompletion | Yes (with metadata processor) | No |
 | Complex types (Duration, DataSize) | Yes | Limited |
 | Lists/Maps | Yes | Limited |
-| Re-binding on refresh | Yes (Spring Cloud's `ConfigurationPropertiesRebinder`, no `@RefreshScope` needed) | Only with `@RefreshScope` |
+| Re-binding on refresh | Yes with setters (Spring Cloud's `ConfigurationPropertiesRebinder`, no `@RefreshScope` needed); a record keeps its values | Only with `@RefreshScope` |
 | Default values | Via Java field initialization | In expression `${key:default}` |
 
 ---
@@ -311,7 +311,7 @@ public class VaultEnvironmentPostProcessor implements EnvironmentPostProcessor {
 | Approach | Type Safety | IDE Support | Refresh | Complexity |
 |----------|-------------|-------------|---------|------------|
 | `@Value` | Low | Limited | With `@RefreshScope` | Low |
-| `@ConfigurationProperties` | High | Excellent | With `@RefreshScope` | Medium |
+| `@ConfigurationProperties` | High | Excellent | Yes with setters, rebound in place; a record keeps its values | Medium |
 | Programmatic `Environment` | None | None | Always current | Low |
 | Spring Cloud Config | High (via CP) | Excellent | Push-based | High |
 | Vault | High | Limited | Auto-renewal | High |
@@ -600,22 +600,30 @@ env:
 
 Roughly one secret-rotation event per surface per day, fleet-wide, plus 40,000 tenant
 values that no human reviews. At that rate a manual rotation runbook is guaranteed to drift
-— which is exactly why the resolution priority puts Vault dynamic secrets above anything
-baked into a JAR or image.
+— which is exactly why the resolution priority puts the Vault secrets of the active profile
+above anything baked into a JAR or image.
 
 **Why the priority order is the real control.** The 115 surfaces do not fail independently
 — they fail when a *lower*-priority source (a classpath `application-staging.yml` shipped
-in the image) silently wins over the intended one. Ordering Kubernetes Secrets and Config
-Server above classpath files makes the wrong value structurally unable to win, so 115
-surfaces need one correct ordering rule rather than 115 correct deployments.
+in the image) silently wins over the intended one. Ordering Kubernetes Secrets and the
+Config Server sources of the active profile above classpath files makes the wrong value
+structurally unable to win, so 115 surfaces need one correct ordering rule rather than 115
+correct deployments.
 
 Config resolution priority (highest to lowest):
 
 1. Kubernetes Secrets (mounted as env vars) -> `SPRING_DATASOURCE_PASSWORD`
-2. Spring Cloud Config Server -> per-env `application.yml`
-3. Vault dynamic secrets -> `db.password`, `jwt.secret`
+2. Config Server files for the active profile -> `order-service-prod.yml`
+3. Vault secrets for the active profile, served by the Config Server -> `db.password`, `jwt.secret`
 4. `application-{profile}.yml` in classpath -> service-specific defaults
-5. `application.yml` in classpath -> safe local-dev defaults
+5. Config Server files and Vault paths without a profile -> `order-service.yml`
+6. `application.yml` in classpath -> safe local-dev defaults
+
+The Config Server ranks its Git and Vault backends by their `order` property, and the lower number
+wins; here Git has the lower one. Keep secrets under a path with the profile
+(`secret/order-service,prod`), because a path without one ranks below the packaged
+`application-{profile}.yml`. The same is true for a `vault://` import that a service declares in its
+packaged `application.yml`; declare it in `application-{profile}.yml` to rank it above that file.
 
 **Deployment topology**
 
@@ -667,19 +675,16 @@ public record KafkaProperties(
 spring:
   datasource:
     url: jdbc:h2:mem:devdb
-  kafka:
-    brokers: localhost:9092
+kafka:
+  brokers: localhost:9092
 
 ---
 # application-prod.yml — prod overrides only
 spring:
-  config:
-    activate:
-      on-profile: prod
   datasource:
     url: ${DATASOURCE_URL}          # injected by Kubernetes Secret
-  kafka:
-    brokers: ${KAFKA_BROKERS}       # Kubernetes ConfigMap
+kafka:
+  brokers: ${KAFKA_BROKERS}         # Kubernetes ConfigMap
 ```
 
 **Decision 3 — ConfigurationPropertiesValidator for cross-field rules.** `@Validated` on `@ConfigurationProperties` supports JSR-303 per-field, but cross-field rules (e.g., "if ssl=true then keystore path must be set") need a custom `Validator`.
@@ -774,7 +779,7 @@ public record GatewayProps(@DurationUnit(ChronoUnit.SECONDS) Duration timeout) {
 public RestTemplate restTemplate() { return new RestTemplateBuilder().build(); }
 
 // FIX: no @RefreshScope at all. Spring Cloud's ConfigurationPropertiesRebinder
-// rebinds @ConfigurationProperties beans in place on refresh
+// rebinds @ConfigurationProperties beans with setters in place on refresh (a record keeps its values)
 @ConfigurationProperties(prefix = "external.api")
 public class ExternalApiProperties { ... }
 

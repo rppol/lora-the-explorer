@@ -136,18 +136,23 @@ flowchart LR
     classDef step fill:#2c313a,stroke:#c678dd,color:#abb2bf
     classDef res  fill:#2c313a,stroke:#56b6c2,color:#abb2bf
     f(["a file is about<br/>to be loaded"]) --> ext("what is<br/>the extension?")
-    ext --> mjs(".mjs or .mts") --> esm(["ESM, always"])
-    ext --> cjs(".cjs or .cts") --> cm(["CJS, always"])
+    ext --> mjs(".mjs or .mts") --> esm(["loads as ESM"])
+    ext --> cjs(".cjs or .cts") --> cm(["loads as CJS"])
     ext --> js(".js or .ts") --> pkg("walk up to the<br/>nearest package.json")
     pkg --> tm("type is module") --> esm
-    pkg --> tc("type is commonjs<br/>or absent") --> cm
+    pkg --> tc("type is commonjs") --> cm
+    pkg --> ab("type is absent") --> syn("does the file use<br/>ESM syntax?")
+    syn -->|"yes"| esm
+    syn -->|"no"| cm
     class f src
-    class ext,pkg,mjs,cjs,js,tm,tc step
+    class ext,pkg,mjs,cjs,js,tm,tc,ab,syn step
     class esm,cm res
 ```
 
-The extension always wins; `"type"` decides only the ambiguous `.js`/`.ts` cases, and no
-`package.json` at all resolves to CJS rather than to an error.
+The extension always wins; `"type"` decides only the ambiguous `.js`/`.ts` cases. Without
+that field, or without a `package.json`, Node runs a file with `import` or `export` syntax as ESM and
+any other file as CJS. `tsc` under `nodenext` does not look at the syntax: it emits CJS for both, so
+set the field.
 
 ### One specifier, two resolvers
 
@@ -346,7 +351,7 @@ There is no directory-index fallback either: `import "./commands"` will not find
 }
 ```
 
-That is the library config: anything `nodenext` accepts, Node accepts. The application config
+That is the library config: without `paths`, a specifier that `nodenext` resolves, Node resolves too. The application config
 differs in three keys — `"module": "preserve"`, `"moduleResolution": "bundler"`, and
 `"noEmit": true`, because Vite or esbuild produces the output.
 
@@ -474,7 +479,7 @@ difference between toolchains:
 
 `isolatedModules` is the weaker, older guarantee — it bans what a single-file transpiler cannot
 compile correctly (`Re-exporting a type when 'isolatedModules' is enabled requires using
-'export type'. ts(1205)`, cross-file `const enum`, ambiguous re-exports) but still lets `tsc`
+'export type'. ts(1205)`, a read of an ambient `const enum`, ambiguous re-exports) but still lets `tsc`
 elide. If anything other than `tsc` produces your JavaScript, `verbatimModuleSyntax` is
 mandatory rather than stylistic. It also forces a `.cts` file to use `export =` rather than ESM
 syntax, so a file's format and its syntax can no longer disagree.
@@ -830,8 +835,9 @@ Vite, esbuild or webpack produces the shipped output and `tsc` runs with `noEmit
 **Q: How does Node decide whether a given file is ESM or CJS?**
 **Short:** The nearest package.json walking upward supplies the type field, and an explicit .mjs or .cjs extension overrides it entirely.
 
-`.mjs`/`.mts` are always ESM, `.cjs`/`.cts` always CJS, and `.js`/`.ts` follow `"type"` — with
-`"commonjs"` as the default when the field or the file is absent. This is why adding
+`.mjs`/`.mts` are always ESM, `.cjs`/`.cts` always CJS, and `.js`/`.ts` follow `"type"`. When
+the field or the `package.json` is absent, Node runs a file with ESM syntax as ESM and any other file as
+CJS, while `tsc` under `nodenext` treats both as CJS. This is why adding
 `"type": "module"` reformats an entire directory at once, and why renaming one build script to
 `.cjs` is the standard escape during a migration.
 
@@ -878,8 +884,8 @@ describing CJS shapes, so consumers get types their runtime will not produce. Pa
 **Q: How do `isolatedModules` and `verbatimModuleSyntax` relate?**
 **Short:** Single-file transpilers see one file at a time, and isolatedModules bans the constructs that break under that constraint while verbatimModuleSyntax removes the elision itself.
 
-`isolatedModules` rejects an unmarked type re-export (`ts(1205)`), cross-file `const enum`, and
-ambiguous re-exports — but still lets `tsc` elide imports, so `tsc` and esbuild can still differ.
+`isolatedModules` rejects an unmarked type re-export (`ts(1205)`), a read of an ambient `const enum`
+(`ts(2748)`), and ambiguous re-exports — but still lets `tsc` elide imports, so `tsc` and esbuild can still differ.
 `verbatimModuleSyntax` closes that gap. If esbuild or swc produces your JavaScript, enable both
 and treat them as correctness settings rather than style.
 

@@ -63,7 +63,7 @@ Key insight: Config Server trades deployment simplicity for operational complexi
 | Approach | Boot Version | Configuration |
 |----------|-------------|---------------|
 | `bootstrap.yml` / bootstrap context | Boot 2.x (legacy) | `spring.cloud.config.uri` in bootstrap.yml; loads before ApplicationContext |
-| `spring.config.import` | Boot 3.0+ (current baseline: Boot 4.2.x) | `spring.config.import=configserver:http://config-server:8888` in application.yml |
+| `spring.config.import` | Boot 2.4+ (current baseline: Boot 4.2.x) | `spring.config.import=configserver:http://config-server:8888` in application.yml |
 
 **Baseline caveat: the train must support your Boot minor.** A Config Server or Client pulls
 its Spring Cloud coordinates from a **release train** via `spring-cloud-dependencies`, and each
@@ -86,7 +86,7 @@ test.
 | `/actuator/refresh` (HTTP POST) | Single instance | Manual or webhook | Low |
 | Spring Cloud Bus + Kafka/RabbitMQ | All instances | Publish bus event | Medium |
 | Polling (`spring.cloud.config.watch`) | Single instance | Timer | Low (but adds load) |
-| Rolling restart | All instances | CI/CD pipeline | Low operationally but causes downtime |
+| Rolling restart | All instances | CI/CD pipeline | Low, but slow; no downtime when new pods start before old ones stop |
 
 ---
 
@@ -259,7 +259,7 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-### Config Client — spring.config.import (Boot 3.0+, current baseline: Boot 4.2.x)
+### Config Client — spring.config.import (Boot 2.4+, current baseline: Boot 4.2.x)
 
 ```xml
 <!-- pom.xml -->
@@ -488,7 +488,7 @@ GET  /actuator/health -- Config Server health (includes Git connectivity)
 
 ### Bootstrap Context vs spring.config.import
 
-| Dimension | Bootstrap (Boot 2.x) | spring.config.import (Boot 3.0+, current baseline: Boot 4.2.x) |
+| Dimension | Bootstrap (Boot 2.x) | spring.config.import (Boot 2.4+, current baseline: Boot 4.2.x) |
 |-----------|---------------------|--------------------------------|
 | Phase | Before ApplicationContext | During ApplicationContext startup |
 | Configuration | Separate bootstrap.yml | Single application.yml |
@@ -537,31 +537,32 @@ public DataSource dataSource(DataSourceProperties props) {
 // DataSource properties do not change frequently; handle credential rotation via Vault leases
 // and a custom pool refresh mechanism, not @RefreshScope.
 
-// FIXED option 2: use a routing DataSource wrapper that delegates; only replace the delegate
-@Bean
-public DataSource dataSource() {
-    return new LazyConnectionDataSourceProxy(actualDataSource());
+// FIXED option 2: keep the pool bean and hand it the new credentials
+public void rotate(HikariDataSource pool, String username, String password) {
+    pool.getHikariConfigMXBean().setUsername(username);
+    pool.getHikariConfigMXBean().setPassword(password);
+    // idle connections close now, connections in use close when they return to the pool
+    pool.getHikariPoolMXBean().softEvictConnections();
 }
-// Vault credential rotation: update credentials at the pool level, not the Spring bean level.
-// HikariCP: hikari.setUsername() + hikari.setPassword() + hikari.softEvictConnections()
 ```
 
 ### Pitfall 2: bootstrap.yml vs spring.config.import confusion after migrating off Boot 2.x
 
 ```yaml
-# BROKEN from Boot 3.0 onward (Boot 4.x included): bootstrap.yml is
+# BROKEN from Boot 2.4 onward (Boot 4.x included): bootstrap.yml is
 # ignored without the bootstrap starter.
 # Developer migrates off Boot 2.x but keeps bootstrap.yml.
-# Config Server URL is never read; service starts with empty/default config.
+# Config Server URL is never read; startup fails with
+# "No spring.config.import property has been defined".
 # bootstrap.yml:
 spring:
   cloud:
     config:
-      uri: http://config-server:8888  # silently ignored from Boot 3.0 onward without extra dep
+      uri: http://config-server:8888  # ignored from Boot 2.4 onward without extra dep
 ```
 
 ```yaml
-# FIXED: use spring.config.import in application.yml (Boot 3.0 and later)
+# FIXED: use spring.config.import in application.yml (Boot 2.4 and later)
 # application.yml:
 spring:
   application:
@@ -572,7 +573,7 @@ spring:
     config:
       fail-fast: true
 
-# If you must keep bootstrap context on Boot 3+/4.x (migration period):
+# If you must keep bootstrap context on Boot 2.4 or later (migration period):
 # add spring-cloud-starter-bootstrap dependency explicitly.
 ```
 
@@ -694,11 +695,11 @@ Spring Cloud Config Server is a centralized configuration service that externali
 
 **Q: How does a Config Client fetch configuration in Spring Boot 4.x?**
 **Short:** The client declares spring.config.import=configserver:... so ConfigDataLocationResolver fetches remote properties.
-The client declares `spring.config.import=configserver:http://config-server:8888` in `application.yml` — the mechanism introduced in Boot 3.0 and unchanged through today's Boot 4.2.x baseline. During the `ApplicationContext` startup, Spring's `ConfigDataLocationResolver` sees the `configserver:` import, connects to the Config Server, and fetches properties for the current `spring.application.name` and active profiles. These remote properties are merged into the `Environment` with higher priority than local `application.yml`, but below OS environment variables, system properties and command-line arguments. In Boot 2.x, this was done via a separate `bootstrap.yml` loaded in a bootstrap context before the main context — that legacy path still exists but requires an explicit extra dependency.
+The client declares `spring.config.import=configserver:http://config-server:8888` in `application.yml` — the mechanism introduced in Boot 2.4 and unchanged through today's Boot 4.2.x baseline. During the `ApplicationContext` startup, Spring's `ConfigDataLocationResolver` sees the `configserver:` import, connects to the Config Server, and fetches properties for the current `spring.application.name` and active profiles. These remote properties are merged into the `Environment` with higher priority than local `application.yml`, but below OS environment variables, system properties and command-line arguments. In Boot 2.x, this was done via a separate `bootstrap.yml` loaded in a bootstrap context before the main context — that legacy path still exists but requires an explicit extra dependency.
 
 **Q: What is the difference between bootstrap context and spring.config.import?**
 **Short:** Bootstrap context was a separate pre-main phase in Boot 2.x; spring.config.import folds that into one phase, unchanged through Boot 4.2.x.
-Bootstrap context (Boot 2.x) is a parent `ApplicationContext` that loads before the main context, specifically to resolve configuration from external sources. It requires a separate `bootstrap.yml` and the `spring-cloud-starter-bootstrap` dependency. `spring.config.import` — introduced in Boot 3.0 and still the mechanism in today's Boot 4.2.x — achieves the same goal in a single phase without a separate context: Spring's `ConfigData` infrastructure processes import declarations during the main context startup. The new approach is simpler (one config file), but the behavior on failure differs — `optional:configserver:` continues without the remote config, while the required form (default) fails the startup.
+Bootstrap context (Boot 2.x) is a parent `ApplicationContext` that loads before the main context, specifically to resolve configuration from external sources. It requires a separate `bootstrap.yml` and the `spring-cloud-starter-bootstrap` dependency. `spring.config.import` — introduced in Boot 2.4 and still the mechanism in today's Boot 4.2.x — achieves the same goal in a single phase without a separate context: Spring's `ConfigData` infrastructure processes import declarations during the main context startup. The new approach is simpler (one config file), but the behavior on failure differs — `optional:configserver:` continues without the remote config, while the required form (default) fails the startup.
 
 **Q: How does @RefreshScope work and what beans should NOT use it?**
 **Short:** @RefreshScope proxies a bean so it is destroyed and re-created on refresh; never apply it to a DataSource.
@@ -710,7 +711,7 @@ Spring Cloud Bus connects all service instances to a shared message broker topic
 
 **Q: How do you encrypt sensitive properties in the Config Server?**
 **Short:** Config Server encrypts values via POST /encrypt, storing ciphertext prefixed with {cipher} in the config repo.
-The Config Server supports symmetric (AES) and asymmetric (RSA) encryption. Configure `encrypt.key` for symmetric or a JKS keystore for asymmetric. Call `POST /encrypt` with the plaintext value; the server returns the ciphertext. Store it in the config repo as `'{cipher}<ciphertext>'`. When a Config Client requests properties, the server (or client, depending on configuration) decrypts `{cipher}` prefixed values before delivery. The private key never leaves the Config Server. For production, RSA asymmetric encryption is preferred: the public key can be distributed to Config Clients for client-side decryption.
+The Config Server supports symmetric (AES) and asymmetric (RSA) encryption. Configure `encrypt.key` for symmetric or a JKS keystore for asymmetric. Call `POST /encrypt` with the plaintext value; the server returns the ciphertext. Store it in the config repo as `'{cipher}<ciphertext>'`. When a Config Client requests properties, the server (or client, depending on configuration) decrypts `{cipher}` prefixed values before delivery. With decryption on the server, the private key never leaves the Config Server. For production, RSA asymmetric encryption is preferred: the public key can be given to anyone who only has to encrypt values. Decryption needs the private key, so for client-side decryption each client must hold it too.
 
 **Q: What is the priority order of configuration sources in a Spring Cloud Config client?**
 **Short:** Env vars, system properties and command-line args beat the Config Server; server files beat JAR files, but a JAR profile file beats server files without a profile.
@@ -799,9 +800,10 @@ flowchart TD
     cs -->|"served via /{app}/{profile}"| svc1
     cs --> svc2
     cs --> svcn
-    svc1 --> kafka
-    svc2 --> kafka
-    svcn --> kafka
+    cs -->|"refresh event"| kafka
+    kafka --> svc1
+    kafka --> svc2
+    kafka --> svcn
 
     class git frozen
     class cs base
@@ -870,11 +872,11 @@ sequenceDiagram
 
 **Pitfall 1 — 200 services hammering the Config Server on cold start.**
 ```yaml
-# BROKEN: every pod retries instantly with no jitter; a cluster-wide rollout DDoSes the Config Server
-spring.cloud.config.retry.initial-interval: 0
+# BROKEN: every pod makes up to 100 attempts, 1 ms apart; a cluster-wide rollout floods the Config Server
+spring.cloud.config.retry: { enabled: true, initial-interval: 1, max-interval: 2, max-attempts: 100 }
 ```
 ```yaml
-# FIXED: exponential backoff with jitter + Config Server response caching staggers the herd
+# FIXED: exponential backoff + waves of pods + Config Server response caching spread the load
 spring:
   cloud:
     config:
@@ -933,7 +935,7 @@ public class RateLimiter {
 
 **What breaks if you refresh-scope a `DataSource`?** In-flight queries holding the old pool can fail when the bean is rebuilt mid-request. Keep the `DataSource` a singleton. For a new password, set it on the Hikari pool and call `softEvictConnections()`, so that each connection in use is closed only when it comes back to the pool.
 
-**How do you prevent a config rollout from taking down the Config Server?** Stagger pod startup (Kubernetes `maxSurge`/`maxUnavailable`), use client retry with backoff and jitter, cache Config Server responses, and run multiple Config Server replicas with a local Git clone so reads survive a Git provider outage.
+**How do you prevent a config rollout from taking down the Config Server?** Stagger pod startup (Kubernetes `maxSurge`/`maxUnavailable`), use client retry with backoff, cache Config Server responses, and run multiple Config Server replicas with a local Git clone so reads survive a Git provider outage.
 
 **How do you roll back a bad config change?** Revert the Git commit and fire `/actuator/busrefresh`. Because config is versioned in Git, rollback is a normal `git revert` plus a bus event, typically under two minutes, with full audit history of who changed what.
 

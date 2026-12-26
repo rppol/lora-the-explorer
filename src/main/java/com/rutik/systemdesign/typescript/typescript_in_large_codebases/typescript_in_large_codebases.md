@@ -323,7 +323,7 @@ export default [{
 }];
 ```
 
-**Layer two, `exports`.** One public entry per package, everything else unreachable:
+**Layer two, `exports`.** One public module per package, here plus its stylesheet, everything else unreachable:
 
 ```json
 // packages/ui/package.json

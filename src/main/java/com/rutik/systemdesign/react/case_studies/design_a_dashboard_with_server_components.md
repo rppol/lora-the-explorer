@@ -104,7 +104,7 @@ Nine requests a second is nothing. **83 warehouse and database queries a second 
 | One Suspense boundary around all twelve | shell at 120 ms, but the boundary resolves at max(all) | shell 120 ms, **content 6.15 s** |
 | One boundary per widget | shell at 120 ms, each widget at its own query time | **W1 at 190 ms** |
 
-The middle row is the naive mistake and it is worth dwelling on, because it *looks* like streaming. The shell paints, a spinner appears, and the engineer ships it believing the problem is solved. But a Suspense boundary resolves when everything inside it has resolved, so twelve widgets in one boundary is eleven fast widgets waiting on the cohort matrix. The measured LCP difference between the second and third rows on this page was **6.4 s against 0.9 s** (§9.2).
+The middle row is the naive mistake and it is worth dwelling on, because it *looks* like streaming. The shell paints, a spinner appears, and the engineer ships it believing the problem is solved. But a Suspense boundary resolves when everything inside it has resolved, so twelve widgets in one boundary is eleven widgets waiting on the cohort matrix. The measured LCP difference between the second and third rows on this page was **6.4 s against 0.9 s** (§9.2).
 
 **Per-widget flush schedule with one boundary each** — shell TTFB 120 ms, plus the query, plus roughly 30 ms of server render and serialization:
 
@@ -132,7 +132,7 @@ The LCP element is W2, the 90-day revenue line, at 900 x 320 CSS pixels. It flus
 | Charting library, tree-shaken to line, bar, heatmap, scatter | **0 KB** | **121 KB** |
 | Client data layer, TanStack Query plus fetch wrappers | **0 KB** | 38 KB |
 | Chart configuration and adapters for nine widgets | **0 KB** | 26 KB |
-| Application client code | 11 KB | 43 KB |
+| Application client code | 11 KB | 23 KB |
 | **Total** | **164 KB** | **349 KB** |
 
 The delta is **185 KB**, and it is not an abstraction. Over the measured 6.5 Mbps VPN link that is `185 x 8 / 6500` = **228 ms of transfer**, and the reference laptop (a 2021 four-core x86 at 2.4 GHz, the standard-issue machine here) spends a measured **214 ms** parsing, compiling and evaluating it. That is **442 ms** added ahead of first paint, before a single query has been issued — and in the all-client variant the queries cannot start until that JavaScript has run, which is the request waterfall the RSC model exists to collapse.
@@ -305,7 +305,7 @@ quadrantChart
     "Live one-second tail": [0.94, 0.90]
 ```
 
-The top-left quadrant is where RSC earns its keep and where nine of the twelve widgets sit: heavy to render, nothing to click. The top-right is the quadrant nobody escapes — if a widget genuinely needs pointer-driven interaction *and* a heavy rendering library, you pay for the library, full stop. The point of the quadrant chart is that most dashboards put widgets in the top-right *by default*, when almost all of them belong in the top-left.
+The left half holds the nine server widgets of the twelve, of which six are plotted. The top-left quadrant is where RSC earns its keep: heavy to render, nothing to click. The top-right is the quadrant nobody escapes — if a widget genuinely needs pointer-driven interaction *and* a heavy rendering library, you pay for the library, full stop. The point of the quadrant chart is that most dashboards put widgets in the top-right *by default*, when almost all of them belong on the left.
 
 A widget that looks interactive often is not. Sorting the top-accounts table (W6) feels like client state and is not: the sort key goes into `searchParams`, the server re-queries with a different `ORDER BY`, and the widget stays a Server Component. Only the column header is a client leaf — a nine-line button that calls `router.replace`. **The instinct to check is "does the interaction change what data is needed, or only how existing data is arranged?"** If it changes the data, the server was always going to be involved and a round trip is honest. If it only rearranges data already in the browser, keep it client-side; a round trip to reverse a 50-row table would be absurd.
 
@@ -416,7 +416,7 @@ export default async function Page({ searchParams }: PageProps) {
 }
 ```
 
-The shell flushes at 120 ms, a skeleton appears, and then nothing happens for six seconds, because the boundary cannot resolve until W9 has. Eleven widgets that had their answer inside a second sit rendered in server memory, waiting.
+The shell flushes at 120 ms, a skeleton appears, and then nothing happens for six seconds, because the boundary cannot resolve until W9 has. The other eight data widgets, seven of which had their answer inside a second, sit rendered in server memory, waiting.
 
 ```tsx
 // FIX: the grid owns the boundaries, one per slot, each with a sized skeleton.
@@ -780,7 +780,7 @@ The shareability requirement decided this before performance entered the convers
 
 ### 5.4 Cache Components against a materialized-view layer
 
-Caching the render and materializing the query solve overlapping problems and the honest answer is that a mature analytics platform does both. The warehouse team's hourly rollup makes W8's query 3.8 s instead of 40 s; `"use cache"` makes it 4 ms for the second user to ask for the same filter combination. **The rule used here: materialize what is expensive for *everyone*, cache what is expensive *repeatedly*.** A per-user, per-filter combination that three people request in an hour is a caching problem, not a modelling one. §10.2 shows the cache doing 53x more for the bill than another rollup would.
+Caching the render and materializing the query solve overlapping problems and the honest answer is that a mature analytics platform does both. The warehouse team's hourly rollup makes W8's query 3.8 s instead of 40 s; `"use cache"` makes it 4 ms for the second user to ask for the same filter combination. **The rule used here: materialize what is expensive for *everyone*, cache what is expensive *repeatedly*.** A per-user, per-filter combination that three people request in an hour is a caching problem, not a modelling one. §10.2 shows the cache cutting the warehouse bill 152x.
 
 ### 5.5 Nine boundaries against three tiers
 
@@ -873,7 +873,7 @@ Three of those are CI gates rather than dashboards, and they are the three that 
 | Server Function 403 rate | Direct calls to a generated endpoint by unauthorised users | any sustained rate |
 | CLS p75 | A new widget shipped without a matched skeleton | > 0.08 for 1 hour |
 
-The cache-hit alert is the one with money attached. Everything else costs latency; that one costs **$101 a day** if it goes to zero (§10.2).
+The cache-hit alert is the one with money attached. Everything else costs latency; that one costs **about $846 a day** if it goes to zero (§10.2).
 
 ### 8.3 Rolling out a boundary change
 
@@ -922,7 +922,7 @@ Dragging across a date range fired `router.push` on every `pointermove` that cro
 | Cold-load transfer | **< 300 KB** | §2 measures 264 KB, leaving 36 KB of headroom |
 | First-party client JS, Brotli | **< 180 KB** | §2 measures 164 KB. The CI gate holds it here |
 | RSC payload per render | **< 70 KB** | §2 measures 61 KB after downsampling to 480 points |
-| Bytes per session | **< 600 KB** | 264 KB cold plus 7.2 x 61 KB minus the JS already cached |
+| Bytes per session | **< 750 KB** | 264 KB cold plus 7.2 x 61 KB is 703 KB, with the JS cached after the first load |
 | Suspense boundaries per route | **12** | One per widget. §5.5 rejected tiering, §4.3 rejects finer |
 | LCP p75 | **< 1.2 s** | Measured 0.9 s, driven by W2's 370 ms flush |
 | CLS p75 | **< 0.1** | §4.3 shows three mismatched skeletons alone reach 0.105 |
@@ -953,7 +953,7 @@ Note what the 340 means: 18,200 sessions produce only 340 distinct filter combin
 | 10x users (300,000) | Render concurrency — 570 in-flight renders holding React state, not CPU | Horizontal Node fleet, and shorten the slow tier by materializing W9 upstream |
 | 10x widgets (120) | The RSC payload at 610 KB per render, and 120 boundaries of flush overhead | Route-split into three dashboards, since nobody reads 120 widgets at once |
 | 10x filter combinations (3,400) | Cache hit rate collapses and the warehouse bill returns toward $852/day | Precompute the top 200 combinations on a schedule, leave the tail dynamic |
-| 10x interactions per session (72) | Past §2's 9.25 break-even, RSC is now losing on bytes by 4.4 MB per session | This is the signal to move the interactive widgets client-side, not to tune |
+| 10x interactions per session (72) | Past §2's 9.25 break-even, RSC is now losing on bytes by 1.3 MB per session | This is the signal to move the interactive widgets client-side, not to tune |
 
 The last row is the honest one. **An architecture is right for a usage pattern, not forever**, and the trigger to revisit this one is not a latency number or a bundle number — it is interactions per session crossing 9.25.
 
@@ -971,7 +971,7 @@ It marks a module boundary, not a component. That file and its entire import gra
 No, if the server content arrives as `children` or as a prop rather than as an import. The bundler follows imports, so a Client Component that renders `{children}` never sees what those children are and never pulls them in — the server renders them and passes the payload through. That composition escape hatch is what lets a client-side theme provider or layout shell coexist with server-rendered content, and it is the standard answer to the objection that any client-side root ruins RSC.
 
 **Q: Why one Suspense boundary per widget rather than one for the page?**
-Because a boundary resolves only when everything inside it has resolved. With twelve widgets in one boundary, the eleven that answer within a second wait for the cohort matrix at 6.0 s, so the measured LCP was 6.4 s — identical to no streaming, while looking like streaming. One boundary each turns a single number into a schedule: the shell at 120 ms, the KPI row at 190 ms, the LCP chart at 370 ms, and the warehouse widgets at 3.95 s and 6.15 s, off the critical path. Measured LCP went to 0.9 s and tab abandonment from 31% to 4%.
+Because a boundary resolves only when everything inside it has resolved. With twelve widgets in one boundary, the other eleven wait for the cohort matrix at 6.0 s, so the measured LCP was 6.4 s — identical to no streaming, while looking like streaming. One boundary each turns a single number into a schedule: the shell at 120 ms, the KPI row at 190 ms, the LCP chart at 370 ms, and the warehouse widgets at 3.95 s and 6.15 s, off the critical path. Measured LCP went to 0.9 s and tab abandonment from 31% to 4%.
 
 **Q: Is there a point where you have too many Suspense boundaries?**
 Yes. Each costs a flush, an inline template and a relocation script — roughly 0.4 KB plus DOM work — so a boundary per KPI tile turns one 40 ms Redis read into four paints for no benefit. Group by data source and latency rather than by visual element. Grouping the other way is also wrong: tiering these nine widgets into three boundaries by latency delayed the KPI row from 190 ms to 460 ms and moved LCP from 0.9 s to 1.3 s, so it was reverted.

@@ -52,7 +52,7 @@ and the request-hash check in §4 all live.
 - Return the same response (success or failure) for all retries with the same idempotency key, within a 24-hour window.
 - On the first call with a new key: validate, charge the payment method, and publish a `PaymentProcessed` event.
 - On retry with an existing key (same client ID + key): return the stored response without re-charging.
-- On key collision (different client ID, same key): return a distinct error (`IDEMPOTENCY_KEY_CONFLICT`).
+- On key reuse with a different request body (same client ID + key): return a distinct error (`IDEMPOTENCY_KEY_CONFLICT`). The same key from two clients is two independent keys.
 - Publish `PaymentProcessed` / `PaymentFailed` events to Kafka using the outbox pattern.
 
 ### Non-Functional Requirements
@@ -116,9 +116,9 @@ sequenceDiagram
     alt record found
         Filter-->>Controller: return stored response
     else first call - no record yet
-        Filter->>DB: acquire advisory lock on (client_id, key)
         Filter->>Service: charge()
-        Service->>DB: INSERT payments + outbox + idempotency_keys (one TX)
+        Service->>DB: BEGIN, acquire advisory lock on (client_id, key), look up the key again
+        Service->>DB: INSERT payments + outbox + idempotency_keys (same TX)
         Service-->>Controller: response
     end
 
@@ -135,8 +135,8 @@ sequenceDiagram
 ### Component Inventory
 | Component | Role |
 |-----------|------|
-| `IdempotencyFilter` | Checks existing keys; acquires advisory lock for concurrent requests |
-| `PaymentService` | `@Transactional` method wrapping payment + outbox + idempotency writes |
+| `IdempotencyFilter` | Checks existing keys and returns the stored response |
+| `PaymentService` | `@Transactional` method: advisory lock, second lookup, then payment + outbox + idempotency writes |
 | `IdempotencyRepository` | JPA repository for `idempotency_keys` table |
 | `OutboxRepository` | JPA repository for `outbox` table |
 | `OutboxPoller` | `@Scheduled` every 100 ms; publishes events to Kafka; deletes after ACK |
@@ -425,8 +425,15 @@ public class IdempotencyService {
 ```
 
 ```java
-// PaymentController: fail-fast path returns 409 instead of blocking the request thread
+// PaymentService.charge (§4.5), first line of the @Transactional method. The controller must not
+// call the try-lock: its own short transaction would end there and release the lock at once.
 if (!idempotencyService.tryAcquireAdvisoryLock(clientId, idempotencyKey)) {
+    throw new PaymentInProgressException();
+}
+
+// Exception handler: 409 instead of a blocked request thread
+@ExceptionHandler(PaymentInProgressException.class)
+public ResponseEntity<ErrorResponse> inProgress() {
     return ResponseEntity.status(HttpStatus.CONFLICT)
         .body(new ErrorResponse("IDEMPOTENCY_KEY_IN_PROGRESS",
             "A request with this idempotency key is already being processed. Retry shortly."));
@@ -472,7 +479,9 @@ protocol you would have to operate yourself. Options:
 
 Soft-delete (`deleted_at` timestamp) allows audit queries but complicates the idempotency lookup
 (must filter `deleted_at IS NULL`). Physical delete with a time-partitioned table is cleaner:
-drop the partition after 25 hours. Spring Data JPA's `@Query` for lookup is simpler with physical delete.
+drop the partition after 25 hours. PostgreSQL wants the partition column in every unique key, so the
+primary key of §4.1 becomes `(client_id, idempotency_key, created_at)`, and the advisory lock plus the
+lookup keep a key unique across partitions. Spring Data JPA's `@Query` for lookup is simpler with physical delete.
 
 ### Decision 4: 24-Hour vs 7-Day Idempotency Window
 
@@ -605,12 +614,16 @@ code that generates the key per request, not per user.
 3. Payment provider round-trip time: if provider response is 700 ms P99, the lock is held for 700 ms,
    queuing subsequent retries for the same key.
 
-**Mitigation:** Separate the payment provider call from the DB transaction: call provider first
-(with provider-side idempotency key), then begin transaction. This shortens the advisory lock hold time.
+**Mitigation:** Separate the payment provider call from the DB transaction: look up the stored key,
+call the provider with a provider-side idempotency key, then begin the transaction. This shortens the
+advisory lock hold time. Two concurrent retries can now both reach the provider, so the provider-side
+key is what stops the second charge.
 
 ```java
 // Optimized: call provider outside the transaction, then commit atomically
-PaymentResult result = providerClient.charge(request);  // outside @Transactional
+var existing = idempotencyService.findExisting(clientId, idempotencyKey);
+if (existing.isPresent()) return deserialize(existing.get().getResponseBody());
+PaymentResult result = providerClient.charge(request, idempotencyKey);  // outside @Transactional
 paymentService.recordAndPublish(clientId, idempotencyKey, requestHash, result);  // @Transactional
 ```
 
@@ -629,16 +642,18 @@ steadily instead of draining.
    `IdempotencyService`, `PaymentService.charge()`, or `OutboxPoller` — these three own every
    correctness guarantee in this design, so a regression almost always originates in one of
    them.
-3. Check for in-flight `IN_PROGRESS` idempotency records created by the bad build — these are
-   the records a rollback must not silently orphan (see §9 Pitfall 1's stale-timeout logic).
+3. When `IN_PROGRESS` commits in its own transaction (§4.5 comment), check for in-flight
+   `IN_PROGRESS` records created by the bad build — these are the records a rollback must not
+   silently orphan (see §9 Pitfall 1's stale-timeout logic).
 
 **Mitigation:** roll back to the previous artifact via the standard rolling/blue-green deploy
 path. Because idempotency state lives in Postgres, not in application memory, a rolled-back
 pod resumes serving retries correctly the instant it is healthy — there is no in-process cache
 to warm or invalidate.
 
-**Resolution:** after rollback, verify `payment.in_progress.stale_count` returns to zero within
-the 5-minute stale window and `outbox.lag` resumes draining. File a postmortem action to add a
+**Resolution:** after rollback, verify that `outbox.lag` resumes draining and, when `IN_PROGRESS`
+commits in its own transaction, that `payment.in_progress.stale_count` returns to zero within the
+5-minute stale window. File a postmortem action to add a
 canary check on `idempotency.cache.hit_rate` and `outbox.lag` to the deploy pipeline, since both
 metrics catch a correctness regression faster than an error-rate alert would.
 
@@ -649,8 +664,8 @@ metrics catch a correctness regression faster than an error-rate alert would.
    ordering).
 2. Roll back the application artifact; no data migration is needed since idempotency and
    outbox tables are additive-only during normal operation.
-3. Verify `stale_timeout` reclaims any `IN_PROGRESS` records the bad build left behind rather
-   than manually deleting them — manual deletion risks a race with a client retry that arrives
+3. When `IN_PROGRESS` commits in its own transaction, verify `stale_timeout` reclaims any records
+   the bad build left behind rather than manually deleting them — manual deletion risks a race with a client retry that arrives
    mid-cleanup.
 4. Resume monitoring `idempotency.cache.hit_rate`, `outbox.lag`, and `payment.charge.duration`
    P99 for 30 minutes before declaring the incident closed.
@@ -662,7 +677,7 @@ metrics catch a correctness regression faster than an error-rate alert would.
 | `idempotency.cache.hit_rate` | > 30% sustained 10 min | Investigate client retry storm; check for missing exponential backoff |
 | `idempotency.cache.hit_rate` | drops to ~0% after a deploy | Roll back — lock/lookup logic likely regressed (Runbook 5) |
 | `outbox.lag` | > 5,000 rows for > 5 min | Page on-call; check Kafka broker health (Runbook 2) |
-| `payment.in_progress.stale_count` | > 0 | Page on-call; crash-recovery gap, verify stale-timeout job is running (§9 Pitfall 1) |
+| `payment.in_progress.stale_count` | > 0 | Applies when IN_PROGRESS commits in its own transaction (§4.5 comment). Page on-call; crash-recovery gap, verify stale-timeout job is running (§9 Pitfall 1) |
 | `payment.charge.duration` P99 | > 500 ms | Check `pg_locks` for advisory-lock contention before assuming provider latency (Runbook 4) |
 | `hikaricp.connections.pending` | > 0 for > 30 s | Pool exhaustion — check for a retry storm before resizing the pool (§9 Pitfall 6) |
 
@@ -885,8 +900,8 @@ asynchronous, so a failover can still lose a key written just before it.
 **Q: What monitoring metrics are essential for an idempotency + outbox system?**
 Critical metrics: (a) `idempotency.cache.hit_rate` — percentage of requests that are retries
 (should be < 30%; high rate indicates client retry storm); (b) `outbox.lag` — count of unpublished
-outbox rows (should be < 1,000 at steady state; spike indicates Kafka issue); (c) `payment.in_progress.stale_count` — count of IN_PROGRESS records older than 5 minutes (should be 0; non-zero
-indicates crash-recovery gap); (d) `payment.provider.latency.p99` — controls advisory lock hold
+outbox rows (should be < 1,000 at steady state; spike indicates Kafka issue); (c) `payment.in_progress.stale_count` — count of IN_PROGRESS records older than 5 minutes, for a design that
+commits IN_PROGRESS in its own transaction (§4.5 comment; should be 0, non-zero indicates crash-recovery gap); (d) `payment.provider.latency.p99` — controls advisory lock hold
 time. Alert if outbox lag > 5,000 rows for > 5 minutes.
 
 **Q: What is the difference between provider-side idempotency (Stripe idempotency key) and API-side idempotency (your own idempotency_keys table), and do you need both?**
@@ -913,7 +928,7 @@ A: READ COMMITTED (Postgres's default) is sufficient, not because the isolation 
 
 A: Postgres can add a nullable column or one with a constant default without rewriting the table (a nullable column with no default was always metadata-only, and a constant default is too since Postgres 11), so that half is safe at full traffic. What actually risks downtime is adding a `NOT NULL` constraint or a new index on a hot table — both take a lock that can queue behind in-flight writes. The safe sequence: add the column nullable, backfill it in batches with `WHERE column IS NULL LIMIT n` (never a single unbounded `UPDATE`), then add `CHECK (column IS NOT NULL) NOT VALID`, run `VALIDATE CONSTRAINT` (Postgres validates without holding the write-blocking lock for the whole scan), and finally `SET NOT NULL`, which Postgres 12+ completes without a scan because the valid check already proves it. Building the index with `CREATE INDEX CONCURRENTLY` follows the same principle — slower, but it never blocks the writes this table depends on for correctness.
 
-**Q: This design uses a stale-timeout (5 minutes) to reclaim orphaned IN_PROGRESS records after a crash (§9 Pitfall 1). What's the risk of setting that timeout too short, and how would you choose it?**
+**Q: A variant that commits IN_PROGRESS in its own transaction needs a stale-timeout (5 minutes) to reclaim orphaned records after a crash (§9 Pitfall 1). What's the risk of setting that timeout too short, and how would you choose it?**
 
 A: Too short, and a legitimately slow-but-still-running request (a provider call stuck at 4 minutes during a provider-side incident) gets reclaimed while it is still in flight — a second attempt then races the first, exactly the double-charge scenario the lock was built to prevent, except now triggered by the reclaim logic itself rather than by client retries. The timeout must be set safely above the provider's worst realistic P99.9 latency, with margin — if the provider's documented timeout is 30 seconds, a 5-minute stale window has roughly 10x headroom, which is the right side to err on, since the cost of a slow reclaim is a delayed retry (annoying) while the cost of a fast reclaim is a duplicate charge (expensive, and the exact failure this whole design exists to prevent).
 

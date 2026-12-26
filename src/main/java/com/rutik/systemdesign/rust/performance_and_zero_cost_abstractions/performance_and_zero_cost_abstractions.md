@@ -11,7 +11,7 @@
 
 "Zero-cost abstraction" is the C++ zero-overhead principle applied to Rust. It has two
 halves. What you do not use, you do not pay for. What you do use, you could not write
-better by hand. An iterator chain, a closure passed to a generic function, a newtype around
+better by hand. A simple iterator chain, a closure passed to a generic function, a newtype around
 a `u64` and an `Option<&T>` all compile to the same machine code as the hand-written loop,
 the direct call, the bare integer and the nullable pointer.
 
@@ -19,7 +19,7 @@ The promise is narrow, and most performance mistakes in Rust come from reading i
 widely. It is a promise about the optimized build of code that does the same work. It does
 not say that debug builds are fast, that a `Vec` never allocates, that bounds checks
 disappear, that generic code is small, or that the compiler picks a good algorithm. A
-`clone()` in a loop is a real allocation. An `Arc::clone` is a real atomic increment on a
+`String` clone in a loop is a real allocation. An `Arc::clone` is a real atomic increment on a
 shared cache line. A `HashMap` with the default SipHash hasher pays for DoS resistance on
 every lookup. None of these are abstraction overhead. They are work that you asked for.
 

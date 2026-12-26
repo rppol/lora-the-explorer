@@ -366,7 +366,7 @@ function EmailField() {
 }
 ```
 
-`useId` exists for one job: generating an identifier that is **identical on the server render and during client hydration**. A counter or `Math.random()` produces a different string in each environment, so the markup mismatches and React discards the server HTML for that subtree. The generated id encodes the component's position in the tree, which is what makes it deterministic.
+`useId` exists for one job: generating an identifier that is **identical on the server render and during client hydration**. A counter or `Math.random()` produces a different string in each environment, so the attributes mismatch. React warns in development and does not patch them, so the DOM keeps the server's ids. The generated id encodes the component's position in the tree, which is what makes it deterministic.
 
 The prefix changed in **React 19.2** to the `_r_` form (ids look like `_r_0_`), because the earlier `«r0»` and `:r0:` shapes contained characters that are illegal in a CSS `view-transition-name` and require escaping in `querySelector`. If you have a snapshot test asserting the old shape, that is the reason it broke.
 
@@ -378,13 +378,14 @@ What `useId` is **not** for: list keys. It returns the same value on every rende
 async function save() {
   setSaving(true);
   const res = await fetch("/api/order", { method: "POST" });
+  const data = await res.json();
   // React 17: TWO renders here. React 18+: ONE — updates after an await batch too.
   setSaving(false);
-  setResult(await res.json());
+  setResult(data);
 }
 ```
 
-Since React 18, every update batches regardless of where it originates: event handlers, `setTimeout`, `queueMicrotask`, promise continuations, and native `addEventListener` callbacks. React coalesces the setters and renders once at the microtask boundary. Three setters in one handler cost one render and one commit, not three.
+Since React 18, every update batches regardless of where it originates: event handlers, `setTimeout`, `queueMicrotask`, promise continuations, and native `addEventListener` callbacks. React coalesces the setters and renders once at the microtask boundary. Three setters with no `await` between them cost one render and one commit, not three. An `await` ends the batch, so `save` above costs two commits: one before the fetch, one after it.
 
 `flushSync` is the deliberate escape, for the rare case where the DOM must be updated before the next statement runs:
 
@@ -526,7 +527,7 @@ The tradeoff is real in both directions: signals do less work per update but req
 
 **A form that renders once instead of five times.** A five-field signup with five `useState` calls and a "reset" button that calls all five setters renders once, not five times, because of automatic batching. The same code on React 17 rendered five times if the reset happened inside a `.then()`.
 
-**Server-rendered form ids.** A Next.js page renders 12 labelled inputs on the server. With a module-level counter the client starts at 0 again while the server ended at 11, so every `htmlFor` mismatches and React logs a client hydration warning and re-renders the subtree from scratch. `useId` makes all 12 pairs match, and the mismatch disappears.
+**Server-rendered form ids.** A Next.js page renders 12 labelled inputs on the server. With a module-level counter the server process keeps counting across requests, so the second request renders ids 12 to 23 while the client starts at 0. Every `id` and `htmlFor` mismatches, React logs a client hydration warning, and the DOM keeps the server's ids. `useId` makes all 12 pairs match, and the mismatch disappears.
 
 **A 4,000-row admin table.** Switching from `key={i}` to `key={row.id}` changed nothing visible in a steady state and eliminated a bug class outright: sorting by a column no longer moved typed filter text between rows, and expanded-detail panels stayed attached to the row that was expanded. Render counts were identical; correctness was not.
 
@@ -762,7 +763,7 @@ Four separate `useState` calls for `status`, `rows`, `page` and `error` make imp
 **Q: What is useId for, and why must you not use it for list keys?**
 **Short:** It generates a tree-position-derived identifier that matches between the server render and client hydration, for label and aria wiring only.
 
-Server-side rendering and client hydration must produce byte-identical markup for a subtree, so a module counter or `Math.random()` mismatches and makes React discard the server HTML for that subtree. `useId` encodes the component's position in the tree, so both environments derive the same string. It returns one value per component instance and stays constant across renders, so it carries no relationship to the item a row displays — key by the data's id instead. React 19.2 changed the prefix to the `_r_` form because the earlier `«r0»` and `:r0:` shapes are illegal in a CSS `view-transition-name` and need escaping in `querySelector`.
+Server-side rendering and client hydration must produce byte-identical markup for a subtree, so a module counter or `Math.random()` mismatches, and React warns and leaves the server's attribute in the DOM. `useId` encodes the component's position in the tree, so both environments derive the same string. It returns one value per component instance and stays constant across renders, so it carries no relationship to the item a row displays — key by the data's id instead. React 19.2 changed the prefix to the `_r_` form because the earlier `«r0»` and `:r0:` shapes are illegal in a CSS `view-transition-name` and need escaping in `querySelector`.
 
 **Q: Why must the render function be pure, and what is StrictMode double-invoking checking?**
 **Short:** A render may run more than once per visible update or be discarded mid-flight, so any side effect in the body happens an unpredictable number of times.
@@ -821,9 +822,9 @@ If elements were identified by `$$typeof: "react.element"`, any endpoint that st
 
 ## 14. Case Study
 
-**Problem.** A B2B invoicing app shipped an "edit line items" screen: a table of up to 40 rows, each with an uncontrolled quantity `<input>`, a per-row `useState` for an inline validation message, and a delete button. Two bugs arrived in the same sprint. Support reported that deleting a line item sometimes moved a *different* row's typed quantity up one row — reproducible only with a specific delete order, so it was triaged as low priority for three weeks. Separately, opening the screen froze the tab for 400 ms every time, and the freeze got worse as customers accumulated tax rules.
+**Problem.** A B2B invoicing app shipped an "edit line items" screen: a table of up to 40 rows, each with an uncontrolled quantity `<input>`, a per-row `useState` for an inline validation message, and a delete button. Two bugs arrived in the same sprint. Support reported that deleting a line item sometimes left a typed quantity on the wrong line item — reproducible only with a specific delete order, so it was triaged as low priority for three weeks. Separately, every re-render of the screen froze the tab for 400 ms, and the freeze got worse as customers accumulated tax rules.
 
-**Investigation.** The React DevTools Profiler showed the initial mount at 412 ms, with 380 ms of it inside a single `LineItems` render — not in reconciliation, not in commit, but in the component body itself. The state-corruption bug reproduced deterministically once the trigger was found: type into row 3, delete row 1, and row 3's text appeared in row 2. Render counts were unremarkable, which is exactly why it had been misfiled as a data bug.
+**Investigation.** The React DevTools Profiler showed each re-render at 412 ms, with 380 ms of it inside a single `LineItems` render — not in reconciliation, not in commit, but in the component body itself. The state-corruption bug reproduced deterministically once the trigger was found: type into row 3, delete row 1, and the text stayed in row 3, which now showed the next line item. Render counts were unremarkable, which is exactly why it had been misfiled as a data bug.
 
 **Root cause.** Two independent defects in eleven lines.
 
@@ -873,9 +874,9 @@ Rows created client-side before a save had no server id, so the create action wa
 
 **Results.**
 
-- Mount time: **412 ms to 34 ms**. The 380 ms was one call that should have happened once and happened on every render.
+- Re-render time: **412 ms to 32 ms**. The 380 ms was one call that should have happened once and happened on every render. The mount still pays it once.
 - `buildTaxIndex` calls per session: **340 to 1**.
-- Quantity-text corruption on delete: gone. Rows walked per delete dropped from 40 re-labelled fibers to 1 deletion.
+- Quantity-text corruption on delete: gone. Rows that received another row's data when the first of 40 was deleted: 39 to 0.
 - Lines changed: **3**.
 
 **Lesson.** Neither bug was a React bug, and neither symptom pointed at its cause. A 400 ms freeze looked like a slow data structure and was a missing arrow function; a data-corruption report looked like a backend problem and was the reconciler faithfully doing what an index key told it to. Both come from the same two ideas: React re-runs your function, so anything expensive written as a plain call runs every time, and React matches siblings by key, so a key that means position makes position mean identity.

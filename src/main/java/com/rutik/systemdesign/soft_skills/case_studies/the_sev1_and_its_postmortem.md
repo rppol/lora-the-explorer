@@ -13,7 +13,7 @@ networks. On August 11, 2026, a routine feature-flag rollout took checkout succe
 99.95% to a trough of 58% for roughly an hour, cost the company an estimated $823,600 in
 abandoned purchases, and burned 27.7% of the entire month's error budget in one incident.
 This case study follows the same six people through three registers of writing about the
-same 65 minutes: the internal channel where nobody is performing for an audience, the
+same 60 minutes: the internal channel where nobody is performing for an audience, the
 status page where every sentence is read by a worried CFO at some merchant, and the
 postmortem five days later where the job is to make the incident boring enough that it
 cannot happen the same way twice. The gap between those three documents — what you say
@@ -33,7 +33,7 @@ success measured against roughly 220 million monthly requests — an error budge
 220,000 failed requests a month, or a little under 8,000 failures a day.
 
 At 14:02 UTC on August 11, a PagerDuty alert fired: checkout success rate under 95% for
-five minutes. By 14:30 it had dropped to a trough of 58%. Over the full 65-minute window
+five minutes. By 14:30 it had dropped to a trough of 58%. Over the full 60-minute window
 before the metric was back above 99.9%, `checkout-router` handled roughly 290,000 checkout
 attempts, of which about 61,000 failed — 27.7% of the month's entire error budget consumed
 in a single incident, on the 11th day of the month. An estimated 38,400 distinct customers
@@ -45,10 +45,10 @@ roughly $823,600.
 **The stakes, concretely:**
 
 - A payments company whose entire pitch to merchants is "we don't go down at checkout" had
-  gone down at checkout, during business hours, for over an hour.
+  gone down at checkout, during business hours, for an hour.
 - One enterprise merchant, Halcyon Outdoor ($340K ARR, a five-year account), had a support
   team that escalated on social media 22 minutes into the incident because the status page
-  said only that Meridian was "aware of an issue" — not that checkout was affected, not
+  said only that "a subset of transactions" saw errors — not which merchants were affected, not
   that it was safe to assume retries would eventually work. That merchant opened a churn
   conversation two weeks later, citing the ambiguous status page, not the outage itself,
   as the reason they no longer trusted Meridian's comms.
@@ -66,7 +66,7 @@ roughly $823,600.
 
 | Person | Role | What they actually want | What they say they want |
 |---|---|---|---|
-| Marcus Cho | Senior SWE, owns `checkout-router`, primary on-call | To fix it before anyone above him notices, and to not repeat April — a SEV2 six months earlier where he'd been quietly blamed for a slow rollback | "Just let me work" |
+| Marcus Cho | Senior SWE, owns `checkout-router`, primary on-call | To fix it before anyone above him notices, and to not repeat April — a SEV2 four months earlier where he'd been quietly blamed for a slow rollback | "Just let me work" |
 | Priya Nair | Staff SRE, Incident Commander on rotation | Control of the process, not the fix — and no surprises from anyone in the channel | "A calm room" |
 | Sam Osei | Senior SWE, database on-call | To rule the database out fast and get back to the migration he's mid-way through | "Tell me what you need checked" |
 | Dana Okafor | Support & Comms Lead | Status page language that is honest enough to survive a lawsuit and calm enough to survive a CFO reading it | "Something we can stand behind in six months" |
@@ -80,9 +80,9 @@ channel asked "are we sure Marcus is the right person on this," and it stuck. Th
 is why he tries a fix without narrating it in this incident, and it is why Priya's response
 to that moment (§4) is written the way it is: the fix Marcus almost tried a second time
 alone was riskier than restarting a single pod — it was an all-replica simultaneous
-restart that would have taken checkout fully offline for the 40–90 seconds it took the
+restart that would have taken checkout fully offline for the 60 to 90 seconds it took the
 pool to refill, converting a 58%-success incident into a 0%-success one, for a savings of
-maybe two minutes over doing it as a rolling restart.
+maybe two minutes over the flag revert.
 
 ---
 
@@ -108,8 +108,8 @@ flowchart LR
     b --> c(Investigate,<br/>narrate every move)
     c --> d(Marcus goes quiet,<br/>risky restart<br/>14:33)
     d --> e(IC intercepts,<br/>redirects<br/>14:35)
-    e --> f(Flag reverted<br/>14:52)
-    f --> g(Mitigated,<br/>not resolved<br/>15:08)
+    e --> f(Flag reverted<br/>14:36)
+    f --> g(Mitigated,<br/>not resolved<br/>14:52)
     g --> h(Handover at<br/>hour three<br/>17:02)
     h --> i(Root cause fixed,<br/>resolved<br/>17:40)
 
@@ -121,9 +121,9 @@ flowchart LR
     class h,i good
 ```
 
-*Caption: the gap between "mitigated" (g) and "resolved" (i) is just over two and a half
-hours — the customer-visible pain ends at g, but the incident, and the incident channel,
-do not close until the actual cause is fixed and verified, which is the distinction Priya
+*Caption: the gap between "mitigated" (g) and "resolved" (i) is almost three
+hours. The customer-visible pain ends ten minutes after g, but the incident, and the
+incident channel, do not close until the actual cause is fixed and verified, which is the distinction Priya
 makes explicit in the transcript below.*
 
 Two decisions shaped everything downstream:
@@ -142,7 +142,7 @@ Two decisions shaped everything downstream:
 See [`incident_communication_and_postmortems`](../incident_communication_and_postmortems/incident_communication_and_postmortems.md)
 for the general pattern this case study is a worked instance of, and
 [`giving_and_receiving_feedback`](../giving_and_receiving_feedback/giving_and_receiving_feedback.md)
-for the SBI framing behind Tobias's one-on-one with Marcus a week later (§10).
+for the SBI framing behind Tobias's one-on-one with Marcus a week later.
 
 ---
 
@@ -318,7 +318,7 @@ for the SBI framing behind Tobias's one-on-one with Marcus a week later (§10).
            call to fraud-score-v2, which let slow calls exhaust the thread
            pool. Marcus is mid-fix on the timeout, PR up for review, should
            merge within the hour. Customer impact has been at zero since
-           14:52. Open items: (1) land and verify the timeout fix, (2) confirm
+           15:02. Open items: (1) land and verify the timeout fix, (2) confirm
            the flag-targeting bug in the flag service itself is understood and
            won't silently recur, (3) decide when we call this resolved vs.
            mitigated on the status page. Questions before I hand this off?
@@ -342,7 +342,7 @@ for the SBI framing behind Tobias's one-on-one with Marcus a week later (§10).
            postmortem scheduling, closing active incident response now.
 ```
 
-### 4.2 The status page, all four posts, verbatim
+### 4.2 The status page, all five posts, verbatim
 
 **Weak version** (what Dana's first draft looked like, rejected by Priya before it went
 live at 14:14):
@@ -407,10 +407,10 @@ asked:
 ```text
 [14:47 UTC] Priya Nair -> Lila Fenn (DM):
 We had a SEV1 on checkout starting 14:02 UTC, success rate dropped to a
-58% trough, currently recovering after a mitigation at 14:52. Root cause
+58% trough, currently recovering after a flag revert at 14:36. Root cause
 looks like a feature-flag targeting bug plus a missing client timeout,
 customer impact ongoing but decreasing, status page has been updated
-three times. I'll page you directly if it regresses; otherwise next
+twice. I'll page you directly if it regresses; otherwise next
 update from me by 16:00 or sooner.
 
 [14:49 UTC] Lila Fenn -> Priya Nair (DM):
@@ -438,12 +438,12 @@ SUMMARY
 A feature-flag targeting error exposed 100% of checkout traffic to a
 synchronous call to fraud-score-v2 (intended: 5% canary) at the same time
 fraud-score-v2's own latency had regressed following an unrelated model
-deploy the previous day. checkout-router had no client-side timeout on
+deploy the previous day. checkout-router had no configured client timeout on
 that call, so slow responses held request threads until the pool was
 exhausted, producing 503s for unrelated checkout requests. Checkout
 success rate fell from a baseline of 99.95% to a trough of 58% between
-14:02 and 15:02 UTC. The incident was mitigated by reverting the flag at
-14:52 UTC and resolved by 17:40 UTC once a client timeout and circuit
+14:02 and 15:02 UTC. The flag was reverted at 14:36 UTC, the incident was
+mitigated by 14:52 UTC and resolved by 17:40 UTC once a client timeout and circuit
 breaker were deployed and the flag-targeting bug was fixed at its source.
 
 IMPACT
@@ -456,9 +456,9 @@ IMPACT
  - Estimated lost revenue: $823,600 (14,200 x $58 average order value)
  - Error budget consumed: 61,000 of ~220,000 monthly failure budget
    (99.9% SLO) = 27.7% of the month's entire budget in one incident
- - One enterprise account (Halcyon Outdoor, $340K ARR) opened a churn
-   conversation two weeks post-incident, citing status-page ambiguity as
-   the specific trigger
+ - One enterprise account (Halcyon Outdoor, $340K ARR) asked in public at
+   14:24 whether Meridian was down, because the status page did not say who
+   was affected
 
 TIMELINE (times are UTC; each entry records what was KNOWN at that time,
 not what was later found to be true)
@@ -479,10 +479,11 @@ not what was later found to be true)
  14:31 - Feature flag fraud_score_v2_sync found targeting 100% of
          traffic against an intended 5% canary. Believed to be the
          trigger that made the latent timeout gap consequential.
- 14:52 - Flag reverted to 5% targeting. Success rate began recovering.
+ 14:36 - Flag reverted to 5% targeting. Success rate began recovering.
+ 14:52 - Success rate at 96.8% and steady.
          Declared MITIGATED - customer impact ending, contributing
          factors not yet fixed at their source.
- 15:02 - Success rate sustained above 99.9% for 10 consecutive minutes.
+ 15:02 - Success rate back above 99.9%.
          Customer-visible impact window closed.
  17:38 - Client timeout (2s) and circuit breaker deployed and verified
          in production against 1% traffic; flag-service team confirmed
@@ -519,7 +520,7 @@ WHAT WENT WELL
    all-replica restart) before it executed, avoiding what would likely
    have been a brief full outage layered on top of a partial one.
  - The team mitigated (reverted the flag) without waiting for full root
-   cause, closing customer impact in under an hour.
+   cause, closing customer impact in an hour.
  - A clean IC handover occurred at the three-hour mark rather than
    running the same two people past the point of good judgment.
  - The status page posted on schedule even when there was nothing new
@@ -528,8 +529,8 @@ WHAT WENT WELL
 ACTION ITEMS
  1. Add mandatory client-side timeouts to all synchronous inter-service
     HTTP calls in checkout-router, enforced by a lint rule in CI.
-    Owner: Marcus Cho. Due: 2026-08-25. [DONE - shipped 2026-08-18 as
-    part of incident mitigation, verified in this postmortem review]
+    Owner: Marcus Cho. Due: 2026-08-25. [DONE - shipped 2026-08-18,
+    verified in this postmortem review]
  2. Add a bulkhead (separate thread pool) for calls to fraud-score-v2
     so a slow dependency cannot exhaust checkout-router's main pool.
     Owner: Marcus Cho. Due: 2026-09-05.
@@ -540,9 +541,9 @@ ACTION ITEMS
  4. Extend fraud-score-v2's alerting to include consumer-side latency
     (as seen by checkout-router), not only its own internal dashboards.
     Owner: fraud-platform team (Dev Patel). Due: 2026-09-12.
- 5. Revise the status-page initial-post template to explicitly name the
-    affected customer-facing symptom (not "an issue") as a required
-    field, based on the gap identified with the Halcyon Outdoor account.
+ 5. Revise the status-page initial-post template to explicitly name
+    which merchants are affected and whether retries are safe as required
+    fields, based on the gap identified with the Halcyon Outdoor account.
     Owner: Dana Okafor. Due: 2026-08-22. [DONE]
 ```
 
@@ -581,7 +582,7 @@ line naming what changed.
 > Published: *(removed entirely — not published in any form)*
 > **What changed:** this sentence is speculative counterfactual reasoning about a
 > different, imagined incident, not a description of what happened in this one. Sam's
-> actual check took nine minutes and was, on its own timeline, fast. A sentence that only
+> actual check was done nine minutes after the page and was, on its own timeline, fast. A sentence that only
 > exists to imply a faster hypothetical response was cut rather than softened, because
 > softening it would have kept the implication while changing only the words.
 
@@ -591,7 +592,7 @@ line naming what changed.
 > Published: "The IC intercepted a risky, unannounced mitigation attempt (an all-replica
 > restart) before it executed, avoiding what would likely have been a brief full outage
 > layered on top of a partial one."
-> **What changed:** the draft frames a four-second reaction gap as a personal lapse ("failed
+> **What changed:** the draft frames a 32-second reaction gap as a personal lapse ("failed
 > to notice ... until"); the published version describes the outcome (intercepted before
 > execution) without narrating the gap as a failure at all, because catching it before
 > execution is the actual result that matters, not the interval before catching it.
@@ -810,21 +811,21 @@ as it actually unfolded, does not happen.*
 
 ## 9. What Went Wrong & What It Cost
 
-**The specific comms mistake and its cost.** Nothing in the four published status posts
+**The specific comms mistake and its cost.** Nothing in the five published status posts
 was dishonest, but the *first draft* Dana nearly shipped — "we are aware of an issue and
 are looking into it" — is exactly the register that, had it gone out instead of the
 revised version, would have told Halcyon Outdoor's support team nothing they could match
-against their own dashboard. As it happened, the *actual* 14:14 post was specific enough,
-but the 22-minute gap between the incident's onset and any post at all (Dana's draft-then-
-revise cycle took four extra minutes beyond the 15-minute internal SLA) was enough for
-Halcyon's support lead to post publicly asking whether Meridian was down, before Meridian's
-own status page had said so with any specificity. Two weeks later, in a account-health
+against their own dashboard. As it happened, the *actual* 14:14 post named checkout
+and met the 15-minute internal SLA, but it did not say which merchants were affected or
+whether retries were safe, and the next update was 30 minutes away. That was enough for
+Halcyon's support lead to post publicly at 14:24, 22 minutes into the incident, asking
+whether Meridian was down. Two weeks later, in an account-health
 review, Halcyon's decision-maker named that specific gap — not the outage duration, not the
 revenue impact to them — as the reason they no longer trusted Meridian's comms enough to
 recommend expanding the contract. The $340K account did not churn; it renewed at the
 existing tier instead of the $460K upsell that had been in active discussion, a
-$120,000-a-year opportunity cost directly traceable to a comms delay measured in single-
-digit minutes.
+$120,000-a-year opportunity cost directly traceable to one vague phrase and a 30-minute wait
+for the next update.
 
 **Quantified outage cost, restated in one place:**
 
@@ -846,9 +847,9 @@ silently expand to 100% with no validation step catching it, a dependency's late
 regression produced no alert because alerting was scoped to the wrong consumer, an
 eight-month-old integration had a missing timeout that had simply never been exercised
 under load, and the mechanism connecting those three to a customer-facing outage was a
-missing bulkhead that let one slow dependency degrade an entire service. None of the four
-action items in §4.4 assign the fix to "being more careful." All four assign it to a
-system change with an owner and a date.
+missing bulkhead that let one slow dependency degrade an entire service. None of the five
+action items in §4.4 assign the fix to "being more careful." All five assign it to a
+system or process change with an owner and a date.
 
 ---
 
@@ -858,7 +859,7 @@ system change with an owner and a date.
 minutes Priya asked Marcus to wait, the next escalation was the rolling restart — one pod
 at a time, `max-unavailable=1`, watching success rate after each — rather than the
 all-at-once restart Marcus almost ran. This is the harder incident: mitigation takes 20-30
-minutes instead of 10, the exec escalation in §4.3 happens earlier and with less certainty
+minutes instead of 16, the exec escalation in §4.3 happens earlier and with less certainty
 in it, and the status page's 14:44 update would have had to say "still degraded, trying a
 second mitigation" instead of declaring recovery — a genuinely harder sentence to write
 well, because it has to avoid sounding like the first attempt failed due to a mistake
@@ -954,7 +955,7 @@ This is Allspaw's argument in "The Infinite Hows" applied directly: a Five-Whys-
 single causal chain converges on one answer by construction, which hides the fact that a
 stale cohort definition, a wrong-consumer alerting gap, a missing timeout, and a missing
 thread-pool bulkhead were each independently present and each individually insufficient to
-cause the outage on their own. Naming all four, and fixing all four (§4.4's four action
+cause the outage on their own. Naming all four, and fixing all four (§4.4's first four action
 items), closes more failure paths than naming and fixing only the one that happened to be
 last in the chain.
 
@@ -978,7 +979,7 @@ strictly worse than any awkwardness from interrupting. The follow-up matters jus
 as the interruption: "no apology needed, just narrate next time before you act" treats it
 as a process gap to close going forward, not a moment to relitigate in the channel — that
 relitigation, if it happens at all, belongs in the postmortem review, which is exactly
-where Marcus raises it himself five days later.
+where Marcus raises it himself seven days later.
 
 **Q: Why write "we are sorry for the disruption this caused to your business" in the
 all-clear post instead of a purely technical summary?**

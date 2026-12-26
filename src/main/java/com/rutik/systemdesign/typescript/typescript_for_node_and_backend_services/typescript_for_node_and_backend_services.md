@@ -307,9 +307,9 @@ app.post<{ Body: Body }>("/orders", { schema: { body: BodySchema } }, async (req
 });
 ```
 
-One declaration produces the validator, the handler's static type, and a compiled response
-serialiser worth roughly 2x `JSON.stringify` throughput. There is no second place for the shape
-to be written and therefore no place for it to drift.
+One declaration produces the validator and the handler's static type. There is no second place for
+the shape to be written and therefore no place for it to drift. Add a `response` schema to the
+route, and Fastify also compiles a serialiser worth roughly 2x `JSON.stringify` throughput.
 
 ### 6.3 tRPC: types without an artifact
 
@@ -915,8 +915,8 @@ bridge belong to `../../frontend_platform/the_node_and_edge_runtimes/the_node_an
 **Short:** Declaring a JSON Schema per route produces the validator and the handler's static types from one source, so there is no second place to update.
 
 Fastify's type provider turns a TypeBox or Zod schema into both the runtime check and the
-compile-time `req.body` type, and reuses it for a compiled response serialiser worth roughly a
-2x throughput win over `JSON.stringify`. Express requires two declarations — an interface and a
+compile-time `req.body` type. A `response` schema on the same route also compiles a serialiser worth
+roughly a 2x throughput win over `JSON.stringify`. Express requires two declarations — an interface and a
 schema — which is exactly the pair that goes out of sync. Derived beats declared.
 
 **Q: What does deploying a built TypeScript service require that running sources does not?**
@@ -981,21 +981,20 @@ interface BulkImport { rows: { sku: string; qty: number; warehouse: string }[] }
 app.post("/import", async (req, res) => {
   const body = req.body as BulkImport;                    // no parse anywhere
   const values = body.rows.map((r) => ({
-    sku: r.sku, qty: r.qty, warehouse_id: WAREHOUSES[r.warehouse].id,
+    sku: r.sku, qty: r.qty, warehouse_id: WAREHOUSES[r.warehouse]?.id,
   }));
   db.insertInto("import_lines").values(values).execute(); // no await either
   res.status(202).json({ accepted: body.rows.length });
 });
 ```
 
-Two defects, both invisible to the compiler. The cast let a partner send
-`{"rows":[{"sku":"A1","qty":3,"warehouse":"eu-west"}]}` where the agreed key was `warehouseId`,
-so `r.warehouse` was `undefined` on every row from every other partner sending the documented
-shape. And the insert was never awaited.
+Two defects, both invisible to the compiler. The cast claims a key named `warehouse`, but partners
+send the documented `{"rows":[{"sku":"A1","qty":3,"warehouseId":"eu-west"}]}`. So `r.warehouse`
+was `undefined` on every row, and the `?.` turned that into a missing `warehouse_id`. And the
+insert was never awaited.
 
 ```
-TypeError: Cannot read properties of undefined (reading 'id')
-    at /srv/app/dist/routes/import.js:14:52
+error: null value in column "warehouse_id" of relation "import_lines" violates not-null constraint
 ```
 
 The route had already returned **202 Accepted** with a row count before the insert rejected, so
@@ -1032,7 +1031,9 @@ app.post("/import", async (req, res) => {
 | `no-non-null-assertion` on `process.env` | 22 assertions moved into `config.ts` | 40 minutes |
 | Alert on restarts above 2/hour | the symptom visible on day one | one alarm rule |
 
-Any one of the four closes the incident; the codebase had none.
+The parse or the lint rule alone closes the incident: one stops a wrong key on the first request, the other makes the
+failed insert fail the request. The alert only shortens nine days to one, and the config row removes the same
+unchecked habit elsewhere. The codebase had none of the four.
 
 **The lesson.** The compiler proved everything it was asked to prove. `BulkImport` is a correct
 description of a shape that never arrived, and `db.insert(...).execute()` is a valid expression

@@ -24,7 +24,7 @@ The memory-model theory behind `Ordering` (happens-before, acquire and release, 
 
 **Mental model**: ask "who owns this state?" first. If one component owns it and others only ask for changes, the state sits behind a mailbox: a channel to an owner thread or actor. If many components own it equally, it sits behind a lock, and you choose the lock by how often each side reads and writes. If the state is one machine word, it is an atomic. If it is a large value that changes rarely and is read constantly, you publish whole new versions and readers grab the latest one, which is what arc-swap does.
 
-**Why it matters**: the wrong choice compiles and passes tests. It shows up as a p99 latency spike when a config reload waits behind readers, as an out-of-memory kill when an unbounded channel absorbs a burst, or as throughput that falls when you add cores because eight threads fight over one cache line. The §6.12 measurements show a factor of 30 to 100 between the best and worst ways to read the same config value.
+**Why it matters**: the wrong choice compiles and passes tests. It shows up as a p99 latency spike when a config reload waits behind readers, as an out-of-memory kill when an unbounded channel absorbs a burst, or as throughput that falls when you add cores because eight threads fight over one cache line. In the §6.12 measurements, a read of the same config value costs under 2 ns from a cached snapshot and up to 148 ns through `RwLock<Arc<Config>>`.
 
 **Key insight**: **channels move contention, they do not remove it.** An owner thread behind a channel serializes every update just as a single `Mutex` does, and the §6.12 benchmark measured them at the same cost. What a channel buys is a place where no lock is held during I/O, a natural backpressure point, and code that reasons about one thread. Contention goes down only when you split the state (shards, per-thread copies) or stop writing it on the hot path (snapshots, atomics).
 
@@ -921,7 +921,7 @@ impl Published {
 }
 ```
 
-The thread-local is per process, so this sketch supports one `Published` per process; arc-swap has no such limit. A thread keeps the old `Arc` alive until its next read after a reload, which is the delayed reclamation that arc-swap's docs describe for `Cache`. A reader that loads the old version number and then takes the lock after a reload caches the new config under the old number and refreshes once more on the next call, which is harmless.
+Each thread has one cache slot, and the slot does not record which `Published` filled it. So this sketch supports one `Published` per process; arc-swap has no such limit. A thread keeps the old `Arc` alive until its next read after a reload, which is the delayed reclamation that arc-swap's docs describe for `Cache`. A reader that loads the old version number and then takes the lock after a reload caches the new config under the old number and refreshes once more on the next call, which is harmless.
 
 **Step 4: pad the per-worker counters.** The workers' `[AtomicU64; 8]` counters sat on one or two cache lines. Wrapping each in a 128-byte-aligned type removes the false sharing:
 

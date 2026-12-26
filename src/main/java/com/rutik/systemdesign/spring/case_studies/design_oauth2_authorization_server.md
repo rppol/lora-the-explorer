@@ -82,8 +82,9 @@ That peak is what §1's "10,000 token requests/min" non-functional target provis
 ```
 Authorization codes: TTL = 60 s; at the 139 req/s peak: 139 × 60 = 8,340 concurrent codes
                      (an upper bound — refresh-token grants mint no code)
-Refresh tokens:      TTL = 7 days; 100,000 users × 3 sessions = 300,000 active refresh tokens
-Refresh token size:  ~200 bytes each → 300,000 × 200 = 60 MB in Redis
+Refresh tokens:      TTL = 7 days; 100,000 users × 3 sessions/day × 7 days = 2,100,000 live
+                     refresh tokens (an upper bound, logout removes some)
+Refresh token size:  ~200 bytes each → 2,100,000 × 200 = 420 MB in PostgreSQL (§5 Decision 4)
 JWKS keys:           2–3 RSA-2048 or EC P-256 keys; ~5 KB total in config/database
 ```
 
@@ -104,7 +105,7 @@ sequenceDiagram
     participant Browser as Browser / Mobile App
     participant AuthServer as Authorization Server<br/>(Spring Auth Server)
     participant IdP as Identity Provider<br/>(Okta/Cognito/LDAP)
-    participant Redis as Redis<br/>(code + refresh token store)
+    participant Redis as Redis<br/>(code store)
     participant ClientApp as Client App
     participant ResourceServer as Resource Server (API)
 
@@ -306,8 +307,11 @@ public class TokenStoreConfig {
     @Bean
     public OAuth2AuthorizationService authorizationService(
             RegisteredClientRepository clients,
-            RedisTemplate<String, OAuth2Authorization> redisTemplate) {
-        return new RedisOAuth2AuthorizationService(redisTemplate, clients);
+            RedisTemplate<String, OAuth2Authorization> redisTemplate,
+            JdbcOperations jdbc) {
+        return new SplitAuthorizationService(
+            new RedisOAuth2AuthorizationService(redisTemplate, clients),
+            new JdbcOAuth2AuthorizationService(jdbc, clients));
     }
 
     @Bean
@@ -315,6 +319,46 @@ public class TokenStoreConfig {
             RegisteredClientRepository clients,
             RedisTemplate<String, OAuth2AuthorizationConsent> redisTemplate) {
         return new RedisOAuth2AuthorizationConsentService(redisTemplate, clients);
+    }
+}
+
+// The server asks one bean for every token, so this class chooses the store (§5 Decision 4):
+// Redis while there is only a code, PostgreSQL from the moment a refresh token exists.
+class SplitAuthorizationService implements OAuth2AuthorizationService {
+    private final OAuth2AuthorizationService codes;    // Redis
+    private final OAuth2AuthorizationService tokens;   // PostgreSQL
+
+    SplitAuthorizationService(OAuth2AuthorizationService codes, OAuth2AuthorizationService tokens) {
+        this.codes = codes;
+        this.tokens = tokens;
+    }
+
+    @Override
+    public void save(OAuth2Authorization authorization) {
+        if (authorization.getRefreshToken() == null) {
+            codes.save(authorization);
+            return;
+        }
+        tokens.save(authorization);
+        codes.remove(authorization);
+    }
+
+    @Override
+    public void remove(OAuth2Authorization authorization) {
+        codes.remove(authorization);
+        tokens.remove(authorization);
+    }
+
+    @Override
+    public OAuth2Authorization findById(String id) {
+        OAuth2Authorization found = codes.findById(id);
+        return found != null ? found : tokens.findById(id);
+    }
+
+    @Override
+    public OAuth2Authorization findByToken(String token, OAuth2TokenType type) {
+        OAuth2Authorization found = codes.findByToken(token, type);
+        return found != null ? found : tokens.findByToken(token, type);
     }
 }
 ```
@@ -442,7 +486,7 @@ mitigates the revocation gap — a stolen token expires quickly.
 
 ### Decision 2: Refresh Token Rotation vs Long-Lived Refresh Tokens
 
-With rotation disabled, a stolen refresh token can be reused indefinitely. With rotation enabled,
+With rotation disabled, a stolen refresh token can be reused until it expires (7 days). With rotation enabled,
 each refresh creates a new refresh token and invalidates the old. If the old token is presented
 after rotation, OAuth 2.1 recommends that the server treats it as a "refresh token reuse" attack
 and revokes the entire token family. Spring Authorization Server only rejects the old token with
@@ -544,7 +588,7 @@ redirect URIs. Building to it today is not early adoption; it is what §4.1's
 
 **Steps:**
 1. Generate a new key with a new `kid` (for example `key-2027-03`) and store it in Vault, where every pod loads it.
-2. Add the new key to `jwkSource()` as a verification-only key and deploy. Wait at least one JWKS cache TTL (5 minutes), so every resource server has it.
+2. Add the new key to `jwkSource()` as a verification-only key and deploy. Wait until every cache has it: the 5-minute resource server cache, plus the endpoint's `max-age` (1 hour, §9 Pitfall 3) when a CDN serves the JWKS.
 3. Set `ACTIVE_KID` to the new key and deploy. New tokens carry the new `kid`.
 4. Wait 15 minutes (access token TTL). All outstanding tokens signed by the old key expire.
 5. Remove the old key from `jwkSource()` and redeploy.
@@ -605,8 +649,9 @@ pods receive traffic.
 **Symptom:** A developer accidentally committed `client_secret: my-secret` to a public repository.
 
 **Mitigation:**
-1. Immediately revoke all active tokens for the affected `client_id`:
+1. Immediately delete the stored authorizations of the affected `client_id`, which ends its refresh tokens:
    `DELETE FROM oauth2_authorization WHERE registered_client_id = '<id>'` (JDBC store).
+   Access tokens are JWTs that resource servers check offline, so issued ones stay valid for up to 15 minutes.
 2. Generate a new `client_secret` in the `registered_client` table (BCrypt-hashed).
 3. Rotate env vars in all deployments using the affected client.
 
@@ -758,7 +803,7 @@ Total Redis ops:  ~417 ops/s (negligible for a single cache.t4g.small node)
 
 ### PostgreSQL Load (Refresh Tokens)
 ```
-Active refresh tokens: 300,000 (100k users × 3 sessions)
+Active refresh tokens: 2,100,000 (100k users × 3 sessions/day × 7 days)
 Refreshes:             1,200,000/day / 1,440 min = 833/min = 13.9/s at steady state
 Each rotation:         2 SELECTs (by token, then by id in save()) + 1 UPDATE = ~42 ops/s
 Postgres IOPS:         well under 100 — the refresh-token store is never the bottleneck
@@ -778,11 +823,11 @@ At 139 req/s peak, even fully DPoP-protected traffic needs 139 x 0.2ms = 28ms of
 ### HikariCP Pool Sizing for the Authorization Service
 
 ```
-Formula (HikariCP's own sizing guidance): pool_size = Tn x (Cm - 1) + 1
-  where Tn = threads that can concurrently need a connection,
-        Cm = average connections used per transaction
+Smallest pool that cannot deadlock (HikariCP wiki): pool_size = Tn x (Cm - 1) + 1
+  where Tn = maximum number of threads,
+        Cm = connections that one thread holds at the same time
 Token issuance holds one connection at a time (find the authorization, then
-  update its row) -> Cm = 1
+  update its row) -> Cm = 1, so one connection is enough; load decides the size
 At 139 req/s and a ~5 ms average DB round-trip, concurrent in-flight requests
   ~= 139 x 0.005 = 0.7 -- rounds up to a handful of threads under load bursts
 Pool size 10 (Spring Boot's default) covers this with more than 10x headroom;
@@ -826,7 +871,7 @@ one. If a stolen refresh token is used by an attacker after the legitimate clien
 it (rotation means the old token is now invalid), the authorization server detects that an already-
 invalidated token was presented. This is a "refresh token reuse" signal — the server should revoke
 the entire token family (all refresh tokens for that session) and force re-authentication. Without
-rotation, a stolen refresh token is valid indefinitely until it expires (7 days), giving an
+rotation, a stolen refresh token stays valid until it expires (7 days), giving an
 attacker a week-long access window.
 
 **Q: How would you handle a key rotation without invalidating existing tokens?**

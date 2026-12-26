@@ -33,7 +33,7 @@ The work loop, the fiber pair and the lane bitmask that implement all of this be
 - **Nothing is observable until commit.** The DOM mutation, the refs and the layout effects all happen in one uninterruptible commit phase, and the browser paint comes after it. An abandoned render produces none of them.
 - **Purity is a runtime requirement, not a style rule.** A component body that mutates anything outside itself corrupts state when its render is discarded and replayed.
 - **Yielding costs time.** Slicing a render into 5 ms chunks adds scheduler overhead and restarts, so a transition is a *net loss* on work that was already fast.
-- **`isPending` is a render-phase signal only.** It says a transition render has not committed. It says nothing about a network request, a promise, or data freshness.
+- **`isPending` covers the transition and nothing else.** It says the transition has not committed, and that includes every `await` inside an async transition function. It says nothing about a request started outside that function, or about data freshness.
 - **Anything read during render must be safe to read twice.** External stores need `useSyncExternalStore`, or two components in one tree can read two different values.
 - **Hidden is not unmounted.** `<Activity mode="hidden">` `[19.2]` keeps state and DOM while unmounting effects, which is a third state React did not previously have.
 
@@ -58,7 +58,7 @@ You never name a lane. You choose one of five call shapes and React maps it onto
 | API | You control | Gives you | Costs |
 |-----|-------------|-----------|-------|
 | `startTransition` (imported) | the update you trigger | interruptibility, no pending flag | 0 extra renders |
-| `useTransition` | the update you trigger | interruptibility plus `isPending` | 1 extra render when `isPending` flips, and again when it clears |
+| `useTransition` | the update you trigger | interruptibility plus `isPending` | 1 extra commit when `isPending` turns true; it clears in the commit that shows the result |
 | `useDeferredValue` | a value handed to you | a lagging copy you can compare against the live one | 1 extra render per change, always |
 
 The dividing question is ownership. If you are holding the setter, mark the update. If the expensive value arrives as a prop from a parent or a library hook you cannot reach into, defer the value.
@@ -443,7 +443,7 @@ const onToggle = () => startTransition(() => setOpen((o) => !o));
 const onToggle = () => setOpen((o) => !o);
 ```
 
-First, `useTransition` adds a commit when `isPending` turns true and another when it clears. Second, slicing adds scheduler overhead and, on interruption, re-executes component bodies from the root — so total CPU for a burst of typing goes *up* even as perceived latency goes down. Third, a transition delays the update, so wrapping something the user expects to be instantaneous makes the UI feel unresponsive in the other direction.
+First, `useTransition` adds a commit when `isPending` turns true. It clears in the same commit that shows the result. Second, slicing adds scheduler overhead and, on interruption, re-executes component bodies from the root — so total CPU for a burst of typing goes *up* even as perceived latency goes down. Third, a transition delays the update, so wrapping something the user expects to be instantaneous makes the UI feel unresponsive in the other direction.
 
 The threshold in practice: profile first, and mark an update as a transition when the render it triggers exceeds roughly 50 ms. [React Performance and Profiling](../react_performance_and_profiling/react_performance_and_profiling.md) owns the measurement, including the React Performance Tracks `[19.2]` that show transition renders and their interruptions directly in the Chrome performance panel.
 
@@ -539,7 +539,7 @@ function Slides({ slides }: { slides: Slide[] }) {
 | Interruptible render over a single blocking pass | Input latency decoupled from render cost | Component bodies may run several times per visible update |
 | Abandon rather than resume on interruption | No stale partial trees, no consistency bugs | Wasted CPU — 620 fibers of work discarded per interruption |
 | Yielding every 5 ms via `MessageChannel` | A frame can paint mid-render | Scheduler overhead, and one slow component body is still un-yieldable |
-| `useTransition` over `startTransition` | An `isPending` flag for the UI | 2 extra commits per interaction |
+| `useTransition` over `startTransition` | An `isPending` flag for the UI | 1 extra commit per interaction |
 | `useDeferredValue` over `useTransition` | Works on a value you do not own | A double render on every change, and useless without `memo` |
 | `<Activity mode="hidden">` over conditional rendering | State, scroll and DOM survive a tab switch | Hidden subtrees hold memory, and their effects are unmounted so data goes stale |
 | Purity enforced by the runtime | Interruption is safe | A render-phase side effect fails only under load, never in a unit test |
@@ -557,7 +557,7 @@ function Slides({ slides }: { slides: Slide[] }) {
 
 **Do not reach for a transition when:**
 
-- The update is already fast. Below 50 ms of render, a transition adds a scheduler round trip and, with `useTransition`, two commits.
+- The update is already fast. Below 50 ms of render, a transition adds a scheduler round trip and, with `useTransition`, one more commit.
 - The user expects immediacy — a checkbox, a text input's own value, an open/close toggle. Deferring these reads as lag.
 - The real fix is rendering less. Virtualizing 12,000 rows down to the 40 on screen turns a 240 ms render into 4 ms, and no scheduling trick competes with that.
 - The cost is network, not CPU. A transition does not make a request faster — debounce the request and use Suspense for the wait.
@@ -640,7 +640,7 @@ function Search({ all }: { all: Product[] }) {
 
 `useTransition` tags a specific `setState` call as interruptible and hands you `isPending`. `useDeferredValue` takes a value you already have and produces a lagging copy, scheduling a second render at transition priority to catch it up.
 
-The costs differ too. `useDeferredValue` always renders twice per change and does nothing unless the expensive child is memoized, while `useTransition` renders once but adds two commits for the `isPending` flag. Use the deferred form inside a component that receives an expensive prop from a parent or a library hook you do not control.
+The costs differ too. `useDeferredValue` always renders twice per change and does nothing unless the expensive child is memoized, while `useTransition` renders the result once but adds one commit that turns the `isPending` flag on. Use the deferred form inside a component that receives an expensive prop from a parent or a library hook you do not control.
 
 **Q: Why does React throw away the work an interrupted render already did?**
 **Short:** Discarded work costs nothing observable because a workInProgress tree is scratch memory that never touched the DOM, and resuming it would mean committing a mix of two state versions.
@@ -650,7 +650,7 @@ When a higher-priority update arrives, React abandons the partial tree and re-re
 Resuming would be incorrect, not merely complicated: the fibers already built read the old state while the remaining ones would read the new state, producing a committed screen that is internally inconsistent. Restarting is the price of correctness, and it is why total CPU rises under a transition even as perceived latency falls.
 
 **Q: What does isPending actually tell you?**
-**Short:** Pending flags report that a transition render has been scheduled and not yet committed, which says nothing about a network request, a promise, or data freshness.
+**Short:** It says the transition has not committed yet, including awaits inside its async function, and nothing about requests started elsewhere or about data freshness.
 
 It flips true synchronously when `startTransition` is called and false when the resulting render commits. For a purely CPU-bound filter that is exactly the window you want to dim the stale rows over.
 
@@ -697,7 +697,7 @@ A synchronous renderer cannot tear, because nothing can change during a render t
 `useSyncExternalStore` gives React a subscribe function and a snapshot getter, so it can detect a mid-render change and re-render the whole tree consistently. React state, props and context are never at risk — they are versioned per lane. Zustand v5 and react-redux v9 both route through it. The full contract lives in the context module.
 
 **Q: When does marking an update as a transition make things worse?**
-**Short:** Cheap updates get slower under a transition, because slicing adds scheduler overhead and useTransition adds a commit when isPending sets and another when it clears.
+**Short:** Cheap updates get slower under a transition, because slicing adds scheduler overhead and useTransition adds a commit that turns isPending on before the result can show.
 
 A 6 ms toggle measured 19 ms once wrapped, with a one-frame spinner flash from `isPending` on every click. On a fast interaction that is pure regression.
 
@@ -790,7 +790,7 @@ React Performance Tracks `[19.2]` shows transition renders and their restarts di
 
 ## 14. Case Study
 
-**Problem.** A logistics dispatch console showed a filterable table of 18,000 active shipments with a detail drawer and three tabs. Three complaints arrived from three directions. Dispatchers said the search box "eats characters" — measured keystroke-to-paint was 780 ms after the fourth character. Switching from the map tab back to the table lost the filter and the scroll position and took 3.8 seconds to refetch. And a support escalation described the header count disagreeing with the row count on screen, reproduced twice in four months.
+**Problem.** A logistics dispatch console showed a filterable table of 18,000 active shipments with a detail drawer and three tabs. Three complaints arrived from three directions. Dispatchers said the search box "eats characters" — measured keystroke-to-paint was 780 ms after the fourth character. Switching tabs lost the table's column sort and scroll position, and the map took 3.8 seconds to refetch. And a support escalation described the header count disagreeing with the row count on screen, reproduced twice in four months.
 
 **Investigation.** The Profiler showed one commit per keystroke at 310 ms, all of it inside a single `ShipmentTable` component that mapped 18,000 rows inline. Chrome CPU throttling at 4x turned the count mismatch from unreproducible into reliable: the header read a module-level `liveStore.counts` during render, and a WebSocket tick landing inside a yield gap left the header and the rows one version apart. The tab panels were conditionally rendered, so every switch was a full unmount.
 
@@ -814,7 +814,7 @@ function Dispatch({ shipments }: { shipments: Shipment[] }) {
     <>
       <input value={query} onChange={(e) => setQuery(e.target.value)} />
       <Header total={total} />
-      {/* 3. Conditional tabs: the filter, the scroll offset and 3.8 s of fetched
+      {/* 3. Conditional tabs: the column sort, the scroll offset and 3.8 s of fetched
              map data are destroyed on every switch and rebuilt on every return. */}
       {tab === "table" && <ShipmentTable rows={rows} />}
       {tab === "map" && <ShipmentMap />}
@@ -864,8 +864,8 @@ Virtualization did the heavy lifting and the transition covered what was left: 4
 
 - Keystroke-to-paint at the fourth character: 780 ms to 11 ms, measured with Playwright typing at 5 characters per second under 4x CPU throttling.
 - Commits per 10-character search: 10 urgent plus 10 transitional, of which 7 were abandoned before commit — 13 commits total against 10 blocking ones before.
-- Tab return to interactive: 3,800 ms to 40 ms, with filter text and scroll offset preserved.
+- Tab return to interactive: 3,800 ms to 40 ms, with column sort and scroll offset preserved.
 - Header and row count disagreement: reproducible at 4x throttling, to zero across 2,000 scripted ticks.
-- Total CPU for a 10-character search: 3.1 s against 2.9 s before — slightly worse, and the trade the team accepted deliberately.
+- Filter render time for a 10-character search: 10 x 310 ms = 3.1 s before, at most 10 x 4 ms = 40 ms after. The virtual table made that saving, not the transition.
 
-**Lesson.** None of the three complaints was filed as a rendering-priority problem. They arrived as a broken keyboard, a lost draft, and a wrong number. The unifying cause was a component written for a renderer that could not stop, running on one that can: an un-splittable body offered no yield points, an unsubscribed store could be read twice, and conditional tabs threw away state that had no reason to die. Concurrency did not create any of those defects. It made two of them visible and gave the third a fix.
+**Lesson.** None of the three complaints was filed as a rendering-priority problem. They arrived as a broken keyboard, a lost sort order, and a wrong number. The unifying cause was a component written for a renderer that could not stop, running on one that can: an un-splittable body offered no yield points, an unsubscribed store could be read twice, and conditional tabs threw away state that had no reason to die. Concurrency did not create any of those defects. It made two of them visible and gave the third a fix.

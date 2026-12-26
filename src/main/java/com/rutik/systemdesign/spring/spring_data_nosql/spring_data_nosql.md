@@ -221,7 +221,7 @@ REDIS KEY LAYOUT FOR @RedisHash("Person")  id=1  firstname="Alice"  city="NYC"
          members: 1, 7, 19                SADD Person:firstname:Alice 1
 
   findByFirstname("Alice")   [indexed]     -> SMEMBERS Person:firstname:Alice, HGETALL x3
-  findByCity("NYC")          [not indexed] -> no Set exists; repository query fails
+  findByCity("NYC")          [not indexed] -> no Set exists; the query returns nothing
 ```
 
 The object lives in one Hash; every `@Indexed` field costs one extra Set that Spring Data
@@ -473,9 +473,9 @@ public class Session {
 public interface SessionRepository extends CrudRepository<Session, String> {
     List<Session> findByUserId(String userId);   // OK — userId is @Indexed
 
-    // List<Session> findByCity(String city);    // would fail — city has no secondary index,
-                                                   // and Redis repositories have no @Query
-                                                   // escape hatch the way Mongo/JPA do
+    // List<Session> findByCity(String city);    // always an empty list, no error: city has no
+                                                   // index Set, and Redis repositories have no
+                                                   // @Query escape hatch the way Mongo/JPA do
 }
 ```
 
@@ -853,7 +853,7 @@ written by the old JVM version failed to deserialize under the new one —
 ```java
 // BROKEN — city was never annotated @Indexed
 public interface SessionRepository extends CrudRepository<Session, String> {
-    List<Session> findByCity(String city);   // no Set exists to back this query
+    List<Session> findByCity(String city);   // no Set backs this query: empty list, no error
 }
 ```
 
@@ -993,11 +993,11 @@ Always configure `StringRedisSerializer` for keys and a JSON serializer
 (`GenericJacksonJsonRedisSerializer`) for values explicitly.
 
 **Q: Why can't a `@RedisHash` repository query a field unless it's annotated `@Indexed`?**
-**Short:** Redis has no secondary-index engine, so only fields marked @Indexed can be queried by repositories.
+**Short:** Redis has no secondary-index engine, so a repository query on a field without @Indexed finds no index Set and returns an empty list.
 Redis has no built-in secondary-index engine, so Spring Data Redis maintains its own index
 as a separate Set per distinct value, only for fields you mark `@Indexed`. A derived query
-like `findByCity` on a non-indexed field has no Set to read from, so it is unsupported —
-unlike MongoDB or JPA, Redis repositories have no `@Query` fallback to express it another
+like `findByCity` on a non-indexed field reads a Set that does not exist, so it returns an empty
+list with no error, which looks like missing data. Unlike MongoDB or JPA, Redis repositories have no `@Query` fallback to express it another
 way. The workaround is to add `@Indexed`, or drop to `RedisTemplate` and scan/filter
 yourself, or maintain your own index structure.
 
@@ -1186,7 +1186,7 @@ fallback path.
 5. **Wrap MongoDB `@Transactional` methods in a retry policy targeting `TransientTransactionError`.**
    A single write conflict should not become a user-facing failure.
 6. **Mark every field used in a `@RedisHash` derived query `@Indexed`.** An un-indexed
-   reference fails at query time, not at compile time, and there is no `@Query` fallback.
+   reference returns an empty list with no error, and there is no `@Query` fallback.
 7. **Set an explicit TTL on any Redis-primary data that's allowed to expire.** Untracked
    keys without a TTL leak memory indefinitely.
 8. **Use Redis Streams, not pub/sub, for any event a consumer cannot afford to miss.**
@@ -1211,7 +1211,7 @@ and Redis 7.2 for session state, shopping carts, and a "trending now" leaderboar
 
 - 8M product documents across 400 categories, each with a different attribute schema
 - 12,000 catalog read req/sec at peak, 40 catalog writes/sec (price/stock updates)
-- 2M concurrent sessions during flash sales, average session size 4KB
+- 2M concurrent sessions during flash sales, 1.9 KB of Redis memory each in the original design
 - Trending leaderboard recomputed from roughly 500 view-events/sec
 - Spring Boot 4.1 / Java 25, Spring Data BOM 2026.0.0 (managing the MongoDB/Redis/Lettuce module versions)
 
@@ -1329,7 +1329,7 @@ public class ViewEventPublisher {
 | Catalog service heap during flash sale | OOM at ~1.2M documents materialized | flat, bounded by page size |
 | Session deserialization failures per deploy | ~2M (100% of active sessions) | 0 |
 | Recently-viewed events lost per Redis failover | ~8,000 (pub/sub, no persistence) | 0 (Streams + consumer group replay) |
-| Redis memory per session | 1.9 KB (JDK serialization overhead) | 0.6 KB (JSON) |
+| Redis memory per session | 1.9 KB (JDK serialization overhead) | 0.6 KB (`@RedisHash` fields) |
 
 **What the formula is telling you.** "A per-object overhead that reads as a rounding error becomes a capacity decision once you multiply it by the object count — 1.3 KB per session is nothing until two million sessions turn it into gigabytes of RAM you are paying for."
 
@@ -1338,7 +1338,7 @@ Two rows of this table share one cause: the JDK serializer. It is why sessions c
 | Symbol | What it is |
 |--------|------------|
 | JDK serialization | Java binary format — embeds class names, field metadata, and `serialVersionUID` per object |
-| JSON serialization | Text format via `GenericJacksonJsonRedisSerializer` — field names only, no class metadata |
+| `@RedisHash` mapping | `MappingRedisConverter` writes each property as its own Hash field in plain text, plus one `_class` field |
 | per-session delta | `1.9 - 0.6` = **1.3 KB** saved on every session |
 | session count | **~2M** active, from the deserialization-failures row |
 | `serialVersionUID` | The version stamp JDK serialization checks; a mismatch throws `InvalidClassException` |
@@ -1348,7 +1348,7 @@ Two rows of this table share one cause: the JDK serializer. It is why sessions c
 ```
   Redis memory held by session data:
     JDK  : 2,000,000 x 1.9 KB = 3,800,000 KB = 3,800 MB = 3.8 GB
-    JSON : 2,000,000 x 0.6 KB = 1,200,000 KB = 1,200 MB = 1.2 GB
+    Hash : 2,000,000 x 0.6 KB = 1,200,000 KB = 1,200 MB = 1.2 GB
     saved:                                                2.6 GB  (68% less)
 
   Compression ratio:
@@ -1362,7 +1362,7 @@ Two rows of this table share one cause: the JDK serializer. It is why sessions c
 
 The 3.8 GB figure is what forces the Redis instance size; dropping to 1.2 GB means the same node absorbs a 3x traffic spike without eviction. But the memory win is the secondary benefit here — the primary one is that the deserialization-failures row goes to zero.
 
-**Why JSON removes the deploy failure and JDK serialization cannot.** JDK serialization encodes the exact class shape, so adding one field changes `serialVersionUID` and every session written by the previous deploy becomes unreadable — 100% of logged-in users, mid-deploy, with no gradual failure to catch in canary. JSON stores field names and simply ignores ones it does not recognize, making additive changes forward- and backward-compatible by construction. Pinning `serialVersionUID` by hand is the fallback if you must keep JDK serialization, but it only defers the problem: it silences the version check without making the binary layouts actually compatible.
+**Why the Hash mapping removes the deploy failure and JDK serialization cannot.** JDK serialization encodes the exact class shape, so adding one field changes `serialVersionUID` and every session written by the previous deploy becomes unreadable — 100% of logged-in users, mid-deploy, with no gradual failure to catch in canary. The Hash stores field names, and the mapping simply ignores ones it does not recognize, making additive changes forward- and backward-compatible by construction. Pinning `serialVersionUID` by hand is the fallback if you must keep JDK serialization, but it only defers the problem: it silences the version check without making the binary layouts actually compatible.
 
 ### Common Pitfalls
 
@@ -1384,7 +1384,8 @@ Page<Product> page = productRepository.findByCategory(category, pageable);
 
 ```java
 // BROKEN: unconfigured RedisTemplate<String, Object> -> JDK serialization
-// FIXED: explicit StringRedisSerializer (keys) + GenericJacksonJsonRedisSerializer (values)
+// FIXED: @RedisHash Session, one plain Hash field per property. RedisTemplate serializers do not
+// apply to it; set StringRedisSerializer and a JSON serializer for the templates that remain
 ```
 
 **Pitfall 3 — recently-viewed events vanished on failover.**

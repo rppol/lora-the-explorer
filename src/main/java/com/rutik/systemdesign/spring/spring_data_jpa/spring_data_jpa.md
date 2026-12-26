@@ -178,10 +178,10 @@ stateDiagram-v2
     [*] --> Transient: new User()
     Transient --> Managed: persist()
     Managed --> Removed: remove()
-    Managed --> Detached: EM closed / serialized / evicted
+    Managed --> Managed: flush (DB row written)
+    Managed --> Detached: EM closed / cleared / evicted
     Detached --> Managed: merge(detached)
-    Managed --> [*]: flush/commit (DB row written)
-    Removed --> [*]: flush/commit (DB row deleted)
+    Removed --> [*]: flush (DB row deleted)
 ```
 
 ### N+1 Problem Visualization
@@ -617,7 +617,7 @@ issue, which a reviewer or a DBA can diff between releases without starting the 
 | Default for @OneToMany, @ManyToMany | Yes | No |
 | Default for @ManyToOne, @OneToOne | No | Yes |
 | Risk | LazyInitializationException outside tx | Cartesian product with multiple EAGER associations |
-| SELECT count (single entity load) | 1 + N (if accessed) | 1 (JOIN) or 1 + N (subselect) |
+| SELECT count (single entity load) | 1, plus 1 per association accessed | 1 (JOIN), or 1 plus 1 per association (separate select) |
 | Recommendation | Always use LAZY; fetch explicitly when needed | Avoid on collections |
 
 ### Page vs Slice
@@ -778,20 +778,22 @@ orderRepository.findAllWithTags(); // populates L1 cache; Hibernate merges in me
 ### Pitfall 6: EAGER on Multiple Associations → Cartesian Product
 
 ```java
-// BROKEN — two EAGER @OneToMany on Order causes Cartesian product:
-// 10 orders x 5 items x 3 tags = 150 rows returned, hydrated to 10 Order objects
+// BROKEN — two EAGER Sets on Order: findById joins both, a Cartesian product.
+// 1 order x 50 items x 20 tags = 1,000 rows returned for one Order object
 @Entity
 public class Order {
     @OneToMany(fetch = FetchType.EAGER)
-    private List<OrderItem> items;
+    private Set<OrderItem> items;
 
     @OneToMany(fetch = FetchType.EAGER)
-    private List<Tag> tags;
+    private Set<Tag> tags;
 }
 
 // Rows returned = parents x |collection A| x |collection B| x ...
-//   one collection : 10 x 5      =    50 rows
-//   two collections: 10 x 5 x 3  =   150 rows, hydrated down to 10 objects
+//   one collection : 1 x 50       =    50 rows
+//   two collections: 1 x 50 x 20  = 1,000 rows, hydrated down to 1 object
+// Two Lists do not multiply here: findById joins one bag and loads the other with its own select.
+// A JPQL query such as findAll() does not join them at all: it adds selects for every order (N+1).
 
 // FIX — use LAZY on all collections; fetch explicitly per use case
 @Entity
@@ -807,14 +809,14 @@ public class Order {
 **What it means.** "Joining two collections onto one parent does not add their rows together —
 it multiplies them, because SQL has no concept of 'two separate lists', only one flat result
 set." The database faithfully returns every combination, Hibernate faithfully deduplicates back
-to 10 objects, and everything in between — network bytes, sort memory, hydration time — is
+to one object, and everything in between — network bytes, sort memory, hydration time — is
 paid for the full multiplied count.
 
 | Symbol | What it is |
 |--------|------------|
-| parents | Root entities you actually asked for. `10` orders |
-| `\|items\|` | Average size of the first collection per parent. `5` |
-| `\|tags\|` | Average size of the second collection per parent. `3` |
+| parents | Root entities you actually asked for. `1` order |
+| `\|items\|` | Average size of the first collection per parent. `50` |
+| `\|tags\|` | Average size of the second collection per parent. `20` |
 | rows returned | `parents x \|items\| x \|tags\|`. What crosses the wire |
 | objects hydrated | Still just `parents`. What you get back |
 | blowup factor | `rows / objects`. Pure waste |
@@ -824,13 +826,13 @@ paid for the full multiplied count.
 ```
   collections fetched         rows returned          objects   blowup
   -------------------------   --------------------   -------   ------
-  items only                  10 x 5      =    50        10       5x
-  items + tags                10 x 5 x 3  =   150        10      15x
+  items only                  1 x 50       =    50        1      50x
+  items + tags                1 x 50 x 20  = 1,000        1   1,000x
 
-  Now scale to a real page -- 100 orders, 20 items each, 10 tags each:
+  The same rule for a JOIN FETCH of two Sets over a page -- 100 orders, 20 items each, 10 tags each:
                               100 x 20 x 10 = 20,000 rows      100     200x
 
-  20,000 rows across the wire to build 100 objects. Add a third EAGER
+  20,000 rows across the wire to build 100 objects. Add a third joined
   collection and it multiplies again.
 ```
 
@@ -838,8 +840,8 @@ paid for the full multiplied count.
 transfers only the rows you need; a multi-collection `JOIN FETCH` costs one round trip but
 transfers a multiplied row set. Swapping one for the other trades a latency problem for a
 bandwidth-and-memory problem, and at 20,000 rows the second is the worse deal. The middle path
-is `hibernate.default_batch_fetch_size = 25`, which turns `1 + 100` queries into
-`1 + ceil(100/25) = 5` — five round trips, and no multiplication at all, because each
+is `hibernate.default_batch_fetch_size = 25`, which turns `1 + 2 x 100` queries into
+`1 + 2 x ceil(100/25) = 9`: nine round trips, and no multiplication at all, because each
 collection is loaded by its own `IN (?, ?, ...)` query rather than joined into the same result
 set.
 
@@ -904,7 +906,7 @@ N+1 occurs when loading N parent entities triggers N additional SELECT statement
 **Q: What is the difference between FetchType.LAZY and FetchType.EAGER, and what are the risks of each?**
 **Short:** LAZY loads an association on first access; EAGER loads it immediately, risking Cartesian-product blowups on collections.
 
-LAZY means the association is loaded on first access (generates an extra SELECT or proxy stub). EAGER means the association is always loaded with the parent, usually via a JOIN or subselect. LAZY is the default for @OneToMany and @ManyToMany; EAGER is the default for @ManyToOne and @OneToOne. The risk of LAZY is LazyInitializationException when accessing the association after the persistence context closes. The risk of EAGER on collections is Cartesian product explosion when multiple EAGER @OneToMany associations exist on the same entity. Best practice: always use LAZY on collections and fetch explicitly per use case with @EntityGraph or JOIN FETCH.
+LAZY means the association is loaded on first access (generates an extra SELECT or proxy stub). EAGER means the association is always loaded with the parent, via a JOIN or a separate select. LAZY is the default for @OneToMany and @ManyToMany; EAGER is the default for @ManyToOne and @OneToOne. The risk of LAZY is LazyInitializationException when accessing the association after the persistence context closes. The risk of EAGER on collections is Cartesian product explosion when multiple EAGER @OneToMany associations exist on the same entity. Best practice: always use LAZY on collections and fetch explicitly per use case with @EntityGraph or JOIN FETCH.
 
 **Q: What is a persistence context and what are the four entity states?**
 **Short:** The persistence context is a first-level cache with four entity states: transient, managed, detached, and removed.
@@ -1207,14 +1209,16 @@ all.forEach(reportBuilder::add);
 ```
 
 ```java
-// FIX: page through, or stream with a fetch size and clear the context per page
-int page = 0;
-Page<Order> p;
+// FIX: keyset scrolling (§6.7), and clear the context per batch. PageRequest would use OFFSET:
+// 10,000 pages of 5,000 rows read and discard about 250 billion rows on the way.
+ScrollPosition position = ScrollPosition.keyset();
+Window<Order> window;
 do {
-    p = orderRepository.findAll(PageRequest.of(page++, 5_000));
-    p.forEach(reportBuilder::add);
+    window = orderRepository.findFirst5000ByOrderById(position);   // Window<Order> in the repository
+    window.forEach(reportBuilder::add);
     entityManager.clear();          // detach to release first-level cache
-} while (p.hasNext());
+    if (!window.isEmpty()) position = window.positionAt(window.size() - 1);
+} while (window.hasNext());
 ```
 
 **Pitfall 3 — `@Transactional(readOnly = true)` on a write method.**

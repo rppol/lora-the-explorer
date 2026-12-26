@@ -247,7 +247,7 @@ Three choices in that file are contract decisions, not TypeScript decisions.
 - **Money is integer minor units plus a currency code.** A float amount is a rounding bug in all
   three languages.
 - **`fulfillmentNote` is `.optional()`, not `.nullable()`.** Optional means "may be absent".
-  Nullable means "present, may be `null`". OpenAPI 3.1 renders them differently
+  Nullable means "the value may be `null`". OpenAPI 3.1 renders them differently
   (`required` versus `type: ["string", "null"]`), Kotlin maps both to `String?`, and a change from
   one to the other is a breaking change that `oasdiff` reports as `response-property-became-nullable`.
 
@@ -363,11 +363,12 @@ JSON.parse('{"id": 7301234567890123456}').id;               // 73012345678901240
 Number.MAX_SAFE_INTEGER;                                     // 9007199254740991
 ```
 
-Every snowflake id is above `2^53`, so every id rounds to a nearby even value. On staging, every
-order link created after the switch to snowflake ids returned 404 on the web dashboard within two
-hours. The Kotlin client was fine, which is why the bug reached staging: the consumer that tested
-the change was not the one it broke. TypeScript did not help. The generated type was `number`, the
-value was a `number`, and the wrong value type-checked.
+Snowflake ids of this size are far above `2^53`. Doubles near `7.3e18` are 1,024 apart, so almost
+every id rounds to another number. On staging, almost every order link created after the switch to
+snowflake ids returned 404 on the web dashboard within two hours. The Kotlin client was fine, which
+is why the bug reached staging: the consumer that tested the change was not the one it broke.
+TypeScript did not help. The generated type was `number`, the value was a `number`, and the wrong
+value type-checked.
 
 `z.bigint()` is not the fix either. `z.toJSONSchema(z.bigint())` throws, because JSON has no
 representation for it.

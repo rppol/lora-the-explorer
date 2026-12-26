@@ -325,7 +325,7 @@ Without virtual threads, the servlet gateway is capped by Tomcat's thread pool
 of **1 MB** of stack. Arithmetic, by Little's Law, for a route whose downstream takes 40 ms:
 
 ```
-  concurrency ceiling = threads / service time
+  throughput ceiling = threads / service time
   webflux, 8 loops, PURE filters      loops idle while waiting -> memory-bound, not 8-bound
   webflux, 8 loops, ONE 40 ms BLOCK   8 / 0.040   =   200 req/s   <- hard ceiling
   webmvc,  200 platform threads       200 / 0.040 = 5,000 req/s
@@ -734,8 +734,9 @@ nobody had revisited it.
 **The incident.** A schema migration added an unindexed predicate to the API-key query, taking
 it from 4 ms to 380 ms. `boundedElastic` grew toward its default cap of 10 × cores threads,
 then queued. Gateway p99 went from 41 ms to 6.2 s in under four minutes across **all nine
-routes**, including the six that never touch that filter. Restoring the index fixed it in
-eleven minutes; the review question was why one route's slow query degraded eight others.
+routes**, including the six that never touch that filter: they run the entitlement check, and it
+waits for the same scheduler. Restoring the index fixed it in eleven minutes; the review question
+was why one filter's slow query degraded six routes that never run it.
 
 **The assessment.** Any WebSocket routes? No — all nine are request/response JSON. Client
 backpressure needed? No — largest response is 240 KB. Reactor used for genuine composition?

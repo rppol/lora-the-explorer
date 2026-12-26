@@ -19,7 +19,7 @@ control, so PyO3 requires every `#[pyclass]` to be `Send + Sync`, and on a free-
 interpreter that bound is no longer theoretical. An immutable core passes it for free. A `RefCell`
 cache fails to compile, and the shortcut around that error becomes a production crash (§4.2, §9).
 Second, every wheel is a separate compiled program. A release is 8 platforms times 3 ABIs, and a
-missing cell in that grid reaches the user as a Rust compiler error from an sdist build. The ABI
+missing cell in that grid can reach the user as a Rust compiler error from an sdist build. The ABI
 plan, the cross-compilation toolchain and the release gates are Rust engineering.
 
 The specific question: **what does a Rust BPE tokenizer published to PyPI have to look like to
@@ -480,7 +480,8 @@ pub fn check() {
 }
 ```
 
-Sixteen shards keep 8 threads from queueing on one lock. The cap turns an unbounded memory leak
+Sixteen shards spread 8 threads over 16 locks, so two threads wait only when their words share a
+shard. The cap turns an unbounded memory leak
 into a fixed 64k-entry budget, which matters because Rust allocations behind a Python object are
 invisible to `tracemalloc`. The poison recovery is a choice for this cache only: a half-written
 cache entry cannot exist here, because `insert` either completes or the panic happens before it.

@@ -72,7 +72,8 @@ becomes the error.
    case for `@ts-ignore` in a codebase that compiles.
 4. **A mock must be typed against the real thing.** A hand-written stub object is a second
    implementation that drifts silently. Deriving the mock's type from the real module means
-   the mock stops compiling when the real signature changes.
+   the mock stops compiling when an export is added or a type no longer fits, and a call with
+   the old arguments fails.
 5. **Type tests run under the checker, not the runner.** A type-level assertion has no
    runtime behaviour; it is checked by `tsc` (or Vitest's `--typecheck` mode) and is a
    no-op at execution. A suite that never type-checks its test files is not running them.
@@ -363,7 +364,7 @@ const paymentsMock = {
   charge: (amount: number) => Promise.resolve({ ok: true }),
 };
 
-// FIX: derive the mock's type from the real module, so a signature change breaks it
+// FIX: derive the mock's type from the real module, so a missing export or a type that no longer fits breaks it
 import type * as Payments from "./payments";
 
 const paymentsMock: typeof Payments = {
@@ -372,9 +373,12 @@ const paymentsMock: typeof Payments = {
 };
 ```
 
-When `charge` gains its required `idempotencyKey` parameter, the broken stub keeps
-compiling and the suite keeps passing while production is broken. The fixed form fails at
-`tsc` time with `Property 'refund' is missing in type ...`, which is the failure you want.
+When the module gains an export, the broken stub keeps compiling and the suite keeps passing
+while production is broken. The fixed form fails at `tsc` time with
+`Property 'refund' is missing in type ...`, which is the failure you want. When `charge` gains
+its required `idempotencyKey` parameter, a mock that ignores it still compiles, because a
+function may take fewer parameters. The typed mock then fails every test that calls
+`paymentsMock.charge(100)`: `Expected 2 arguments, but got 1`.
 
 Vitest's `vi.mocked` preserves the original signature when wrapping an imported function:
 
@@ -402,9 +406,8 @@ expectError(createClient({ baseUrl: 42 }));       // baseUrl must be a string
 ```
 
 `tsd` resolves the package the way a consumer does, through `exports` and `types`, so it
-catches the class of bug where the source is correct but the shipped surface is not — a
-`declaration` build that emitted `any` because a type was not exported, or an `exports`
-map whose `types` condition points at a stale file.
+catches the class of bug where the source is correct but the shipped surface is not, such as
+an `exports` map whose `types` condition points at a stale file.
 
 Pair it with the two resolution linters in CI:
 
@@ -736,8 +739,8 @@ built artifact, plus `attw`, sees it. See
 
 ### Pitfall 6: `expectTypeOf` on a value that is already `any`
 
-`expectTypeOf(x).toEqualTypeOf<Whatever>()` where `x` is `any` passes for every
-`Whatever`. When testing a boundary that might have degraded, assert the negative too:
+`expectTypeOf(x).toMatchTypeOf<Whatever>()` where `x` is `any` passes for every
+`Whatever`. `toEqualTypeOf` does fail on it. When testing a boundary that might have degraded, assert the negative too:
 `expectTypeOf(x).not.toBeAny()`.
 
 ---
@@ -808,17 +811,18 @@ the contract rather than a restatement.
 **Short:** A hand-shaped stub is a second implementation with no link to the real module, so a changed signature updates callers and leaves the stub untouched.
 
 Nothing tells the compiler the stub is supposed to match anything. Typing it as
-`typeof import("./payments")` — or wrapping the real import with `vi.mocked` — makes the
-mock fail to compile the moment the real signature changes, converting a silent runtime
-failure into a build error. The verbosity is the price of the link.
+`typeof import("./payments")` — or wrapping the real import with `vi.mocked` — ties it
+to the real signature. A missing export or a type that no longer fits fails to compile. A mock that
+ignores a new parameter still compiles, but every call to it with the old arguments fails, so a
+silent runtime failure becomes a build error. The verbosity is the price of the link.
 
 **Q: What does testing the built `.d.ts` catch that testing source does not?**
-**Short:** Packaging failures -- a stale exports condition or an unexported type can leave shipped declarations broken while every in-repo assertion passes.
+**Short:** Packaging failures -- a types condition that points at a stale or missing file leaves shipped declarations broken while every in-repo assertion passes.
 
 `expectTypeOf` runs against your source, which is correct by construction if the source is
-correct. Consumers resolve the package through `exports` and `types`, so a build that
-emitted `any` for an unexported type, or a `types` condition pointing at a stale file,
-never touches an in-repo test. `tsd` resolves the way a consumer does, and
+correct. Consumers resolve the package through `exports` and `types`, so a
+`types` condition that points at a stale file, or at one the build did not write, never touches
+an in-repo test. `tsd` resolves the way a consumer does, and
 `@arethetypeswrong/cli` catches the ESM/CJS resolution half.
 
 **Q: `tsd` passes on every commit, yet a consumer on TypeScript 6.0 hits errors inside your shipped `.d.ts`. How?**
@@ -849,11 +853,11 @@ assertions, which need no API. Take the version list from the package's
 published support window, not from what CI happens to install.
 
 **Q: What does `expectTypeOf(x).not.toBeAny()` guard against?**
-**Short:** An assertion silently satisfied by any, since a value typed any matches every expected type you could compare it against.
+**Short:** A boundary that degraded to any, because an assignability check such as toMatchTypeOf passes for any whatever type you expect.
 
 If a boundary has degraded to `any` — an untyped import, a `JSON.parse`, a cast — then
-`toEqualTypeOf<Whatever>()` passes for every `Whatever` and the test provides no
-information. Adding the negative assertion pins the failure at the point where the type
+`toMatchTypeOf<Whatever>()` passes for every `Whatever` and the test provides no
+information. `toEqualTypeOf` fails, but its message does not say `any`. Adding the negative assertion pins the failure at the point where the type
 was lost rather than somewhere downstream.
 
 **Q: Why write negative assertions when positive ones already pass?**
@@ -914,7 +918,7 @@ does not. Concentrate the strict assertions on the surface consumers program aga
 let internals move.
 
 **Q: How do you type a mock whose module has many exports?**
-**Short:** Type the whole double as typeof import of the real module, which forces every export to be provided and to keep its exact signature.
+**Short:** Type the whole double as typeof import of the real module, which forces every export to be provided with a compatible signature.
 
 `const mock: typeof import("./payments") = { ... }` fails with
 `Property 'refund' is missing in type ...` when an export is added, which is the drift you
@@ -959,32 +963,33 @@ entry point exports `createClient(options)` returning a typed client whose metho
 generated from a shared OpenAPI schema. 240 runtime tests, 96% line coverage, green on
 every commit for four months.
 
-**The symptom.** A consumer team reported that `client.getUser("u1").name` compiled fine
-and threw `Cannot read properties of undefined (reading 'name')` in production. Their
+**The symptom.** A consumer team reported that `(await client.getUser("u1")).profile.name`
+compiled fine and threw `Cannot read properties of undefined (reading 'name')` in production. Their
 editor showed no error and offered no autocomplete on the result — the first clue.
 
 **The cause.** A refactor eleven weeks earlier had extracted a helper and, in doing so,
-dropped an export:
+dropped a return annotation:
 
 ```ts
-// BROKEN: ResponseOf is used in the public signature but no longer exported
-type ResponseOf<P extends Path> = Schema[P]["response"];
-
+// BROKEN: send() returns what res.json() gave it, and getUser no longer states its type
 export function createClient(o: Options) {
   return {
-    getUser: (id: string) => request<ResponseOf<"/users/{id}">>(id),
+    getUser: (id: string) => send(o, `/users/${id}`),
   };
 }
 ```
 
-With `declaration: true`, the emitter cannot name a type it cannot reference from the
-declaration file, so it widened the method's return to `any`. Every one of the 240 runtime
-tests still passed — they asserted on values, and the values were correct. Every consumer
-lost type safety on that method and gained no error anywhere.
+With `declaration: true`, the emitter prints what the checker inferred, and that was
+`Promise<any>`. Every one of the 240 runtime tests still passed — they asserted on values, and
+the values were correct. Every consumer lost type safety on that method and gained no error anywhere.
 
 ```ts
-// FIX: export the type so the emitted declaration can name it
-export type ResponseOf<P extends Path> = Schema[P]["response"];
+// FIX: state the return type, so an untyped helper cannot leak into the declaration
+export function createClient(o: Options) {
+  return {
+    getUser: (id: string): Promise<ResponseOf<"/users/{id}">> => send(o, `/users/${id}`),
+  };
+}
 ```
 
 `isolatedDeclarations` would have rejected the original at build time; the project did not
@@ -1020,14 +1025,14 @@ Plus `tsd` against `dist` in the publish job, and `attw` to confirm resolution. 
 | Added type-check time | — | 3.1s |
 
 Auditing the rest of the surface after the type tests went in found **five more methods**
-already returning `any` from the same class of missing export, none of which any runtime
+already returning `any` from the same class of missing annotation, none of which any runtime
 test or reviewer had noticed.
 
 **What the team took away.**
 
 1. Line coverage says nothing about type coverage. 96% covered, six methods untyped.
-2. The failure was invisible in review — the diff that broke it removed one `export`
-   keyword from a type alias.
+2. The failure was invisible in review — the diff that broke it removed one return
+   annotation.
 3. `not.toBeAny()` deserves to be routine on any boundary that crosses a build step.
 4. `isolatedDeclarations` would have caught this at compile time and is cheaper than the
    test that caught it; both are now on.

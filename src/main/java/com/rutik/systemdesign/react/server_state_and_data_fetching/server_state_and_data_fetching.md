@@ -252,7 +252,7 @@ useQuery({
 });
 ```
 
-`staleTime` answers *how long is this data trusted*. While fresh, mounting a second component, refocusing the window or reconnecting the network all serve the cached value with zero requests. `gcTime` answers *how long is this data kept after nobody is looking*. An inactive entry is still in memory, so navigating back renders instantly from cache while a refetch runs behind it.
+`staleTime` answers *how long is this data trusted*. While fresh, mounting a second component, refocusing the window or reconnecting the network all serve the cached value with zero requests. `gcTime` answers *how long is this data kept after nobody is looking*. An inactive entry is still in memory, so navigating back renders instantly from cache. If the entry is stale, a refetch runs behind it; if it is still fresh, there is no request.
 
 The default `staleTime` is **0**, which surprises people: data is stale the moment it arrives, so any remount triggers a background refetch. That is a deliberate freshness-first default, not a bug — the value is still served instantly, the refetch is invisible, and the UI never shows a spinner for it. Raise it when the data genuinely does not change that fast. A reference list that changes weekly at `staleTime: Infinity` and a live order queue at `staleTime: 0` are both correct; the mistake is a single global value applied to both.
 
@@ -269,9 +269,8 @@ const qc = useQueryClient();
 
 const rename = useMutation({
   mutationFn: (v: { id: string; name: string }) => api.renameOrder(v),
-  onSuccess: (_data, v) => {
-    qc.invalidateQueries({ queryKey: ["orders"] });          // prefix, sweeps list and counts
-    qc.invalidateQueries({ queryKey: orderKey(v.id) });      // and the detail
+  onSuccess: () => {
+    qc.invalidateQueries({ queryKey: ["orders"] });          // prefix, sweeps list, counts and detail
   },
 });
 ```
@@ -318,7 +317,7 @@ function OrderTable({ status }: { status: OrderStatus }) {
 
 `useSuspenseQuery` throws the in-flight promise, so the nearest `Suspense` renders the fallback and the nearest error boundary handles a rejection. `data` is non-nullable in the type, which removes the `data?.orders ?? []` noise that `useQuery` requires. Boundary placement, fallback geometry and reset-with-cache-eviction all belong to [Suspense and Error Boundaries](../suspense_and_error_boundaries/suspense_and_error_boundaries.md).
 
-The trap is that suspending components nested inside each other serialize, which is §6.7. `useSuspenseQuery` makes waterfalls easier to write and no harder to see.
+The trap is that suspending components nested inside each other serialize, which is §6.8. `useSuspenseQuery` makes waterfalls easier to write and no harder to see.
 
 ### 6.5 Normalized caching and fragment colocation
 
@@ -769,7 +768,7 @@ const rename = useMutation({
   mutationFn: api.renameOrder,
   onSuccess: (updated) => {
     qc.setQueryData(keys.order(updated.id), updated);         // detail, no refetch
-    qc.invalidateQueries({ queryKey: ["orders"] });           // list, counts, search
+    qc.invalidateQueries({ queryKey: ["orders", "list"] });   // every list, not the detail
   },
 });
 ```

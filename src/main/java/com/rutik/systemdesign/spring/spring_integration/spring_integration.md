@@ -256,6 +256,7 @@ class OrderIngestFlow {
             .transform(Files.toStringTransformer())              // file -> String
             .filter((String csv) -> !csv.isBlank())              // Message Filter
             .transform(this::parseOrder)                         // Message Translator
+            .enrichHeaders(h -> h.headerExpression("orderId", "payload.id"))  // copied to each item
             .split(Order.class, Order::getItems)                 // Splitter: order -> items
             .channel(c -> c.executor(taskExecutor()))            // parallelize per item
             .<LineItem, LineItem>transform(this::priceItem)      // enrich/price
@@ -772,6 +773,7 @@ orders.
 .route("headers['fileExt']", r -> r
     .subFlowMapping("csv", sf -> sf.transform(csvToOrder()))
     .subFlowMapping("xml", sf -> sf.transform(xmlToOrder())))
+.enrichHeaders(h -> h.headerExpression("orderId", "payload.id"))   // the splitter copies it to each item
 .split(Order.class, Order::getItems)
 .channel(c -> c.executor(pricingPool()))
 .transform(this::priceItem)
@@ -779,6 +781,7 @@ orders.
     .correlationStrategy(m -> m.getHeaders().get("orderId"))
     .releaseStrategy(g -> g.size() == g.getSequenceSize())
     .groupTimeout(Duration.ofMinutes(30).toMillis())
+    .discardChannel("incompleteOrders")     // expired groups go here, not to JMS
     .messageStore(jdbcMessageStore()))      // durable -> survives restart
 .publishSubscribeChannel(p -> p
     .subscribe(f -> f.handle(Jms.outboundAdapter(cf()).destination("pricedOrders")))
@@ -786,21 +789,21 @@ orders.
                      .handle(Http.outboundGateway("https://compliance/api/orders"))));
 ```
 
-**Broken → fixed (the incomplete-order publish bug):**
+**Broken → fixed (the lost-order bug):**
 
 ```java
 // BROKEN: default in-memory aggregator, no group timeout.
 // If pricing one item failed/was slow, the group never completed; on the nightly
-// restart the in-memory partial groups were LOST -> some orders silently dropped,
-// and a race occasionally released a group early -> order published missing items.
+// restart the in-memory partial groups were LOST -> some orders silently dropped.
 .aggregate()   // defaults: in-memory store, no timeout
 
 // FIXED: explicit release on full sequence, durable JDBC store, and a timeout that
-// emits partial + alerts rather than dropping.
+// sends the items of an incomplete order to an alert channel. sendPartialResultOnExpiry(true)
+// would publish the incomplete order, so it stays at its default, false.
 .aggregate(a -> a
     .releaseStrategy(g -> g.size() == g.getSequenceSize())
     .groupTimeout(Duration.ofMinutes(30).toMillis())
-    .sendPartialResultOnExpiry(true)         // surface incomplete orders, don't drop
+    .discardChannel("incompleteOrders")      // a handler here raises the alert
     .messageStore(jdbcMessageStore()))
 ```
 

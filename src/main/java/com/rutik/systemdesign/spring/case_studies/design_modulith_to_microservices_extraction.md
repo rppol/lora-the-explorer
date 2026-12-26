@@ -659,7 +659,7 @@ kafka-consumer-groups.sh --bootstrap-server "$BROKERS" \
 
 Kafka only resets offsets for a group with no active members, so do this before the live listener starts.
 
-**Reverse replication is the rollback.** After the switch, the shop copy follows the service. To go back, run the same fence in the other direction. The reverse subscription must exist before the service accepts its first write, or the first rows never reach the shop copy.
+**Reverse replication is the rollback.** After the switch, the shop copy follows the service. To go back, run the same fence in the other direction, and advance the identity value of the shop's `tracking_event` before `shop_app` may write: the copied rows carry their ids but do not move the shop's sequence. The reverse subscription must exist before the service accepts its first write, or the first rows never reach the shop copy.
 
 ```sql
 -- On the shipping database, before the grant
@@ -886,7 +886,7 @@ On the day, in a low-traffic hour:
 4. Drop the forward subscription, and advance the `tracking_event` identity value.
 5. Create the reverse publication and subscription.
 6. Grant writes to `shipping_app`.
-7. Start the live consumer group and the label worker.
+7. Reset the offsets of the live consumer group (§4.8), then start it and the label worker.
 8. Point the write route at the service.
 9. Place a test order, and follow it to a label.
 10. Run the reconciliation query for the last two hours.
@@ -911,7 +911,7 @@ Expected timing:
 | Shadow | Stop the shadow listener | None |
 | Ramp reads | Set the service weight to 0 | None |
 | Before the grant | `GRANT` writes back to `shop_app`, set owner to `monolith` | None |
-| After the grant | Reverse fence on the shipping database, wait for the reverse copy, grant to `shop_app` | None, because of reverse replication |
+| After the grant | Reverse fence on the shipping database, wait for the reverse copy, advance the shop's `tracking_event` identity value, grant to `shop_app` | None, because of reverse replication |
 | After old tables are dropped | Restore from backup | Treat this as not reversible |
 
 After a rollback that follows the grant, the monolith's listener has skipped some events. Their shipments exist, because the service created them and the reverse copy brought them back. Drain the live group to zero lag before the reverse fence, so no event is in Kafka only.
@@ -1060,7 +1060,7 @@ Kafka preserves order within a partition from the moment of the send. Two extern
 **Q: How do you roll back after the new service has accepted writes?**
 **Short:** Replicate from the new database back to the old one from the first write, so a rollback is the same fence run in the opposite direction.
 
-Create the reverse subscription before you grant write access to the service, with no initial copy and `origin = none`. During the soak, the monolith's tables stay current. To go back, stop the consumer at zero lag, fence the service's database, wait for the reverse copy, grant writes to the monolith, and switch the route. This works until the old tables are dropped, so that step waits for weeks.
+Create the reverse subscription before you grant write access to the service, with no initial copy and `origin = none`. During the soak, the monolith's tables stay current. To go back, stop the consumer at zero lag, fence the service's database, wait for the reverse copy, advance the monolith's identity values, grant writes to the monolith, and switch the route. This works until the old tables are dropped, so that step waits for weeks.
 
 **Q: What does shadow mode prove, and what does it miss?**
 **Short:** Shadow mode proves that the service makes the same decision from the same event, but it cannot test side effects such as buying a label from a carrier.

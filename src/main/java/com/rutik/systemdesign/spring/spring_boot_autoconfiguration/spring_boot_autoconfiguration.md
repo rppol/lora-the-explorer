@@ -163,6 +163,7 @@ public class ObservabilityAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    @ConditionalOnBean(ObservabilityReporter.class)   // no reporter when observability.enabled=false
     public ObservabilityHealthIndicator healthIndicator(ObservabilityReporter reporter) {
         return new ObservabilityHealthIndicator(reporter);
     }
@@ -392,7 +393,7 @@ They register different things, and both files are live today. `AutoConfiguratio
 **Q: Why does @ConditionalOnMissingBean work correctly even though Spring beans are initialized in dependency order?**
 **Short:** It checks the bean definition registry during the BeanFactoryPostProcessor phase, before any bean is instantiated.
 
-`@ConditionalOnMissingBean` is evaluated during the `BeanFactoryPostProcessor` phase, after all `BeanDefinition`s are loaded but before any beans are instantiated. It checks the `BeanDefinitionRegistry` for existing definitions (not instances). This means: if you define a `@Bean DataSource` in your `@Configuration` class, the `BeanDefinition` for it exists in the registry when `DataSourceAutoConfiguration` evaluates `@ConditionalOnMissingBean(DataSource.class)` — the condition fails and auto-configuration backs off correctly.
+`@ConditionalOnMissingBean` is evaluated during the `BeanFactoryPostProcessor` phase, while bean definitions are being registered and before any beans are instantiated. Auto-configurations are deferred imports, so all user configuration classes are registered first. Definitions of a later auto-configuration are not there yet. It checks the `BeanDefinitionRegistry` for existing definitions (not instances). This means: if you define a `@Bean DataSource` in your `@Configuration` class, the `BeanDefinition` for it exists in the registry when `DataSourceAutoConfiguration` evaluates `@ConditionalOnMissingBean(DataSource.class)` — the condition fails and auto-configuration backs off correctly.
 
 **Q: How would you write a custom Spring Boot starter?**
 **Short:** A starter pairs an @AutoConfiguration module registered in AutoConfiguration.imports with a POM that pulls in its dependency.
@@ -430,9 +431,9 @@ The processor runs at compile time and generates `META-INF/spring-autoconfigure-
 `ApplicationContextRunner` is a test utility from `spring-boot-test` that creates a minimal `ApplicationContext` for testing auto-configuration. It does not start a full Spring Boot application — just evaluates specific configurations in isolation. Example: `new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(MyAutoConfig.class)).withPropertyValues("my.property=value").run(context -> { assertThat(context).hasSingleBean(MyBean.class); })`. This is the recommended way to test auto-configuration without requiring `@SpringBootTest`.
 
 **Q: What is `@ConditionalOnBean` and how does it differ from `@ConditionalOnMissingBean`, and which ordering trap can affect both?**
-**Short:** @ConditionalOnBean is ordering-sensitive and needs @AutoConfigureAfter, unlike @ConditionalOnMissingBean.
+**Short:** One needs the bean, the other its absence, and both see only definitions registered so far, so order auto-configurations with @AutoConfigureAfter.
 
-`@ConditionalOnBean(DataSource.class)` registers the bean only if a `DataSource` bean already exists. `@ConditionalOnMissingBean(DataSource.class)` registers the bean only if a `DataSource` does NOT exist — this is the "sensible default / override" pattern. The ordering trap: conditions are evaluated in the order auto-configuration classes are processed. If `JdbcTemplateAutoConfiguration` evaluates `@ConditionalOnBean(DataSource.class)` before `DataSourceAutoConfiguration` registers the `DataSource`, the condition incorrectly fails. Fix: declare `@AutoConfigureAfter(DataSourceAutoConfiguration.class)` to guarantee `DataSource` is registered first. Key principle: `@ConditionalOnBean` is inherently ordering-sensitive; `@ConditionalOnMissingBean` is less so (it only needs the bean definition to be absent at evaluation time).
+`@ConditionalOnBean(DataSource.class)` registers the bean only if a `DataSource` bean already exists. `@ConditionalOnMissingBean(DataSource.class)` registers the bean only if a `DataSource` does NOT exist — this is the "sensible default / override" pattern. The ordering trap: conditions are evaluated in the order auto-configuration classes are processed. If `JdbcTemplateAutoConfiguration` evaluates `@ConditionalOnBean(DataSource.class)` before `DataSourceAutoConfiguration` registers the `DataSource`, the condition incorrectly fails. Fix: declare `@AutoConfigureAfter(DataSourceAutoConfiguration.class)` to guarantee `DataSource` is registered first. `@ConditionalOnMissingBean` has the same trap against another auto-configuration: if that one runs later, its bean is not registered yet and both beans are created. Against user configuration neither trap exists, because user classes are always processed first.
 
 **Q: What is a Spring Boot "failure analyser" and how do you write a custom one?**
 **Short:** A failure analyser intercepts a startup exception and prints a human-readable cause and action instead of a raw stack trace.
@@ -488,7 +489,7 @@ A platform team ships `company-tracing-spring-boot-starter` (Spring Boot 4.1 / J
 - Register via `AutoConfiguration.imports`, in a package no consumer component-scans
 - Adoption goal: zero code in consuming services; opt-out via a property
 
-Two recurring failures drove the design hardening: double bean registration when the autoconfig class was accidentally component-scanned, and `@ConditionalOnMissingBean` not backing off because of bean-definition ordering.
+Two recurring failures drove the design hardening: conditions that ran too early when the autoconfig class was accidentally component-scanned, and `@ConditionalOnMissingBean` not backing off because of bean-definition ordering.
 
 ### Architecture Overview
 
@@ -571,11 +572,13 @@ java -jar service.jar --debug 2>&1 | grep -A4 "TracingAutoConfiguration"
 
 ### Common Pitfalls
 
-**Pitfall 1 — autoconfig class in a component-scanned package causes double registration.**
+**Pitfall 1 — autoconfig class in a component-scanned package runs too early.**
 
 ```java
-// BROKEN: placed under com.company.app... so consumers' @ComponentScan picks it up,
-// AND it's in AutoConfiguration.imports -> bean defined twice / ordering chaos
+// BROKEN: placed under com.company.app..., where a consumer has its own @ComponentScan.
+// The scan loads it as a user configuration, so its @ConditionalOnMissingBean can run before
+// the consumer's beans are registered. (@SpringBootApplication excludes classes that are listed
+// in AutoConfiguration.imports; a plain @ComponentScan has no such filter.)
 package com.company.app.config;
 @AutoConfiguration
 public class TracingAutoConfiguration { ... }
@@ -633,7 +636,7 @@ public class TracingAutoConfiguration { ... }
 
 **What is the role of `@ConditionalOnClass` and `@ConditionalOnMissingBean` in a starter?** `@ConditionalOnClass` makes the autoconfiguration apply only when a required type is on the classpath, so the starter degrades gracefully if the underlying library is absent. `@ConditionalOnMissingBean` makes the default bean back off when the consumer has defined their own, implementing the "sensible defaults, fully overridable" contract that defines good Boot starters.
 
-**Why must autoconfiguration classes live outside the consumer's component-scan path?** If the class sits under the application's base package, `@ComponentScan` registers it as a normal `@Configuration` in addition to the `AutoConfiguration.imports` mechanism, producing duplicate bean definitions and breaking the conditional ordering. Keeping it in a separate package ensures it is only loaded through the autoconfiguration import selector, after user configuration.
+**Why must autoconfiguration classes live outside the consumer's component-scan path?** If the class sits under a scanned package, a plain `@ComponentScan` registers it as a normal `@Configuration`, together with the user's own classes, so its conditions can run before the user's beans exist. `@SpringBootApplication` guards against this: its scan has an `AutoConfigurationExcludeFilter` that skips classes listed in `AutoConfiguration.imports`. A custom `@ComponentScan` does not. Keeping it in a separate package ensures it is only loaded through the autoconfiguration import selector, after user configuration.
 
 **Why might `@ConditionalOnMissingBean` fail to back off, and how do you fix it?** Against a plain user `@Configuration` it never fails: auto-configurations are deferred imports, processed after every user configuration class, so the user's bean definition is always in the registry by the time the condition runs. It fails between two auto-configurations, where relative order is undefined unless declared — fix it with `@AutoConfiguration(after = OtherAutoConfiguration.class)` or `afterName` when the other class may be absent from the classpath. It also fails when the `@Bean` method's declared return type is broader than the bean the condition is meant to detect, since matching is by type against the definition, not by instantiating anything.
 

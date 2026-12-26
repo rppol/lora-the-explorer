@@ -971,7 +971,8 @@ exists. Allocation and `free` took a large share of CPU, and each of the 2 milli
 header plus slack capacity.
 
 **Step one: stop allocating on a hit.** Format into one reused buffer, look up by `&str`, and
-allocate only on a miss. That removed every allocation for more than 99% of events.
+allocate only on a miss. A window holds 24 million events and about 2 million first-seen pairs, so
+about 92% of events now allocate nothing.
 
 **Step two: intern the strings.** Service and endpoint names repeat across millions of pairs, so
 each distinct name is stored once and the map key becomes a pair of `u32` symbols. The first

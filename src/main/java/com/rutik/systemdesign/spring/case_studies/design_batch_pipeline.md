@@ -91,9 +91,9 @@ Single-threaded:    10,000,000 / 1,200 = 8,333s = 2h 19m
 **DB connection budget:**
 ```
 8 partition threads, each holds 1 connection while writing:  8 connections
-Spring Batch metadata TX (JobRepository):                    2 connections
-Total minimum HikariCP pool:                                 10 connections
-Recommended (headroom):                                      12-15 connections
+Spring Batch metadata TX (JobRepository), Spring internals:  4 connections
+Total minimum HikariCP pool:                                 12 connections
+Recommended (headroom):                                      15 connections
   A pool < gridSize causes partition threads to block on connection acquisition,
   serializing the "parallel" job to single-threaded throughput.
 ```
@@ -217,7 +217,7 @@ public class CustomerEtlJobConfig {
             .processor(processor)
             .writer(writer)
             .faultTolerant()
-            .skipLimit(100_000)                   // 1% of 10M
+            .skipLimit(12_500)                    // counts per partition: 1% of 1.25M
             .skip(ValidationException.class)
             .skip(FlatFileParseException.class)
             .retryLimit(3)
@@ -564,8 +564,8 @@ JVM and inspected after the fact without querying the `JobRepository` tables at 
 | Parallel strategy | `TaskExecutorPartitionHandler` (in-process, 8 threads) | Remote partitioning (separate JVMs/pods) | Single 8-core machine has sufficient capacity; remote adds broker + worker deployments for no throughput gain |
 | Chunk size | 1,000 | 100 (high TX overhead) / 10,000 (high rollback cost) | 1,000-row batches achieve 1,200 rec/sec per thread; 100-row batches 600 rec/sec; 10,000-row batches increase reprocessing on retry |
 | DB insert strategy | JDBC batch UPSERT (`JdbcTemplate.batchUpdate`, §4.3) | PostgreSQL `COPY` command | COPY is 3–5× faster but cannot do `ON CONFLICT DO UPDATE`; UPSERT enables idempotent reruns without pre-truncate |
-| Skip vs fail-fast | `.skipLimit(100_000)` for `ValidationException` | Fail the whole job on first bad record | Business requirement: 1% malformed records are expected; silent skip with audit log is the correct tradeoff |
-| ItemProcessor enrichment | Pre-load country cache (250 entries) at startup | DB lookup per record | 250 countries × 10M lookups = 250M DB reads if not cached; pre-load at startup adds ~50ms, saves ~500s |
+| Skip vs fail-fast | `.skipLimit(12_500)` per partition for `ValidationException` | Fail the whole job on first bad record | Business requirement: 1% malformed records are expected; silent skip with audit log is the correct tradeoff |
+| ItemProcessor enrichment | Pre-load country cache (250 entries) at startup | DB lookup per record | 10M records × 1 lookup = 10M DB reads if not cached; pre-load at startup adds ~50ms, saves ~500s |
 | Partition strategy | File-per-partition | Line-range within a single file | File-per-partition is simpler and needs no line counting. Line-range partitioning IS supported — `FlatFileItemReader` inherits `setCurrentItemCount()`/`setMaxItemCount()`, so each partition can be given a start/end offset — and is the fallback when the drop is one large file instead of many |
 | Launch/operator API | `JobOperator` (Spring Batch 6, §4.6) | `JobLauncher` (deprecated `forRemoval=true` since 6.0) | `JobOperator` extends `JobLauncher` and adds `restart()`/`stop()`/`recover()` used directly by Runbooks 3 and 5 — no reason for new code to depend on the deprecated interface when the superset is a drop-in bean rename |
 
@@ -651,7 +651,8 @@ includes the query methods in Batch 6.
 
 ```
 # Current step execution state, per partition:
-SELECT step_name, status, read_count, write_count, skip_count, start_time
+SELECT step_name, status, read_count, write_count,
+       read_skip_count + process_skip_count + write_skip_count AS skip_count, start_time
 FROM BATCH_STEP_EXECUTION
 WHERE job_execution_id = (
   SELECT max(job_execution_id) FROM BATCH_JOB_EXECUTION WHERE job_instance_id = <id>
@@ -668,9 +669,9 @@ ORDER BY step_name;
 - Resolve: confirm `write_count` advancing; monitor completion within remaining window
 
 **Runbook 2: Skip rate exceeds limit — job failed with SkipLimitExceededException**
-- Symptom: job status `FAILED`, exit description `SkipLimitExceededException`; `rejected.csv` has > 100,000 entries
+- Symptom: job status `FAILED`, exit description `SkipLimitExceededException`; one partition stands at 12,500 skips (`read_skip_count + process_skip_count + write_skip_count` in `BATCH_STEP_EXECUTION`), because the next bad record fails the step before it is counted
 - Diagnose: inspect `rejected.csv` — look for systemic pattern (all same field, same country code, all from one source file)
-- Mitigate: if source data quality issue (upstream ETL bug), notify data team and await re-drop of corrected files; if legitimate data variability increase, temporarily raise `.skipLimit(200_000)` and relaunch with same `run.date`
+- Mitigate: if source data quality issue (upstream ETL bug), notify data team and await re-drop of corrected files; if legitimate data variability increase, temporarily raise `.skipLimit(25_000)` and relaunch with same `run.date`
 - Resolve: relaunch with same identifying parameters to resume from failed partition
 
 **Runbook 3: Manual restart after partial failure**
@@ -735,7 +736,7 @@ The job used `new RunIdIncrementer().getNext(params)` on every launch, including
 
 ### War Story 3: HikariCP Pool Too Small — Silent Job Serialization
 
-A team provisioned a HikariCP pool of 8 connections for a job with `gridSize=8`. Each worker partition acquired a connection for the duration of the chunk write. With 8 partitions and 8 connections, there were zero remaining connections for the Spring Batch `JobRepository` metadata writes, causing all partition threads to block on `HikariCP.getConnection()` after each chunk commit. The job ran — but serially, at ~1/8th expected throughput, taking 6 hours instead of 45 minutes.
+A team provisioned a HikariCP pool of 8 connections for a job with `gridSize=8`. Each worker partition held a connection for the duration of the chunk write. With 8 partitions and 8 connections, there were zero remaining connections for metadata writes that open their own transaction, so partition threads blocked on `HikariCP.getConnection()` until another chunk committed or the pool timeout expired. The job ran — but at ~1/8th expected throughput, taking 6 hours instead of 45 minutes.
 
 **Root cause:** `pool_size < gridSize + metadata_connections`. Set pool to at least `gridSize + 4`. Monitor `hikaricp.connections.pending` — nonzero pending is the diagnostic signal.
 
@@ -753,13 +754,14 @@ round trips." The change was tested single-threaded, where it worked. In product
 partitions held a 10,000-item chunk simultaneously: 8 × 10,000 × ~2 KB = 160 MB of live chunk
 data, plus a JDBC batch buffer of comparable size building up inside the driver before
 `batchUpdate()` flushed it, plus retry buffering for the fault-tolerant step (`.retryLimit(3)`
-keeps a failed chunk's items in memory across retry attempts). Under a G1GC heap sized for the
-1,000-row working set (`-Xmx8g`), the combined pressure triggered a full GC storm and then an
-`OutOfMemoryError` in partition 3 at 1:47 AM. The job failed, the on-call engineer manually
-restarted at 2:15 AM without diagnosing the cause, hit the same OOM in a different partition at
-2:50 AM, and the job missed its 5 AM SLA by 40 minutes before someone reverted the chunk size.
-**Impact:** 3 failed launches, 68 minutes of SLA breach, and a downstream reporting job that
-depended on the customer table delayed its own 6 AM run.
+keeps a failed chunk's items in memory across retry attempts). The heap had been trimmed to
+`-Xmx512m`, which held the 16 MB working set of 1,000-row chunks with ease. Now the combined
+pressure triggered a full GC storm and then an `OutOfMemoryError` in partition 3 at 2:20 AM. The
+job failed, the on-call engineer manually restarted at 2:45 AM without diagnosing the cause, hit
+the same OOM in a different partition at 3:20 AM, and the job missed its 5 AM SLA by 40 minutes
+before someone reverted the chunk size.
+**Impact:** 2 failed launches, 40 minutes of SLA breach, and a downstream reporting job that
+depends on the customer table had only 20 minutes left before its own 6 AM run.
 
 **Root cause:** chunk size interacts multiplicatively with partition count for memory, not
 additively — an engineer tuning it in isolation (§10's benchmark table) without re-running the
@@ -828,7 +830,8 @@ bottleneck is DB write throughput (§2), not CPU, so the fix when growth eventua
 does threaten the window is more partitions plus a proportionally larger HikariCP
 pool (formula below), not a bigger box. Re-run the sizing formula, don't guess:
 gridSize=12 at Year 3's 27.4M rows -> 27,440,000 / (12 x 1,200 x 0.6) = 53 min,
-buying back a decade of the same 40%/year growth before remote partitioning is needed.
+which leaves about three more years of 40%/year growth inside the 3h window before remote
+partitioning is needed.
 ```
 
 ### Cost-of-ownership arithmetic (single-machine deployment)
@@ -861,7 +864,7 @@ A: Spring Batch's `JobRepository` prevents concurrent execution of the same `Job
 **Q: The skip limit is 1%. What happens if exactly skip-limit+1 records are bad?**
 **Short:** The step throws SkipLimitExceededException and the job ends FAILED, so the listener alerts and the job is relaunched after the cause is fixed.
 
-A: Spring Batch throws `SkipLimitExceededException` and fails the job with status `FAILED`. The `JobCompletionListener.afterJob()` detects `BatchStatus.FAILED` and fires an alert. The job can then be investigated, the skip limit temporarily raised, and relaunched. Setting the skip limit at 1% is a data quality contract — exceeding it means the source data has a systemic problem that should not be silently absorbed.
+A: Spring Batch throws `SkipLimitExceededException` and fails the job with status `FAILED`. The limit counts per step execution, so with 8 partitions each one gets 12,500 skips (1% of its 1.25M records). The `JobCompletionListener.afterJob()` detects `BatchStatus.FAILED` and fires an alert. The job can then be investigated, the skip limit temporarily raised, and relaunched. Setting the skip limit at 1% is a data quality contract — exceeding it means the source data has a systemic problem that should not be silently absorbed.
 
 **Q: Why must an ItemProcessor be stateless, and what if it genuinely needs per-run state?**
 **Short:** A singleton processor is shared by all chunks and partition threads, so per-run state belongs in a @StepScope bean or the ExecutionContext.
@@ -871,7 +874,7 @@ A: An `ItemProcessor` bean is a singleton shared across all chunks and partition
 **Q: How do you tune chunk size and partition count to process 10M records fastest?**
 **Short:** Match partitions to cores, size the connection pool above the partition count, and benchmark chunk sizes, where about 1,000 rows balances commit cost and rollback cost.
 
-A: Profile first. With 8 cores and `gridSize=8`, each partition handles 1.25M records. Set `HikariCP pool ≥ gridSize + 4` or partition threads block on connection acquisition, serializing the job. Benchmark chunk sizes: 100-row batches are CPU-bound on transaction overhead; 1,000-row batches balance transaction overhead vs rollback cost and achieve ~1,200 rec/sec per thread; 10,000-row batches add <200 rec/sec but triple rollback scope on retry. Tune until the bottleneck shifts from transactions to actual I/O or CPU.
+A: Profile first. With 8 cores and `gridSize=8`, each partition handles 1.25M records. Set `HikariCP pool ≥ gridSize + 4` or partition threads block on connection acquisition, serializing the job. Benchmark chunk sizes: 100-row batches are CPU-bound on transaction overhead; 1,000-row batches balance transaction overhead vs rollback cost and achieve ~1,200 rec/sec per thread; 10,000-row batches add ~200 rec/sec per thread but make the rollback scope 10 times larger on retry. Tune until the bottleneck shifts from transactions to actual I/O or CPU.
 
 **Q: What is the difference between @JobScope and @StepScope?**
 **Short:** @JobScope beans live for one job execution and @StepScope beans for one step execution, which under partitioning means one instance per partition.

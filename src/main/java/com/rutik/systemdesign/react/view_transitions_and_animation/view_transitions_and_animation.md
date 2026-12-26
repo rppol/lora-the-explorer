@@ -383,7 +383,7 @@ function Hero({ photo }: { photo: Photo }) {
 Four conditions break the pair, and each one fails silently.
 
 1. **A duplicate name.** Only one element with a given name may be on screen. If two cards both render `name="hero"`, the browser aborts the whole transition, so nothing on the page animates.
-2. **Either side outside the viewport.** React forms the pair only when both sides are visible. If the thumbnail has scrolled off, the hero gets a plain enter.
+2. **Either side outside the viewport.** React forms the pair only when both sides are visible. If the thumbnail has scrolled off, the hero gets its enter animation, if it has one.
 3. **A Suspense fallback in between.** If the destination suspends and shows a fallback first, the old side is gone before the new side mounts. The content then animates with its enter animation when it arrives. Prefetched routes avoid this because the destination renders in the same commit.
 4. **`default="none"` without `share`.** `default="none"` turns off every trigger you do not list. A named pair with `default="none"` and no `share` prop stops morphing with no warning. Keep the explicit `share` value.
 
@@ -415,13 +415,13 @@ function sortBy(field: keyof Card, setCards: (f: (c: Card[]) => Card[]) => void)
 
 Three details decide whether this works.
 
-**A wrapper `div` around each item stops per-item motion.** The `div` is now the first DOM node, so each item's box does not move relative to its boundary. A single `<ViewTransition>` around the whole list then cross-fades the old list into the new one instead of moving cards.
+**A wrapper `div` outside each item's boundary stops per-item motion.** With `<div><ViewTransition>...</ViewTransition></div>` the `div` moves, and the boundary does not move inside it. A wrapper inside the boundary, like the `li` above, is fine. A single `<ViewTransition>` around the whole list then cross-fades the old list into the new one instead of moving cards.
 
 **Concurrent rendering changes what you see, not what animates.** A sort inside `startTransition` can be interrupted and restarted several times before it commits. Nothing animates until the commit, because the snapshot is taken around the commit and not around the render. An abandoned render never produces a frame or an animation.
 
 **Updates during an animation queue.** React waits for a running view transition to finish before it starts the next. Updates that arrive in the meantime are batched. If A to B is running and updates to C and then D arrive, the next animation goes from B to D, and C never appears. For a list that the user sorts twice quickly, this is correct: the intermediate order would only add motion.
 
-**FLIP without a library.** When you need per-element motion that responds to every commit, including urgent ones, write FLIP in a layout effect. Store each element's rect after every commit, and on the next commit compare.
+**FLIP without a library.** When you need per-element motion that also responds to urgent updates, write FLIP in a layout effect. Store each element's rect after each commit that changes the order, and on the next one compare.
 
 ```tsx
 function useFlip(ids: string[]) {
@@ -445,16 +445,20 @@ function useFlip(ids: string[]) {
       }
       rects.current.set(id, last);                       // becomes First next time
     }
+    for (const id of rects.current.keys()) {
+      if (!nodes.current.has(id)) rects.current.delete(id);   // the item is gone
+    }
   }, [ids, reduce]);
 
   return (id: string) => (el: HTMLElement | null) => {
+    // A new callback each render, so React also calls this with null on every re-render.
     if (el) nodes.current.set(id, el);
-    else { nodes.current.delete(id); rects.current.delete(id); }
+    else nodes.current.delete(id);
   };
 }
 ```
 
-Measuring in `useLayoutEffect` matters, because the browser paints only after the layout effect returns. The rect store must hold numbers, never DOM nodes, and the ref callback must delete the entry on unmount, or a list of 5,000 rows retains 5,000 detached elements. The mechanics of FLIP itself are in [CSS Animation and Motion](../../frontend_platform/css_animation_and_motion/css_animation_and_motion.md) §6.3.
+Measuring in `useLayoutEffect` matters, because the browser paints only after the layout effect returns. The rect store must hold numbers, never DOM nodes, and the ref callback must delete the node on unmount, or a list of 5,000 rows retains 5,000 detached elements. The effect, not the callback, drops the saved rect, because React clears and sets an inline ref on every re-render and the old rect would be gone before the comparison. The mechanics of FLIP itself are in [CSS Animation and Motion](../../frontend_platform/css_animation_and_motion/css_animation_and_motion.md) §6.3.
 
 ### 6.7 Crossfades driven by `useDeferredValue`
 
@@ -724,7 +728,7 @@ React calls `document.startViewTransition` around the commit. The browser captur
 **Q: Why does a ViewTransition wrapped in a div never fire enter or exit?**
 **Short:** Enter and exit fire only for the first thing inserted or deleted, and a div above the boundary is that first thing, so React sees the div change and not the boundary.
 
-React activates enter and exit for a `<ViewTransition>` only when it is placed before any DOM node in the subtree that mounts or unmounts. With `{open && <div><ViewTransition>...</ViewTransition></div>}`, the inserted node is the `div`, and the boundary is merely inside it. Move the boundary outward so it wraps the `div`. The same rule explains why a wrapper `div` around every list item stops per-item motion on a reorder. When enter or exit seems to do nothing, check what the outermost element of the conditional branch is.
+React activates enter and exit for a `<ViewTransition>` only when it is placed before any DOM node in the subtree that mounts or unmounts. With `{open && <div><ViewTransition>...</ViewTransition></div>}`, the inserted node is the `div`, and the boundary is merely inside it. Move the boundary outward so it wraps the `div`. The same rule explains why a wrapper `div` outside every list item's boundary stops per-item motion on a reorder. When enter or exit seems to do nothing, check what the outermost element of the conditional branch is.
 
 **Q: What happens when two elements on screen share one view-transition-name?**
 **Short:** Duplicate names make the browser abort the entire view transition, so every boundary on the page stops animating, not only the two that collide.
@@ -772,14 +776,14 @@ The animation needs the update to go through a Transition with an asynchronous s
 The React docs recommend a `@media (prefers-reduced-motion: reduce)` rule that zeroes `animation-duration` on `::view-transition-old(*)`, `::view-transition-new(*)` and `::view-transition-group(*)`. That covers class-based animations. It does not reach an `onEnter` callback that calls `instance.new.animate()`, a FLIP hook or a spring, because those run in JavaScript. Read the preference with a `useSyncExternalStore` hook on `matchMedia` so it updates live, and return `true` from the server snapshot. With Motion, `<MotionConfig reducedMotion="user">` turns off transform and layout animations and keeps opacity.
 
 **Q: How do you write FLIP for a list in React without a library?**
-**Short:** Save each element's rect after every commit, and in the next useLayoutEffect compare the new rect with the saved one, apply the inverse transform and animate it to none.
+**Short:** Save each element's rect after a reorder, and in the layout effect of the next one compare the new rect with the saved one, apply the inverse transform and animate it to none.
 
-The browser paints only after `useLayoutEffect` returns, so the inverted transform and the first animation frame land in the same paint. The rect from the previous commit is First, the rect read now is Last, and `element.animate([{ transform: translate(dx, dy) }, { transform: "none" }])` plays it on the compositor. Store numbers in a `Map` keyed by item id, never DOM nodes, and delete entries in the ref callback on unmount, or a long list retains every detached row. A `useEffect` version paints one frame at the new position first, which users see as a flicker.
+The browser paints only after `useLayoutEffect` returns, so the inverted transform and the first animation frame land in the same paint. The rect from the previous commit is First, the rect read now is Last, and `element.animate([{ transform: translate(dx, dy) }, { transform: "none" }])` plays it on the compositor. Store numbers in a `Map` keyed by item id, never DOM nodes. Delete the node in the ref callback on unmount, or a long list retains every detached row, and drop the saved rect in the effect, because an inline ref callback also runs with `null` on every re-render. A `useEffect` version paints one frame at the new position first, which users see as a flicker.
 
 **Q: How does ViewTransition animate a list reorder?**
 **Short:** Each item gets its own boundary with a stable key, so React keeps the fiber, sees its box move, and gives that boundary an update animation from the old position.
 
-Put the `key` on the `<ViewTransition>` that wraps each item, and trigger the sort inside `startTransition`. Do not add a wrapper `div` around each item, because then each item's box does not move relative to its boundary, and a single parent boundary cross-fades the whole list instead of moving cards. The sort render can be interrupted and restarted many times, but nothing animates until the commit, so abandoned renders cost CPU and no motion. Keys must be stable ids, never indexes, or React reuses the wrong fiber and items appear to swap content.
+Put the `key` on the `<ViewTransition>` that wraps each item, and trigger the sort inside `startTransition`. Do not put a wrapper `div` outside each item's boundary, because then the `div` moves and the boundary does not move inside it. A single parent boundary cross-fades the whole list instead of moving cards. The sort render can be interrupted and restarted many times, but nothing animates until the commit, so abandoned renders cost CPU and no motion. Keys must be stable ids, never indexes, or React reuses the wrong fiber and items appear to swap content.
 
 **Q: What happens when new updates arrive while a view transition is still running?**
 **Short:** React waits for the running animation to finish and batches what arrived, so if A to B is running and C then D arrive, the next animation goes straight from B to D.
@@ -892,8 +896,9 @@ function Hero({ photo }: { photo: Photo }) {
   const reduce = useReducedMotion();
   return (
     <ViewTransition
-      name={photoName(photo.id)}
-      share={reduce ? "auto" : "morph"}          // reduced: a plain cross-fade, no zoom
+      name={reduce ? undefined : photoName(photo.id)}   // reduced: no pair, so no zoom
+      enter="auto"                                      // no pair: the hero fades in, in place
+      share="morph"
       default="none"
     >
       <img src={photo.full} alt={photo.title} />
@@ -909,7 +914,7 @@ The drawer toggle moved inside `startTransition` too, since an urgent update nev
 - Main-thread block on photo open: 180 ms of frozen snapshot to under 10 ms, because the route render now runs as an interruptible Transition before the commit.
 - Grid-page transitions: from aborted on every navigation (duplicate `photo` name across 60 thumbnails) to working, with one name per id.
 - Drawer close: from an instant cut to a 200 ms slide, with the drawer removed from the accessibility tree at the start of the slide rather than at the end.
-- Reduced motion: the zoom no longer runs for users with the setting on. They get the browser's default cross-fade, which moves no content, verified in Playwright with `page.emulateMedia({ reducedMotion: 'reduce' })`.
+- Reduced motion: the zoom no longer runs for users with the setting on. The hero has no shared name for them, so no pair forms and it fades in at its own place, verified in Playwright with `page.emulateMedia({ reducedMotion: 'reduce' })`.
 - Morph success rate on a throttled 4G profile: from about 75% to 98% after hover prefetch, with the rest falling back to a plain enter.
 
 **Lesson.** Each defect came from code written for a React that did not own view transitions. The manual call fought React's own. The fixed name was harmless with one thumbnail and fatal with sixty. The drawer assumed the node would stay long enough to animate. And the zoom assumed a stylesheet controlled all motion. Once React drives the animation from its commit, the rules are React rules: animate Transitions only, place the boundary outside what changes, keep names unique by id, and treat the motion preference as state.

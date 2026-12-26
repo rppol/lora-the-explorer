@@ -4,9 +4,9 @@
 
 ## 1. Concept Overview
 
-A union `A | B` is a **set of types**, and a value of that type is a member of exactly one of them
-at runtime — but the checker does not know which one until you prove it. **Narrowing** is the proof
-procedure: the compiler builds a control-flow graph over your function and, at every reference,
+A union `A | B` is a **set of types**, and a value of that type is a member of at least one of
+them at runtime, and of exactly one when a literal tag keeps them apart. The checker does not know
+which one until you prove it. **Narrowing** is the proof procedure: the compiler builds a control-flow graph over your function and, at every reference,
 computes which union members survive the conditions dominating that point. **Exhaustiveness
 checking** is the reverse — at a point you claim is unreachable the surviving set should be empty,
 and `never` is how you assert that.
@@ -45,14 +45,16 @@ as a discriminated union it is exactly the 3 that exist, and the compiler names 
 forgets one.
 
 **Key insight.** Narrowing is a property of a **reference at a program point**, not of a value.
-Cross a function boundary, an `await`, or an unproven call and the checker throws it away, because
-between those points something else could have written to the location.
+Write to the reference, or read a property or a binding that is written again later inside a
+callback, and the checker throws the proof away.
+Cross an `await` or a call and the checker keeps it, although something else could have written to a
+mutable property in between.
 
 ---
 
 ## 3. Core Principles
 
-1. **A union member set shrinks, it never merges.** `A | B` offers only members present in both,
+1. **Narrowing shrinks a union's member set; it never merges the members into one shape.** `A | B` offers only members present in both,
    with a type that is the union of theirs.
 2. **Property access on a union requires the property on every constituent** — otherwise error
    2339, `Property 'radius' does not exist on type 'Circle | Square'`.
@@ -60,8 +62,9 @@ between those points something else could have written to the location.
    disjoint primitives it collapses: `string & number` is `never`.
 4. **Narrowing is computed by flow, not by scope.** An early `return` narrows everything after it;
    an assignment re-narrows from the assigned type; a join point unions the incoming narrowings.
-5. **Narrowing is reset at any point the checker cannot prove the reference unchanged** — a
-   nested function body, a re-read after `await`, or a mutable property after an arbitrary call.
+5. **Narrowing is reset by a write to the reference, and inside a callback** when the reference is
+   a property or is written again later. An `await` or an arbitrary call does not reset it, even on a mutable property, so
+   that gap is yours to close.
 6. **A discriminant must be a literal type.** `type: string` discriminates nothing; `type: "add"`
    partitions the union.
 7. **`unknown` is the sound top type, `any` is the hole, `never` is the empty set** — `never`
@@ -107,7 +110,7 @@ reaching it requires proving `status === "success"` first.
 | Type | Assignable **to** it | Assignable **from** it | Use |
 |------|---------------------|------------------------|-----|
 | `unknown` | Every value | Nothing without narrowing | Untrusted input, `catch` bindings, `JSON.parse` |
-| `any` | Every value | Everything, unchecked | Escape hatch; contain it at one boundary |
+| `any` | Every value | Everything but `never`, unchecked | Escape hatch; contain it at one boundary |
 | `never` | Nothing | Everything | Exhaustiveness, impossible branches, `throw` returns |
 
 ---
@@ -174,9 +177,10 @@ stateDiagram-v2
 ```
 
 Only `Success` carries `data` and only `Failure` carries `error`, so no consumer reads either
-without proving the state first. Adding a fifth state fails every `switch` that omits it.
+without proving the state first. Adding a fifth state fails every
+`switch` that ends in a `never` check and omits it.
 
-### Where the checker throws narrowing away
+### Where the checker keeps narrowing and where it drops it
 
 ```mermaid
 flowchart LR
@@ -186,13 +190,13 @@ flowchart LR
     classDef step fill:#2c313a,stroke:#c678dd,color:#abb2bf
     narrow(["x narrowed<br/>to string"]) --> q("what comes next?")
     q --> same("straight-line code,<br/>same body") --> keep(["narrowing kept"])
-    q --> cb("a nested function<br/>or callback body") --> lose(["reset to the<br/>declared type"])
-    q --> aw("a mutable property<br/>read after await") --> lose
-    q --> callsite("a mutable property<br/>after any call") --> lose
+    q --> cb("a callback that reads<br/>a property, or a let<br/>written again later") --> lose(["reset to the<br/>declared type"])
+    q --> asg("an assignment to it<br/>or to its object") --> lose
+    q --> aw("a property read after<br/>await or any call") --> stale(["narrowing kept, the value<br/>may have changed"])
     class narrow src
-    class q,same,cb,aw,callsite step
+    class q,same,cb,asg,aw step
     class keep ok
-    class lose bad
+    class lose,stale bad
 ```
 
 ### The top and bottom of the type lattice
@@ -203,14 +207,14 @@ flowchart LR
     classDef bad  fill:#2c313a,stroke:#e06c75,color:#abb2bf
     classDef step fill:#2c313a,stroke:#56b6c2,color:#abb2bf
     nev(["never<br/>the empty set"]) --> lit(["literal types<br/>such as GET"]) --> prim(["string, number,<br/>boolean"]) --> unk(["unknown<br/>the sound top"])
-    prim --> anyt(["any<br/>the unsound hole"]) --> nev
+    prim <--> anyt(["any<br/>the unsound hole"])
     class nev step
     class lit,prim step
     class unk ok
     class anyt bad
 ```
 
-`any` sits outside the lattice: it flows to and from every node including `never`, which is why one
+`any` sits outside the lattice: it flows from every node and to every node except `never`, which is why one
 `any` erases every guarantee downstream.
 
 ### The exhaustiveness check
@@ -385,10 +389,12 @@ function handle(url: string | undefined): string {
 // type annotation. (2775)
 ```
 
-`asserts v is T` narrows for the **remainder of the enclosing scope** rather than inside a block,
-which makes it the right shape for preconditions. The 2775 rule exists because the checker resolves
-the signature statically from the call target's declared type, so a `const` holding the function, a
-dynamically-reached method, or a function-typed parameter all lose it.
+`asserts v is T` narrows **every statement after the call** rather than one branch, which makes it
+the right shape for preconditions. If the call sits inside an `if`, the narrowing ends where a path
+that skipped it joins. The 2775 rule exists because the checker resolves
+the signature statically from the call target's declared type, so a `const` holding the function
+without an annotation, or a dynamically-reached method, loses it. A parameter whose type spells out
+`(v: unknown) => asserts v is string` works.
 
 ### 6.7 Inferred type predicates [5.5]
 
@@ -399,18 +405,18 @@ const values: (string | null)[] = ["a", null, "b"];
 const clean = values.filter(x => x !== null);        // string[]
 const upper = clean.map(v => v.toUpperCase());       // no non-null assertion needed
 
-function ok(x: string | null) { return x !== null && x.length > 0; }   // x is string — fires
-const a = (x: string | null) => { const t = x !== null; return t; };   // boolean — extra binding
+const a = (x: string | null) => { const t = x !== null; return t; };   // x is string — fires
+function ok(x: string | null) { return x !== null && x.length > 0; }   // boolean — "" is false too
 function b(x: string | null): boolean { return x !== null; }           // boolean — annotated
 function c(x: string | null) {                                         // boolean — two returns
   if (x === null) return false; else return true;
 }
 ```
 
-Four conditions must all hold for the inference to fire: the function has **no explicit return
+Five conditions must all hold for the inference to fire: the function has **no explicit return
 type annotation**, it has **exactly one** `return` statement (or is an expression-bodied arrow),
-it **never mutates** the parameter, and the returned expression narrows the parameter to a proper
-subtype of its declared type. There is no diagnostic when it does not fire, so verify with
+it **never mutates** the parameter, the returned expression narrows the parameter to a proper
+subtype of its declared type, and `false` means that the parameter is not that subtype. There is no diagnostic when it does not fire, so verify with
 `expectTypeOf` or the hover type. The rule is conservative on purpose: inferring a predicate from a
 multi-branch body would turn ordinary boolean helpers into unsound guards.
 
@@ -565,16 +571,16 @@ A predicate returning `boolean` puts correctness on a body nobody reviews; a par
 follows from real code. The `every` call is what makes `items` honest — `Array.isArray` alone
 narrows to `any[]` and would let a `number[]` through.
 
-### Pitfall 2: narrowing lost after `await`
+### Pitfall 2: narrowing trusted after `await`
 
 ```ts
-// BROKEN — the property is re-read after a suspension point, so the narrowing is discarded
-class Session { token: string | null = null; async refresh() { this.token = await mint(); } }
+// BROKEN — the property is re-read after a suspension point, and the checker still trusts it
+class Session { token: string | null = null; async refresh() { this.token = null; this.token = await mint(); } }
 
 async function use(s: Session): Promise<number> {
   if (s.token === null) throw new Error("no token");
   await audit();                          // anything could have run, including s.refresh()
-  return s.token.length;                  // 's.token' is possibly 'null'. (18047)
+  return s.token.length;                  // compiles; TypeError if refresh() cleared the token
 }
 
 // FIX — copy to a const before the suspension point; a const cannot be reassigned
@@ -586,10 +592,11 @@ async function useFixed(s: Session): Promise<number> {
 }
 ```
 
-The reset is not specific to `await`: any call the checker cannot prove leaves `s.token` untouched
-does it, because a mutable property is shared state. The same reset hits a **closure** — a `let`
-narrowed to `string` reverts to its declared union inside a `setTimeout` body, since there is no
-ordering guarantee for when that body runs. A local `const` is shared with nobody and survives both.
+The gap is not specific to `await`: after any call, `s.token` keeps its narrowed type, although a
+mutable property is shared state and the call may have written to it. A **closure** is the case the
+checker does catch: `s.token`, or a `let` that is written again later, reverts to its declared union
+inside a `setTimeout` body, since there is no ordering guarantee for when that body runs. A local
+`const` is shared with nobody and is safe in both.
 
 ### Pitfall 3: the widened discriminant and the index-signature read
 
@@ -650,13 +657,13 @@ are in `strict`.
 
 ## 12. Interview Questions with Answers
 
-**Q: Why does a narrowing disappear after an `await`?**
-**Short:** A property read after a suspension point is re-read from shared state the checker cannot prove nobody wrote to while the function was paused.
+**Q: Is a narrowed property still safe to read after an `await`?**
+**Short:** No. The checker keeps the narrowing across an await or a call, but other code may have written to the property while the function was paused.
 
-Narrowing binds a reference at a program point, and `s.token` after `await audit()` is a fresh read
-of a mutable property. Any code could have run in between, including something that set it to
-`null`, so the checker resets it and reports 18047. Copy the value into a `const` before the
-suspension point; a `const` local is shared with nobody, so it survives calls and closures alike.
+`s.token` after `await audit()` is a fresh read of a mutable property. Any code could have run in
+between, including something that set it to `null`, and the checker reports nothing: only a write it
+can see in the same function, or a closure, resets the type. Copy the value into a `const` before the
+suspension point; a `const` local is shared with nobody, so it stays right across calls and closures.
 
 **Q: Does TypeScript verify the body of a `x is T` type predicate?**
 **Short:** No. The body is accepted without evidence, so a guard whose body is `return true` compiles with zero diagnostics.
@@ -667,7 +674,7 @@ ordinary TypeScript, worse than `as` because it reads like validation. Prefer a 
 `T | null`, whose narrowing the checker derives from a real `if` on the result.
 
 **Q: What is the practical difference between `unknown` and `any`?**
-**Short:** Both accept every value going in, but `unknown` flows out to nothing until you narrow it, while `any` flows out to everything unchecked.
+**Short:** Both accept every value going in, but `unknown` flows out to nothing until you narrow it, while `any` flows out unchecked to everything except `never`.
 
 Assigning `unknown` to `string` gives `Type 'unknown' is not assignable to type 'string'`, forcing
 a `typeof` test, a predicate, or a parse. `any` satisfies every annotation silently, so one `any`
@@ -715,20 +722,20 @@ error. Use `id !== undefined` for one nullish member, or `id != null` to remove 
 `undefined` while keeping every falsy value that is genuinely data.
 
 **Q: When does a boolean-returning function get an inferred type predicate [5.5]?**
-**Short:** When it has no return-type annotation, exactly one return, no mutation of the parameter, and returns an expression narrowing that parameter to a proper subtype.
+**Short:** When it has no return-type annotation, exactly one return, no mutation of the parameter, and returns a condition that is true exactly for a proper subtype of it.
 
 `function f(x: string | null) { return x !== null; }` is inferred as `x is string`, so
 `arr.filter(f)` yields `string[]` with no hand-written guard. Write `: boolean`, add a second
-`return`, or route through an intermediate `const` and you get plain `boolean` back with **no
+`return`, or add a test such as `&& x.length > 0`, and you get plain `boolean` back with **no
 diagnostic**. Confirm with `expectTypeOf` or the hover type rather than assuming it fired.
 
 **Q: Why does an assertion function need an explicit type annotation on its declaration?**
 **Short:** The checker resolves an `asserts` signature statically from the call target's declared type, and an inferred type drops the assertion entirely.
 
-Calling one through a `const` with no annotation, a dynamically-reached method, or a parameter of
-function type produces 2775, `Assertions require every name in the call target to be declared with
-an explicit type annotation`. Declare these helpers as top-level `function` declarations. Unlike
-`x is T`, `asserts x is T` narrows for the rest of the enclosing scope, which suits preconditions.
+Calling one through a `const` with no annotation or a dynamically-reached method produces 2775,
+`Assertions require every name in the call target to be declared with an explicit type annotation`.
+Declare these helpers as top-level `function` declarations. Unlike
+`x is T`, `asserts x is T` narrows every statement after the call, which suits preconditions.
 
 **Q: What does the `in` operator narrow, and where does it fail?**
 **Short:** It splits an object union by whether a key is present, which is the fallback when members share no literal tag and have no class identity.
@@ -747,12 +754,12 @@ impossible intersection like `string & number`, and from a conditional type that
 member out — that last case is the usual source of a mysterious `never`.
 
 **Q: Why does narrowing not survive into a callback?**
-**Short:** A closure can run at any later time, so for a binding that is reassigned anywhere in the function the checker discards what was proven before the closure was created.
+**Short:** A closure can run at any later time, so for a property, or a binding that is written again after the closure is created, the checker discards what was proven before.
 
-Inside `setTimeout(() => ...)`, a `let` narrowed to `string` reverts to its declared union, because
-the checker has no ordering guarantee for when the body runs. A `const`, or a parameter never
-reassigned anywhere in the function, keeps its narrowing into the closure — the analysis turns on
-provable immutability, not on the closure itself.
+Inside `setTimeout(() => ...)`, a narrowed property, or a `let` that is written again later,
+reverts to its declared union, because the checker has no ordering guarantee for when the body runs.
+A `const` keeps its narrowing into the closure, and so does a `let` or a parameter whose last write
+comes before it. The analysis turns on whether a later write is possible, not on the closure itself.
 
 **Q: How does an intersection of two object types differ from one of two primitives?**
 **Short:** Object intersections compose into a shape carrying both member sets, while disjoint primitives have no common inhabitant and collapse to `never`.
@@ -804,8 +811,8 @@ that forgot its `break`. Neither is in `strict`; enable both alongside the `neve
    edit into a complete migration list.
 3. **Enable `noImplicitReturns` and `noFallthroughCasesInSwitch`**; neither is in `strict`, and each
    covers a gap the `never` pattern cannot see.
-4. **Copy a narrowed property to a `const` before any `await`, call, or closure** — a local `const`
-   is the only reference whose narrowing survives arbitrary code.
+4. **Copy a narrowed property to a `const` before any `await`, call, or closure** — a closure
+   resets the type, and after an `await` or a call the checker trusts a value that may have changed.
 5. **Prefer a parser returning `T | null` to a predicate returning `boolean`**, so the checker
    derives the narrowing from real code instead of adopting your claim.
 6. **Never write a predicate wider than its body checks**; if the body cannot check every field,
@@ -841,12 +848,12 @@ interface Order {
 function nextAction(o: Order): string {
   if (!o.paid) return "await-payment";
   if (!o.shipped) return "ship";
-  return "close";                       // a refunded order lands here and is shipped again
+  return "close";                       // never looks at refunded
 }
 
 // The guard that was supposed to protect it, and did not
 function isShippable(o: Order): o is Order & { paid: true } {
-  return o.paid;                        // never checks refunded — the compiler does not care
+  return o.paid;                        // a refunded order passes here and is shipped again
 }
 ```
 

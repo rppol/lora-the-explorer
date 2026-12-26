@@ -259,9 +259,11 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        // DelegatingPasswordEncoder: stores {bcrypt}hash, {argon2}hash, etc.
-        // Supports multiple algorithms simultaneously — critical for password migration
-        return PasswordEncoderFactories.createDelegatingPasswordEncoder();
+        // New hashes are stored as {bcrypt}... with cost 12. A stored hash with an unmapped prefix
+        // throws, so add each older format to the map ("DelegatingPasswordEncoder for Migration" below).
+        // PasswordEncoderFactories.createDelegatingPasswordEncoder() maps many prefixes, but uses cost 10
+        return new DelegatingPasswordEncoder("bcrypt",
+            Map.of("bcrypt", new BCryptPasswordEncoder(12)));
     }
 }
 ```
@@ -614,7 +616,7 @@ boolean matches = delegating.matches(rawPassword, "{bcrypt}$2a$12$...");
 
 ### Multi-Tenant SaaS Application
 
-Each request carries a JWT with a `tenantId` claim. A custom `JwtAuthenticationFilter` extracts the tenant and sets it on the `Authentication` object. Method security uses `@PreAuthorize("authentication.details.tenantId == #resource.tenantId")` to enforce tenant isolation at the service layer, independent of URL patterns.
+Each request carries a JWT with a `tenantId` claim. A custom `JwtAuthenticationFilter` extracts the tenant and sets it on the `Authentication` object. Method security compares the tenant of the stored row with the tenant of the token, `@PreAuthorize("@resourceRepository.findTenantIdById(#id) == authentication.details['tenantId']")`, to enforce tenant isolation at the service layer, independent of URL patterns.
 
 ### Microservices with OAuth2 Resource Server
 
@@ -1027,9 +1029,9 @@ Publish a `RoleHierarchy` bean built with `RoleHierarchyImpl.withDefaultRolePref
 By default, Spring Security generates a CSRF token per session stored in `HttpSession` and expects it in subsequent state-changing requests (POST, PUT, DELETE, PATCH) as either the `_csrf` form field or the `X-CSRF-TOKEN` request header. On each request, `CsrfFilter` compares the submitted token with the session-stored token; mismatch results in 403. For REST APIs using stateless JWT (no session, no cookies), CSRF is not a risk and `csrf.disable()` is appropriate. `SameSite=Strict` cookies are an alternative protection that prevents cross-origin form submissions.
 
 **Q: What is session fixation and how does Spring Security prevent it?**
-**Short:** Session fixation reuses a known session ID after login; Spring Security defends by migrating to a new ID on authentication.
+**Short:** Session fixation reuses a known session ID after login; Spring Security defends by changing the session ID on authentication.
 
-Session fixation is an attack where an attacker establishes a known session ID (e.g., via URL parameter or pre-authentication), tricks the victim into authenticating with that ID, and then uses the now-authenticated session. Spring Security's default `sessionFixation().migrateSession()` creates a new session with a new ID upon successful authentication and migrates all session attributes, invalidating the attacker's known ID. `newSession()` creates a new session without migrating attributes. `none()` disables the protection.
+Session fixation is an attack where an attacker establishes a known session ID (e.g., via URL parameter or pre-authentication), tricks the victim into authenticating with that ID, and then uses the now-authenticated session. Spring Security's default `sessionFixation().changeSessionId()` keeps the session and gives it a new ID upon successful authentication, invalidating the attacker's known ID. `migrateSession()` creates a new session and copies all session attributes. `newSession()` creates a new session without migrating attributes. `none()` disables the protection.
 
 **Q: What is `DelegatingPasswordEncoder` and when is it necessary?**
 **Short:** It reads an algorithm prefix stored with each hash to pick the right `PasswordEncoder`, letting old and new hashes coexist.
@@ -1089,7 +1091,7 @@ Configure `http.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefault
 **Q: What are `@PreFilter` and `@PostFilter` and when do you use them?**
 **Short:** `@PreFilter` strips elements from an input collection before the method runs; `@PostFilter` strips them from the returned collection.
 
-`@PreFilter` filters elements of an input collection before the method receives it; only elements where the SpEL expression returns true are passed to the method. `@PostFilter` filters elements of the returned collection after execution; only elements where the expression is true remain in the returned list. Use them to enforce row-level security on collection parameters or results — e.g., `@PostFilter("filterObject.tenantId == authentication.details.tenantId")` ensures a service method can only return objects belonging to the caller's tenant, regardless of what the underlying query returns.
+`@PreFilter` filters elements of an input collection before the method receives it; only elements where the SpEL expression returns true are passed to the method. `@PostFilter` filters elements of the returned collection after execution; only elements where the expression is true remain in the returned list. Use them to enforce row-level security on collection parameters or results — e.g., `@PostFilter("filterObject.tenantId == authentication.details['tenantId']")` ensures a service method can only return objects belonging to the caller's tenant, regardless of what the underlying query returns.
 
 **Q: How do you write an integration test for a Spring Security-protected endpoint?**
 **Short:** Use `@SpringBootTest` with `MockMvc` and `@WithMockUser` to simulate an authenticated principal with specific roles.
@@ -1254,7 +1256,12 @@ public class MultiChainSecurityConfig {
                 .anyRequest().access(mfa.hasRole("ADMIN"))
             )
             .formLogin(form -> form.loginPage("/admin/login").defaultSuccessUrl("/admin/dashboard"))
-            .oneTimeTokenLogin(Customizer.withDefaults())
+            // The defaults, /login, /ott/generate and /login/ott, lie outside this chain's /admin/**
+            .oneTimeTokenLogin(ott -> ott
+                .loginPage("/admin/login")
+                .tokenGeneratingUrl("/admin/ott/generate")
+                .defaultSubmitPageUrl("/admin/login/ott")
+                .loginProcessingUrl("/admin/login/ott"))
             .sessionManagement(sm -> sm
                 .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED)
                 .sessionFixation().newSession()
@@ -1305,7 +1312,7 @@ public class TenantAwareJwtAuthenticationConverter
     public AbstractAuthenticationToken convert(Jwt jwt) {
         Collection<GrantedAuthority> authorities = extractAuthorities(jwt);
         JwtAuthenticationToken token = new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
-        // Store tenantId for @PreAuthorize SpEL: authentication.details.tenantId
+        // Store tenantId for @PreAuthorize SpEL: authentication.details['tenantId']
         token.setDetails(Map.of("tenantId", jwt.getClaimAsString("tenantId")));
         return token;
     }
@@ -1315,9 +1322,13 @@ public class TenantAwareJwtAuthenticationConverter
 @Service
 public class DocumentService {
 
-    @PreAuthorize("authentication.details['tenantId'] == #document.tenantId")
-    public Document update(Document document) {
-        return documentRepository.save(document);
+    // Check the tenant of the STORED row. A tenantId in the request is whatever the caller sent.
+    @PreAuthorize("@documentRepository.findTenantIdById(#changes.id) == authentication.details['tenantId']")
+    @Transactional
+    public Document update(DocumentChanges changes) {
+        Document stored = documentRepository.findById(changes.id()).orElseThrow();
+        stored.apply(changes);   // has no tenantId, so a row cannot move to another tenant
+        return stored;
     }
 }
 ```

@@ -36,7 +36,7 @@ Boundaries with the neighbours are strict. Which component code ships to the bro
 - **Streaming trades a complete document for an early one.** The shell leaves before the slow query resolves.
 - **Freshness is a cache policy, not a rendering mode.** ISR and PPR are caching applied to rendered output.
 - **In Next.js 16 caching is an explicit opt-in.** A route is dynamic until `"use cache"` says otherwise.
-- **A crawler that does not execute JavaScript sees exactly your first byte.** Link-preview bots and most LLM crawlers are in that category.
+- **A crawler that does not execute JavaScript sees only the HTML the server sends.** Link-preview bots and most LLM crawlers are in that category.
 - **Metadata is content.** Title, description, canonical and Open Graph tags decide how the page appears everywhere it is not being viewed directly.
 
 ---
@@ -55,7 +55,7 @@ Figures below are representative measurements for a content route with a 214 KB 
 | ISR | cached HTML, rebuilt behind the request | 20-50 ms hit, 190-620 ms miss | 0.6-1.1 s | 2.2-3.4 s | a revalidation window or a tag |
 | PPR | a cached shell now, dynamic holes streamed | 20-50 ms | 0.7-1.2 s for the shell | 2.3-3.5 s | per hole, independently |
 
-Two rows deserve reading twice. **CSR's TTFB is the best in the table and its LCP is the worst** — a fast first byte of nothing. And **every row's "Interactive" column is within 1.4 s of every other**, because interactivity is gated by the same 214 KB in all five cases. The strategy column moves LCP by 3.9 s and moves interactivity by almost nothing.
+Two rows deserve reading twice. **CSR's TTFB is a fast 40-80 ms and its LCP is the worst in the table** — a fast first byte of nothing. And **the slow ends of the "Interactive" column are within 1.2 s of each other**, against 3.4 s for LCP, because interactivity is gated by the same 214 KB in all five cases.
 
 ### 4.2 Which axis each technique moves
 
@@ -109,8 +109,8 @@ sequenceDiagram
     S->>S: fetch data, render to HTML, 210 ms
     S-->>B: HTML arrives, TTFB 290 ms
     B->>B: paint. LCP fires at 1.3 s and the page looks finished
-    B->>J: download 214 KB gzipped, 640 ms on 4G
-    J->>J: parse and execute, 480 ms on a mid-range Android
+    B->>J: download 214 KB gzipped, 1,370 ms on 4G
+    J->>J: parse and execute, 1,420 ms on a mid-range Android
     J->>B: client hydration attaches listeners, interactive at 3.1 s
     Note over B,J: From 1.3 s to 3.1 s the page is a photograph. Taps are dropped.
 ```
@@ -253,8 +253,8 @@ The cost is not the walk. On a 1,200-element page the walk itself is 8-20 ms. Th
   |            |                     |                                |
   |--request-->|-----HTML parse------|                                |
                                      [ LCP: pixels are on screen ]
-               |----214 KB JS download (640 ms)----|
-                                                   |--parse+exec 480 ms--|
+               |-214 KB download 1,370 ms-|
+                                           |---parse+exec 1,420 ms----|
                                                                         |-hydrate 18 ms
   taps: DROPPED . . . . . . . . . . . . . . . . . . . . . . . . . . . . |-> handled
 
@@ -262,7 +262,7 @@ The cost is not the walk. On a 1,200-element page the walk itself is 8-20 ms. Th
   INP at 2.0 s -> the tap is queued behind script execution, reported over 1,000 ms
 ```
 
-The 18 ms of client hydration is the smallest number on the line and the one the name gets blamed for. The 1,120 ms of download-plus-execute is the actual problem, and it is a bundle problem. See [React Performance and Profiling](../react_performance_and_profiling/react_performance_and_profiling.md) for measuring it and [Web Performance and Core Web Vitals](../../frontend_platform/web_performance_and_core_web_vitals/web_performance_and_core_web_vitals.md) for the thresholds.
+The 18 ms of client hydration is the smallest number on the line and the one the name gets blamed for. The 2,790 ms of download-plus-execute is the actual problem, and it is a bundle problem. See [React Performance and Profiling](../react_performance_and_profiling/react_performance_and_profiling.md) for measuring it and [Web Performance and Core Web Vitals](../../frontend_platform/web_performance_and_core_web_vitals/web_performance_and_core_web_vitals.md) for the thresholds.
 
 ### 6.3 Client hydration mismatches
 
@@ -352,7 +352,7 @@ Against Fix one, there is no placeholder state, no effect, and no second client 
 <time dateTime={iso} suppressHydrationWarning>{new Date(iso).toLocaleString()}</time>
 ```
 
-Put it on the leaf that varies, never on a wrapper, and never as a way to quiet an error you have not explained. Suppressed at a wrapper it hides real structural mismatches beneath it.
+Put it on the leaf that varies, never on a wrapper, and never as a way to quiet an error you have not explained. At a wrapper it silences nothing in the children, so it only gives the false idea that the mismatch is handled.
 
 **The other causes.** `Math.random()` and `crypto.randomUUID()` in render: generate on the server and pass down, or use `useId()`, which is deterministic across both renders. Invalid nesting — `<div>` inside `<p>`, `<p>` inside `<p>`, a `<div>` inside `<tbody>` — is corrected by the HTML parser before React sees it, so React's expected tree and the real DOM differ structurally; this one is a real markup bug and the fix is valid HTML. Browser extensions that inject attributes or nodes are outside your control; scope `suppressHydrationWarning` to `<body>` if a password manager is rewriting your form, and do not chase it further.
 
@@ -647,7 +647,7 @@ app.get("/*", (req, res) => {
 });
 ```
 
-`didError` reflects only the errors that happened before the shell flushed. An error inside a boundary fires `onError` but still ends in `onShellReady`, and once the shell is sent the status code is fixed. A response that must be a 500 when some piece of content fails needs that content in the shell. `renderToReadableStream` has the same options in Promise form: it resolves to the stream when the shell is ready, rejects on a shell error, and exposes `stream.allReady` for the crawler case.
+The status code reflects only the errors that happened before `send` ran. A later error inside a boundary still fires `onError` and sets `didError`, but once the shell is sent the status code is fixed. A response that must be a 500 when some piece of content fails needs that content in the shell. `renderToReadableStream` has the same options in Promise form: it resolves to the stream when the shell is ready, rejects on a shell error, and exposes `stream.allReady` for the crawler case.
 
 **Client roots and their error callbacks.** `createRoot` and `hydrateRoot` both take three error callbacks as root options. React 19 added `onCaughtError` and `onUncaughtError` beside the older `onRecoverableError`:
 
@@ -706,7 +706,7 @@ Two mistakes repeat. The options go to `createRoot` or `hydrateRoot`, never to `
 | PPR over SSR | a cache-hit shell with per-request holes | more moving parts, and every dynamic read must sit inside a boundary |
 | Streaming over buffered SSR | TTFB stops tracking the slowest query | status codes and redirects must be decided before the shell flushes |
 | More Suspense boundaries | finer streaming and independent client hydration | more skeletons, more layout shift risk, a busier-looking load |
-| `suppressHydrationWarning` | a legitimately unstable leaf stops erroring | real mismatches beneath it become invisible |
+| `suppressHydrationWarning` | a legitimately unstable leaf stops erroring | a real difference on that same element goes unreported |
 | Explicit `"use cache"` | caching is visible in the diff, not inferred | every cacheable read needs an intentional annotation |
 | `updateTag` over `revalidateTag` | the acting user sees their own write | the mutation request pays the regeneration cost inline |
 
@@ -814,7 +814,7 @@ SSR and SSG are about *when* — request time versus build time — and both sti
 **Q: Why can a page have an excellent LCP and a terrible INP?**
 **Short:** Painting is done by the HTML the server sent, while responding to input needs the client bundle downloaded, parsed and hydrated, so the two metrics measure separate phases.
 
-Server-rendered HTML paints as soon as it parses — 1.3 s is routine — and LCP is satisfied by pixels. Interactivity waits on 214 KB of JavaScript downloading over 4G and executing on a mid-range CPU, which is another 1,100 ms, and a tap during that window is queued behind script execution and reported as an INP over 1,000 ms. So a route shows green LCP and red INP simultaneously, with both numbers correct. The fix is less client JavaScript — Server Components, code splitting, deferring third-party scripts — never a different rendering strategy.
+Server-rendered HTML paints as soon as it parses — 1.3 s is routine — and LCP is satisfied by pixels. Interactivity waits on 214 KB of JavaScript downloading over 4G and executing on a mid-range CPU, about 2,790 ms after the HTML starts to arrive, and a tap during the execution is queued behind script execution and reported as an INP over 1,000 ms. So a route shows green LCP and red INP simultaneously, with both numbers correct. The fix is less client JavaScript — Server Components, code splitting, deferring third-party scripts — never a different rendering strategy.
 
 **Q: When is SSR actually required rather than merely nicer?**
 **Short:** Indexable content, link previews, and a first paint that must not wait for JavaScript are the three real requirements; everything else is a preference you should measure.
@@ -824,7 +824,7 @@ If a crawler must read the content, or a shared URL must unfurl with a title and
 **Q: What does suppressHydrationWarning do, and when is it correct?**
 **Short:** It silences the mismatch report for one element's own text or attributes, one level deep, and is correct only for genuinely unstable content like a timestamp.
 
-It does not suppress mismatches in children, and it is not a global switch — it is an assertion that a difference at this specific node is expected. Correct uses are narrow: a rendered clock, a value a browser extension is known to rewrite, `<body>` when a password manager injects attributes. Placed on a wrapper it hides structural mismatches beneath it while normalising the idea that mismatch errors are noise. If you cannot name why the two renders differ, you are not ready to suppress it.
+It does not suppress mismatches in children, and it is not a global switch — it is an assertion that a difference at this specific node is expected. Correct uses are narrow: a rendered clock, a value a browser extension is known to rewrite, `<body>` when a password manager injects attributes. Placed on a wrapper it silences nothing in the children, and it spreads the idea that mismatch errors are noise. If you cannot name why the two renders differ, you are not ready to suppress it.
 
 **Q: How does use(browser()) compare with an effect placeholder and suppressHydrationWarning?**
 **Short:** use(browser()) suspends only on the server, so the HTML carries the Suspense fallback and the client renders the real subtree once, with no placeholder state and nothing to mismatch.
@@ -925,7 +925,7 @@ Personalised output cannot be shared between users, so it renders per request or
 
 **Investigation.** `curl` on a listing URL returned a full server-rendered page, so indexing was not a CSR problem. The 44,000 uncrawled URLs were reachable only through an infinite-scroll results feed with no per-page URLs — Google had 17,000 listings from the sitemap and no path to the rest. The INP failure and the filter complaint were the same defect: 386 KB of client JavaScript, one Suspense boundary around the entire results area, and a client hydration mismatch on every result card discarding and re-rendering that single boundary.
 
-**Root cause.** The listing card formatted its posted date and price with the browser's locale during render, so all 24 cards on a page mismatched, and because they shared one boundary, React threw away and re-rendered the entire results region — 386 KB of work, after which the page finally responded.
+**Root cause.** The listing card formatted its posted date and price with the browser's locale during render, so all 24 cards on a page mismatched, and because they shared one boundary, React threw away and re-rendered the entire results region after the 386 KB bundle had run, and only then did the page respond.
 
 ```tsx
 // BROKEN: three separate defects in fourteen lines.
@@ -991,4 +991,4 @@ Server Component conversion of the card, the filter chips and the map preview re
 - CLS at p75: 0.19 to 0.03, because the discarded-and-re-rendered results block was the shift.
 - Indexed listing pages: 17,000 to 52,400 over eleven weeks, from paginated URLs plus the sitemap.
 
-**Lesson.** Three symptoms that arrived through three different channels — a search console report, a Core Web Vitals dashboard, and a usability complaint — were one root cause and one adjacent gap. A date formatted during server rendering cost 208 KB of duplicated work on every page load, and the rendering strategy was never the problem: the page was already server-rendered, already fast to paint, and still unusable for two seconds and invisible to a crawler past page one.
+**Lesson.** Three symptoms that arrived through three different channels — a search console report, a Core Web Vitals dashboard, and a usability complaint — were one root cause and one adjacent gap. A date formatted in each side's own locale made React render the whole results region a second time on every page load, and the rendering strategy was never the problem: the page was already server-rendered, already fast to paint, and still unusable for two seconds and invisible to a crawler past page one.

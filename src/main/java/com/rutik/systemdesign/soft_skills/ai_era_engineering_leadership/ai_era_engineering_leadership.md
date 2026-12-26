@@ -399,7 +399,7 @@ and Stack Overflow's "close, but ultimately miss the mark" finding both live.
 
 > This handles the happy path correctly, but the retry logic in `processPayment` retries on
 > every exception type including `ValidationError`, which means a permanently invalid
-> request gets retried 3 times before failing — that's 3x the load on the payment gateway
+> request gets retried 3 times before failing — that's 4x the load on the payment gateway
 > for something that will never succeed. Also: I don't see a test for the retry-exhaustion
 > path. Can you narrow the catch to the specific transient-failure types and add that test
 > before I approve?
@@ -407,7 +407,7 @@ and Stack Overflow's "close, but ultimately miss the mark" finding both live.
 **What changed:** "LGTM" is exactly the rubber-stamp failure mode §6.6's data is describing
 at scale — it costs the reviewer nothing to write and provides no actual verification. The
 strong version required the reviewer to trace a specific execution path, reason about a
-concrete consequence (3x gateway load), and check for a specific missing test — the kind of
+concrete consequence (4x gateway load), and check for a specific missing test — the kind of
 work that does not get cheaper just because the code under review was generated quickly.
 
 ### 6.9 What it changed about the junior pipeline — honestly, both sides
@@ -522,15 +522,15 @@ sharply, because the downstream executor no longer pauses to ask.
 > generated for the request, then surface a specific "payment provider is slow, your card
 > has not been charged" message rather than a generic error — verified against gateway
 > response codes 504 and 599 specifically, not a blanket catch-all. Do not retry on a 402 or
-> 403; those are correctly-rejected charges and a retry would double-charge. Add a test for
-> each of the three response codes.
+> 403; those are final refusals and a retry would fail again. Add a test for
+> each of the four response codes.
 
 **What changed:** the weak version hands a plausible-sounding executor — human or AI — an
 open license to interpret "more robust" however it likes, and any resulting implementation
 will look reasonable without anyone being able to check it against the actual intent. The
 strong version names the specific trigger condition with a real number, the specific
-mechanism, the specific message, the specific codes that must NOT be retried (the
-double-charge risk named explicitly), and the specific tests that would prove it — leaving
+mechanism, the specific message, the specific codes that must NOT be retried (with
+the reason stated), and the specific tests that would prove it — leaving
 no ambiguity for either kind of executor to confidently fill in the wrong way.
 
 ---

@@ -27,8 +27,8 @@ size, the alignment and one function pointer per method.
 
 The tradeoff is not "generics fast, `dyn` slow". The measured cost of a well-predicted
 indirect call is about a nanosecond. The large costs are second-order. A generic call lets
-LLVM inline and vectorize, and a `dyn` call stops both. A mixed collection of types makes
-the branch predictor miss, and that miss costs the same for `dyn` and for an enum `match`.
+LLVM inline and vectorize, and a `dyn` call stops both when LLVM cannot see the concrete type. A mixed collection of types makes
+the branch predictor miss, and both `dyn` and an enum `match` pay for that miss.
 Every generic instantiation adds code size and compile time, and those costs grow with the
 number of types times the size of the generic body.
 
@@ -73,9 +73,8 @@ even an enum `match` costs a branch misprediction on unpredictable data.
    without `#[inline]`.
 3. **A `dyn` call is a load plus an indirect call.** The cost of that pair is small when the
    branch predictor is right. The real cost is the lost inlining.
-4. **Predictability beats mechanism.** A random mix of types costs about the same through a
-   vtable as through an enum `match` (measured below), because both pay for mispredicted
-   branches.
+4. **Predictability beats mechanism.** A random mix of types is slow through a vtable and
+   through an enum `match` (measured below), because both pay for mispredicted branches.
 5. **Vtable layout is not a stable ABI.** Drop, size, align and methods is what rustc emits.
    Nothing in the language promises it. Never read a vtable by hand.
 6. **Devirtualization is an optimization, not a feature.** LLVM removes the indirect call
@@ -452,8 +451,8 @@ u64 costs with `wrapping_add`, which LLVM can vectorize, 4 runs:
 | `&dyn`, two types alternating | 0.82 to 1.69 |
 
 Three readings. Inlining plus vectorization made the static u64 loop about 3 to 4 times
-faster than `dyn` with one type. Random type order added 3.5 to 4.5 ns per element for both
-enum and `dyn`, and sorting the same data by type removed nearly all of it. A strict A/B
+faster than `dyn` with one type. Random type order added 3.7 ns per element for the enum
+and 4.9 ns for `Box<dyn>` (medians), and sorting the same data by type removed nearly all of it. A strict A/B
 alternation stayed cheap, because the predictor learns a short pattern.
 
 ### `enum_dispatch`

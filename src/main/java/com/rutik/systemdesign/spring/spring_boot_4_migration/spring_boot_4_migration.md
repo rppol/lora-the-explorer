@@ -130,7 +130,7 @@ zero-judgment, and it collapses the per-service diff to the part a human must ac
 |---|---|---|---|
 | 1 | JSpecify null-safety | Compiler, if you run a null checker or Kotlin | No — loud, and often the wall people hit first |
 | 2 | Modular starters | Nothing. The app starts | **Yes** |
-| 3 | Property renames (`spring.jackson.*`, others) | `spring-boot-properties-migrator` | **Yes** without it |
+| 3 | Property renames (`spring.jackson.*`, others) | `spring-boot-properties-migrator`; a text search for `spring.jackson.parser` and `spring.jackson.generator` | **Yes** without them |
 | 4 | Package relocations | Compiler | No |
 | 5 | Jackson 3 group id and annotations | Compiler and dependency resolution | No |
 | 6 | Test-support changes (`@MockBean`, `@SpringBootTest`) | Compiler for `@MockBean`; **runtime** for the missing `MockMvc` bean | Mixed |
@@ -166,7 +166,7 @@ of `spring-boot-starter-test`.
 | Tool | Solves | Limit |
 |---|---|---|
 | `org.openrewrite.java.spring.boot4.UpgradeSpringBoot_4_0` | Package relocations, annotation renames, dependency coordinates | Cannot decide a nullability question or invent a starter you never declared. The release on Maven Central stops at Boot 4.0 (§6.3) |
-| `org.springframework.boot:spring-boot-properties-migrator` | Renamed configuration keys, at runtime, with diagnostics | Runtime only, so it cannot see a key you never set locally. On 4.2, `spring.properties.migrator.fail=on-warning` stops startup in CI |
+| `org.springframework.boot:spring-boot-properties-migrator` | Renamed configuration keys, at runtime, with diagnostics | Runtime only, so it cannot see a key you never set locally. Does not report keys beneath `spring.jackson.parser` and `spring.jackson.generator` (§6.4). On 4.2, `spring.properties.migrator.fail=on-warning` stops startup in CI |
 | `mvn dependency:tree` diff (before vs after) | Transitive dependencies you silently lost | Needs a disciplined before-snapshot |
 | A null checker (NullAway, or Kotlin) | JSpecify violations | Produces the errors; the judgment is yours |
 | `spring-boot-maven-plugin` `build-image` | AOT cache via `BP_JVM_AOTCACHE_ENABLED` | Separate concern; do it *after* the migration lands |
@@ -426,25 +426,29 @@ import com.fasterxml.jackson.annotation.JsonProperty;   // unchanged -- annotati
 Spring's own annotations were renamed: `@JsonComponent` is now `@JacksonComponent`, and
 `@JsonMixin` is now `@JacksonMixin`.
 
-**The property rename is the subtlest item in the whole migration, because it moved and then
-partly moved back.** In Boot 4.0 the JSON-specific `spring.jackson.read.*` and
-`spring.jackson.write.*` properties moved beneath `spring.jackson.json.read` and
-`spring.jackson.json.write`. In Boot 4.1 the *original* prefixes were **reintroduced with a
-different meaning**: general reading and writing features common across CBOR, JSON and XML.
+**The property rename is the subtlest item in the whole migration, because nothing reads the old
+keys and nothing says so.** Boot 3.5 keeps parser and generator features under
+`spring.jackson.parser.*` and `spring.jackson.generator.*`. Boot 4.0 has neither prefix: features
+that are specific to JSON sit beneath `spring.jackson.json.read` and `spring.jackson.json.write`.
+Boot 4.1 adds `spring.jackson.read` and `spring.jackson.write` for features common across CBOR,
+JSON and XML.
 
 ```yaml
 # Boot 3.5
-spring.jackson.read.accept-single-value-as-array: true      # JSON-specific
+spring.jackson.parser.allow-single-quotes: true
+spring.jackson.parser.strict-duplicate-detection: true
 
-# Boot 4.0 and 4.1 -- the JSON-specific form
-spring.jackson.json.read.accept-single-value-as-array: true
+# Boot 4.0 and 4.1 -- features that only JSON has
+spring.jackson.json.read.allow-single-quotes: true
 
-# Boot 4.1 -- the SAME OLD KEY, now meaning a format-agnostic feature
-spring.jackson.read.<general-feature>: true                  # applies to CBOR, JSON and XML
+# Boot 4.1 -- features common to CBOR, JSON and XML (on 4.0, use a JsonMapperBuilderCustomizer)
+spring.jackson.read.strict-duplicate-detection: true
 ```
 
-So a config file that survived the upgrade untouched may parse, validate, and mean something
-different. This is exactly why `spring-boot-properties-migrator` is not optional:
+So a config file that survived the upgrade untouched starts cleanly, and the service has lost
+the parser features it asked for. Search the config files for both old prefixes, because
+`spring-boot-properties-migrator` does not report the keys beneath them. For the other renamed keys
+the migrator is not optional:
 
 ```xml
 <dependency>
@@ -680,15 +684,15 @@ scoreboard, the last 15% of services never migrate, and you carry two baselines 
 
 ```mermaid
 xychart-beta
-    title "Engineer-days per service, median across a 200-service estate"
+    title "Engineer-days for one service migrated by hand (Section 14)"
     x-axis ["JSpecify", "Lost starters", "Jackson 3", "Tests", "Relocations", "Removals"]
     y-axis "Engineer-days" 0 --> 5
-    bar [4.5, 2.0, 1.5, 1.5, 0.3, 0.5]
+    bar [4.5, 1.0, 1.5, 1.5, 0.3, 0.2]
 ```
 
-Package relocations — the change everyone budgets for, because it is the most visible — is the
-cheapest item on the list, because a tool does all of it. JSpecify and the hunt for lost
-starters dominate, and neither is automatable.
+Package relocations — the change everyone budgets for, because it is the most visible — is almost
+free, because a tool does all of it. JSpecify dominates, and neither JSpecify nor the hunt for lost
+starters is automatable.
 
 ---
 
@@ -756,15 +760,16 @@ imports into a package that does not exist. The build fails immediately, so this
 but it eats an afternoon and it convinces people the Jackson migration is harder than it is.
 Use `org.openrewrite.java.jackson.UpgradeJackson_2_3`, which knows the exception.
 
-### Pitfall 4 — A property that survived the upgrade and changed meaning
+### Pitfall 4 — A property that survived the upgrade and does nothing
 
-`spring.jackson.read.*` moved to `spring.jackson.json.read.*` in Boot 4.0. In Boot 4.1 the
-original prefix came back, meaning general format-agnostic features shared across CBOR, JSON and
-XML. A configuration file untouched through both upgrades therefore parses cleanly on 4.1 and
-configures something else. **This is the only change in the migration where doing nothing
-produces a wrong result rather than no result**, which is why
-`spring-boot-properties-migrator` belongs in the runtime scope of every service during the
-migration and out of every service afterwards.
+Boot 4 does not read `spring.jackson.parser.*` and `spring.jackson.generator.*`. The features sit
+under `spring.jackson.json.read` and `spring.jackson.json.write`, and from Boot 4.1 the ones common
+to CBOR, JSON and XML under `spring.jackson.read` and `spring.jackson.write`. An untouched
+configuration file binds nothing, starts cleanly, and parses input by other rules than its author
+set. **No compiler, no startup error, and few tests show it**, and
+`spring-boot-properties-migrator` does not report these two prefixes. Search every configuration
+file for them. The migrator still belongs in the runtime scope of every service during the
+migration, for the other renamed keys, and out of every service afterwards.
 
 ### Pitfall 5 — `spring.autoconfigure.exclude` silently stops excluding
 
@@ -852,10 +857,10 @@ A lost transitive starter, and Flyway is the canonical case. Under Boot 3, `spri
 
 Your annotation imports. Jackson 3 "uses new group IDs and package names with `com.fasterxml.jackson` becoming `tools.jackson`", but there is an explicit exception: "the `jackson-annotations` module which continues to use the `com.fasterxml.jackson.core` group ID and `com.fasterxml.jackson.annotation` package." So `ObjectMapper` moves to `tools.jackson.databind.ObjectMapper` while `@JsonProperty` stays exactly where it was, and a `sed` across the tree rewrites every annotation import into a package that does not exist. The build fails immediately, so the cost is time rather than correctness. Spring's own annotations were also renamed — `@JsonComponent` is now `@JacksonComponent` and `@JsonMixin` is now `@JacksonMixin` — and `org.openrewrite.java.jackson.UpgradeJackson_2_3` knows all of this.
 
-**Q: Which single Boot 4 change makes a configuration file *wrong* rather than merely outdated?**
-**Short:** spring.jackson.read.* moved to spring.jackson.json.read.* in 4.0, then 4.1 reused the original prefix for a different, format-agnostic meaning.
+**Q: Which Boot 4 property change does an untouched configuration file lose without any error?**
+**Short:** Boot 4 ignores spring.jackson.parser.* and spring.jackson.generator.*; JSON features sit under spring.jackson.json.read and spring.jackson.json.write.
 
-The `spring.jackson` property reshuffle, because it moved and then partly moved back. In Boot 4.0 "the JSON-specific `spring.jackson.read.*` and `spring.jackson.write.*` properties have moved beneath `spring.jackson.json.read` and `spring.jackson.json.write`." Then Boot 4.1 reintroduced the *original* prefixes with a different meaning: general reading and writing features common across CBOR, JSON and XML. A config file carried untouched through both upgrades therefore parses cleanly on 4.1 and configures something other than what its author intended — everywhere else in the migration, doing nothing yields no effect, and here it yields a wrong one. This is why `spring-boot-properties-migrator` is a required runtime dependency during the migration; it analyses the environment, prints diagnostics at startup, and temporarily migrates keys. Remove it when you are done, or nobody will ever fix the file.
+The `spring.jackson` property reshuffle, because an unknown key under a known prefix binds to nothing and the service starts as usual. A Boot 3.5 file sets parser features with `spring.jackson.parser.*`. Boot 4 reads features that only JSON has from `spring.jackson.json.read.*`, and from 4.1 it reads features common across CBOR, JSON and XML, such as `strict-duplicate-detection`, from `spring.jackson.read.*`. A config file carried untouched through the upgrade therefore starts cleanly and drops what its author asked for. `spring-boot-properties-migrator` does not report these two prefixes, so search the config files for them. Keep the migrator as a runtime dependency during the migration for the other renamed keys; it analyses the environment, prints diagnostics at startup, and temporarily migrates keys. Remove it when you are done, or nobody will ever fix the file.
 
 **Q: Why do JSpecify annotations break a build that compiled fine on Boot 3.5?**
 **Short:** Boot 4 annotates its API for nullability, so a null checker or Kotlin now sees calls that always could have returned null as compile errors.
@@ -895,7 +900,7 @@ The rule is stated once and everything follows from it: "All Spring Boot modules
 **Q: What does `spring-boot-properties-migrator` actually do, and why must you remove it?**
 **Short:** It reports renamed configuration keys at startup and temporarily migrates them at runtime; leaving it in means the renames are never really fixed.
 
-You add it in `runtime` scope and it "will not only analyze your application's environment and print diagnostics at startup, but also temporarily migrate properties at runtime for you." That dual behaviour is exactly why it works and exactly why it is dangerous to keep: it is the only practical way to find a renamed key, because no compiler sees configuration strings, and it also makes the old key keep working. Leave it in production and the migration never completes — the diagnostics scroll past in the logs, the application behaves correctly, and the day the shim is finally removed a config file that has not been touched in two years breaks. The documentation says it plainly: "Once you're done with the migration, please make sure to remove this module from your project's dependencies."
+You add it in `runtime` scope and it "will not only analyze your application's environment and print diagnostics at startup, but also temporarily migrate properties at runtime for you." That dual behaviour is exactly why it works and exactly why it is dangerous to keep: it finds most renamed keys, which no compiler does because it does not see configuration strings, and it also makes the old key keep working. Leave it in production and the migration never completes — the diagnostics scroll past in the logs, the application behaves correctly, and the day the shim is finally removed a config file that has not been touched in two years breaks. The documentation says it plainly: "Once you're done with the migration, please make sure to remove this module from your project's dependencies."
 
 **Q: `HttpHeaders` code that compiled on Boot 3.5 no longer does. What changed?**
 **Short:** Framework 7 removed the MultiValueMap contract from HttpHeaders; the asMultiValueMap fallback exists but ships already deprecated.
@@ -925,7 +930,7 @@ Boot 4.2 requires at least Java 17 and is compatible up to and including Java 27
 **Q: How would you sequence the work, and where does the effort actually go?**
 **Short:** Do the compiler-visible changes first because the build finds them, then hunt the silent ones deliberately — lost starters and renamed properties.
 
-Sequence by failure mode rather than by module. First the loud half, because the build does the finding: bump the BOM, run the OpenRewrite recipes for relocations and renames, work through the JSpecify errors, and finish Jackson 3. Then the quiet half, which only surfaces because you go looking: diff the dependency tree for starters you lost transitively, run `spring-boot-properties-migrator` to catch renamed keys, and fix the tests that now fail at runtime because `@SpringBootTest` no longer provides `MockMvc`. The effort distribution surprises people — package relocations are the change everyone budgets for and the cheapest item on the list, because a tool does all of it, while JSpecify and the hunt for lost starters dominate and neither is automatable.
+Sequence by failure mode rather than by module. First the loud half, because the build does the finding: bump the BOM, run the OpenRewrite recipes for relocations and renames, work through the JSpecify errors, and finish Jackson 3. Then the quiet half, which only surfaces because you go looking: diff the dependency tree for starters you lost transitively, run `spring-boot-properties-migrator` to catch renamed keys, search the config files for `spring.jackson.parser` and `spring.jackson.generator`, which it does not report, and fix the tests that now fail at runtime because `@SpringBootTest` no longer provides `MockMvc`. The effort distribution surprises people — package relocations are the change everyone budgets for and almost free, because a tool does all of it, while JSpecify dominates, and neither JSpecify nor the hunt for lost starters is automatable.
 
 **Q: You are on Boot 3.5 with a healthy service and no new-feature pressure. What is the case for not migrating yet?**
 **Short:** Wait when a critical starter has no Boot 4 build, you still run Undertow, or you have unresolved failed Batch v5 job instances.
@@ -1047,11 +1052,13 @@ ticket to remove it. Humans reviewed only the non-mechanical diff.
 | Elapsed | 14 weeks against a 20-week estimate |
 
 **The one that nearly got away.** A reconciliation service carried
-`spring.jackson.read.accept-single-value-as-array: true` in its config. Boot 4.0 moved the key
-beneath `spring.jackson.json.read`; Boot 4.1 reintroduced the original prefix with a
-format-agnostic meaning. The file went through the migration untouched, parsed cleanly, and
-configured something other than what its author intended. The properties-migrator's startup
-diagnostics caught it — which is the entire argument for adding the dependency, since no
+`spring.jackson.parser.strict-duplicate-detection: true` in its file in the shared config
+repository, so that a settlement file with the same key twice was rejected. Boot 4 does not read
+that prefix. `UpgradeSpringBoot_4_0` comments the key out, but the bot ran only on the service
+repositories, so this file went through the migration untouched. The service started cleanly, and it
+would have accepted duplicate keys and kept the last value. The properties-migrator does not report it either: the metadata entry for
+`spring.jackson.parser` has no map type, so the migrator looks only for that exact key. A text search
+for `spring.jackson.parser` and `spring.jackson.generator` in all config files caught it, since no
 compiler and no test would have.
 
 **What they would do differently.** Two things. First, put the dependency-tree diff in CI from

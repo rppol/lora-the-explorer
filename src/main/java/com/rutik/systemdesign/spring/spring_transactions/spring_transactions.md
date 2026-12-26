@@ -399,15 +399,14 @@ public class BatchProcessor {
 
     public void processBatch(List<Item> items) {
         for (List<Item> chunk : partition(items, 100)) {
-            txTemplate.execute(status -> {
-                try {
-                    itemRepository.saveAll(chunk);
-                } catch (Exception e) {
-                    status.setRollbackOnly(); // programmatic rollback signal
-                    log.error("Chunk failed", e);
-                }
-                return null;
-            });
+            try {
+                // status.setRollbackOnly() would roll back without an exception
+                txTemplate.executeWithoutResult(status -> itemRepository.saveAll(chunk));
+            } catch (Exception e) {
+                // The catch is outside execute: JPA can send the inserts at commit, and a bad row
+                // then fails there. The chunk is already rolled back.
+                log.error("Chunk failed", e);
+            }
             // Each chunk commits independently; failure in one chunk does not affect others
         }
     }
@@ -455,7 +454,7 @@ Now put chunk 100 next to the single-transaction version the Best Practices sect
     entities per context : 100 (cleared each commit)
 ```
 
-The connection-hold column is the one that reaches outside this method: with a 10-connection pool, a 20 s hold caps the whole service at `10 / 20 = 0.5` transactions per second, while a 0.2 s hold supports `10 / 0.2 = 50`. Chunk size is quietly a throughput setting for every other caller of the database.
+The connection-hold column is the one that reaches outside this method: with a 10-connection pool, ten jobs that hold for 20 s leave no connection for anybody else for up to 20 s, while with 0.2 s holds a connection comes back every 20 ms. The rows per second are the same (`0.5 x 10,000` and `50 x 100` are both 5,000), so chunk size is quietly a latency setting for every other caller of the database.
 
 **Why `REQUIRES_NEW` and not `REQUIRED` here.** With `REQUIRED` each chunk would join the caller's transaction, so nothing commits until the loop ends — you would get every cost of chunking and none of its benefit. `REQUIRES_NEW` is what makes "failure in one chunk does not affect others" true; it is also why each chunk temporarily needs a *second* connection while the outer one is suspended, so a pool of 10 supports fewer concurrent batch jobs than it appears to.
 ### 6.8 @Async + @Transactional Interaction
@@ -782,8 +781,12 @@ public class ReportService {
         report.setStatus(IN_PROGRESS);
         // reportRepository.save(report) — dirty check will flush this
 
-        processAsync(reportId);  // launches in new thread — caller's tx is NOT inherited
+        reportWorker.processAsync(reportId);  // launches in new thread — caller's tx is NOT inherited
     }
+}
+
+@Service
+public class ReportWorker {   // a separate bean: a self-call would skip @Async and @Transactional
 
     @Async
     @Transactional  // new transaction on the async thread — does NOT see IN_PROGRESS status
@@ -860,11 +863,15 @@ public class OrderService {
         // External call BEFORE transaction starts
         PaymentResult payment = externalPaymentService.charge(req);  // 2-3 seconds, no DB conn held
 
-        return saveOrderTransactionally(req, payment);  // short transaction
+        return orderWriter.save(req, payment);  // short transaction
     }
+}
+
+@Service
+public class OrderWriter {   // a separate bean, so the call crosses the proxy (Pitfall 1)
 
     @Transactional
-    public OrderResult saveOrderTransactionally(OrderRequest req, PaymentResult payment) {
+    public OrderResult save(OrderRequest req, PaymentResult payment) {
         Order order = orderRepository.save(buildOrder(req));
         order.setPaymentId(payment.getId());
         return buildResult(order, payment);
@@ -1202,17 +1209,16 @@ public void processPayment(PaymentRequest req) {
     boolean isFraud = fraudService.isFraudulent(req);  // 800ms HTTP call
     if (isFraud) throw new FraudException("Rejected");  // fail fast, no DB interaction
 
-    savePaymentTransactionally(req);  // short transaction, <5ms
-}
-
-@Transactional(rollbackFor = Exception.class)
-public void savePaymentTransactionally(PaymentRequest req) {
-    Payment payment = paymentRepository.save(new Payment(req));
-    auditService.recordAudit(payment, "COMPLETED");  // REQUIRES_NEW via separate bean
+    // TransactionTemplate, because a self-call to a @Transactional method would skip the proxy
+    transactionTemplate.executeWithoutResult(status -> {   // short transaction, <5ms
+        Payment payment = paymentRepository.save(new Payment(req));
+        // Same transaction, no REQUIRES_NEW: the payment and its COMPLETED row commit together
+        auditRepository.save(new AuditEntry(payment, "COMPLETED"));
+    });
 }
 ```
 
-**Outcome after fixes**: Zero data inconsistencies in a 30-day post-fix monitoring window. P99 transaction duration dropped from 950ms to 12ms. Connection pool exhaustion incidents eliminated. Audit record integrity at 100% (REQUIRES_NEW correctly isolates audit writes from payment rollbacks).
+**Outcome after fixes**: Zero data inconsistencies in a 30-day post-fix monitoring window. P99 transaction duration dropped from 950ms to 12ms. Connection pool exhaustion incidents eliminated. Audit record integrity at 100% (REQUIRES_NEW keeps the INITIATED row when a payment rolls back, and the COMPLETED row commits with its payment).
 
 ---
 
@@ -1237,14 +1243,14 @@ Settlement pipeline — transactions and boundaries:
                                               │  TX commits
                                               │
         [OutboxPoller @Scheduled]             │
-              │── TX_2 (REQUIRES_NEW) ────────┘
-              │   publish to Kafka
-              │   mark outbox row SENT
+              │── TX_2 (one per batch) ───────┘
+              │   publish the batch to Kafka
+              │   mark the confirmed rows SENT
               └──────────────────────────────────
 
 Invariants:
   - If TX_1 rolls back: outbox row also rolls back → no Kafka event
-  - If Kafka publish fails: TX_2 rolls back → outbox row stays PENDING → retried
+  - If a Kafka publish fails: only its own outbox row stays PENDING → retried
   - Debit + credit + outbox: atomic — all succeed or all roll back
 ```
 
@@ -1275,7 +1281,7 @@ public class SettlementService {
 }
 ```
 
-**Outbox poller — REQUIRES_NEW for independent retry:**
+**Outbox poller — one transaction per batch:**
 
 ```java
 @Component
@@ -1283,23 +1289,35 @@ public class OutboxPoller {
 
     private final OutboxRepository outbox;
     private final KafkaTemplate<String, Object> kafka;
-    private final OutboxPublisher publisher;
 
     @Scheduled(fixedDelay = 500)       // poll every 500ms
-    @Transactional(readOnly = true)
+    @Transactional                     // the poller's own tx: one connection for the whole batch
     public void poll() {
-        outbox.findByStatus("PENDING").forEach(publisher::publish);
+        List<OutboxEvent> batch = outbox.findTop500ByStatusOrderById("PENDING");
+
+        // Start all sends, then wait once. One by one, at ~100 ms each, the poller would
+        // reach only 10 events per second, below the 14 TPS that settle() produces.
+        Queue<OutboxEvent> confirmed = new ConcurrentLinkedQueue<>();
+        long start = System.nanoTime();
+        CompletableFuture<?>[] sends = batch.stream()
+            // With no broker, send() can block for max.block.ms (set it to 1 s): stop after 2 s
+            .takeWhile(event -> System.nanoTime() - start < SECONDS.toNanos(2))
+            .map(event -> send(event)
+                .thenRun(() -> confirmed.add(event))
+                .exceptionally(ex -> { log.warn("Send failed, will retry", ex); return null; }))
+            .toArray(CompletableFuture[]::new);
+        CompletableFuture.allOf(sends).completeOnTimeout(null, 2, SECONDS).join();
+
+        // A failed or late event stays PENDING → retried, and does not hold back the others
+        outbox.markSent(List.copyOf(confirmed));
     }
-}
 
-@Component
-public class OutboxPublisher {
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)  // independent tx per event
-    public void publish(OutboxEvent event) {
-        kafka.send(event.topic(), event.payload()).get(2, SECONDS);
-        outbox.markSent(event.id());
-        // If kafka.send() throws, REQUIRES_NEW tx rolls back → row stays PENDING → retried
+    private CompletableFuture<?> send(OutboxEvent event) {
+        try {
+            return kafka.send(event.topic(), event.payload());
+        } catch (RuntimeException ex) {    // an immediate failure: a record that is too large or cannot be serialized
+            return CompletableFuture.failedFuture(ex);
+        }
     }
 }
 ```
@@ -1375,7 +1393,13 @@ public class Account {
 
 // Caller retries on OptimisticLockException (Spring Framework's @Retryable + @EnableResilientMethods)
 @Retryable(value = ObjectOptimisticLockingFailureException.class, maxRetries = 2)
-public SettlementResult settle(Payment p) { ... }
+@Transactional
+public SettlementResult settle(Payment p) {
+    // The version stops lost updates, not a second settlement: the retry would debit again.
+    // UPDATE payments SET status = 'SETTLED' WHERE id = ? AND status = 'PENDING'
+    if (payments.markSettled(p.id()) == 0) return SettlementResult.alreadySettled(p.id());
+    // ... debit, credit, outbox
+}
 ```
 
 **Isolation levels chosen per operation:**
@@ -1392,7 +1416,7 @@ public SettlementResult settle(Payment p) { ... }
 - Post-fix: 0 duplicate events in 90 days (transactional outbox pattern)
 - Settlement latency p99: 180ms (vs. 450ms with distributed 2PC attempt)
 - Optimistic lock conflicts: 0.3% of settlements (retried successfully, max 2 attempts)
-- Outbox poll lag: < 600ms from commit to Kafka delivery (500ms poll interval + 100ms Kafka)
+- Outbox poll lag: < 700ms from commit to Kafka delivery (up to 100ms for the running batch + 500ms delay + 100ms Kafka)
 
 **Interview discussion points:**
 
@@ -1400,7 +1424,7 @@ public SettlementResult settle(Payment p) { ... }
 
 **What is the difference between @TransactionalEventListener(AFTER_COMMIT) and a regular @EventListener?** A regular `@EventListener` fires synchronously within the current transaction — if the tx rolls back, the listener has already executed (side effects are permanent). `@TransactionalEventListener(AFTER_COMMIT)` fires only if the enclosing transaction successfully commits, making it ideal for sending notifications, publishing events, or triggering async workflows that must reflect committed state.
 
-**How do you handle a Kafka publish failure in the outbox poller?** The `publish()` method runs in `REQUIRES_NEW`. If `kafka.send().get()` throws, the transaction rolls back — the outbox row stays `PENDING`. The next poll cycle retries it. After N retries (configurable), move the row to a `DEAD_LETTER` table and alert ops. This gives you exactly-once delivery semantics on the DB side with at-least-once on Kafka (consumers must be idempotent).
+**How do you handle a Kafka publish failure in the outbox poller?** The poller sends a batch and marks only the rows that Kafka confirmed. If a send fails or times out, its row stays `PENDING`, and the next poll cycle retries it, even when Kafka already has the event. After N retries (configurable), move the row to a `DEAD_LETTER` table and alert ops. This gives you exactly-once delivery semantics on the DB side with at-least-once on Kafka (consumers must be idempotent).
 
 **When should you use REQUIRES_NEW vs NESTED propagation?** `REQUIRES_NEW` suspends the current transaction and starts a completely independent one — fully isolated, commits and rolls back independently. Use for audit writes that must persist even if the outer tx rolls back. `NESTED` uses a savepoint within the current transaction — rolls back to the savepoint on failure but the outer tx can still commit. Use when you want partial rollback within one transaction (e.g., retry a sub-step without losing all prior work). Postgres supports savepoints, but the gate is the transaction manager: `DataSourceTransactionManager` allows nesting by default, `JpaTransactionManager` does not until you set `nestedTransactionAllowed=true`, and JTA never does.
 

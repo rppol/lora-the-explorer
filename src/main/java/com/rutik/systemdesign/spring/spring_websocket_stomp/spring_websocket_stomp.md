@@ -32,7 +32,7 @@ The throughline is that a WebSocket connection is **stateful and pinned to one s
 
 **The broker is what actually implements "publish to N subscribers."** `@MessageMapping` methods and `SimpMessagingTemplate` only ever talk to the broker's inbound side. Whether a `SUBSCRIBE` and a later `SEND` for the same destination end up connected to each other is entirely the broker's job — and Spring ships two very different brokers (Section 4.2) with very different scaling properties.
 
-**Heartbeats exist because idle connections lie.** TCP alone does not reliably reveal that a peer has vanished — NATs, load balancers, and corporate proxies silently drop idle connections without a FIN/RST, and a client that lost its network can leave a socket in `ESTABLISHED` state on the server for a long time. Both SockJS and STOMP run independent, differently-scheduled heartbeats (Section 5, ASCII diagram) specifically because neither layer trusts the other or the network to prove liveness.
+**Heartbeats exist because idle connections lie.** TCP alone does not reliably reveal that a peer has vanished — NATs, load balancers, and corporate proxies silently drop idle connections without a FIN/RST, and a client that lost its network can leave a socket in `ESTABLISHED` state on the server for a long time. SockJS and STOMP each define a heartbeat (Section 5, ASCII diagram), because neither trusts the network to prove liveness. Spring disables the SockJS one when a session agrees on a STOMP heart-beat.
 
 **Same-origin policy does not govern the WebSocket handshake the way it governs `fetch`/XHR.** A browser will happily let JavaScript on `evil.example` open `new WebSocket('wss://your-api.com/ws')`, and the request carries your site's cookies. Origin validation at the handshake is the WebSocket-specific replacement for the CSRF protection you'd otherwise get for free on same-origin XHR.
 
@@ -198,20 +198,21 @@ flowchart LR
 
 Nothing about `Instance2`'s controller code changed between the broken and fixed diagrams — only the `MessageBrokerRegistry` configuration (Section 6.4) did.
 
-### Two independent heartbeat layers
+### Two heartbeat layers
 
 ```
 t (seconds)   STOMP heart-beat (10000,10000 ms)      SockJS heartbeat (setHeartbeatTime 25000 ms)
-   0          CONNECT negotiates 10s / 10s            SockJS session opens
-  10          app-level heart-beat frame both ways     (nothing due yet)
-  20          app-level heart-beat frame both ways     (nothing due yet)
-  25          (nothing due yet)                        SockJS sends "h" keepalive frame
-  30          app-level heart-beat frame both ways     (nothing due yet)
-  40          app-level heart-beat frame both ways     (nothing due yet)
-  50          app-level heart-beat frame both ways     SockJS sends "h" keepalive frame
+   0          CONNECT negotiates 10s / 10s            session opens, then Spring switches it off
+  10          app-level heart-beat frame both ways     (off)
+  20          app-level heart-beat frame both ways     (off)
+  30          app-level heart-beat frame both ways     (off)
+
+  the same session when STOMP negotiates 0 / 0
+  25          (none)                                   SockJS sends "h" keepalive frame
+  50          (none)                                   SockJS sends "h" keepalive frame
 ```
 
-STOMP's heartbeat is application-level dead-peer detection between Spring and the browser's STOMP client library; SockJS's heartbeat exists purely so intermediary HTTP proxies see periodic traffic and do not time out an otherwise-idle long-polling transport. They run on independent clocks for independent reasons — configuring one does not configure the other, and a deployment behind a corporate proxy typically needs both.
+STOMP's heartbeat is application-level dead-peer detection between Spring and the browser's STOMP client library; SockJS's heartbeat exists purely so intermediary HTTP proxies see periodic traffic and do not time out an otherwise-idle long-polling transport. Spring does not run both at once: when the CONNECTED frame agrees on a STOMP heart-beat, it disables the SockJS heartbeat of that session, because the STOMP frames already keep the connection busy. The SockJS heartbeat covers sessions that negotiate no STOMP heart-beat, and raw SockJS handlers.
 
 ### Two orthogonal scaling concerns
 
@@ -290,7 +291,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         registry.addEndpoint("/ws")
             .setAllowedOriginPatterns("https://app.example.com")
             .withSockJS()
-            .setHeartbeatTime(25_000);   // SockJS-level keepalive, independent of STOMP heart-beat
+            .setHeartbeatTime(25_000);   // SockJS keepalive, used when no STOMP heart-beat is agreed
     }
 
     @Override
@@ -454,7 +455,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         StompHeaderAccessor accessor =
             MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
 
-        if (StompCommand.CONNECT.equals(accessor.getCommand())) {
+        if (StompCommand.CONNECT.equals(accessor.getCommand())
+                && accessor.getUser() == null) {      // set already when a cookie did the handshake
             String token = accessor.getFirstNativeHeader("Authorization");
             Principal principal = jwtService.validateAndBuildPrincipal(token);
             if (principal == null) {
@@ -533,7 +535,7 @@ registered by hand without the CSRF one.
 | Setting | Layer | Default / typical value | What happens if exceeded |
 |---|---|---|---|
 | STOMP `heart-beat` header | Application (negotiated in CONNECT/CONNECTED) | `10000,10000` (10 s send, 10 s expect) | Peer is considered dead; client library reconnects |
-| SockJS `setHeartbeatTime` | Transport keepalive | `25000` ms | Idle proxy may drop the long-poll/stream connection |
+| SockJS `setHeartbeatTime` | Transport keepalive, off when STOMP heart-beats are agreed | `25000` ms | Idle proxy may drop the long-poll/stream connection |
 | `setMessageSizeLimit` | STOMP frame decoding | `64 * 1024` (64 KB) | Session closed with a `TRANSPORT_ERROR` |
 | `setSendTimeLimit` | Outbound write | `10 * 1000` (10 s) | Session treated as a slow client and closed |
 | `setSendBufferSizeLimit` | Outbound queue | `512 * 1024` (512 KB) | Session closed rather than let it grow unbounded |
@@ -567,14 +569,14 @@ registered by hand without the CSRF one.
 
 Two of those numbers should stop you. The ~1.95 GB is the memory the JVM must be able to reach
 if every client stalls simultaneously — it is a heap-sizing input, not a footnote. And the
-32.8 s never actually happens, because `setSendTimeLimit` (10 s) trips first and closes the
-session about a third of the way into filling the buffer.
+32.8 s holds only for a client that reads nothing. For that client one write blocks, and
+`setSendTimeLimit` (10 s) closes the session about a third of the way into filling the buffer.
 
 **Why both limits exist rather than one.** `setSendBufferSizeLimit` bounds *volume* — a
 client subscribed to a firehose it cannot drain. `setSendTimeLimit` bounds *time* — a
-client on a dying mobile link where even a small write never completes. A slow trickle
-fails the time limit long before the size limit; a fast firehose fails the size limit long
-before any single write times out. Removing either one leaves a real failure mode
+client on a dying mobile link where even a small write never completes. It times one write, not
+the backlog. A stalled client fails the time limit. A client that reads slowly finishes each
+write in time, so its backlog grows until it fails the size limit. Removing either one leaves a real failure mode
 unguarded.
 
 ---
@@ -880,7 +882,7 @@ Spring treats that session as a slow consumer and closes it rather than letting 
 **Q: Why does Spring negotiate STOMP heartbeats instead of relying on TCP keep-alive or WebSocket ping/pong alone?**
 **Short:** STOMP heartbeats give an application-level liveness signal that TCP keep-alive and WebSocket ping/pong cannot reliably provide.
 
-TCP keep-alive operates on a timescale of hours by default (Linux waits 7,200 s of idle before the first probe) and is frequently disabled or unreachable through NATs and proxies. WebSocket ping/pong isn't even exposed to browser JavaScript, so neither mechanism reliably proves the application layer is still responsive. STOMP's `heart-beat:<send-ms>,<receive-ms>` header, negotiated during CONNECT, instead gives the framework an application-level, configurable-interval signal that both sides are actually alive, independent of what the network layer is doing. This is also why SockJS runs its own, separately-scheduled heartbeat — it's protecting a different layer (the HTTP transport) for a different reason (proxy idle timeouts).
+TCP keep-alive operates on a timescale of hours by default (Linux waits 7,200 s of idle before the first probe) and is frequently disabled or unreachable through NATs and proxies. WebSocket ping/pong isn't even exposed to browser JavaScript, so neither mechanism reliably proves the application layer is still responsive. STOMP's `heart-beat:<send-ms>,<receive-ms>` header, negotiated during CONNECT, instead gives the framework an application-level, configurable-interval signal that both sides are actually alive, independent of what the network layer is doing. SockJS has its own heartbeat for a different layer (the HTTP transport) and a different reason (proxy idle timeouts), and Spring disables it for a session that agrees on a STOMP heart-beat.
 
 **Q: Can you point `enableStompBrokerRelay` at Kafka the way `spring_messaging` uses Kafka for event streaming?**
 **Short:** No, the relay requires a broker that natively speaks STOMP, such as RabbitMQ or ActiveMQ, and Kafka does not.
@@ -916,7 +918,7 @@ Start the application with a real embedded server and connect using a real STOMP
 
 **Set `messageSizeLimit`, `sendTimeLimit`, and `sendBufferSizeLimit` deliberately.** Spring's defaults (64 KB / 10 s / 512 KB) are reasonable starting points, but size them to your real payloads and traffic rather than discovering them via a production incident.
 
-**Configure both heartbeat layers when SockJS fallback is enabled.** STOMP heartbeats detect a dead application-level peer; SockJS heartbeats keep intermediary proxies from timing out an idle long-poll — neither substitutes for the other.
+**Configure both heartbeat layers when SockJS fallback is enabled.** STOMP heartbeats detect a dead application-level peer and keep the connection busy, so Spring disables the SockJS heartbeat once they are agreed. The SockJS heartbeat keeps proxies from timing out a session whose client negotiated no STOMP heart-beat.
 
 **Add a `@MessageExceptionHandler` for every `@MessageMapping` controller that can fail.** Without one, failures become bare STOMP `ERROR` frames that many client libraries never surface to the user.
 
@@ -993,7 +995,9 @@ public class AuctionWebSocketConfig implements WebSocketMessageBrokerConfigurer 
             .setUserDestinationBroadcast("/topic/unresolved-user-destination")  // outbid alerts
             .setUserRegistryBroadcast("/topic/simp-user-registry");            // cross-instance
         registry.setApplicationDestinationPrefixes("/app");
-        registry.setPreservePublishOrder(true);   // bid order must match arrival order
+        // Each session gets messages in publish order. Two instances can still publish two bids
+        // the wrong way round, so the client ignores a bid below the one it shows.
+        registry.setPreservePublishOrder(true);
     }
 
     @Override
@@ -1110,7 +1114,7 @@ registry.setPreservePublishOrder(true);
 
 **What would happen if this platform mistakenly pointed `enableStompBrokerRelay` at a Kafka cluster instead of RabbitMQ?** It wouldn't work at all — Kafka does not speak STOMP, and `StompBrokerRelayMessageHandler` requires a broker that understands STOMP `CONNECT`/`SEND`/`SUBSCRIBE` frames natively. RabbitMQ's STOMP plugin (or ActiveMQ/Artemis) is a hard requirement for this specific scaling pattern, independent of whatever else the platform might use Kafka for elsewhere.
 
-**How would you verify the fix for Pitfall 1 (simple broker to relay migration) actually worked before rolling it to all three instances?** Deploy the relay configuration to one instance first, keep sticky sessions intact, and manually verify that a bid placed via that instance's connection is visible to a watcher connected through a different, still-unchanged instance — if the relay is correctly wired, that cross-instance delivery succeeds even mid-migration, since RabbitMQ is now the shared source of truth regardless of which instances have adopted it yet.
+**How would you verify the fix for Pitfall 1 (simple broker to relay migration) actually worked before rolling it to all three instances?** Deploy the relay configuration to two instances first, keep sticky sessions intact, and manually verify that a bid placed via one of them is visible to a watcher connected through the other. A watcher on the third, still-unchanged instance must not be part of the test: that instance runs the simple broker, so it hears nothing from RabbitMQ. During the migration its users miss the bids of the other two, which is why Pitfall 1 drains connections.
 
 ---
 

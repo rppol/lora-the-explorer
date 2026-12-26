@@ -32,7 +32,7 @@ Key insight: Most Spring Boot performance problems are not JVM problems — they
 
 **Measure before optimizing**: Establish a baseline with realistic load before making any change. Use JMH for microbenchmarks, Gatling or k6 for load testing, and Micrometer with Prometheus/Grafana for production metrics.
 
-**The connection pool is the most critical resource**: In a blocking I/O model (Tomcat + JDBC), every request in flight holds a thread and a database connection simultaneously. Pool size directly determines maximum concurrency. Too small: threads queue for connections, latency spikes. Too large: database connection overhead, lock contention, and memory pressure.
+**The connection pool is the most critical resource**: In a blocking I/O model (Tomcat + JDBC), every request in flight holds a thread, and it also holds a connection while it uses the database. Pool size directly limits how many requests can use the database at once. Too small: threads queue for connections, latency spikes. Too large: database connection overhead, lock contention, and memory pressure.
 
 **Caching trades memory for latency**: A cache hit avoids a database round-trip (~1–10ms) at the cost of holding the value in Redis or heap memory. Cache invalidation correctness (stale reads) is the primary operational risk.
 
@@ -180,8 +180,8 @@ Now hold each connection for 800 ms instead (an HTTP call inside the transaction
   target load   : 300 rps
   deficit       : 300 - 12.5 = 287.5 rps with nowhere to go
 
-  wait to drain 190 waiters : 190 / 12.5 = 15.2 s   >  30 s timeout is close;
-  raise the load a little and every waiter times out together.
+  wait to drain 190 waiters : 190 / 12.5 = 15.2 s   <- half of the 30 s timeout
+  double the hold time to 1.6 s and the wait is 30.4 s: the last waiters time out.
 ```
 
 **Why raising Tomcat's 200 makes it worse, not better.** Admitting more requests cannot increase the 12.5/s the pool can serve; it only lengthens the queue, so latency climbs while throughput stays flat. The fix is always on the other side of the bottleneck — shorten hold time, or widen the pool the DB can afford. Admission control (a smaller Tomcat pool, or a short `connection-timeout`) is how you convert a slow, compounding pile-up into a fast, honest rejection.
@@ -675,7 +675,10 @@ public class DataSourceConfig {
         RoutingDataSource routing = new RoutingDataSource();
         routing.setTargetDataSources(Map.of("primary", primary, "replica", replica));
         routing.setDefaultTargetDataSource(primary);
-        return routing;
+        routing.afterPropertiesSet();
+        // The transaction manager takes a connection before it sets the read-only flag. The lazy
+        // proxy asks the router only at the first statement, when the flag is set.
+        return new LazyConnectionDataSourceProxy(routing);
     }
 }
 
@@ -837,8 +840,8 @@ Set `app.setApplicationStartup(new BufferingApplicationStartup(2048))` on the `S
 Both solve the same problem — too many platform threads blocking on I/O — but with different approaches. Virtual threads (Project Loom) are lightweight JVM threads. A platform thread blocked on I/O parks its virtual thread and frees the carrier platform thread to run other virtual threads. The programming model remains synchronous and imperative — existing JDBC, RestTemplate, and service code works without modification. WebFlux uses Reactor's non-blocking, event-driven model: a small pool of event-loop threads (typically 2 * CPU cores) handles many concurrent requests by never blocking — all I/O is callback-driven or reactive (Flux/Mono). WebFlux requires rewriting application code in a reactive functional style and requires R2DBC instead of JDBC. Virtual threads are easier to adopt (one config flag in Spring Boot 3.2); WebFlux provides more control for streaming use cases and pure reactive architectures.
 
 **Q: Why does @Transactional(readOnly=true) not route queries to a read replica, and how do you achieve read-replica routing?**
-**Short:** readOnly=true only tunes Hibernate flushing and the JDBC flag; a RoutingDataSource is needed to reach a replica.
-@Transactional(readOnly=true) communicates two things: to Hibernate (disable dirty checking, skip flush on commit) and to the JDBC driver (set the connection's read-only flag). Neither of these changes which DataSource the connection comes from. Routing to a read replica requires a RoutingDataSource — a DataSource implementation that extends AbstractRoutingDataSource and overrides determineCurrentLookupKey() to return "replica" when TransactionSynchronizationManager.isCurrentTransactionReadOnly() returns true. The RoutingDataSource holds references to both the primary and replica DataSource instances. Spring Data and JDBC use the RoutingDataSource without knowing about replicas. This pattern requires that the application is disciplined about @Transactional(readOnly=true) annotations — a read-only transaction accidentally calling a method that writes will succeed (replica typically allows reads) but the write will fail, not be silently ignored.
+**Short:** readOnly=true only tunes Hibernate flushing and the JDBC flag; a RoutingDataSource behind a LazyConnectionDataSourceProxy is needed to reach a replica.
+@Transactional(readOnly=true) communicates two things: to Hibernate (disable dirty checking, skip flush on commit) and to the JDBC driver (set the connection's read-only flag). Neither of these changes which DataSource the connection comes from. Routing to a read replica requires a RoutingDataSource — a DataSource implementation that extends AbstractRoutingDataSource and overrides determineCurrentLookupKey() to return "replica" when TransactionSynchronizationManager.isCurrentTransactionReadOnly() returns true. Wrap it in a LazyConnectionDataSourceProxy: the transaction manager takes its connection before it sets the read-only flag, and the lazy proxy delays the choice until the first statement. The RoutingDataSource holds references to both the primary and replica DataSource instances. Spring Data and JDBC use the RoutingDataSource without knowing about replicas. This pattern requires that the application is disciplined about @Transactional(readOnly=true) annotations — a read-only transaction accidentally calling a method that writes will succeed (replica typically allows reads) but the write will fail, not be silently ignored.
 
 **Q: What is the HikariCP maxLifetime property, and what can go wrong if it is set incorrectly?**
 **Short:** maxLifetime retires a pooled connection after a set duration to avoid handing out stale or firewall-dropped connections.
@@ -909,15 +912,15 @@ The first is form: the cache works against the **extracted** application (`java 
 
 ### Problem: Order Service Degrading Under Load with 4-Second P99 Latency
 
-A Spring Boot order service handling 300 requests per second was experiencing 4-second P99 latency under normal load and complete unavailability (timeouts) during peak traffic of 500 RPS. The service was using HikariCP with default settings, had no caching, and was running on a 4-core EC2 instance connecting to an RDS PostgreSQL instance.
+A Spring Boot order service with a target of 300 requests per second was experiencing 4-second P99 latency under normal load and complete unavailability (timeouts) during peak traffic of 500 RPS. The service was using HikariCP with default settings, had no caching, and was running on an EC2 instance connecting to a 4-core RDS PostgreSQL instance.
 
 ### Investigation
 
-**Step 1 — HikariCP metrics**: `hikaricp.connections.pending` was consistently 15–30 during load tests. The pool size was 10 (default). Connection acquire time P99 was 3.2 seconds — threads were waiting nearly 3 seconds just to get a connection.
+**Step 1 — HikariCP metrics**: `hikaricp.connections.pending` was consistently 15–30 during load tests. The pool size was 10 (default). Connection acquire time P99 was 3.2 seconds — threads were waiting more than 3 seconds just to get a connection.
 
-**Step 2 — SQL analysis**: Enabled `spring.jpa.properties.hibernate.generate_statistics=true`. The query execution count per request was 47 on average. The application loaded an order (1 query), then loaded its 20 items (20 queries), then loaded the product for each item (20 queries), then loaded the customer (1 query), then loaded the customer's address (1 query) — classic N+1 in three layers.
+**Step 2 — SQL analysis**: Enabled `spring.jpa.properties.hibernate.generate_statistics=true`. The query execution count per request was 43 on average. The application loaded an order (1 query), then loaded its 20 items (20 queries), then loaded the product for each item (20 queries), then loaded the customer (1 query), then loaded the customer's address (1 query) — classic N+1 in three layers.
 
-**Step 3 — Transaction scope**: Found that `OrderService.processOrder()` was annotated @Transactional and internally called a PaymentGatewayClient HTTP call. The DB connection was held open for the duration of the HTTP call, averaging 800ms. With 10 connections held for 800ms each, the maximum throughput was 10/0.8 = 12.5 transactions per second — far below the target 300 RPS.
+**Step 3 — Transaction scope**: Found that `OrderService.processOrder()` was annotated @Transactional and internally called a PaymentGatewayClient HTTP call. The DB connection was held open for the duration of the HTTP call, averaging 800ms. With 10 connections held for 800ms each, the pool could finish 10/0.8 = 12.5 of these transactions per second. About one request in twenty runs `processOrder()`. The others hold a connection for about 45ms for their 43 queries, so the average hold time is 0.05 x 800 + 0.95 x 45 = 83ms and the service topped out near 10/0.083 = 120 RPS, far below the target 300 RPS.
 
 **Step 4 — No caching**: Product catalog data (SKU, description, price) was fetched from the DB on every order. 90% of orders involved the same 200 products.
 
@@ -925,7 +928,7 @@ A Spring Boot order service handling 300 requests per second was experiencing 4-
 
 **Fix 1 — Connection pool sizing**
 ```yaml
-spring.datasource.hikari.maximum-pool-size: 20  # (4 cores * 2) + 1 = 9, rounded up to 20 for headroom
+spring.datasource.hikari.maximum-pool-size: 20  # (4 RDS cores * 2) + 1 = 9, rounded up to 20 for headroom
 spring.datasource.hikari.connection-timeout: 5000
 spring.datasource.hikari.max-lifetime: 1500000  # RDS Proxy timeout is 1800s
 ```
@@ -946,7 +949,7 @@ spring.datasource.hikari.max-lifetime: 1500000  # RDS Proxy timeout is 1800s
     GROUP BY o.id, o.status, c.name, c.email
     """)
 Optional<OrderDTO> findOrderSummary(@Param("orderId") Long orderId);
-// 47 queries per request -> 1 query per request
+// 43 queries per request -> 1 query per request
 ```
 
 **Fix 3 — Transaction scope refactoring**
@@ -966,10 +969,12 @@ public void chargeAndConfirm(Long orderId) {
 @Cacheable(cacheNames = "products", key = "#productId")
 public Product getProduct(Long productId) { return productRepo.findById(productId).orElseThrow(); }
 
-// Warm up on startup
+// Warm up on startup. Fill the cache directly: a call to getProduct() from this class
+// bypasses the caching proxy and stores nothing (Pitfall 4)
 @EventListener(ApplicationReadyEvent.class)
 public void warmUp() {
-    productRepo.findTop200ByOrderByOrderFrequencyDesc().forEach(p -> getProduct(p.getId()));
+    Cache products = cacheManager.getCache("products");
+    productRepo.findTop200ByOrderByOrderFrequencyDesc().forEach(p -> products.put(p.getId(), p));
 }
 ```
 
@@ -980,8 +985,8 @@ public void warmUp() {
 | P50 latency | 280ms | 18ms |
 | P99 latency | 4,100ms | 95ms |
 | Max throughput | ~120 RPS | >600 RPS |
-| HikariCP pending (at 300 RPS) | 20–30 | 0 |
-| Queries per request | 47 | 1 |
+| HikariCP pending (load test) | 15–30 | 0 |
+| Queries per request | 43 | 1 |
 | Cache hit rate (products) | 0% | 94% |
 | Pool exhaustion events | Multiple per minute | Zero |
 
@@ -990,33 +995,33 @@ public void warmUp() {
 - The HikariCP default pool size of 10 is almost always wrong for production. The first action on any new service should be to tune pool size based on the formula and load test.
 - N+1 queries are the most common source of unexpected latency in Spring Boot services. Hibernate statistics exposure should be on by default in staging environments.
 - @Transactional scope determines how long connections are held. Every millisecond a connection is held under a blocking external call is a connection that cannot serve another request.
-- Caching product catalog data — stable, frequently read, large savings on DB load — provided a 6x throughput increase at zero infrastructure cost (used existing Redis cluster).
-- The combined effect of four changes (pool sizing, N+1 fix, transaction scope, caching) reduced P99 from 4.1 seconds to 95ms — a 43x improvement — without any infrastructure changes beyond configuration.
+- Caching product catalog data — stable, frequently read, large savings on DB load — took 94% of product lookups off the database at zero infrastructure cost (used existing Redis cluster).
+- The combined effect of four changes (pool sizing, N+1 fix, transaction scope, caching) raised throughput from ~120 to over 600 RPS and reduced P99 from 4.1 seconds to 95ms — a 43x improvement — without any infrastructure changes beyond configuration.
 
 ---
 
 **Expanded Case Study: Migrating a 200 TPS REST API to Virtual Threads and GraalVM Native**
 
-**Scenario:** A fleet management API (Java 17, Spring Boot 3.1, 200 TPS peak) runs on 8-core Kubernetes pods with 4GB heap. Platform-thread pool (200 Tomcat threads) is saturated at 180 TPS because DB queries average 40ms blocking. P99 latency is 1,200ms. The team evaluates three performance levers: (1) virtual threads on Java 25 LTS, (2) HikariCP pool tuning, (3) GraalVM native compilation. Each lever is benchmarked independently.
+**Scenario:** A fleet management API (Java 17, Spring Boot 3.1, 200 TPS) runs on 8-core Kubernetes pods with 4GB heap. Platform-thread pool (200 Tomcat threads) is saturated at 180 TPS because each request holds its thread for about 1.1 seconds, mostly for 13 GPS API calls of 80ms, one after the other. P99 latency is 2,900ms at 180 TPS; at 200 TPS the queue grows by about 17 requests every second. The team evaluates three performance levers: (1) virtual threads on Java 25 LTS, (2) HikariCP pool tuning, (3) GraalVM native compilation. Each lever is benchmarked independently.
 
-**Scale:** 200 TPS sustained, peak 400 TPS on Monday morning GPS batch sync. 8 cores, 4GB heap, 40ms DB p50, PostgreSQL with 20 existing HikariCP connections.
+**Scale:** 200 TPS sustained, peak 400 TPS on Monday morning GPS batch sync. 8 cores, 4GB heap, one 40ms query per request, PostgreSQL on an 8-core host with 20 existing HikariCP connections.
 
 Bottleneck analysis (JFR profiling, 30-minute recording):
 
 ```mermaid
 pie showData
     title Where 200 Tomcat threads spend their time
-    "Blocked on JDBC (40ms avg)" : 40
-    "Blocked on HTTP client / GPS API (80ms avg)" : 25
-    "Blocked on Redis (5ms avg)" : 15
-    "Active CPU (parsing, business logic)" : 20
+    "Blocked on the GPS API (13 calls, 80ms each)" : 95.0
+    "Blocked on JDBC (40ms)" : 3.6
+    "Active CPU (10ms, parsing, business logic)" : 0.9
+    "Blocked on Redis (5ms)" : 0.5
 ```
 
 CPU utilization: 22% (8 cores × 22% = 1.76 cores in use). Thread utilization: 98% (196/200 threads blocked at any given time) — a classic I/O-bound profile: threads are the bottleneck, not CPU.
 
-After virtual threads: CPU utilization rises to 45% (same I/O time, but threads never block OS threads); thread count is effectively unlimited (JVM creates carriers on demand, 8 OS threads total); TPS capacity reaches 400+ (the I/O-bound ceiling is removed).
+After virtual threads: CPU utilization rises to about 50% at 400 TPS (same I/O time, but threads never block OS threads); thread count is effectively unlimited (JVM creates carriers on demand, 8 OS threads total); TPS capacity reaches 400+ (the thread ceiling is removed; each request still takes about 1.1 seconds).
 
-**Read it like this.** "Nearly every thread is asleep waiting on somebody else's network, while seven of your eight cores sit idle. You are not out of CPU — you are out of *threads*."
+**Read it like this.** "Nearly every thread is asleep waiting on somebody else's network, while six of your eight cores sit idle. You are not out of CPU — you are out of *threads*."
 
 That single pair of percentages is the whole diagnosis. High thread utilization with low CPU utilization is the exact signature that says "virtual threads will help"; the mirror image (high CPU, low thread util) says they will not.
 
@@ -1026,25 +1031,21 @@ That single pair of percentages is the whole diagnosis. High thread utilization 
 | `8 cores × 22%` | Converts that percentage into cores genuinely in use |
 | `196/200` | Threads parked in a blocking call at any instant, out of the Tomcat pool |
 | `180 TPS` | Measured ceiling — where added load stops raising throughput |
-| `40 ms` | Average time a request spends blocked on JDBC |
+| `40 ms` | Average time a request spends blocked on JDBC, which is also how long it holds a connection |
 
-**Walk one example.** Derive the 180 TPS ceiling from the thread pool and the blocking time:
+**Walk one example.** Derive the 180 TPS ceiling from the thread pool and the time a request holds its thread:
 
 ```
-  request profile (ms blocked, from the pie above)
-    JDBC          40
-    GPS HTTP      25
-    Redis         15
-    -------------------
-    blocked total 80 ms per request
+  request profile (from the pie above)
+    GPS HTTP   13 x 80 ms = 1,040 ms
+    JDBC                       40 ms
+    CPU                        10 ms
+    Redis                       5 ms
+    --------------------------------
+    total                   1,095 ms per request
 
-  a platform thread can serve   : 1 s / 0.080 s   = 12.5 requests/s
-  200 threads therefore serve   : 200 x 12.5      = 2500 TPS in theory
-
-  measured ceiling is 180 TPS -- 14x below theory. The pool is not the only
-  limit: the 20-connection HikariCP pool caps DB-touching work at
-    20 / 0.040 = 500 TPS,
-  and lock contention on shared state pulls the real number down further.
+  200 threads therefore serve   : 200 / 1.095 s   = 183 TPS   <- the measured ceiling, ~180
+  the connection pool allows    : 20 / 0.040 s    = 500 TPS   <- not the limit yet
 
   CPU actually consumed        : 8 x 0.22 = 1.76 cores of 8  -> 6.24 cores idle
   threads actually working     : 200 - 196 = 4 of 200
@@ -1052,7 +1053,7 @@ That single pair of percentages is the whole diagnosis. High thread utilization 
 
 Four working threads and 1.76 busy cores describe the same machine: work is not CPU-bound, it is *waiting*-bound.
 
-**Why the pool formula changes shape under virtual threads.** With platform threads, pool size and thread count are the same knob — a thread holds a connection for its whole blocking window, so `(cores × 2) + spindles = (8×2) + 0 = 16` is a statement about the *database's* parallelism. With virtual threads the app can hold millions of requests in flight, so the connection pool becomes the only admission control left and must be sized by arrival rate instead: `(400 TPS × 40 ms) / 1000 = 16`. The two happen to land on the same 16 here, which is a coincidence worth noticing — change the hold time to 100 ms and the second formula demands 40 while the first still says 16.
+**Why the pool formula changes shape under virtual threads.** With platform threads, the 200 threads already limit how many requests can ask for a connection, so the pool can follow the database alone: `(cores × 2) + spindles = (8×2) + 0 = 16`, with the 8 cores of the database host, is a statement about the *database's* parallelism. With virtual threads the app can hold millions of requests in flight, so the connection pool becomes the only admission control left and must be sized by arrival rate instead: `(400 TPS × 40 ms) / 1000 = 16`. The two happen to land on the same 16 here, which is a coincidence worth noticing — change the hold time to 100 ms and the second formula demands 40 while the first still says 16.
 
 **Virtual threads enablement (Spring Boot 3.2+):**
 
@@ -1067,7 +1068,7 @@ spring:
 **HikariCP pool sizing formula (with virtual threads):**
 
 ```java
-// Platform threads: pool = (cores × 2) + spindle_count = (8×2) + 0 = 16
+// Platform threads: pool = (database cores × 2) + spindle_count = (8×2) + 0 = 16
 // HikariCP default: 10  ← WRONG for this workload
 
 // With virtual threads: pool can be larger because VT suspension is cheap
@@ -1167,8 +1168,8 @@ public FleetData readFromVendorDevice(String id) throws Exception {
 JVM (platform threads) → JVM (virtual threads) → GraalVM Native
 
 Startup time:   4.2s           4.2s               0.08s
-Throughput:     200 TPS        400 TPS            380 TPS (JIT not available)
-Memory:         512MB RSS      480MB RSS          180MB RSS
+Throughput:     180 TPS        420 TPS            400 TPS (JIT not available)
+Memory:         512MB RSS      490MB RSS          180MB RSS
 Build time:     15s            15s                4min
 Reflection:     free           free               requires hints
 JFR profiling:  full           full               limited
@@ -1186,14 +1187,16 @@ spring:
     # Use for serverless / scale-to-zero where startup dominates
 ```
 
-**Benchmark results (JMH, 8-core EC2, 400 TPS sustained load):**
+**Benchmark results (load test, 8-core EC2, each configuration at its own capacity):**
 
 | Configuration | p50 latency | p99 latency | TPS capacity | Memory |
 |---|---|---|---|---|
-| Platform threads (200) | 42ms | 1,200ms | 180 TPS | 512MB |
-| Virtual threads + tuned pool | 41ms | 95ms | 420 TPS | 490MB |
-| GraalVM Native + VT | 40ms | 88ms | 400 TPS | 180MB |
-| GraalVM Native, no VT | 42ms | 140ms | 310 TPS | 165MB |
+| Platform threads (200) | 1,110ms | 2,900ms | 180 TPS | 512MB |
+| Virtual threads + tuned pool | 1,100ms | 1,250ms | 420 TPS | 490MB |
+| GraalVM Native + VT | 1,100ms | 1,240ms | 400 TPS | 180MB |
+| GraalVM Native, no VT | 1,110ms | 2,800ms | 180 TPS | 165MB |
+
+Virtual threads raise the capacity, not the speed of one request: the 13 GPS calls still run one after the other.
 
 **Interview discussion points:**
 
@@ -1201,7 +1204,7 @@ spring:
 
 **What is "pinning" in virtual thread context and how do you detect it?** A virtual thread is "pinned" when it cannot unmount from its carrier because a native frame is on its stack — a JNI method or a Foreign Function & Memory downcall that blocks. While pinned, the carrier cannot execute other virtual threads, so throughput falls to `carriers / blocking_time`. Detect it with the `jdk.VirtualThreadPinned` JFR event, enabled by default at a 20 ms threshold, which names the blocking operation, the pinning reason and the carrier thread; `jfr print --events jdk.VirtualThreadPinned app.jfr` reads it straight out of a recording. Fix by moving the native call onto a small platform-thread executor and parking the virtual thread on the resulting `Future`. `synchronized` and `Object.wait()` are not on this list any more — JEP 491 (Java 24) removed monitor pinning along with the old `jdk.tracePinnedThreads` system property.
 
-**How do you size the HikariCP pool when using virtual threads?** With platform threads, pool size = thread count (threads block, holding connections). With virtual threads, threads are cheap but DB connections are still expensive OS resources. Size based on actual connection hold time: `pool = TPS × avg_hold_ms / 1000` + headroom. Avoid a pool larger than the DB server's `max_connections / service_count` — PostgreSQL default is 100; with 5 services each getting 20 connections, you exactly hit the limit.
+**How do you size the HikariCP pool when using virtual threads?** With platform threads, the thread pool already limits how many requests ask for a connection. With virtual threads, threads are cheap but DB connections are still expensive OS resources. Size based on actual connection hold time: `pool = TPS × avg_hold_ms / 1000` + headroom. Avoid a pool larger than the DB server's `max_connections / service_count` — PostgreSQL default is 100; with 5 services each getting 20 connections, you exactly hit the limit.
 
 **What are the trade-offs of GraalVM Native Image for a Spring Boot service?** Native images compile ahead-of-time: startup drops from seconds to milliseconds, memory footprint shrinks 60-70%. The cost: JIT compilation is unavailable (peak throughput ~10-20% lower than warmed JVM), reflection requires explicit hints (`@RegisterReflectionForBinding`, `reachability-metadata.json`), build time is 2-10 minutes vs. about 30 seconds, and runtime profiling (JFR, async-profiler) has limited support. Best fit: serverless functions, batch jobs that start/stop frequently, or microservices where memory cost dominates.
 

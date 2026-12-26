@@ -65,7 +65,7 @@ highest-return use of Rust is often new components, not rewrites.
   workloads favor Rust. I/O-bound workloads gain little from any language change.
 - **Memory safety has the strongest data behind it.** Chromium reports that around 70% of its
   high-severity security bugs are memory-safety bugs. Android measured a memory-safety
-  vulnerability density for its Rust code about 1000 times lower than its historical C and
+  vulnerability density for its Rust code more than 1000 times lower than its historical C and
   C++ density.
 - **Ownership replaces the GC, not memory management.** Rust frees memory at scope end, so
   there are no collection pauses. You still design for memory: fragmentation, `Arc` cycles
@@ -182,7 +182,7 @@ memory-safety vulnerabilities per million lines of code (MLOC)
 C and C++ (historical)   ~1,000   ##################################################
 Rust in Android            ~0.2   .  (one bar char = 20 per MLOC; Rust is 1/100 of a char)
 
-ratio: about 1000x
+ratio: 1,000 / 0.2 = 5,000x (the post says "more than 1000x")
 basis: ~5 million lines of Rust in Android, one potential memory-safety bug found
        and fixed before release (CVE-2025-48530), per the 2025-11-13 Google post
 ```
@@ -368,7 +368,7 @@ Change the weights for your organization, but write them down before you score.
 | Weighted score | Decision |
 |---|---|
 | 2.0 or more | Adopt behind a seam |
-| 1.3 to 2.0 | Pilot one small component, measure, decide again |
+| 1.3 to under 2.0 | Pilot one small component, measure, decide again |
 | Under 1.3 | Stay, and tune the current stack |
 
 Worked example for three candidates in one company:

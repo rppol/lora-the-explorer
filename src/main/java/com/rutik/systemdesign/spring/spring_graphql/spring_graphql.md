@@ -842,7 +842,8 @@ in one query. The first cut, however, hammered the database.
 ```java
 // BROKEN: per-order, per-item resolvers -> N+1 squared.
 // orders(20) -> +20 items queries -> for ~6 items each -> +120 product queries
-// One screen load = ~141 queries; under load the DB connection pool exhausted.
+// shipment and payment add 20 queries each
+// One screen load = ~181 queries; under load the DB connection pool exhausted.
 @SchemaMapping
 List<OrderItem> items(Order order) { return itemRepo.findByOrderId(order.id()); }  // x20
 @SchemaMapping
@@ -867,7 +868,7 @@ Map<OrderItem, Product> product(List<OrderItem> items) {
 
 **What this actually says.** "Each unbatched nesting level multiplies the one above it,
 so two levels deep the query count is a *product*, not a sum." A single page of 20
-orders is enough to turn one screen into ~141 database round trips, and the multiplier
+orders is enough to turn one screen into ~181 database round trips, and the multiplier
 means the next nesting level would make it far worse.
 
 | Quantity | What it is |
@@ -877,6 +878,7 @@ means the next nesting level would make it far worse.
 | `1` | The root `orders` query |
 | `20` items queries | One per order, because `items(Order)` resolves per parent |
 | `120` product queries | `20 × 6` — one per item, the fan-out squared |
+| `40` shipment and payment queries | `20 + 20` — one of each per order |
 
 **Walk one example.** Compare the naive product against the batched sum:
 
@@ -885,26 +887,29 @@ means the next nesting level would make it far worse.
     orders root                       1
     items,   one per order      20 x 1  =  20
     products, one per item      20 x 6  = 120
+    shipment, one per order     20 x 1  =  20
+    payment,  one per order     20 x 1  =  20
                                        -----
-    total                                141   queries for ONE screen
+    total                                181   queries for ONE screen
 
   batched (@BatchMapping at every level)
     orders root                          1
     items    (one IN(...) call)          1
     products (one IN(...) call)          1
-    shipment + payment (batched)         1
+    shipment (one IN(...) call)          1
+    payment  (one IN(...) call)          1
                                        -----
-    total                                  4   queries, independent of page size
+    total                                  5   queries, independent of page size
 ```
 
-Raising the page from 20 to 50 orders takes the naive path to `1 + 50 + 50x6 = 351`
-queries while the batched path stays at `4`. That flatness is why the connection pool
+Raising the page from 20 to 50 orders takes the naive path to `1 + 50 + 50x6 + 50 + 50 = 451`
+queries while the batched path stays at `5`. That flatness is why the connection pool
 stopped exhausting: the naive cost was a *function of traffic shape*, which the client
 controls, and the batched cost is a function of the schema, which you control.
 
 **Outcomes (measured).**
-- Queries per screen load: **~141 → 4** (orders + batched items + batched products +
-  batched shipment/payment), independent of page size — the DB-exhaustion incident did
+- Queries per screen load: **~181 → 5** (orders + batched items + batched products +
+  batched shipment + batched payment), independent of page size — the DB-exhaustion incident did
   not recur.
 - Mobile screen load went from 5 sequential REST round trips to **1** GraphQL request;
   perceived load time on 3G roughly halved and client orchestration code shrank

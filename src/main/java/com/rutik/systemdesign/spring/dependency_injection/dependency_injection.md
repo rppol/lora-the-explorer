@@ -257,13 +257,13 @@ still available to collection injection and works in plain Spring without Boot.
 // @Resource resolves by name first, type second (opposite of @Autowired)
 @Service
 public class OrderService {
-    // Looks for bean named "stripePaymentService" first, then type PaymentService
+    // Only the bean named "stripePaymentService": with an explicit name there is no type fallback
     @Resource(name = "stripePaymentService")
     private PaymentService primaryGateway;
 
     // When name not specified: uses the FIELD NAME as the bean name
     @Resource
-    private PaymentService paymentService;  // looks for bean "paymentService"
+    private PaymentService paymentService;  // looks for bean "paymentService", then by type
 }
 ```
 

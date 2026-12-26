@@ -19,7 +19,7 @@ The candidate who starts drawing a `<datalist>` in minute two has already lost t
 **Questions to ask, and the answers this design commits to:**
 
 - *Is the typeahead a navigational shortcut or a query builder?* — Both, and they are different result types in one list. Selecting an **entity** suggestion (a product, a repo, a person) navigates directly; selecting a **query** suggestion runs a full search. The response contract in §4.5 carries a `type` field precisely so the client knows which without guessing from the shape of the string.
-- *What is "instant" in numbers?* — Keystroke to painted suggestion list at p95 under 400 ms end to end, of which 200 ms is the deliberate debounce. The **caret** budget is separate and absolute: the character the user typed must be on screen within one frame, 16 ms, always. These two budgets are why the input is not debounced and the request is (§4.1).
+- *What is "instant" in numbers?* — Keystroke to painted suggestion list at p50 under 400 ms and p95 under 550 ms end to end, of which 200 ms is the deliberate debounce. The **caret** budget is separate and absolute: the character the user typed must be on screen within one frame, 16 ms, always. These two budgets are why the input is not debounced and the request is (§4.1).
 - *Who owns relevance?* — The server, without exception. The client re-orders nothing, filters nothing, and never runs its own fuzzy match. §4.5 explains what breaks when it does.
 - *What shows before the user types anything?* — Recent searches from this device (client-owned, `localStorage`, capped at 8) above trending queries (server-owned, CDN-cached for 60 s). An empty popup is a wasted interaction slot.
 - *Typo tolerance?* — Server-side, at the analyzer. The client sends the raw string and renders server-supplied highlight offsets. See §4.5 for why client-side highlighting is wrong the moment fuzzy matching exists.
@@ -38,7 +38,7 @@ The candidate who starts drawing a `<datalist>` in minute two has already lost t
 
 **Non-functional requirements:**
 
-- p95 keystroke-to-suggestions under 400 ms on a 4G connection.
+- Keystroke-to-suggestions on a 4G connection: p50 under 400 ms, p95 under 550 ms (§2 derives ~540 ms).
 - Client JavaScript for the whole feature under 12 KB gzipped, excluding React itself.
 - No layout shift when the popup opens — it is absolutely positioned, contributing 0 to CLS.
 - Usable end to end with NVDA, VoiceOver and keyboard alone.
@@ -124,7 +124,7 @@ flowchart LR
     edge --> svc(["Suggest service<br/>ranking authority"])
     svc --> guard(["Latest-request<br/>guard"])
     guard --> render
-    render --> live(["Live region<br/>throttled 500ms"])
+    render --> live(["Live region<br/>debounced 500ms"])
 
     classDef inp   fill:#2c313a,stroke:#61afef,color:#abb2bf
     classDef logic fill:#2c313a,stroke:#c678dd,color:#abb2bf
@@ -179,7 +179,7 @@ stateDiagram-v2
 | `SuggestionCache` | Bounded LRU keyed on the normalized query, with prefix-answer logic (§4.4) |
 | `SuggestionList` | `role="listbox"`, renders at most 8 `role="option"` children with server-supplied highlights |
 | `useComboboxKeys` | Key routing table (§4.7), returns the active index and the intent |
-| `Announcer` | Single `role="status"` region, throttled to one utterance per 500 ms |
+| `Announcer` | Single `role="status"` region, debounced so it speaks after 500 ms of quiet |
 | Suggest service | Server-side prefix and fuzzy matcher, the sole relevance authority |
 | CDN edge | 60-second micro-cache on `q` for the head of the query distribution |
 
@@ -246,7 +246,7 @@ sequenceDiagram
     C->>S: GET suggest, q=react
     S-->>C: 200, results for react
     C->>C: setItems, list shows react
-    Note over C: correct for 290ms
+    Note over C: correct until rea lands
     S-->>C: 200, results for rea
     C->>C: setItems, list overwritten
     Note over C: input reads react,<br/>list reads rea
@@ -324,7 +324,7 @@ function useSuggestions(query: string) {
 
 | Mechanism | Fixes the race | Frees the connection | Cuts server work | Failure mode |
 |-----------|---------------|---------------------|------------------|--------------|
-| `AbortController` in cleanup | Yes | Yes, the socket is released immediately | Yes, the server sees the client hang up | None. This is the correct primitive |
+| `AbortController` in cleanup | Yes | Yes. HTTP/2 resets the stream and keeps the connection, HTTP/1.1 closes the connection | Only if the server code watches for the disconnect | None. This is the correct primitive |
 | Sequence or latest-query guard | Yes | No, the response still downloads | No | Wasted bandwidth, but always correct |
 | `isLoading` boolean | **No** | No | No | Looks like a fix, silently is not |
 
@@ -601,12 +601,12 @@ useEffect(() => {
   const id = setTimeout(() => {
     lastText.current = text;
     setAnnouncement(text);
-  }, 500);                                       // one utterance per 500ms, trailing
+  }, 500);                                       // speaks after 500ms of quiet
   return () => clearTimeout(id);
 }, [state]);
 ```
 
-Three rules together make this bearable: a 500 ms trailing throttle so only the settled count is spoken, a `lastText` guard so `8 suggestions available` is not repeated when the count happens to stay at 8, and `aria-live="polite"` rather than `assertive` so it never interrupts the user mid-thought. The *content* of each option is not announced here — `aria-activedescendant` handles that as the user arrows through, and announcing both produces a double-read.
+Three rules together make this bearable: a 500 ms trailing debounce so only the settled count is spoken, a `lastText` guard so `8 suggestions available` is not repeated when the count happens to stay at 8, and `aria-live="polite"` rather than `assertive` so it never interrupts the user mid-thought. The *content* of each option is not announced here — `aria-activedescendant` handles that as the user arrows through, and announcing both produces a double-read.
 
 One React-specific hazard: under concurrent rendering, a live region mounted in the same commit as its text change may be read by the assistive technology before the text lands, producing silence. Mount the `role="status"` element once at the top of the component and only ever change its **text content** — never conditionally render the region itself.
 
@@ -737,7 +737,7 @@ Claims backed by published documentation carry their primary-source URL inline. 
 
 | Metric | Target | Why it is the one to watch |
 |--------|--------|---------------------------|
-| Keystroke-to-suggestion p95 | under 400 ms | The user-facing number. Measure from the keystroke, not from the fetch |
+| Keystroke-to-suggestion p95 | under 550 ms | The user-facing number. Measure from the keystroke, not from the fetch |
 | Suggest endpoint p95 (`took_ms`) | under 40 ms | Separates server time from network so you know which to fix |
 | Requests per query | 2.0 to 2.6 | A jump means a debounce regression or a cache-key regression, and both are silent |
 | Client cache hit rate | above 35% | The §9.5 normalization bug shows as this halving |
@@ -879,7 +879,7 @@ Against the naive design's 1.26 billion monthly requests, the CDN line alone wou
 The two mechanisms answer different questions. A throttle guarantees a maximum event rate and is correct when every sample has independent value — a scroll handler genuinely needs periodic positions during the gesture, because the intermediate positions are what you are reacting to. A debounce guarantees quiet and is correct when only the final value matters, which is exactly search: the results for `rea` have no value once the user has typed `react`. A 200 ms throttle on a 14-character query issues about 5 requests, 4 of them for prefixes the user typed past before the answer arrived. The debounce issues requests only at the pauses, which is also where the user is actually looking at the list.
 
 **Walk me through the out-of-order response bug and rank the fixes.**
-Two requests are in flight, one for a short prefix that matches a lot and one for a longer prefix that matches less. The short one is slower, so it lands second and overwrites the correct results with stale ones. Ranked: `AbortController` returned from the effect cleanup is the correct fix, because it cancels the superseded request, frees the connection, and signals the server to stop working. A sequence or latest-query guard is also correct but weaker — the response still downloads, you just ignore it. An `isLoading` boolean is not a fix at all: it records that *a* request is outstanding, never which one, so both responses still call `setState` in arrival order. In production I keep the abort and the guard together, because `abort()` does not un-queue a `.then` microtask that was already scheduled when a response landed a millisecond before cleanup ran.
+Two requests are in flight, one for a short prefix that matches a lot and one for a longer prefix that matches less. The short one is slower, so it lands second and overwrites the correct results with stale ones. Ranked: `AbortController` returned from the effect cleanup is the correct fix, because it cancels the superseded request, frees its connection or stream, and lets a server that watches for the disconnect stop working. A sequence or latest-query guard is also correct but weaker — the response still downloads, you just ignore it. An `isLoading` boolean is not a fix at all: it records that *a* request is outstanding, never which one, so both responses still call `setState` in arrival order. In production I keep the abort and the guard together, because `abort()` does not un-queue a `.then` microtask that was already scheduled when a response landed a millisecond before cleanup ran.
 
 **Q: Does `useDeferredValue` remove the need to debounce?**
 No, and conflating them is the most common React-specific error in this design. `useDeferredValue` lets React render the suggestion list at a lower priority so an expensive render does not block the input — it is a *rendering* concurrency tool and it fires zero fewer network requests. Debouncing delays the *request* and does nothing about render cost. Use both when the list is heavy: debounce the value you fetch with, defer the value you render with. For an 8-item text list the deferral is unnecessary, because the render is ~35 ms even on a mid-range phone.
@@ -906,7 +906,7 @@ Roving tabindex moves real DOM focus onto the active option, and in a combobox t
 Down and Up move the active option and must call `preventDefault`, because in a text input they otherwise jump the caret to the end and the start. Enter selects the active option, or submits the raw query if none is active. Escape closes the popup on the first press keeping the text, and clears the field on the second. Alt+Down reopens a closed popup without moving the selection. Tab closes and moves focus, selecting nothing. **Home and End are the ones people break**: in a listbox they jump to the first and last option, and it is tempting to copy that, but this is a text input and those keys are how the user reaches the ends of their own query. Do not intercept them — just clear the active option so the caret and the highlight are never in contradictory places.
 
 **Q: How do you announce results without flooding a screen reader?**
-A single `role="status"` region with `aria-live="polite"`, mounted once and never conditionally rendered, whose text is throttled to one change per 500 ms on the trailing edge and guarded against re-announcing identical text. Without the throttle, a 14-character query queues 14 utterances in a polite region, so the reader is still reciting stale counts after the user has stopped typing — which users report as the box being broken. The option *contents* are deliberately not announced there; `aria-activedescendant` handles those as the user arrows through, and doing both produces a double-read.
+A single `role="status"` region with `aria-live="polite"`, mounted once and never conditionally rendered, whose text changes only after 500 ms of quiet and is guarded against re-announcing identical text. Without the debounce, a 14-character query queues 14 utterances in a polite region, so the reader is still reciting stale counts after the user has stopped typing — which users report as the box being broken. The option *contents* are deliberately not announced there; `aria-activedescendant` handles those as the user arrows through, and doing both produces a double-read.
 
 **Q: When do you show a spinner?**
 Not before 500 ms. With a p50 of 380 ms and about 3.5 requests per query, an immediate spinner mounts and unmounts roughly 12 times per query, and below half a second a loading indicator is perceived as a flicker rather than as progress. During a fast fetch, show the previous results dimmed to 60% with `pointer-events: none` and `aria-busy` on the listbox — the user has something to read, and if the results are similar the transition is nearly invisible. Past 500 ms, swap in skeleton rows. In §9.4 the naive spinner produced a CLS of 0.21 against the 0.10 threshold, and removing it made the box feel faster while showing less feedback.

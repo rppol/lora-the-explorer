@@ -579,7 +579,7 @@ Add `@Transactional` to the service method. The CRUD methods are transactional o
 
 ### Pitfall 5: stream() without close
 
-A `JdbcClient` stream holds its connection until `close()`. A controller that returned the stream to the serializer kept one connection per request. HikariCP's default pool has 10 connections, so the tenth open stream stopped the service. Use try-with-resources, and finish the work inside the transaction.
+A `JdbcClient` stream holds its connection until `close()`. A controller that returned the stream to the serializer kept one connection per request. HikariCP's default pool has 10 connections, so ten open streams stopped the service: every later request waited for a connection. Use try-with-resources, and finish the work inside the transaction.
 
 ### Pitfall 6: findAll() on a repository
 

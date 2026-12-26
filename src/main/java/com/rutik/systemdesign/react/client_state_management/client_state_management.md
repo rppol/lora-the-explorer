@@ -40,7 +40,7 @@ One mechanism runs underneath all of them and is worth naming up front. Any stor
 - **The URL is a store you already have.** It persists across refresh, serializes for sharing, integrates with back and forward, and costs zero bytes of bundle.
 - **State outside React is read through a subscription.** A module-level variable is not enough; `useSyncExternalStore` is the contract that makes an external store safe under concurrent rendering.
 - **A selector is a subscription filter, not a getter.** What a component selects decides what re-renders it — that is the entire performance argument for external stores over context.
-- **Selector return values are compared by reference.** A selector building a new object every call defeats the comparison and re-renders on every store change, which is the single most common Zustand bug.
+- **Selector return values are compared by reference.** A selector building a new object every call defeats the comparison, and in Zustand v5 it makes React re-render until it throws `Maximum update depth exceeded`. It is the single most common Zustand bug.
 - **Granularity is a design axis.** One store with selectors, many atoms, or one machine are three different answers to "how small is the unit that changes".
 - **Invariants between fields mean a machine.** If certain field combinations must be impossible, encode them in transitions rather than defending them with `if` statements in twelve places.
 - **Derive, do not store.** Anything computable from other state should be computed during render or in a derived atom, because a stored copy is a second source of truth that will drift.
@@ -127,7 +127,7 @@ flowchart LR
     ST --> C3(["selector returns<br/>a new object literal"]):::badC
     C1 --> R1(["1 component<br/>re-renders"]):::goodC
     C2 --> R0(["bails out,<br/>0 re-renders"]):::goodC
-    C3 --> R2(["re-renders anyway,<br/>reference differs"]):::badC
+    C3 --> R2(["reference always differs,<br/>React loops and throws"]):::badC
 ```
 
 The bail-out in the middle branch is the whole point of a store. The right branch is how teams lose it by accident.
@@ -300,7 +300,7 @@ function Sidebar() {
 
 With 18 components subscribed to one store, `setTheme` notifies all 18, 18 selectors run — each one a property read costing well under a microsecond — and 1 component re-renders. Calling `useUi()` with no selector subscribes to the entire state object and re-renders all 18 on every change, which is the context behaviour the store was adopted to avoid.
 
-**Object selectors need `shallow`.** A selector returning `{ a, b }` builds a new object on every run, so `Object.is` is always false and the component re-renders on every store change forever. Zustand v5 removed the deprecated auto-shallow behaviour of the old `create` overloads, so this is now explicit — `useUi(useShallow((s) => ({ theme: s.theme, sidebarOpen: s.sidebarOpen })))`, importing `useShallow` from `zustand/shallow`, which compares one level of keys instead of the reference. Two atomic selectors are usually simpler and equally fast; reach for `useShallow` when you genuinely need three or more fields together. The broken form is in §10.
+**Object selectors need `shallow`.** A selector returning `{ a, b }` builds a new object on every run, so `Object.is` is always false. With `create` from Zustand v5, React reads a new snapshot each time it checks, re-renders again, and throws `Maximum update depth exceeded`. Wrap the selector — `useUi(useShallow((s) => ({ theme: s.theme, sidebarOpen: s.sidebarOpen })))`, importing `useShallow` from `zustand/shallow`, which compares one level of keys instead of the reference. Two atomic selectors are usually simpler and equally fast; reach for `useShallow` when you genuinely need three or more fields together. The broken form is in §10.
 
 **Why the store lives outside the tree.** Three consequences follow, and they are the real argument for this shape: any module can call `useUi.getState().setTheme("light")` — a router loader, a WebSocket handler, an analytics wrapper — with no hook and no provider; tests import the store and call `useUi.setState()` directly with no wrapper component; and there is no provider re-render, because writes go to the store, not through the tree. The cost is that a store is a singleton, so per-subtree instances (two independent editors on one page) need the factory pattern with a Context holding the store instance, not the state.
 
@@ -477,7 +477,7 @@ Between Zustand, Jotai and Valtio at step 4, the tiebreaker is the shape of the 
 
 **The filter link that shared nothing.** A B2B reporting tool kept eight filters in a Zustand store. Users filtered 40,000 rows down to 12, pasted the link into Slack, and colleagues saw all 40,000. Support handled 60-90 tickets a month described as "the link is broken". Moving the eight filters to search params with `nuqs` closed the ticket class in one release and, unplanned, made the analytics team's saved dashboards possible, since a saved view became a stored string.
 
-**The selector that re-rendered everything.** A trading UI showed 220 rows against a Zustand store updated by a WebSocket at 40 messages per second. Each row selected `(s) => ({ price: s.prices[id], size: s.sizes[id] })`. The new object literal defeated the reference comparison, so all 220 rows re-rendered on every message — about 8,800 component renders per second, pinning a core and dropping the interface to 12 fps. Splitting into two atomic selectors took it to roughly 6 rows re-rendering per message and back to 60 fps, with no change to the store.
+**The selector that re-rendered everything.** A trading UI showed 220 rows against a Zustand store made with `createWithEqualityFn` and updated by a WebSocket at 40 messages per second. Each row selected `(s) => ({ price: s.prices[id], size: s.sizes[id] })`. The new object literal defeated the reference comparison, so all 220 rows re-rendered on every message — about 8,800 component renders per second, pinning a core and dropping the interface to 12 fps. Splitting into two atomic selectors took it to roughly 6 rows re-rendering per message and back to 60 fps, with no change to the store.
 
 **The checkout that charged twice.** A subscription flow tracked its progress with `step`, `isSubmitting`, `hasError` and `isRetrying`. A slow 3DS redirect let a user click Pay again before `isSubmitting` was committed, producing double authorizations on 0.4% of orders. Rewriting the flow as an XState machine with no `SUBMIT` event in the `confirming` state removed the class of bug outright — not by adding a guard, but by removing the edge. Double authorizations went to zero in the following quarter.
 
@@ -489,7 +489,7 @@ Between Zustand, Jotai and Valtio at step 4, the tiebreaker is the shape of the 
 |---------------|--------|------|
 | Server-state cache instead of store slices | 60-80% of the store deletes itself | a second library, and a boundary to explain |
 | URL over a store for filters | refresh, sharing and back button for free | string parsing, and a ~2 kB length ceiling |
-| Selector-based store over context | only the readers of a changed slice re-render | one bad selector silently costs all of it |
+| Selector-based store over context | only the readers of a changed slice re-render | one selector that is too broad silently costs all of it, and one that returns a new object throws in Zustand v5 |
 | Store outside the component tree | writes from routers, sockets and tests with no hook | a singleton, so per-subtree instances need a factory |
 | Jotai's atomic granularity | correctness is structural, not per-consumer | state scattered across many atoms, invariants less visible |
 | Valtio's mutable proxy | the least boilerplate of any option | subscriptions are invisible, and `Proxy` cannot be polyfilled |
@@ -527,8 +527,9 @@ Between Zustand, Jotai and Valtio at step 4, the tiebreaker is the shape of the 
 **A selector that returns a new object.** The most common Zustand bug and the most expensive.
 
 ```tsx
-// BROKEN: the selector builds a fresh object on every store change, so Object.is is
-// always false and every row re-renders on every unrelated update. 220 rows x 40 msg/s.
+// BROKEN: the selector builds a fresh object on every call, so Object.is is always
+// false. With create, React throws "Maximum update depth exceeded". With
+// createWithEqualityFn, every row re-renders on every update. 220 rows x 40 msg/s.
 function Row({ id }: { id: string }) {
   const { price, size } = usePrices((s) => ({ price: s.prices[id], size: s.sizes[id] }));
   return <tr><td>{price}</td><td>{size}</td></tr>;
@@ -605,7 +606,7 @@ Redux Toolkit is still the official way to write Redux and is a reasonable choic
 **Q: Why does a selector prevent a re-render that context cannot?**
 **Short:** Subscribing to a slice means the store runs your selector on every change and skips the re-render when the result is `Object.is`-equal to the previous one.
 
-A context provider has no such filter: its value is the unit of change, so every consumer re-renders when any field in it changes, and the only lever is splitting into more providers. A store notifies all 18 subscribers, runs 18 cheap selectors, and re-renders only the components whose selected value actually moved. The catch is that the comparison is by reference, so a selector returning a new object literal never bails out and re-renders on every store change. That failure re-rendered 220 rows at 40 messages per second in one trading UI until it was split into two atomic selectors.
+A context provider has no such filter: its value is the unit of change, so every consumer re-renders when any field in it changes, and the only lever is splitting into more providers. A store notifies all 18 subscribers, runs 18 cheap selectors, and re-renders only the components whose selected value actually moved. The catch is that the comparison is by reference, so a selector returning a new object literal never bails out. With `create` in Zustand v5 React throws `Maximum update depth exceeded`, and with `createWithEqualityFn` the component re-renders on every store change. That failure re-rendered 220 rows at 40 messages per second in one trading UI until it was split into two atomic selectors.
 
 **Q: What belongs in the URL rather than in a store?**
 **Short:** Refresh, share and back-button survival is the test — filters, the active tab, pagination, sort, the selected row and modal-open all pass it and belong in search params.
@@ -625,7 +626,7 @@ That is tearing, and it is invisible in tests because it needs an interrupted re
 **Q: When do Jotai's atoms beat a single store with selectors?**
 **Short:** Bottom-up atoms compose into a dependency graph built from the `get` calls a derived atom makes, so granularity is structural instead of depending on every consumer writing a good selector.
 
-With Zustand, one careless object selector silently costs the whole re-render benefit; with Jotai that bug cannot be written, because a component subscribes to the atom it reads and nothing else. The fit is a dense web of small interdependent values recomputed constantly — an editor's selection, a canvas, a filter pipeline where `sortedAtom` depends on `filteredAtom` depends on `queryAtom`. The price is state scattered across many exported atoms and cross-field invariants that are harder to see in one place. A handful of flat flags is better served by one store.
+With Zustand, one selector that is too broad silently costs the re-render benefit, and one that returns a new object throws; with Jotai neither bug can be written, because a component subscribes to the atom it reads and nothing else. The fit is a dense web of small interdependent values recomputed constantly — an editor's selection, a canvas, a filter pipeline where `sortedAtom` depends on `filteredAtom` depends on `queryAtom`. The price is state scattered across many exported atoms and cross-field invariants that are harder to see in one place. A handful of flat flags is better served by one store.
 
 **Q: What is Valtio's Proxy actually doing, and what does it cost?**
 **Short:** A Proxy intercepts both directions — the `set` trap records writes and notifies, and the snapshot's `get` trap records which properties a component read, so subscriptions are derived from access.
@@ -635,7 +636,7 @@ That is why `CartBadge` reading `snap.items.length` does not re-render when `cou
 **Q: What does shallow do in Zustand, and when do you need it?**
 **Short:** Reference equality is the default comparison, so a selector returning an object or array is never equal to its previous result and `useShallow` switches to a one-level key comparison instead.
 
-Zustand v5 made this explicit by removing the older automatic shallow behaviour, so an object selector without `useShallow` re-renders on every store change forever. Two atomic selectors returning primitives are usually simpler and just as fast, which is the right default for one or two fields. Reach for `useShallow` when three or more fields are genuinely needed together and splitting would be noise. Note that shallow is one level deep: a selector returning nested objects still compares those by reference.
+`create` in Zustand v5 takes no equality function, so an object selector without `useShallow` gives React a new reference on every read, and React throws `Maximum update depth exceeded`. Two atomic selectors returning primitives are usually simpler and just as fast, which is the right default for one or two fields. Reach for `useShallow` when three or more fields are genuinely needed together and splitting would be noise. Note that shallow is one level deep: a selector returning nested objects still compares those by reference.
 
 **Q: When is XState the right tool, and when is it overkill?**
 **Short:** Transitions declared as a graph make impossible states unrepresentable, which pays off exactly when there are invariants between fields rather than merely a lot of state.
@@ -680,7 +681,7 @@ React Hook Form keeps values in uncontrolled refs and re-renders only on subscri
 **Q: How do you debug an external store that re-renders too much?**
 **Short:** Time-travel replay needs an action log, but for a store the first tool is the Profiler's highlight-updates mode, which shows which components flash on an unrelated change.
 
-Record an interaction in the React Profiler, look for components whose commit reason is a store update they should not care about, then read their selectors: an object literal, a missing `useShallow`, or a bare `useStore()` with no selector explains almost every case. Zustand can be attached to the Redux DevTools through its devtools middleware, which gives named actions and a diff per change without adopting Redux. XState has the Stately Inspector for live transition visualization. The measurement methodology itself belongs to the performance and profiling module.
+Record an interaction in the React Profiler, look for components whose commit reason is a store update they should not care about, then read their selectors: a bare `useStore()` with no selector, a selector that returns a whole slice, or, where the store does not throw on it, an object literal without `useShallow` explains almost every case. Zustand can be attached to the Redux DevTools through its devtools middleware, which gives named actions and a diff per change without adopting Redux. XState has the Stately Inspector for live transition visualization. The measurement methodology itself belongs to the performance and profiling module.
 
 **Q: How do you decide between useState, a store and a machine?**
 **Short:** Five questions decide it, run per piece of state and not per application, stopping at the first one that answers.
@@ -751,7 +752,7 @@ function Table() {
 }
 ```
 
-The query key is the serialized search params, so the URL is now the cache key as well as the shareable link — invalidation stopped being a hand-maintained list because the key changes when the filters do.
+The query key is the serialized search params, so the URL is now the cache key as well as the shareable link, and a filter change fetches by itself. A mutation leaves the key unchanged, so each one calls `invalidateQueries({ queryKey: ["orders"] })` when it settles. That one prefix matches every cached filter combination and replaces the hand-maintained list.
 
 **Results.**
 
@@ -760,6 +761,6 @@ The query key is the serialized search params, so the URL is now the cache key a
 - Re-renders per keystroke in the filter box: 34 components to 2.
 - Interaction latency on the table: 180-260 ms to 22-40 ms.
 - Shared-link tickets: 60-90 a month to zero in the first full month after release.
-- Stale-data-after-mutation bugs: 4 open to 0, since invalidation became a key change.
+- Stale-data-after-mutation bugs: 4 open to 0, since one key prefix replaced the invalidation list.
 
 **Lesson.** Nothing in this migration was a state-management improvement in the usual sense — no reducer was optimized and no selector library was tuned. Three of the four categories in the old store simply did not belong there, and moving each to its correct home deleted the problems rather than solving them. The question that produced the whole result was not "which store should we use" but "what is actually left once the server's data and the URL's data are taken away", and the answer was two booleans.

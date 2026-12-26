@@ -24,7 +24,7 @@ The one-line mental model: **Kafka is the durable record of what happened; Redis
 the switchboard that finds who's listening right now; the WebSocket map is the last local
 hop.** Three different jobs, three different tools, and the design breaks if any one of them
 tries to do another's job — durability in Pub/Sub (it has none), routing in Kafka (technically
-possible, but §5 Decision 2 shows why it costs 17× more Redis-shaped traffic), or delivery
+possible, but §5 Decision 3 shows why it costs 17× more Redis-shaped traffic), or delivery
 guarantees in the WebSocket map (a closed socket is just gone, no retry).
 
 The recurring interview trap is forgetting that a WebSocket connection is *pod-local state*.
@@ -83,9 +83,9 @@ Redis bandwidth: 60,000 × 300 bytes = 18 MB/s — see §10 for the headroom cal
 
 ### Notification Storage
 ```
-50 notifications/user × 100,000 active users = 5,000,000 notifications in Redis
+50 notifications/user × 500,000 connected users = 25,000,000 notifications in Redis
 Notification size: ~500 bytes (JSON)
-Total Redis storage: 5,000,000 × 500 bytes = 2.5 GB
+Total Redis storage: 25,000,000 × 500 bytes = 12.5 GB, plus users who left in the last 7 days
 TTL: 7 days on the user's ZSET, reset on every new notification
      (Redis cannot expire a single ZSET member)
 ```
@@ -134,8 +134,8 @@ sequenceDiagram
 public class NotificationWebSocketHandler extends TextWebSocketHandler {
 
     // userId -> set of active sessions (multiple devices).
-    // ConcurrentHashMap.newKeySet(), not CopyOnWriteArraySet: a reconnect storm mutates this
-    // set 25,000 times in seconds, and COW copies the whole array on every add (§9 Pitfall 4).
+    // compute/computeIfPresent lock one user's entry, so a session that connects while the
+    // last one closes cannot be lost.
     private final ConcurrentHashMap<String, Set<WebSocketSession>> sessions =
         new ConcurrentHashMap<>();
 
@@ -146,10 +146,13 @@ public class NotificationWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionEstablished(WebSocketSession session) {
         String userId = extractUserId(session);
 
-        sessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(session);
-
-        // Subscribe to Redis channel for this user if this pod is now the first session holder
-        subscriptionManager.subscribeIfAbsent(userId);
+        sessions.compute(userId, (id, set) -> {
+            Set<WebSocketSession> userSessions = set == null ? ConcurrentHashMap.newKeySet() : set;
+            userSessions.add(session);
+            // Subscribe to Redis channel for this user if this pod is now the first session holder
+            subscriptionManager.subscribeIfAbsent(id);
+            return userSessions;
+        });
 
         // Deliver unread notifications on reconnect
         List<Notification> unread = notificationRepo.getUnread(userId, 50);
@@ -158,15 +161,13 @@ public class NotificationWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        String userId = extractUserId(session);
-        Set<WebSocketSession> userSessions = sessions.get(userId);
-        if (userSessions != null) {
-            userSessions.remove(session);
-            if (userSessions.isEmpty()) {
-                sessions.remove(userId);
-                subscriptionManager.unsubscribe(userId);  // Clean up Redis subscription
-            }
-        }
+        sessions.computeIfPresent(extractUserId(session), (id, set) -> {
+            // By id: the set holds the §4.6 decorator, this callback gets the raw session
+            set.removeIf(s -> s.getId().equals(session.getId()));
+            if (!set.isEmpty()) return set;
+            subscriptionManager.unsubscribe(id);  // Clean up Redis subscription
+            return null;                          // removes the map entry
+        });
     }
 
     public void deliverToUser(String userId, Notification notification) {
@@ -298,12 +299,22 @@ public class NotificationRepository {
         // Keep only the latest MAX_STORED; remove oldest if overfull
         redisTemplate.opsForZSet().removeRange(key, 0, -(MAX_STORED + 1));
         redisTemplate.expire(key, TTL);
+        // The read set must live as long as the ZSET, or old read items come back as unread
+        redisTemplate.expire("read:" + notification.getUserId(), TTL);
+    }
+
+    public void markRead(String userId, String notificationId) {
+        redisTemplate.opsForSet().add("read:" + userId, notificationId);
+        redisTemplate.expire("read:" + userId, TTL);
     }
 
     public List<Notification> getUnread(String userId, int limit) {
         Set<String> jsons = redisTemplate.opsForZSet().reverseRange(key(userId), 0, limit - 1);
         if (jsons == null) return List.of();
-        return jsons.stream().map(this::parseNotification).collect(Collectors.toList());
+        Set<String> read = redisTemplate.opsForSet().members("read:" + userId);
+        return jsons.stream().map(this::parseNotification)
+            .filter(n -> !read.contains(n.getId()))
+            .collect(Collectors.toList());
     }
 }
 ```
@@ -319,6 +330,7 @@ buffer for you:
 
 ```java
 // Wrap every session at registration time; the decorator is what goes in the sessions map.
+// The rest of the method stays as in §4.1.
 @Override
 public void afterConnectionEstablished(WebSocketSession rawSession) {
     WebSocketSession session = new ConcurrentWebSocketSessionDecorator(
@@ -326,8 +338,7 @@ public void afterConnectionEstablished(WebSocketSession rawSession) {
         /* sendTimeLimit  */ 10_000,   // ms a single send may take
         /* bufferSizeLimit*/ 512 * 1024 // bytes of queued outbound messages
     );
-    sessions.computeIfAbsent(extractUserId(session), k -> ConcurrentHashMap.newKeySet())
-            .add(session);
+    // sessions.compute(...) with this session, then the replay
 }
 ```
 
@@ -349,7 +360,7 @@ while a frame is read or written.
 @RestController
 public class SseController {
 
-    private final Map<String, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+    private final RedisMessageListenerContainer container;   // the shared one from §4.4
     private final NotificationRepository notificationRepo;
 
     @GetMapping(value = "/notifications/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -357,46 +368,34 @@ public class SseController {
         // No-arg constructor sets NO timeout of its own (§9 Pitfall 5) -- always set one
         SseEmitter emitter = new SseEmitter(60_000L);
 
-        emitters.computeIfAbsent(userId, k -> new CopyOnWriteArrayList<>()).add(emitter);
+        // Live messages: each stream has its own listener on the user's channel
+        MessageListener listener = (message, pattern) ->
+            sendEvent(emitter, parseNotification(message.getBody()));
+        container.addMessageListener(listener, new ChannelTopic("user:" + userId));
 
-        emitter.onCompletion(() -> removeEmitter(userId, emitter));
-        emitter.onTimeout(() -> removeEmitter(userId, emitter));
-        emitter.onError(e -> removeEmitter(userId, emitter));
+        emitter.onCompletion(() -> container.removeMessageListener(listener));
+        emitter.onTimeout(emitter::complete);
+        emitter.onError(e -> container.removeMessageListener(listener));
 
         // Replay unread notifications immediately, same as the WebSocket path (§4.1)
         notificationRepo.getUnread(userId, 50).forEach(n -> sendEvent(emitter, n));
         return emitter;
     }
 
-    public void deliverToUser(String userId, Notification notification) {
-        List<SseEmitter> userEmitters = emitters.get(userId);
-        if (userEmitters == null) return;
-        userEmitters.forEach(e -> sendEvent(e, notification));
-    }
-
     private void sendEvent(SseEmitter emitter, Notification n) {
         try {
             emitter.send(SseEmitter.event().id(n.getId()).name("notification").data(toJson(n)));
-        } catch (IOException e) {
-            removeEmitter(n.getUserId(), emitter);
-        }
-    }
-
-    private void removeEmitter(String userId, SseEmitter emitter) {
-        List<SseEmitter> list = emitters.get(userId);
-        if (list != null) {
-            list.remove(emitter);
-            if (list.isEmpty()) emitters.remove(userId);
+        } catch (IOException | IllegalStateException e) {
+            // The client is gone or the stream has ended; the callbacks above remove the listener
+            log.debug("SSE send failed userId={}", n.getUserId(), e);
         }
     }
 }
 ```
 
-`CopyOnWriteArrayList` is the right structure here — unlike §4.1's WebSocket session set, a
-user's SSE emitter list mutates rarely (one add per tab opened) and is iterated on every
-delivery, exactly the read-mostly profile `CopyOnWrite` is built for. That is a different
-access pattern from the WebSocket registry's reconnect-storm churn (§9 Pitfall 4), not a
-contradiction of it.
+No emitter registry is needed. The container keeps one Redis subscription per channel for all
+listeners on it, and drops the channel when the last listener leaves, whether that listener
+served a WebSocket session or an SSE stream.
 
 ### 4.8 Unread Count Service
 
@@ -443,6 +442,7 @@ so concurrent acks are serialized without a client-side lock.
 public void handle_broken(ConsumerRecord<String, String> record) {
     Notification n = Notification.from(parseEvent(record.value()));
     notifRepo.save(n);
+    unreadCountService.increment(n.getUserId());
     redisTemplate.convertAndSend("user:" + n.getUserId(), toJson(n));  // blocks here
     // If Redis is slow or partially down, this call blocks the consumer thread.
     // With manual offset commit, the offset never advances -- consumer lag grows
@@ -451,13 +451,14 @@ public void handle_broken(ConsumerRecord<String, String> record) {
 ```
 
 **Failure mode:** During a Redis maintenance window with elevated latency (200 ms instead of
-0.3 ms), each record's five Redis calls took 1 s, so one 500-record poll took about 500 s.
+0.3 ms), each record's six Redis calls took 1.2 s, so one 500-record poll took about 600 s.
 `max.poll.interval.ms` (300 s default) was exceeded, Kafka's consumer group
 coordinator declared the consumers dead and triggered a rebalance — which paused consumption
 entirely for the ~15 seconds the rebalance took, compounding the very lag it was reacting to.
 
-**Fix:** Wrap the Redis publish in a Resilience4j `TimeLimiter` (short timeout, e.g. 200 ms)
-and treat a publish failure as non-fatal — the notification is already durably in the ZSET
+**Fix:** First keep a slow poll inside the limit: with `max.poll.records=50`, a poll at 1.2 s per
+record takes 60 s, far below 300 s. Then wrap the Redis publish in a Resilience4j `TimeLimiter`
+(short timeout, e.g. 50 ms) and treat a publish failure as non-fatal — the notification is already durably in the ZSET
 (`notifRepo.save()` happened first), so a dropped Pub/Sub hint only delays delivery until the
 next reconnect; it does not lose the notification. Never let a best-effort delivery hint block
 the durable write path or the Kafka offset commit.
@@ -607,7 +608,7 @@ a WebSocket ping every 25 s, and add a periodic job that sweeps sessions where `
 
 ### Runbook 3: Redis Pub/Sub Channel Count Explosion
 
-**Symptom:** Redis `PUBSUB CHANNELS` returns 500,000+ channels; Redis memory grows 200 MB/day.
+**Symptom:** Redis `PUBSUB CHANNELS` returns far more channels than there are connected users (500,000 at full load, §2); Redis memory grows 200 MB/day.
 
 **Diagnosis:**
 1. `redis-cli PUBSUB CHANNELS 'user:*' | wc -l` on each node to count channels with at least one subscriber.
@@ -721,12 +722,13 @@ ZRANGE reads with a Semaphore(500) in the reconnect handler.
 ---
 
 **Pitfall 4: CopyOnWriteArraySet Allocation Storm (high-throughput notification service, 2022)**
-`CopyOnWriteArraySet.add()` copies the internal array on every mutation. At 25,000 connection
+One pod-wide `CopyOnWriteArraySet` held every session. `add()` copies the internal array on every
+mutation. At 25,000 connection
 events per deploy (reconnects after rolling restart), the GC was collecting 25,000 temporary
 arrays of growing sizes. G1GC paused for 800 ms every 30 seconds during reconnect storms.
 Fix: replace `CopyOnWriteArraySet` with `ConcurrentHashMap.newKeySet()` — same set semantics and
-still safe for concurrent iteration, but O(1) add/remove with no array copy. §4.1 uses the fixed
-form. `CopyOnWriteArraySet` is for read-mostly sets; a session registry is write-heavy by nature.
+still safe for concurrent iteration, but O(1) add/remove with no array copy. §4.1 also splits the
+registry into one small set per user. `CopyOnWriteArraySet` is for read-mostly sets; a session registry is write-heavy by nature.
 
 ---
 
@@ -820,10 +822,10 @@ Lettuce uses a small number of multiplexed connections, not one per subscription
 Recommended: 1 connection for Pub/Sub (RedisMessageListenerContainer's own) + Lettuce's
   one shared, pipelined connection for ZSET and counter commands (Boot's default; a pool
   helps only for blocking or transactional commands)
-Command traffic: 50,000 events/s x (1 ZADD + 1 ZREMRANGEBYRANK + 1 EXPIRE + 1 INCR)
-  = 200,000 Redis ops/s from the write side alone
+Command traffic: 50,000 events/s x (1 ZADD + 1 ZREMRANGEBYRANK + 2 EXPIRE + 1 INCR)
+  = 250,000 Redis ops/s from the write side alone
 A single-threaded Redis node processes ~100,000-200,000 simple ops/s -- this design is
-  at the edge of a single node's budget, which is why Redis Cluster (sharding by key
+  above a single node's budget, which is why Redis Cluster (sharding by key
   hash) is load-bearing here, not optional, at this traffic level
 ```
 
@@ -881,10 +883,10 @@ Three layers of backpressure: (a) WebSocket session-level: wrap each session in
 `isWritePossible()` on `WebSocketSession` to poll, so the decorator's bounded queue is the
 mechanism, and it closes the session once either limit is breached. (b) Pod-level:
 cap the number of queued outbound messages per user session at N; drop oldest if full (notifications
-are low-value; dropping is preferable to OOM). (c) Kafka consumer-level: `max.poll.records=500`
-and the 300 s `max.poll.interval.ms` default ensure the consumer doesn't pull faster than it can deliver.
-If delivery is blocked, the consumer group falls behind in Kafka (backpressure propagates upstream),
-and the HPA scales up pods.
+are low-value; dropping is preferable to OOM). (c) Kafka consumer-level: `max.poll.records`
+bounds how many records the consumer holds while it writes to Redis. If Redis is slow, the consumer group
+falls behind in Kafka and the HPA scales up pods. A slow client does not slow this consumer, because
+delivery runs behind Pub/Sub on other threads, so only (a) and (b) protect the socket side.
 
 **Q: What is STOMP over WebSocket and when would you use it?**
 STOMP (Simple Text Oriented Messaging Protocol) is a lightweight messaging protocol layered over
@@ -902,14 +904,14 @@ committing the offset, the event is re-consumed and re-processed (duplicate noti
 `ZADD` is idempotent only for an identical member, so build the JSON from the event alone (its
 `notificationId` and event timestamp, never `Instant.now()`). The unread `INCR` is not idempotent,
 so a re-processed event counts twice until the reconnect path recomputes the badge from the ZSET.
-(b) A reconnect replays the last 50 notifications from the ZSET while live Pub/Sub messages also
+(b) A reconnect replays the unread notifications from the ZSET while live Pub/Sub messages also
 arrive, so a client can see one notification twice. Clients deduplicate by `notificationId`.
 Exactly-once is not on offer here: Kafka EOS covers Kafka-to-Kafka writes, not the Redis write or
 the browser push, and duplicate notifications are visible but harmless.
 
 **Q: How would you add rate limiting to the notification service to protect against event storms?**
-At the Kafka consumer level: limit `max.poll.records` to 500 and set Spring Kafka's
-`idleBetweenPolls` container property to 100 ms, for an effective maximum of 5,000 events/s per consumer
+At the Kafka consumer level: limit `max.poll.records` to 50 (§4.9) and set Spring Kafka's
+`idleBetweenPolls` container property to 10 ms, for an effective maximum of 5,000 events/s per consumer
 thread, 20,000/s per pod (4 threads). At the Redis publish level: wrap
 `redisTemplate.convertAndSend()` in a Resilience4j `RateLimiter` to cap the Pub/Sub publish rate
 (a `Semaphore` caps concurrency, not rate). At the WebSocket delivery level:
@@ -927,7 +929,7 @@ WebSocket is primary and SSE is a proxy-compatibility fallback.
 
 **Q: How would you implement read receipts (marking a notification as seen) in this architecture?**
 
-A: Read receipts are client-to-server messages, so WebSocket's bidirectionality is needed (SSE cannot handle this without a separate HTTP POST). The client sends `{"type":"ACK","notificationId":"<uuid>"}` as a WebSocket text message. The `NotificationWebSocketHandler.handleTextMessage()` parses the ACK, calls `notificationRepo.markRead(userId, notificationId)` which updates the ZSET member's metadata or a separate `read:<userId>` Redis set, and decrements the unread counter via `UnreadCountService`. On reconnect, the unread count is re-computed as `ZCARD notif:<userId>` minus `SCARD read:<userId>`. This avoids scanning all notifications to compute the badge count on every reconnect — both Redis operations are O(1).
+A: Read receipts are client-to-server messages, so WebSocket's bidirectionality is needed (SSE cannot handle this without a separate HTTP POST). The client sends `{"type":"ACK","notificationId":"<uuid>"}` as a WebSocket text message. The `NotificationWebSocketHandler.handleTextMessage()` parses the ACK, calls `notificationRepo.markRead(userId, notificationId)` (§4.5), which adds the id to the `read:<userId>` Redis set, and decrements the unread counter via `UnreadCountService`. On reconnect, the unread count is re-computed as the size of `getUnread`: the stored notifications, at most 50, whose id is not in the read set. `ZCARD` minus `SCARD` gives a wrong count, because the ZSET is cut to 50 while the read set still holds the ids of notifications that are gone.
 
 **Q: How do you guarantee per-user message ordering when Kafka partitions and Redis Pub/Sub are both in the delivery path?**
 Ordering is guaranteed only within a Kafka partition, so the producer must partition by

@@ -208,7 +208,7 @@ of it alone.*
 The concrete skill is turning a one-line goal into a numbered sequence where every piece is
 **(a)** shippable or at least mergeable on its own, **(b)** assignable to exactly one owner,
 and **(c)** small enough that being wrong about it costs a week, not a quarter. Below is the
-decomposition behind the diagram in §5, for the goal "extract notifications out of the
+decomposition behind the diagram in §5, in full (nine pieces, where the diagram draws seven), for the goal "extract notifications out of the
 monolith":
 
 ```text
@@ -221,7 +221,7 @@ MILESTONE 1 (walking skeleton — 1 week, 2 engineers)
   -> proves the path end to end before any of the other 7 event types exist
 
 MILESTONE 2 (breadth — 2 weeks, 3 engineers)
-  2.1 Wire the remaining 7 event types through the same path                [owner: B, C]
+  2.1 Wire the remaining 7 event types through the same path                [owner: B]
   2.2 Add dedup + retry so a queue redelivery doesn't double-send            [owner: A]
   2.3 Add per-event-type dashboards and alerting                            [owner: C]
 
@@ -349,7 +349,7 @@ MILESTONES
   [ ] M3 Cutover — scheduled 2026-09-08 to 2026-09-12
 
 THIS WEEK / LAST WEEK
-  Last week: wired 3 more event types (billing, password-reset, invite);
+  Last week: wired 3 more event types (billing, receipt, invite);
              dedup logic merged and load-tested at 2x normal volume.
   This week: remaining 2 event types (digest emails, admin alerts);
              start dual-write dashboards.
@@ -624,7 +624,7 @@ tech lead should have produced.
 
 > Notifications migration: YELLOW. 6 of 8 event types wired, on track for the Aug 28
 > breadth milestone. One open risk: digest emails need a design decision on the cron-job
-> boundary by Wednesday or the milestone slips 3-4 days. Owner: Priya, deciding by Aug 27.
+> boundary by Thursday or the milestone slips 3-4 days. Owner: Priya, deciding by Aug 27.
 
 **What changed**: a status color, a fraction against the actual milestone, a named risk with
 an owner and a deadline, and a stated consequence if the risk isn't resolved in time. The
@@ -856,7 +856,7 @@ the standing artifact down in the first place.
 
 **The migration that looked done for four months.** A payments team completed a migration
 off a deprecated queueing system in June, on schedule, with a demo that impressed the org: the
-new path handled 100% of live traffic, correctly, under load. The tech lead, Marcus, marked
+new path handled 100% of customer traffic, correctly, under load. The tech lead, Marcus, marked
 the project complete in the quarterly review and moved the team onto the next initiative.
 
 In October, an on-call engineer paged for an alert from the *old* queueing system — the one

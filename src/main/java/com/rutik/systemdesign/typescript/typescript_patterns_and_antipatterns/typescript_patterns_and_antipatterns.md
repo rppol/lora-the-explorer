@@ -92,7 +92,7 @@ Everything else is an unpaid claim.
 | Use | Example | Why it is fine |
 |-----|---------|----------------|
 | Minting a brand, inside its parser | `return raw as UserId` after the check | the check is the evidence; the cast is bookkeeping |
-| `as const` | `["a", "b"] as const` | not an assertion at all — a widening instruction |
+| `as const` | `["a", "b"] as const` | not an assertion at all — it stops literal widening |
 | Weakening to `unknown` | `res.json() as unknown` | it removes a claim rather than adding one |
 
 `satisfies` `[4.9]` removes the fourth case people reach for — "check this literal against `Config`
@@ -118,7 +118,7 @@ Diagnosis, then the module that owns the fix. Nothing is re-explained here.
 | Antipattern | What it actually costs | Owning module |
 |-------------|----------------------|---------------|
 | `as` in place of a parse | a runtime `TypeError` several modules from the cast | `../runtime_validation_and_parse_dont_validate/` |
-| `any` accepted "until the deadline" | every value it touches becomes `any`, silently, transitively | `../unions_narrowing_and_exhaustiveness/` |
+| `any` accepted "until the deadline" | every claim made from it goes unchecked, silently, and later code trusts the claim | `../unions_narrowing_and_exhaustiveness/` |
 | An assertion hiding a real error | the bug the checker found, still present, now invisible | `../structural_typing_and_assignability/` |
 | An `interface` beside a Zod schema | two truths that drift, and the type wins in review | `../runtime_validation_and_parse_dont_validate/` |
 | A generic used once in a signature | an unsound cast dressed as polymorphism | `../generics_and_type_parameters/` |
@@ -145,12 +145,13 @@ Diagnosis, then the module that owns the fix. Nothing is re-explained here.
      x        -      -      -       loading                    yes
      -        x      -      -       success                    yes
      -        -      x      x       failure, will retry        yes
+     -        -      x      -       failure, no retry          yes
      x        x      -      -       loading with stale data?   unspecified
      x        -      x      -       loading and failed?        nonsense
      -        x      x      -       succeeded and failed       nonsense
-     ...      9 more combinations, every one of them nonsense
+     ...      8 more combinations, every one of them nonsense
 
-   4 optional fields -> 16 states, 5 meant;  a 5-member tagged union -> 5 states
+   4 optional fields -> 16 states, 5 meant;  a 4-member tagged union -> the same 5
 ```
 
 Every nonsense row is a branch some reader eventually guards against. The union does not document
@@ -285,9 +286,9 @@ re-typing it is already a leak; `as unknown` there is legitimate because it stri
 returns `User`, so the `unknown` never escapes the module — the boundary is one function wide.
 
 The asymmetry worth arguing about: `unknown` is **contagious in the direction you want** and `any`
-is contagious in the direction you do not. Assign an `unknown` anywhere and the compiler stops you
-at that line, fix local. Assign an `any` and the target becomes unchecked, silently, along with
-everything it flows into — so an `any` three modules inward produces zero errors and one runtime
+is contagious in the direction you do not. Use an `unknown` as anything narrower and the compiler stops
+you at that line, fix local. Assign an `any` to a typed target and nothing checks the claim: the
+target keeps its declared type, and everything it flows into trusts it — so an `any` three modules inward produces zero errors and one runtime
 failure in the fourth. `unknown` at the door costs one narrowing; `any` at the door costs an audit.
 For a codebase already full of `any`, push it **outward** toward the boundary rather than deleting
 it in place: change one boundary function's return to `unknown`, fix the errors, repeat.
@@ -717,8 +718,8 @@ const cfg = { url: "/v1", retry: 3 } satisfies { url: string; retries: number };
 // Object literal may only specify known properties, and 'retry' does not exist
 //   in type '{ url: string; retries: number; }'. (2353)   <- the typo, named
 
-const parsed: User = UserSchema.parse(row);
-// ZodError: createdAt: Required                            <- the field, named, at the door
+const parsed: User = UserSchema.extend({ createdAt: z.date() }).parse(row);
+// ZodError at createdAt: Invalid input: expected date, received undefined   <- named, at the door
 ```
 
 The comparison is the point. `as` on the same typo is silent, `satisfies` names the property, and
@@ -803,9 +804,9 @@ step, provided the JSDoc avoids the Closure-era forms TypeScript 7.0 no longer r
 **Q: Why is `unknown` better than `any` for foreign data?**
 **Short:** Foreign data typed `unknown` fails at the assignment that misuses it, whereas `any` produces no error at all and infects everything it flows into.
 
-The contagion runs opposite ways: assign an `unknown` anywhere and the compiler stops you locally
-with a fix you can see; assign an `any` and the target silently becomes unchecked, along with
-everything downstream. That is why an `any` three modules inward yields zero errors and one runtime
+The contagion runs opposite ways: use an `unknown` as anything narrower and the compiler stops you
+locally with a fix you can see; assign an `any` to a typed target and nothing checks the claim, while
+everything downstream trusts it. That is why an `any` three modules inward yields zero errors and one runtime
 failure. `fetch().json()` is `Promise<any>`, so closing that leak is usually the highest-value edit.
 
 **Q: What is wrong with `{ loading?: boolean; data?: T; error?: E }`?**
@@ -921,13 +922,13 @@ faster than the edits because each fix is upstream of many uses. `noImplicitAny`
 
 ### The payments service that trusted itself
 
-A 22-engineer payments team ran a TypeScript 7.0 service in `strict` mode with 0 uses of `any` in
+A 22-engineer payments team ran a TypeScript 7.0 service in `strict` mode with one `any` in
 its own source and a green CI for 19 months. It issued a refund of 4,900 GBP against an order whose
 total was 49.00 GBP, twice, before anyone noticed. The postmortem found no missing check. It found
-three assertions.
+three claims that nobody had checked.
 
 ```ts
-// BROKEN — the three lines that did it, in three different files.
+// BROKEN — the three unchecked claims, in three different files.
 
 // 1. providers/stripe.ts — the SDK's webhook body is `any`, and it leaked inward.
 export function parseWebhook(body: any): RefundEvent {
@@ -982,7 +983,7 @@ arrays. Promoting `no-unsafe-return` to `error` turned up 6 further `any` leaks 
 of which had ever produced a diagnostic.
 
 **The lesson, and the section's.** Every module before this one taught a mechanism, and the failure
-used none of them wrongly: `strict` was on, the `any` count was zero, coverage was 84%, and the bug
+used none of them wrongly: `strict` was on, the `any` count was one, coverage was 84%, and the bug
 walked in because three people asserted a fact instead of establishing one. The type system is a
 machine for propagating claims, and it is exactly as trustworthy as the place each claim entered it.
 That is the discipline: **find where knowledge is created — the parse, the mint, the tag — and make

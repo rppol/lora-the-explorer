@@ -69,9 +69,9 @@ compiles and tests natively at full speed, and each Wasm flavor is a small adapt
    of linear memory. Batch the data, and keep long-lived state on one side.
 3. **Size is a feature.** For browser delivery, bytes are download and compile time.
    Measure with twiggy, set the release profile for size, and run wasm-opt.
-4. **The host sets every limit.** A guest gets no CPU, memory or capability budget unless
-   the host configures one: fuel or epochs for time, a `ResourceLimiter` for memory and
-   instances, and an explicit `Linker` for imports.
+4. **The host sets every limit.** CPU time and linear memory have no tight cap until the
+   host sets one: fuel or epochs for time, a `ResourceLimiter` for memory and instances.
+   Capabilities work the other way: a guest gets only the imports that the `Linker` defines.
 5. **Declare imports explicitly.** Since 1.96 an undefined symbol is a link error. Put
    `#[link(wasm_import_module = "...")]` on every hand-written import block.
 6. **Portable core, thin adapters.** Gate Wasm-only code with `cfg` and give every gated
@@ -464,9 +464,9 @@ counter update in compiled code. A new `Store` starts with zero fuel, so `set_fu
 before the first call.
 
 **Epochs** compare a shared counter at function entries and loop back edges. One thread
-calls `Engine::increment_epoch` on a timer, and each store traps when it is `n` ticks past
-its deadline. With a 10 ms tick and a deadline of 5, a guest stops 40 to 50 ms after the
-call starts. Epochs are cheaper than fuel and measure wall-clock time, but they are not
+calls `Engine::increment_epoch` on a timer, and each store traps when the counter reaches
+its deadline, `n` ticks after `set_epoch_deadline(n)`. With a 10 ms tick and a deadline of 5,
+that is 40 to 50 ms after the host sets it, and the guest stops at its next check. Epochs are cheaper than fuel and measure wall-clock time, but they are not
 deterministic. Epoch interruption is not compatible with the Winch compiler.
 
 **Memory** is bounded by the `ResourceLimiter`. `StoreLimits` does not limit memory size
@@ -488,7 +488,7 @@ default). Two settings stop a guest from holding a runtime worker thread:
 `Store::fuel_async_yield_interval` yields to the executor every `n` units of fuel, and
 `Store::epoch_deadline_async_yield_and_update` yields at each epoch deadline and sets the
 next one. The async APIs require `T: Send` for the store's host data, so host state must not
-hold an `Rc` or a `RefCell` (see §10.1).
+hold an `Rc` (see §10.1).
 
 ### 6.9 Plugins in proxies, and Rust UI frameworks
 

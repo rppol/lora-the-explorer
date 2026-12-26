@@ -33,7 +33,7 @@ The last third of this module is the antipattern catalogue: the nine failures th
 - **Organize by change, not by kind.** Things that change together live together; a folder named for a technical category groups things that never change together.
 - **A thing lives next to its only consumer until a second one appears.** Promotion out of a feature is triggered by a second import, not by a guess.
 - **A boundary that is not enforced is a suggestion.** The enforcement is a lint rule or a package manifest, not a code-review habit.
-- **Each feature exposes a public surface and hides everything else.** One `index.ts` per feature; everything else is internal by construction.
+- **Each feature exposes a public surface and hides everything else.** One `index.ts` per feature, plus an `index.client.ts` where client exports need their own file; everything else is internal by construction.
 - **`shared/` needs an entry rule or it becomes the new dumping ground.** Two consumers and no feature knowledge, or it stays where it is.
 - **The `"use client"` seam is the boundary with a bundle-size price tag.** Make it visible in file names, not implied by folder depth.
 - **Split the deployment only to split the team.** Independent deploys are an organizational purchase with a technical bill.
@@ -136,7 +136,7 @@ flowchart LR
     A(["app/routes"]):::featC --> I
 ```
 
-Only `index.ts` is importable from outside. The lint rule is what makes that sentence true rather than aspirational, and it fails the build rather than a review comment.
+Only the feature's entry files are importable from outside: `index.ts`, and `index.client.ts` where a feature has one (§6.3). The lint rule is what makes that sentence true rather than aspirational, and it fails the build rather than a review comment.
 
 ### The seam the folder tree does not draw
 
@@ -223,7 +223,7 @@ src/
 
 The colocation rule is mechanical: **a module lives beside its only consumer until a second consumer appears.** Not when it "feels reusable" — when a second import statement exists. This is a rule about evidence, and it deletes an entire class of argument. `quantity-stepper.tsx` sits in `checkout/components/` because checkout is the only caller; the day search needs it, it moves to `shared/ui/` in the same pull request that adds the second call site.
 
-The public surface is one file:
+The public surface is one file, or two when client exports need their own (§6.3):
 
 ```ts
 // features/checkout/index.ts — everything importable from outside checkout
@@ -247,8 +247,8 @@ ESLint's `no-restricted-imports` with `patterns` is the cheapest enforcement tha
     "no-restricted-imports": ["error", {
       "patterns": [
         {
-          "group": ["@/features/*/*"],
-          "message": "Import a feature through its index.ts. Deep imports couple you to internals."
+          "group": ["@/features/*/*", "!@/features/*/index.client"],
+          "message": "Import a feature through its index.ts or index.client.ts. Deep imports couple you to internals."
         },
         {
           "group": ["@/app/*"],
@@ -299,9 +299,9 @@ export default async function CheckoutSummary({ cartId }: { cartId: string }) {
 
 Three structural rules follow from the directive being a one-way door into the client graph:
 
-- **Push the directive to the leaves.** A directive on a route layout drags every module below it into the browser bundle, silently. The interactive stepper is 4 KB; the summary that renders it is not client code at all.
+- **Push the directive to the leaves.** A directive on a route layout drags every module the layout imports into the browser bundle, silently. The interactive stepper is 4 KB; the summary that renders it is not client code at all.
 - **Name the seam.** A convention of `*.client.tsx` for every file carrying the directive makes an import from a Server Component into a client module visible in the diff, and makes it lintable.
-- **Feature boundaries must not fight the seam.** A feature's `index.ts` re-exporting both server and client modules turns the barrel into a client module for any importer that touches one export, which is how a "pure server" route quietly acquires a 90 KB bundle. Export the client surface from a separate `index.client.ts`.
+- **Feature boundaries must not fight the seam.** A feature's `index.ts` re-exporting both server and client modules can put its client modules in the bundle of any route that imports one value from it, which is how a "pure server" route quietly acquires a 90 KB bundle. Export the client surface from a separate `index.client.ts`.
 
 ### 6.4 Micro-frontend mechanics
 
@@ -560,7 +560,7 @@ Discriminated unions and props that make illegal states unrepresentable belong t
 
 **A `shared/` with no entry rule.** It starts as three primitives and becomes 90 modules, 40 of which import from `features/`. At that point `shared/` is the coupling point, and every feature transitively depends on every other. Two consumers and zero feature imports, enforced by lint.
 
-**A barrel that drags client code across the seam.** `features/checkout/index.ts` re-exporting one `"use client"` module makes the whole barrel a client module for a Server Component importing anything from it. Keep `index.ts` and `index.client.ts` separate.
+**A barrel that drags client code across the seam.** `features/checkout/index.ts` re-exporting one `"use client"` module can add that module to the bundle of every route whose Server Components import a value from the barrel. An `import type` is erased and adds nothing. Keep `index.ts` and `index.client.ts` separate.
 
 **God components.** 600 lines and 14 `useState` calls is not a length problem, it is a count-of-reasons-to-change problem. Split along the state that changes together, not at an arbitrary line count; if two `useState` values always change in the same handler they belong in one `useReducer` in one component, and if they never do they belong in two components.
 
@@ -640,12 +640,12 @@ Module Federation's `shared` block is where this is decided. With `react: { sing
 **Q: Why is the client/server boundary the primary architectural seam in an RSC application?**
 **Short:** Directives, not directories, decide what ships to the browser, so the seam is the only structural line in the codebase with a measurable byte cost.
 
-A folder tree describes ownership; `"use client"` describes deployment, and the two are independent. The directive is a one-way door — every module imported below it joins the client graph — which is why a directive on a route layout can move an ORM's types and a 210 KB currency table into the bundle with no warning. Three rules follow: push the directive to interactive leaves rather than shells, name the seam in filenames like `*.client.tsx` so a crossing is visible in a diff, and keep a feature's client exports in a separate `index.client.ts` so the barrel does not drag client code into a server route. The mechanics are owned by the Server Components module; what is architectural is that this line is designed, not sprinkled.
+A folder tree describes ownership; `"use client"` describes deployment, and the two are independent. The directive is a one-way door — every module that file imports, directly or through another module, joins the client graph — which is why a directive on a route layout can move an ORM's types and a 210 KB currency table into the bundle with no warning. Three rules follow: push the directive to interactive leaves rather than shells, name the seam in filenames like `*.client.tsx` so a crossing is visible in a diff, and keep a feature's client exports in a separate `index.client.ts` so the barrel does not drag client code into a server route. The mechanics are owned by the Server Components module; what is architectural is that this line is designed, not sprinkled.
 
 **Q: Are barrel files an antipattern in a React codebase?**
 **Short:** A small per-feature index that names its public exports is a boundary, but a deep tree of export-star barrels slows dev servers and tests and can drag client code into server modules.
 
-`features/checkout/index.ts` with 9 named exports is the feature's public API and the only import the lint rule allows. The problem is the other shape: `components/index.ts` doing `export *` from 200 files, imported everywhere. A dev server that serves modules unbundled, such as Vite, must load every re-exported module to resolve one import, test runners pay the same cost per file, and a bundler can drop the unused modules only when the package is marked free of side effects. In an RSC app one `"use client"` module behind the barrel turns every importer's graph into client code. Keep barrels shallow and named, one per feature, and import shared UI from its own module path.
+`features/checkout/index.ts` with 9 named exports is the feature's public API, and the lint rule allows only it and `index.client.ts`. The problem is the other shape: `components/index.ts` doing `export *` from 200 files, imported everywhere. A dev server that serves modules unbundled, such as Vite, must load every re-exported module to resolve one import, test runners pay the same cost per file, and a bundler can drop the unused modules only when the package is marked free of side effects. In an RSC app one `"use client"` module behind the barrel can end up in the bundle of every route that imports a value from it. Keep barrels shallow and named, one per feature, and import shared UI from its own module path.
 
 **Q: What is the colocation rule and when does something move to a shared directory?**
 **Short:** A module stays beside its only consumer until a second import statement exists, and a promotion to shared additionally requires that it import nothing from any feature.
@@ -712,7 +712,7 @@ In Solid, Preact Signals or Svelte 5 runes, writing to a signal updates its know
 ## 13. Best Practices
 
 - Slice by feature once the application passes roughly 40-60 components; below that, layer-by-type is genuinely simpler and the overhead is not repaid.
-- Give every feature one `index.ts`, and treat it growing past 20 exports as the signal that the feature is two features.
+- Give every feature one `index.ts`, with an `index.client.ts` beside it when needed, and treat it growing past 20 exports as the signal that the feature is two features.
 - Enforce the boundary with `no-restricted-imports` on `@/features/*/*` on day one — a convention added later has already been violated.
 - Admit a module to `shared/` only with two consumers and zero imports from `features/`.
 - Keep a module beside its only consumer until a second import exists; promote in the same pull request that creates it.
@@ -732,19 +732,20 @@ In Solid, Preact Signals or Svelte 5 runes, writing to a signal updates its know
 
 **Problem.** A 340-file B2B logistics application had been "modularized" into eleven feature slices five weeks earlier, and nothing had improved. A typical pull request still touched four features. The shipments route shipped 540 KB of First Load JS. Support tickets reported a `Failed to fetch dynamically imported module` error roughly 180 times a day. Leadership had begun discussing a micro-frontend split because "the codebase is too big for one team", and the team had two engineers.
 
-**Investigation.** An import-graph scan with dependency-cruiser found 12 cross-feature deep imports: a cart reducer read by search, a price formatter imported from a component file by four features, and three types pulled from `internal/`. None had been reviewed as a decision; each was an accepted autocomplete. The bundle report traced 310 KB of the 540 to one `"use client"` on `app/(dashboard)/layout.tsx`, added eleven months earlier to silence a `createContext is not a function` error, and 90 KB more to `features/checkout/index.ts` re-exporting a client-only stepper, which made the whole barrel client code for the server route importing a type from it. The chunk errors correlated exactly with deploys: the pipeline pruned old assets, so any tab open across a deploy failed on its next `React.lazy` navigation.
+**Investigation.** An import-graph scan with dependency-cruiser found 12 cross-feature deep imports: a cart reducer read by search, a price formatter imported from a component file by four features, and three types pulled from `internal/`. None had been reviewed as a decision; each was an accepted autocomplete. The bundle report traced 310 KB of the 540 to one `"use client"` on `app/(dashboard)/layout.tsx`, added eleven months earlier to silence a `createContext is not a function` error, and 90 KB more to `features/checkout/index.ts` re-exporting a client-only stepper, which put the stepper in the bundle of the server route that imports a price constant from the same barrel. The chunk errors correlated exactly with deploys: the pipeline pruned old assets, so any tab open across a deploy failed on its next `React.lazy` navigation.
 
 **Root cause.** No enforcement. The folders had been moved and nothing rejected a violation, so the import graph — the thing that actually determines blast radius and bundle contents — was unchanged from before the refactor. The proposed micro-frontend split would have shipped that same graph across three deployments and added version negotiation to it.
 
 ```tsx
 // BROKEN: search reaches into checkout's internals, so a refactor inside checkout breaks a
 // file in another feature. The barrel below re-exports a client module, which drags the
-// stepper and its dependencies into every server route that imports any checkout type.
+// stepper and its dependencies into every server route that imports a value from it.
 import { cartReducer } from "@/features/checkout/internal/cart-reducer";
 import { formatLineTotal } from "@/features/checkout/components/price-lines";
 
 // features/checkout/index.ts
 export { QuantityStepper } from "./components/quantity-stepper";   // "use client" inside
+export { FREE_SHIPPING_MIN } from "./pricing";   // the constant the shipments route reads
 export type { CartLine } from "./types";
 ```
 
@@ -755,6 +756,7 @@ import { useIsInCart } from "@/features/checkout";
 import { formatCurrency } from "@/shared/lib/format-currency";
 
 // features/checkout/index.ts        — server-safe only
+export { FREE_SHIPPING_MIN } from "./pricing";
 export type { CartLine } from "./types";
 export { useIsInCart } from "./hooks/use-is-in-cart";
 // features/checkout/index.client.ts — imported only from client modules

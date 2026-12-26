@@ -79,13 +79,12 @@ flowchart TD
     D --> E["2. HandlerAdapter.supports()\nfind adapter that can invoke it"]
     E --> F["3. HandlerInterceptor.preHandle()\n(all interceptors)"]
     F -->|"false returned"| Z(["abort - response already set"])
-    F --> G["4. HandlerAdapter.handle()\nresolves @RequestParam,\n@RequestBody, @PathVariable,\ninvokes controller method,\nreturns ModelAndView or null"]
+    F --> G["4. HandlerAdapter.handle()\nresolves @RequestParam,\n@RequestBody, @PathVariable,\ninvokes controller method,\n@ResponseBody: writes the body\nwith an HttpMessageConverter,\nreturns ModelAndView or null"]
     G --> H["5. postHandle()\nHandlerInterceptor,\nreverse order, only\nif no exception"]
     H --> I{"ModelAndView\nhas view name?"}
     I -->|"yes"| J["6. Render a view\nViewResolver"]
-    I -->|"no, @ResponseBody"| K["6. Write the body\nHttpMessageConverter"]
     J --> L["7. afterCompletion()\nHandlerInterceptor,\nalways, reverse order"]
-    K --> L
+    I -->|"no, @ResponseBody:\nbody is already written"| L
     L --> M(["HTTP Response"])
 
     class A,M io
@@ -93,11 +92,11 @@ flowchart TD
     class C base
     class D,E,F,G,H,L train
     class I mathOp
-    class J,K mathOp
+    class J mathOp
     class Z lossN
 ```
 
-The pipeline runs every request through handler mapping, interceptor pre/post hooks, and either view resolution or message-converter serialization before a response is written.
+The pipeline runs every request through handler mapping and interceptor pre/post hooks. A message converter writes a `@ResponseBody` inside step 4, before `postHandle()`; a view is rendered after it.
 
 ```mermaid
 flowchart TD
@@ -320,7 +319,8 @@ what exhausts a Tomcat pool.
 | `average_service_time` | Seconds a request occupies its thread, including blocked I/O waits |
 | `concurrent_requests` | Requests in flight at once — the number of threads actually consumed |
 | `threads_per_instance` | `server.tomcat.threads.max`, default `200` |
-| `acceptCount` | TCP backlog once all threads are busy, default `100`. Queue, not capacity |
+| `max-connections` | Connections Tomcat accepts at the same time, default `8192`. Beyond 200 busy threads their requests wait for a thread |
+| `acceptCount` | TCP backlog once `max-connections` is reached, default `100`. Queue, not capacity |
 
 **Walk one example.** Take the 20,000 req/sec gateway from the case study below, using
 its 35 ms p99 as a conservative upper bound on service time:
@@ -346,10 +346,11 @@ the fleet requirement went from 4 instances to 35. Thread-per-request capacity i
 inversely proportional to service time, which is the entire reason a single slow
 downstream dependency takes out a Spring MVC service.
 
-**What `acceptCount` does and does not buy you.** Once 200 threads are busy, the next
-100 connections sit in the TCP backlog and the 301st is refused. The backlog absorbs
-*bursts* — a momentary spike that drains within milliseconds — but it adds no
-throughput. If arrivals exceed `200 / service_time` on average, the queue fills at a
+**What `acceptCount` does and does not buy you.** Once 200 threads are busy, Tomcat still
+accepts connections, up to `max-connections` (8,192), and their requests wait for a thread.
+Only after that do 100 more connections sit in the TCP backlog, and the next one is refused
+or times out. Both queues absorb *bursts* — a momentary spike that drains within
+milliseconds — but they add no throughput. If arrivals exceed `200 / service_time` on average, the queue fills at a
 constant rate and every queued request adds latency before it adds a rejection. That is
 why raising `acceptCount` to hide an overload only converts connection refusals into
 timeouts.
@@ -373,14 +374,16 @@ in a typical service is the HikariCP pool (`maximum-pool-size`, default 10):
              ceiling = 200 / t                           ceiling = pool / t_db
 
   same 20,000 req/sec, 35 ms service time, of which 20 ms holds a DB connection:
-    platform:  200 / 0.035          =  5,714 req/sec per instance (thread-bound)
-    virtual:   10 connections / 0.020 =    500 req/sec per instance (pool-bound)
-               40 connections / 0.020 =  2,000 req/sec per instance
+    threads:   200 / 0.035            =  5,714 req/sec per instance (platform only)
+    pool:       10 connections / 0.020 =    500 req/sec per instance (both models)
+                40 connections / 0.020 =  2,000 req/sec per instance (both models)
 ```
 
-Turning virtual threads on with the default pool of 10 lowers the effective ceiling for
-a DB-heavy endpoint: 700 in-flight requests now queue on `getConnection()` and fail after
-HikariCP's `connection-timeout` (30 s default) instead of queueing in `acceptCount`. Size
+Turning virtual threads on does not raise the ceiling of this DB-heavy endpoint: the pool of
+10 is the limit in both models. What changes is where the excess waits. With platform threads
+at most 200 requests are inside the service and the rest wait for a thread. With virtual
+threads every arriving request queues on `getConnection()` and fails after
+HikariCP's `connection-timeout` (30 s default). Size
 the pool from the database side (`max_connections` divided by instances) and bound the
 in-flight work explicitly, for example a `Semaphore` around the downstream call or
 `spring.task.execution.simple.concurrency-limit` for `@Async`. Virtual threads remove the
@@ -521,7 +524,7 @@ Content negotiation determines the response format based on: (1) `Accept` header
 
 **Q: How does Spring MVC integrate with Tomcat's thread pool?**
 **Short:** With platform threads each request holds one of 200 Tomcat threads for its full duration, so the pool size caps concurrency.
-Spring Boot auto-configures an embedded Tomcat with a thread pool (default max 200 threads via `server.tomcat.threads.max`). Each HTTP request acquires a thread for its entire duration. Blocking database calls, external API calls, and file I/O occupy the thread while waiting. When all 200 threads are busy, new requests queue (Tomcat's `acceptCount`, default 100) or are rejected (connection refused). This is the fundamental scalability limit of the thread-per-request model. WebFlux on Reactor Netty uses `max(CPU cores, 4)` event-loop threads and handles thousands of concurrent I/O-bound requests. With `spring.threads.virtual.enabled=true` Tomcat runs one virtual thread per request instead, and the cap moves to the next bounded resource, usually the JDBC connection pool.
+Spring Boot auto-configures an embedded Tomcat with a thread pool (default max 200 threads via `server.tomcat.threads.max`). Each HTTP request acquires a thread for its entire duration. Blocking database calls, external API calls, and file I/O occupy the thread while waiting. When all 200 threads are busy, new requests wait for a thread on connections that Tomcat has already accepted (up to `max-connections`, default 8,192); beyond that the TCP backlog (`acceptCount`, default 100) fills and connections are refused. This is the fundamental scalability limit of the thread-per-request model. WebFlux on Reactor Netty uses `max(CPU cores, 4)` event-loop threads and handles thousands of concurrent I/O-bound requests. With `spring.threads.virtual.enabled=true` Tomcat runs one virtual thread per request instead, and the cap moves to the next bounded resource, usually the JDBC connection pool.
 
 **Q: What is the difference between @Controller and @RestController?**
 **Short:** @RestController is @Controller plus @ResponseBody, serializing every return value straight to the body.
@@ -537,7 +540,7 @@ Content negotiation is the process by which Spring MVC selects the response medi
 
 **Q: You enable `spring.threads.virtual.enabled=true` on a Spring MVC service and DB-heavy endpoints get slower under load. Why?**
 **Short:** Virtual threads remove Tomcat's 200-thread cap, so hundreds of requests now queue on a 10-connection HikariCP pool and time out there.
-Virtual threads remove the Tomcat thread cap but not the Little's Law limit. Every request still needs a JDBC connection, and HikariCP defaults to `maximum-pool-size=10`. With platform threads, at most 200 requests were inside the service and the rest waited in `acceptCount`; with virtual threads every arriving request gets a thread and blocks on `getConnection()`, so for a query holding a connection 20 ms the instance ceiling is 10 / 0.020 = 500 req/sec regardless of thread count, and requests beyond that wait up to `connection-timeout` (30 s) and fail. Fix by sizing the pool from the database side (`max_connections` / instances), bounding in-flight work with a `Semaphore` or concurrency limit before the pool, and watching `hikaricp.connections.pending`. Blocking in `synchronized` no longer pins a carrier since JDK 24 (JEP 491), but JNI and FFM downcalls still do.
+Virtual threads remove the Tomcat thread cap but not the Little's Law limit. Every request still needs a JDBC connection, and HikariCP defaults to `maximum-pool-size=10`. With platform threads, at most 200 requests were inside the service and the rest waited for a thread; with virtual threads every arriving request gets a thread and blocks on `getConnection()`, so for a query holding a connection 20 ms the instance ceiling is 10 / 0.020 = 500 req/sec regardless of thread count, and requests beyond that wait up to `connection-timeout` (30 s) and fail. Fix by sizing the pool from the database side (`max_connections` / instances), bounding in-flight work with a `Semaphore` or concurrency limit before the pool, and watching `hikaricp.connections.pending`. Blocking in `synchronized` no longer pins a carrier since JDK 24 (JEP 491), but JNI and FFM downcalls still do.
 
 ---
 
@@ -709,29 +712,26 @@ class ApiErrorAdvice {
 **Pitfall: HandlerMethodArgumentResolver order conflict.**
 
 ```java
-// BROKEN: custom resolver registered last — Spring's built-in resolvers
-// handle @RequestBody first, your custom resolver never fires
-@Configuration
-public class WebConfig implements WebMvcConfigurer {
+// BROKEN: this resolver claims ZoneId, but the built-in ServletRequestMethodArgumentResolver
+// supports ZoneId too and is asked first, so the custom one never runs
+public class TenantZoneResolver implements HandlerMethodArgumentResolver {
     @Override
-    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-        resolvers.add(new TenantContextResolver());  // added at end — too late!
+    public boolean supportsParameter(MethodParameter parameter) {
+        return parameter.getParameterType() == ZoneId.class;
     }
+    // resolveArgument returns the tenant's zone
 }
 
-// FIX: Spring iterates resolvers in order; custom resolvers added via
-// addArgumentResolvers are appended AFTER built-ins. Use
-// RequestMappingHandlerAdapter.setCustomArgumentResolvers() to prepend
-@Bean
-public RequestMappingHandlerAdapter requestMappingHandlerAdapter(
-        ApplicationContext ctx) {
-    RequestMappingHandlerAdapter adapter =
-        ctx.getBean(RequestMappingHandlerAdapter.class);
-    List<HandlerMethodArgumentResolver> resolvers = new ArrayList<>();
-    resolvers.add(new TenantContextResolver());     // prepend
-    resolvers.addAll(adapter.getArgumentResolvers());
-    adapter.setArgumentResolvers(resolvers);
-    return adapter;
+// FIX: resolvers from addArgumentResolvers run after the built-in ones for annotations and
+// known types, and before the catch-all ones. Claim a type or an annotation of your own.
+public record TenantZone(ZoneId zone) {}
+
+public class TenantZoneResolver implements HandlerMethodArgumentResolver {
+    @Override
+    public boolean supportsParameter(MethodParameter parameter) {
+        return parameter.getParameterType() == TenantZone.class;
+    }
+    // resolveArgument returns new TenantZone(...)
 }
 ```
 

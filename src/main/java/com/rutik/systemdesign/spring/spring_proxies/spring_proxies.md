@@ -44,8 +44,7 @@ Think of a proxy like a personal assistant standing in front of a celebrity. Whe
 - Creates a subclass of the target class using bytecode generation
 - Overrides non-final methods to add advice — since Spring Framework 6.0 that includes `protected` and package-visible methods, not just `public` ones
 - **Cannot proxy `final` classes or `final` methods**
-- **Cannot proxy classes with no default (no-arg) constructor** (unless Spring uses Objenesis to bypass this)
-- Spring 4+ includes Objenesis, so no-arg constructor restriction is mostly lifted
+- **Does not need a no-arg constructor**: plain CGLIB would, but Spring creates the proxy instance with Objenesis, which calls no constructor
 
 ### Proxy Selection Logic
 
@@ -123,7 +122,7 @@ sequenceDiagram
     activate Proxy
     Note over Proxy: MethodInterceptor.intercept()
     Proxy->>Proxy: before advice (transaction begin)
-    Proxy->>Target: super.doWork() / target.doWork()
+    Proxy->>Target: target.doWork()
     Target-->>Proxy: return result
     Proxy->>Proxy: after advice (transaction commit)
     Proxy-->>Client: return result
@@ -166,13 +165,19 @@ public class TransactionalInvocationHandler implements InvocationHandler {
     private final Object target;
     private final PlatformTransactionManager txManager;
 
+    TransactionalInvocationHandler(Object target, PlatformTransactionManager txManager) {
+        this.target = target;
+        this.txManager = txManager;
+    }
+
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         // Check if method has @Transactional
         if (method.isAnnotationPresent(Transactional.class)) {
             TransactionStatus status = txManager.getTransaction(new DefaultTransactionDefinition());
             try {
-                Object result = method.invoke(target, args);  // call real bean
+                // call the real bean; unlike method.invoke(), this throws the original exception
+                Object result = AopUtils.invokeJoinpointUsingReflection(target, method, args);
                 txManager.commit(status);
                 return result;
             } catch (Exception e) {
@@ -180,7 +185,7 @@ public class TransactionalInvocationHandler implements InvocationHandler {
                 throw e;
             }
         }
-        return method.invoke(target, args);  // no transaction
+        return AopUtils.invokeJoinpointUsingReflection(target, method, args);  // no transaction
     }
 }
 
@@ -198,13 +203,22 @@ MyService proxy = (MyService) Proxy.newProxyInstance(
 // CGLIB creates a subclass that overrides all non-final methods
 // Simplified MethodInterceptor
 public class TransactionalMethodInterceptor implements MethodInterceptor {
+    private final Object target;   // the real bean, with its fields injected
+    private final PlatformTransactionManager txManager;
+
+    TransactionalMethodInterceptor(Object target, PlatformTransactionManager txManager) {
+        this.target = target;
+        this.txManager = txManager;
+    }
+
     @Override
     public Object intercept(Object proxy, Method method, Object[] args,
                              MethodProxy methodProxy) throws Throwable {
-        // Similar to InvocationHandler but uses MethodProxy for super calls
-        TransactionStatus status = txManager.getTransaction(def);
+        // Like the InvocationHandler above, Spring calls the target bean. methodProxy.invokeSuper
+        // would run the method on the proxy object, whose own fields are null
+        TransactionStatus status = txManager.getTransaction(new DefaultTransactionDefinition());
         try {
-            Object result = methodProxy.invokeSuper(proxy, args);  // super.method()
+            Object result = methodProxy.invoke(target, args);  // target.method(), throws the original exception
             txManager.commit(status);
             return result;
         } catch (Exception e) {
@@ -581,7 +595,7 @@ When a `@Configuration` class (which is CGLIB-proxied in full mode) has a `@Bean
 **Q: What is `InfrastructureAdvisorAutoProxyCreator` and how does it differ from `AnnotationAwareAspectJAutoProxyCreator`?**
 **Short:** InfrastructureAdvisorAutoProxyCreator applies only Spring's built-in ROLE_INFRASTRUCTURE advisors, not user-defined @Aspect classes.
 
-Both are `BeanPostProcessor` implementations that create AOP proxies. `InfrastructureAdvisorAutoProxyCreator` only applies advisor beans with the `ROLE_INFRASTRUCTURE` role — internal Spring framework advisors (transaction advisor, async advisor, caching advisor). It is registered first and handles Spring's built-in AOP. `AnnotationAwareAspectJAutoProxyCreator` handles all advisors including user-defined `@Aspect` classes. It replaces `InfrastructureAdvisorAutoProxyCreator` when `@EnableAspectJAutoProxy` is present. Key implication: if both infrastructure advisors and user `@Aspect` classes apply to the same bean, they all go through `AnnotationAwareAspectJAutoProxyCreator`, and their relative order is controlled by `@Order` on the advisors.
+Both are `BeanPostProcessor` implementations that create AOP proxies. `InfrastructureAdvisorAutoProxyCreator` only applies advisor beans with the `ROLE_INFRASTRUCTURE` role — internal Spring framework advisors (transaction advisor, caching advisor). `AnnotationAwareAspectJAutoProxyCreator` handles all advisors including user-defined `@Aspect` classes. Both are registered under one bean name, so a context has only one of them: `@EnableTransactionManagement` or `@EnableCaching` alone gives the infrastructure one, and `@EnableAspectJAutoProxy` upgrades that definition to the AspectJ one. Key implication: if both infrastructure advisors and user `@Aspect` classes apply to the same bean, they all go through `AnnotationAwareAspectJAutoProxyCreator`, and their relative order is controlled by `@Order` on the advisors.
 
 **Q: How does `AopContext.currentProxy()` fix self-invocation, and what must you enable for it to work?**
 **Short:** AopContext.currentProxy() fixes self-invocation by fetching the current proxy from a ThreadLocal, requiring exposeProxy=true.
@@ -626,9 +640,9 @@ A CGLIB-proxied bean and a plain instance of the same class are never `equal()`,
 
 An order service (Spring Boot 4.2 / Java 25) annotates a read method with `@Cacheable` and a write method with `@Transactional`. Spring Boot creates a CGLIB proxy (subclass) for the bean. Scale and symptoms:
 
-- 22,000 read req/sec on `getOrder`, backed by a Redis cache (expected ~95% hit rate)
-- The team observed a near-0% cache hit rate and missing transactions, despite correct annotations
-- Root cause: an internal method calling `this.getOrder(id)` — a self-invocation that bypasses the proxy, so neither `@Cacheable` nor `@Transactional` advice runs
+- 22,000 order reads/sec, all through the list method `getOrders`, backed by a Redis cache (expected ~95% hit rate)
+- The team observed a near-0% cache hit rate and, in an import method that calls the write method on `this`, missing transactions, despite correct annotations
+- Root cause: internal calls on `this`, `this.getOrder(id)` and the write method in the import, are self-invocations that bypass the proxy, so neither `@Cacheable` nor `@Transactional` advice runs
 
 Understanding the proxy mechanics (CGLIB vs JDK, `proxyTargetClass`, `final`, self-invocation) is what resolves this.
 
@@ -641,12 +655,13 @@ sequenceDiagram
     participant Target as OrderService (real target)
 
     Caller->>Proxy: getOrder(id)
-    Proxy->>Target: applies @Transactional, @Cacheable
-    Target-->>Proxy: result
+    Proxy->>Proxy: @Cacheable: look in the cache
+    Proxy->>Target: getOrder(id), only on a cache miss
+    Target-->>Proxy: result, stored in the cache
     Proxy-->>Caller: result
 
     Note over Target: self-invocation: this.getOrder(id)
-    Target--xProxy: never re-enters the proxy (no caching, no transaction)
+    Target--xProxy: never re-enters the proxy (no caching)
 ```
 
 Proxy class hierarchy: CGLIB makes `OrderService$$SpringCGLIB` a *subclass* of `OrderService` (the Boot default); a JDK proxy instead only `implements OrderApi`, so only interface methods are visible to callers.
@@ -666,7 +681,7 @@ public class OrderService {
 
     public List<Order> getOrders(List<Long> ids) {
         return ids.stream()
-                  .map(this::getOrder)               // BROKEN: self-invocation, no cache, no tx
+                  .map(this::getOrder)               // BROKEN: self-invocation, no cache
                   .toList();
     }
 }
@@ -716,6 +731,8 @@ public class OrderService {
 }
 ```
 
+The import method gets the same change: its write method moves to a separate bean.
+
 ### Metrics
 
 | Metric | Before (self-invocation) | After (fix) |
@@ -727,14 +744,14 @@ public class OrderService {
 
 **What it means.** "A silently-bypassed proxy does not degrade the cache — it deletes it. Every one of the 22,000 reads per second that should have been absorbed by Redis arrived at the database instead, and the fix is worth exactly the hit rate you were supposed to have."
 
-The numbers in this table are not independent measurements; three of them follow arithmetically from the hit rate. Being able to derive them is how you recognize a proxy-bypass from a dashboard alone.
+The numbers in this table are not independent measurements; the database row follows arithmetically from the hit rate. Being able to derive them is how you recognize a proxy-bypass from a dashboard alone.
 
 | Symbol | What it is |
 |--------|------------|
 | `R` | Total read rate on `getOrder` — **22,000 req/sec** |
 | `H` | Cache hit ratio. **~0%** while self-invoked, **95%** once routed through the proxy |
 | `R x (1 - H)` | Reads that reach the database — the row that changed by 20x |
-| p99 | Tail latency, dominated by whichever store actually serves the request |
+| p99 | Tail latency of a whole `getOrders` call, which reads many orders. Measured, not derived from `H` |
 
 **Walk one example.** Derive the DB-load row from the hit-rate row:
 
@@ -747,16 +764,11 @@ The numbers in this table are not independent measurements; three of them follow
   Load removed from the database:
     22,000 - 1,100 = 20,900 reads/sec eliminated
     22,000 / 1,100 = 20x reduction
-
-  Effective read latency, using the p99 figures as the two service times:
-    broken: 1.00 x 480 ms                    = 480.0 ms
-    fixed : 0.95 x ~1 ms + 0.05 x 480 ms     =  24.9 ms  (table reports 18 ms
-            -- the real cache path is faster than the DB p99 used here)
 ```
 
 The `1,100` in the table is not a separate measurement — it is `22,000 x 0.05`. When a service's DB read rate equals its total request rate despite a `@Cacheable` annotation being present, the hit rate is zero, and a zero hit rate on a correctly-annotated method means the annotation is not running at all.
 
-**Why the failure is silent.** A misconfigured cache logs errors; a bypassed proxy logs nothing, because from the JVM's perspective `this.getOrder(id)` is a perfectly ordinary method call that happens to skip the wrapper. Nothing throws, nothing warns, and the method returns correct data — just slowly, and without a transaction. The only signal is this arithmetic: 22,000 reads in, 22,000 reads out, hit rate zero.
+**Why the failure is silent.** A misconfigured cache logs errors; a bypassed proxy logs nothing, because from the JVM's perspective `this.getOrder(id)` is a perfectly ordinary method call that happens to skip the wrapper. Nothing throws, nothing warns, and the method returns correct data, just slowly. The only signal is this arithmetic: 22,000 reads in, 22,000 reads out, hit rate zero.
 
 ### Common Pitfalls
 
@@ -797,7 +809,8 @@ OrderApi api = context.getBean(OrderApi.class);   // program to the interface
 **Pitfall 3 — a proxy stored in HTTP session fails cluster replication.**
 
 ```java
-// BROKEN: CGLIB proxy isn't Serializable -> NotSerializableException on session replication
+// BROKEN: OrderService is not Serializable, so its proxy cannot be written
+// -> NotSerializableException on session replication
 session.setAttribute("orderService", orderService);   // storing a Spring bean/proxy
 ```
 
@@ -818,7 +831,7 @@ session.setAttribute("orderId", order.getId());        // plain data, replicates
 
 **How does `AopContext.currentProxy()` fix self-invocation, and what is its downside?** With `exposeProxy=true`, Spring places the current proxy in a `ThreadLocal`; calling a method on that reference re-enters the proxy so advice applies. The downside is that it couples business code to Spring's AOP infrastructure and is easy to misuse, so extracting the advised method into a separate bean is usually the cleaner fix.
 
-**Why must you avoid storing Spring proxies in serializable state like the HTTP session?** CGLIB proxies (and most beans) are not `Serializable`, so a clustered/replicated session serialization attempt throws `NotSerializableException`. Sessions should hold only plain, serializable data (IDs, value objects); behavior should be obtained from the container per request, not persisted.
+**Why must you avoid storing Spring proxies in serializable state like the HTTP session?** A proxy can be serialized only when its target and its advice can, and most service beans are not `Serializable`, so a clustered/replicated session serialization attempt throws `NotSerializableException`. Sessions should hold only plain, serializable data (IDs, value objects); behavior should be obtained from the container per request, not persisted.
 
 ---
 

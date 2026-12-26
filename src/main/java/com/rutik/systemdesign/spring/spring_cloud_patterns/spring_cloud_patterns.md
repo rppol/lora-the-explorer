@@ -220,8 +220,8 @@ stateDiagram-v2
 
     CLOSED --> OPEN: failure rate >= 50%\n(10-call sliding window)
     OPEN --> HALF_OPEN: wait duration elapses\n(60 s)
-    HALF_OPEN --> CLOSED: success rate >= threshold\n(5 test calls pass)
-    HALF_OPEN --> OPEN: test call fails
+    HALF_OPEN --> CLOSED: failure rate < 50%\n(up to 2 of 5 test calls fail)
+    HALF_OPEN --> OPEN: failure rate >= 50%\n(3 or more of 5 test calls fail)
 
     note right of CLOSED
         Requests proceed; failures
@@ -308,6 +308,7 @@ spring.cloud.gateway.server.webflux:
       uri: lb://order-service           # lb:// triggers LoadBalancer resolution
       predicates:
         - Path=/api/orders/**
+        - Weight=canary-group, 90       # both routes need a weight in the same group
       filters:
         - StripPrefix=1                 # /api/orders/123 -> /orders/123
         - AddRequestHeader=X-Gateway-Source, spring-cloud-gateway
@@ -1321,15 +1322,15 @@ spring.cloud.gateway.server.webflux:
       predicates:
         - Path=/api/inventory/**
       filters:
-        - name: CircuitBreaker
-          args:
-            name: inventoryCircuitBreaker
-            fallbackUri: forward:/fallback/inventory
         - name: RequestRateLimiter
           args:
             redis-rate-limiter.replenishRate: 500    # tokens/sec
             redis-rate-limiter.burstCapacity: 1000
             key-resolver: "#{@userKeyResolver}"
+        - name: CircuitBreaker
+          args:
+            name: inventoryCircuitBreaker
+            fallbackUri: forward:/fallback/inventory
         - name: Retry
           args:
             retries: 3                       # RETRIES, not attempts: up to 4 calls total
@@ -1417,7 +1418,7 @@ public interface InventoryClient {
     InventoryResponse getStock(@PathVariable String sku);
     // Nothing caps the wait, so a hung inventory service parks the caller until the
     // socket dies. By Little's Law, 1,667 RPS x a 12 s wait = ~20,000 requests in
-    // flight -> thread pool exhaustion -> the entire gateway goes unresponsive.
+    // flight -> the thread pool of this calling service is exhausted -> all its endpoints hang.
 }
 
 // FIX: Resilience4j CB + explicit Feign timeouts
@@ -1483,7 +1484,7 @@ public class InventoryServiceApplication {
 | Cascading failure duration | 22 min | 0 (circuit opens in ~10s) |
 | Gateway p99 latency | 4,200ms (timeout accumulation) | 67ms |
 | Error rate during inventory degradation | 100% (full outage) | 8% (fallback served) |
-| RPS capacity | 800 (thread exhaustion) | 1,800 |
+| RPS capacity | 800 (thread pools of the calling services exhausted) | 1,800 |
 | CB false positive rate | N/A | 0.2% (10s cooldown) |
 
 **Interview discussion points:**

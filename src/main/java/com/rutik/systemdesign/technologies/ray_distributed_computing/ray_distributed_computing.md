@@ -137,9 +137,9 @@ reference to the object becomes an `OwnerDiedError`, whatever copies still exist
 3. **Logical resources, hard requirements.** Resources (`CPU`, `GPU`, `memory`, custom) are numbers
    you declare, not measurements of the machine. A task asking for `{"GPU": 1}` is *infeasible* on
    a CPU-only node and waits (or triggers the autoscaler) rather than running there.
-4. **Locality before balance.** The `DEFAULT` scheduling strategy sorts nodes to favour ones that
-   already hold the task's large arguments, then low utilization, then picks randomly from the top k
-   (section 6.4).
+4. **Locality before balance.** Ray first tries the node that already holds most bytes of the
+   task's large arguments. Only when that node is not available, or no argument is large, does the
+   `DEFAULT` strategy score nodes by utilization and pick randomly from the top k (section 6.4).
 5. **The head node is a single point of failure until you pay for GCS fault tolerance.** The GCS is
    in memory by default; if it fails, "the entire Ray cluster fails".
 6. **Libraries are Ray programs.** Ray Serve's controller, proxies and replicas are actors; Ray
@@ -195,7 +195,7 @@ id". Anything the old node owned is gone.
 
 | Strategy | Meaning | Pitfall |
 |---|---|---|
-| `"DEFAULT"` | Hybrid locality and load score, random among top k | Tasks pile onto the node holding the data |
+| `"DEFAULT"` | Locality first for tasks with large arguments, then a utilization score, random among top k | Tasks pile onto the node holding the data |
 | `"SPREAD"` | Best-effort spread across nodes | Gives up locality |
 | `PlacementGroupSchedulingStrategy` | Run inside reserved bundles | The reservation holds resources even when idle |
 | `NodeAffinitySchedulingStrategy` | Pin to a node id (`soft=True` allows fallback) | Low level; cannot use an autoscaling cluster well |
@@ -470,7 +470,9 @@ then choose among them with the strategy. Defaults, from the scheduling overview
 | Locality | on for tasks, ignored for actors and when a strategy is set |
 | Gang placement | none unless you create a placement group |
 
-`DEFAULT` scores each node by logical utilization: below `RAY_scheduler_spread_threshold` (0.5) the
+For a task with large arguments, locality comes before the strategy: Ray tries the node with the
+most argument bytes, regardless of its utilization, and uses the scores only when that node is not
+available. `DEFAULT` scores each node by logical utilization: below `RAY_scheduler_spread_threshold` (0.5) the
 score is 0 (all lightly loaded nodes are equal), otherwise the score is the utilization itself. Ray
 picks randomly among the **top k** lowest scores, where `k = max(nodes * RAY_scheduler_top_k_fraction, RAY_scheduler_top_k_absolute)`
 with defaults 0.2 and 1. On a 50-node cluster that is `k = max(50 * 0.2, 1) = 10`.
@@ -625,7 +627,7 @@ every Ray container. Clients then export `RAY_AUTH_MODE=token` and `RAY_AUTH_TOK
 Secret before `ray job submit`; without them the call returns `401 Unauthorized: Missing
 authentication token`.
 
-### 6.10 KubeRay: the three CRDs, autoscaling, GCS FT
+### 6.10 KubeRay: the four CRDs, autoscaling, GCS FT
 
 **`RayCluster`** is the base resource: a head Pod and worker groups. **`RayJob`** creates a
 `RayCluster` and a submitter, and can delete the cluster when the job ends. **`RayService`** manages a
@@ -915,7 +917,8 @@ drop references when done, process results with `ray.wait` in a bounded window.
 driver (or an actor that gets restarted); when it dies, every consumer gets `OwnerDiedError` even
 though replicas of the data survive. FIX: keep ownership in a process whose lifetime matches the
 data (a detached actor, or the long-lived job driver), and stage durable results in external
-storage; `ray.put` objects are never recoverable.
+storage. While the owner lives, Ray can fetch a lost `ray.put` object from another copy, but it
+cannot rebuild one after the last copy is gone.
 
 **5. Stateful actor with default restarts.** BROKEN: `max_restarts=0` (default) means a crashed actor
 stays dead and callers see `RayActorError`; setting only `max_restarts` revives it with an empty
@@ -1019,7 +1022,7 @@ Submission with `.remote()` returns instantly; the parallelism comes from having
 Ownership is the design: the owner tracks references and locations, so when it dies the remaining copies are unreachable by reference and Ray cleans them up to avoid a leak. Lineage reconstruction only rebuilds lost values and needs a living owner. The practical rule is to give long-lived data a long-lived owner, such as a detached actor or the main job driver, and to write results that must outlive the job to external storage rather than relying on `ray.put`.
 
 **Q: A node dies and takes object copies with it. Which objects does Ray rebuild and which are gone for good?**
-**Short:** Ray rebuilds task-created objects by lineage reconstruction, but never `ray.put` objects, never objects whose owner died, and only within retry limits.
+**Short:** Ray rebuilds task-created objects by lineage reconstruction, but it cannot re-create `ray.put` objects or objects whose owner died, and only within retry limits.
 Recovery order is another copy first, then re-execution of the creating task, recursively for its arguments. Limits from the docs: objects must come from tasks, task results are assumed deterministic and idempotent, a non-actor task re-runs up to `max_retries` (default 3), actor-task results are reconstructable only with a non-zero `max_task_retries`, and lineage is capped by `RAY_max_lineage_bytes` (1 GB default). Past a limit the error is `ObjectReconstructionFailedError`; with reconstruction disabled it is `ObjectLostError`.
 
 **Q: An actor crashed and was restarted by `max_restarts`, but its counters are back to zero and one method ran twice. Is that a bug?**
@@ -1043,7 +1046,7 @@ A 2 TB node gets 200 GB, not 600 GB. Pinned objects (live refs) still count, so 
 Tasks default to 1 CPU. The asymmetry exists so that placing an actor respects capacity but an idle actor does not starve work. A node started with `num_cpus=0` runs neither tasks nor actors by default, which is why KubeRay samples set it on the head. An actor declared with `num_cpus=0` and nothing else is placed at random without considering utilization, so such actors are effectively spread.
 
 **Q: Why do all my tasks pile onto the node that holds the big dataset?**
-**Short:** The `DEFAULT` strategy puts locality first, preferring nodes that already hold a task's large arguments, then balances by utilization among the top k.
+**Short:** The `DEFAULT` strategy puts locality first, preferring the node that already holds a task's large arguments, and balances by utilization only when that node is not available.
 Below a utilization of 0.5 (`RAY_scheduler_spread_threshold`) nodes score equally, and Ray picks randomly from the top `k = max(nodes * 0.2, 1)`. Locality is on only for tasks and is ignored when you set a strategy. To spread CPU-heavy work, set `scheduling_strategy="SPREAD"`, or let Ray Data (which manages its own placement) do the distribution.
 
 **Q: How do placement groups behave, and what are the traps?**

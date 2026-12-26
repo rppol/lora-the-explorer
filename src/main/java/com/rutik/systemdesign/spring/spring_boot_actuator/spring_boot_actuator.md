@@ -249,15 +249,15 @@ public class OrderService {
 
     public Order placeOrder(OrderRequest request) {
         activeOrders.incrementAndGet();
-        return orderTimer.record(() -> {
-            Order order = processOrder(request);
-            orderCounter.increment();
-            return order;
-        });
-    }
-
-    private void completeOrder(Order order) {
-        activeOrders.decrementAndGet();
+        try {
+            return orderTimer.record(() -> {
+                Order order = processOrder(request);
+                orderCounter.increment();
+                return order;
+            });
+        } finally {
+            activeOrders.decrementAndGet();   // also after an exception, or the gauge only rises
+        }
     }
 }
 ```
@@ -338,7 +338,8 @@ public class SecurityConfig {
         http
             .authorizeHttpRequests(auth -> auth
                 // Public health/info for load balancer
-                .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                // ** also covers /actuator/health/liveness and /readiness for the kubelet
+                .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                 // Require ACTUATOR_ADMIN role for sensitive endpoints
                 .requestMatchers("/actuator/**").hasRole("ACTUATOR_ADMIN")
                 // All other requests require authentication
@@ -532,7 +533,8 @@ Timer.builder("http.requests")
 
 // FIXED: use low-cardinality tags only
 Timer.builder("http.requests")
-    .tag("uri", request.getRequestURI())       // limited set of endpoints
+    // route template such as /orders/{id}; getRequestURI() would hold the real id
+    .tag("uri", String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE)))
     .tag("method", request.getMethod())         // GET/POST/PUT/DELETE
     .tag("status", String.valueOf(status))      // 200/400/500
     .register(registry);
@@ -563,7 +565,7 @@ Timer.builder("http.requests")
 **Q: What is the difference between liveness and readiness probes in Spring Boot Actuator?**
 **Short:** A failing liveness probe gets the pod restarted; a failing readiness probe only pulls it from the load balancer.
 
-Liveness probe (`/actuator/health/liveness`) indicates whether the application is in a broken state that requires a restart. If liveness fails, Kubernetes kills and restarts the pod. Readiness probe (`/actuator/health/readiness`) indicates whether the application is ready to receive traffic. If readiness fails, Kubernetes removes the pod from the load balancer but does not restart it — it waits for readiness to recover. Liveness should only fail for truly unrecoverable states (deadlock, corrupted state). Readiness should fail during startup (before all beans are ready) and when dependent services are unavailable.
+Liveness probe (`/actuator/health/liveness`) indicates whether the application is in a broken state that requires a restart. If liveness fails, Kubernetes kills and restarts the pod. Readiness probe (`/actuator/health/readiness`) indicates whether the application is ready to receive traffic. If readiness fails, Kubernetes removes the pod from the load balancer but does not restart it — it waits for readiness to recover. Liveness should only fail for truly unrecoverable states (deadlock, corrupted state). Readiness should fail during startup (before all beans are ready) and when something that every request needs is unavailable. A dependency that all pods share takes every pod out of rotation at once, so add one to the group on purpose or leave it out.
 
 **Q: What is Micrometer and how does it relate to Spring Boot Actuator?**
 **Short:** Micrometer is the vendor-neutral metrics API that Actuator auto-configures a `MeterRegistry` for, exposing it via `/actuator/metrics`.
@@ -725,7 +727,7 @@ Fleet-level numbers mean nothing to a single pod. The two derived figures below 
     240 x 40 pods           = 9,600 scrapes per hour fleet-wide
 ```
 
-The 75-concurrent-requests figure is the one that matters. It is why `hikaricp.connections.pending` is called out later as the first signal of trouble: at a default pool of 10 connections against 75 in-flight requests, 65 of them are waiting on the pool, and the p99 you measure is queue time rather than query time.
+The 75-concurrent-requests figure is the one that matters. It is why `hikaricp.connections.pending` is called out later as the first signal of trouble: at a default pool of 10 connections, 75 in-flight requests that each hold one for their whole life would leave 65 waiting on the pool, and the p99 you measure is queue time rather than query time.
 
 **Why the 15-second scrape interval bounds your alerting.** Prometheus cannot detect anything faster than it samples. A p99 breach that lasts 10 seconds may be entirely invisible; an alert configured `for: 1m` needs four consecutive scrapes to fire, so the floor on detection latency is roughly 60-75 seconds regardless of how the rule is written. Tightening the scrape to 5 s triples the sample volume for the same fleet — 720 scrapes per pod per hour — which is the real cost of faster detection.
 
@@ -748,7 +750,7 @@ flowchart TD
     K8s -->|"GET /actuator/health/liveness"| Act
 
     subgraph Pod["Payment Pod"]
-        Act["Actuator\nhealth group readiness = db, gateway\n/prometheus, custom @Endpoint"]
+        Act["Actuator\nhealth group readiness = db\nhealth group dependencies = gateway\n/prometheus, custom @Endpoint"]
     end
 
     Act --> GW["PaymentGateway HealthIndicator"]
@@ -766,7 +768,7 @@ flowchart TD
 
 ### Implementation
 
-A custom `HealthIndicator` reports downstream gateway health into the readiness group, so a pod with a dead gateway is pulled from the load balancer instead of failing live requests.
+A custom `HealthIndicator` reports downstream gateway health into its own `dependencies` group. It stays out of readiness, because all 40 pods share the gateway: one gateway outage would pull every pod from the load balancer at once. The circuit breaker fails the charge calls fast instead, and an alert on its state tells the team.
 
 ```java
 @Component("gateway")
@@ -837,13 +839,14 @@ public class CircuitBreakerEndpoint {
 # Expose only what is needed; never wildcard in production
 management.endpoints.web.exposure.include=health,info,prometheus,circuitbreakers
 management.endpoint.health.probes.enabled=true
-management.endpoint.health.group.readiness.include=readinessState,db,gateway
+management.endpoint.health.group.readiness.include=readinessState,db
+management.endpoint.health.group.dependencies.include=gateway
 management.endpoint.health.show-details=when_authorized
 management.endpoint.health.show-components=when_authorized
 
 # Without this, the aggregator FILTERS OUT the custom DEGRADED status entirely
 # and a degraded gateway aggregates as UP. Unmapped statuses answer 200, so
-# DEGRADED keeps the pod in rotation while staying visible in the payload.
+# DEGRADED does not look like an outage while staying visible in the payload.
 # Do NOT add status.http-mapping entries here: any entry REPLACES the default
 # map wholesale, and DOWN silently stops answering 503.
 management.endpoint.health.status.order=DOWN,OUT_OF_SERVICE,DEGRADED,UP,UNKNOWN
@@ -868,7 +871,7 @@ livenessProbe:
 | Metric | Before | After |
 |--------|--------|-------|
 | 503s per rolling deploy | ~5% of traffic, 30s | 0 |
-| Mean time to detect gateway outage | 8 min (user reports) | 20 s (readiness flip) |
+| Mean time to detect gateway outage | 8 min (user reports) | 75 s (alert on the open circuit breaker) |
 | Exposed actuator endpoints | all (`*`) | 4 explicit |
 | Secrets leaked via `env` | yes | none (endpoint not exposed) |
 | Grafana p99 metric gaps | frequent | none |
@@ -878,8 +881,10 @@ livenessProbe:
 **Pitfall 1 — exposing all endpoints leaks secrets via `env`.**
 
 ```properties
-# BROKEN: /actuator/env dumps every property, including spring.datasource.password
+# BROKEN: /actuator/env lists every property, and show-values=always prints the real values,
+# spring.datasource.password included (the default prints ******)
 management.endpoints.web.exposure.include=*
+management.endpoint.env.show-values=always
 ```
 
 ```properties
@@ -914,9 +919,9 @@ scrape_interval: 15s          # then use rate(payments_total[1m]) in Grafana/ale
 
 ### Interview Discussion Points
 
-**What is the difference between liveness and readiness probes, and how does Actuator support them?** Liveness answers "is the JVM healthy enough to keep running" — failing it restarts the pod; readiness answers "can it serve traffic right now" — failing it removes the pod from the Service endpoints without a restart. Actuator exposes `/actuator/health/liveness` and `/actuator/health/readiness` as health groups, and you compose business checks (db, caches, downstream gateway) into the readiness group so a not-yet-warm pod stays out of rotation.
+**What is the difference between liveness and readiness probes, and how does Actuator support them?** Liveness answers "is the JVM healthy enough to keep running" — failing it restarts the pod; readiness answers "can it serve traffic right now" — failing it removes the pod from the Service endpoints without a restart. Actuator exposes `/actuator/health/liveness` and `/actuator/health/readiness` as health groups, and you compose only checks that the pod cannot work without (warm caches, or the database when no request can succeed without it) into the readiness group, so a not-yet-warm pod stays out of rotation. A shared database in that group takes every pod out of rotation when it fails, so include it on purpose or leave it out.
 
-**How do you keep a transient downstream outage from restarting pods?** Put the downstream check in the readiness group, not liveness. A failing gateway makes the readiness group aggregate DOWN, so `/actuator/health/readiness` answers 503 and Kubernetes stops routing traffic while leaving the pod running; when the gateway recovers the pod rejoins automatically. Tying it to liveness instead would restart healthy pods on every blip, amplifying the outage.
+**How do you keep a transient downstream outage from restarting pods?** Never put the downstream check in the liveness group: that would restart healthy pods on every blip, amplifying the outage. Readiness is safer, because Kubernetes only stops routing traffic and the pod rejoins when the dependency recovers. But when every pod shares the dependency, readiness takes all of them out at once, so keep such a check in a separate health group, let a circuit breaker fail the calls fast, and alert on its state.
 
 **Why is `show-details=when_authorized` the right default?** The health endpoint's component details can include JDBC URLs, validation queries, disk paths, and downstream addresses. `when_authorized` returns only `{"status":"UP"}` to anonymous probes (enough for Kubernetes) while exposing the diagnostic detail to authenticated operators, closing an information-disclosure hole without losing observability.
 

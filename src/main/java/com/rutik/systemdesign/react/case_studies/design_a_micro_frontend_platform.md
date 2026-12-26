@@ -87,12 +87,12 @@ A utilisation above 1.0 is not a slow queue, it is an unbounded one: through the
 | Probability a batch of 5 fails | 1 - 0.88^5 | **47%** |
 | Bisection runs to find the culprit | log2(5), rounded up | 3 |
 | Bisection cost per failed batch | 3 x 22 min | 66 min |
-| Effective throughput after bisection | 13.6 x (1 - 0.47 x 0.55) | **7.4 PRs/h** |
-| Utilisation | 5.6 / 7.4 | 0.76 |
-| Mean queue wait, M/M/1 at that utilisation | 1 / (7.4 - 5.6) | **33 min** |
-| The same on a 20%-worse day, arrivals at 6.7/h | 1 / (7.4 - 6.7) | **86 min** |
+| Mean time per batch, bisection included | 22 min + 0.47 x 66 min | 53 min |
+| Effective throughput after bisection | 5 x 60 / 53.2 | **5.64 PRs/h** |
+| Utilisation | 5.6 / 5.64 | **0.99, no headroom** |
+| The same on a 20%-worse day, arrivals at 6.7/h | 6.7 / 5.64 | **1.19, the backlog grows by one PR an hour** |
 
-**The cliff is the finding, not the mean.** A 20% traffic increase on the merge queue quadruples the wait, which is why teams experience release pain as sudden rather than gradual. Add a once-daily release train with a 45-minute freeze and smoke window, and merge-to-production lead time lands at a measured 6.4 hours for a 22-minute build.
+**The cliff is the finding, not the mean.** Batching only brings the queue back to its limit, and a 20% traffic increase pushes it past the limit again, which is why teams experience release pain as sudden rather than gradual. Add a once-daily release train with a 45-minute freeze and smoke window, and merge-to-production lead time lands at a measured 6.4 hours for a 22-minute build.
 
 The rollback term is the one that produces cross-team resentment:
 
@@ -152,7 +152,7 @@ The rising line is monolith coordination; the flat one is the platform. **They c
 
 | Item | gzip | Notes |
 |------|------|-------|
-| Shell: router, layout, auth, boundaries, federation runtime | 34 KB | one copy, always |
+| Shell: router, layout, auth, boundaries | 34 KB | one copy, always |
 | React 19.2 + React DOM, shared singleton | 57 KB | one copy, always |
 | Design system components + tokens, shared singleton | 38 KB | one copy, always |
 | Module Federation runtime | 8 KB | one copy, always |
@@ -554,7 +554,7 @@ quadrantChart
     quadrant-4 "Isolation bought with UX"
     "Monolith": [0.08, 0.96]
     "Module Federation": [0.30, 0.88]
-    "Next.js Multi-Zones": [0.66, 0.54]
+    "Next.js Multi-Zones": [0.66, 0.46]
     "Iframes": [0.96, 0.14]
 ```
 
@@ -610,7 +610,7 @@ quadrantChart
 | Remote load timeout | 4 s | 3x headroom over p99 chunk load of 1.4 s | a hanging request holds a spinner forever |
 | Breaker threshold | 5 failures in 60 s | stops re-asking a dead remote | every route change costs 4 s of timeout |
 | Breaker open duration | 120 s | one probe per recovery attempt | a thundering retry herd at recovery |
-| Contract support range | 3 versions | 28 deploys of overlap at 4/day | a 7-day tab meets a shell that rejects it |
+| Contract support range | 3 versions | two contract changes within the 28 deploys of a 7-day tab (4/day) | a 7-day tab meets a shell that rejects it |
 | Build retention | 90 days | 12x the p99.9 tab lifetime of 7 days | an old tab loads a 404 and blanks |
 | Manifest cache | max-age 0, SWR 30 s | a deploy is visible within 30 s | either a stale remote or an RTT per navigation |
 | Chunk cache | immutable, 1 year | zero revalidation on a warm cache | 24 deploys a day of needless revalidation |

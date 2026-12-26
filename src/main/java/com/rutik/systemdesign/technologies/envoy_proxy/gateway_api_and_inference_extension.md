@@ -69,9 +69,9 @@ that means for a manifest you copy from an older tutorial.
 
 ## 2. Intuition
 
-> **One-line model:** Gateway API decides which **Service** gets a request; the Inference
-> Extension decides which **Pod inside that Service** gets it, using signals only the model
-> server itself can see.
+> **One-line model:** Gateway API decides which **backend** gets a request, a `Service` or an
+> `InferencePool`; the Inference Extension decides which **Pod inside that `InferencePool`**
+> gets it, using signals only the model server itself can see.
 
 Ordinary Kubernetes load balancing — a `Service`, `kube-proxy` or an Envoy cluster's
 least-request policy — treats every backend Pod as interchangeable and every request as one
@@ -321,7 +321,7 @@ one contract on top of that generic mechanism:
   **`envoy.lb.subset_hint`** → `x-gateway-destination-endpoint-subset` in the request's filter
   metadata; the EPP then must pick only from that subset.
 - **No ready endpoint → HTTP 503.** **A request the EPP decides to shed under load → HTTP
-  429** — this is the flow-control path (§6.5), not an error in the picker itself.
+  429** — this is the saturation path (§6.5), not an error in the picker itself.
 
 This is the entire mechanism. Nothing about it is Envoy-specific beyond the transport being
 `ext_proc`, which is exactly why 25+ Gateway API implementations can support it without
@@ -613,7 +613,7 @@ It is not a custom filter at all — the EPP is a generic `ext_proc` server, and
 
 **Q: What HTTP status does a client see when the EPP decides to shed its request under load, versus when there's simply no healthy endpoint?**
 **Short:** 429 for a shed (sheddable, negative-priority) request under saturation; 503 when no ready endpoint exists at all.
-A `503` means the EPP found no ready endpoint to route to (or, if a caller supplied a subset hint, no eligible endpoint inside that subset). A `429` means the EPP made a routing decision to *drop* the request — the flow-control path, reserved for requests carrying a negative priority (marked "sheddable") when the pool is saturated. Conflating the two miscategorizes an outage as backpressure or the reverse; alerting and retry logic should treat them differently; only the 429 case is expected, healthy behavior under load.
+A `503` means the EPP found no ready endpoint to route to (or, if a caller supplied a subset hint, no eligible endpoint inside that subset). A `429` means the EPP made a routing decision to *drop* the request — the saturation path, reserved for requests carrying a negative priority (marked "sheddable") when the pool is saturated. Conflating the two miscategorizes an outage as backpressure or the reverse; alerting and retry logic should treat them differently; only the 429 case is expected, healthy behavior under load.
 
 **Q: Is Gateway API's flow control (the Saturation Detector) enabled by default?**
 **Short:** No — by default a saturated pool immediately rejects sheddable requests with 429 rather than queueing them.
@@ -671,7 +671,7 @@ No — channel and type-version maturity are two separate axes. `BackendTLSPolic
 - **Alert on the EPP's own liveness and readiness, not on `InferencePool` cluster health** — the pool reports the model-server Pods, not the picker in front of them.
 - **Pin and track the CRD version each component actually depends on**, not just the version you intend to run — GIE's own conformance suite tracking one minor behind the Gateway API core (§10) is the kind of skew that only shows up when you check dependency manifests directly.
 - **Route developer authorship through `HTTPRoute`/`GRPCRoute`, and platform policy through the implementation's attached-policy CRDs** — do not let application teams author `BackendTrafficPolicy`-equivalent objects, and do not let the platform team own path-matching rules; the role split is the point.
-- **Start every new `InferencePool` without flow control enabled, prove the pool's steady-state behavior, then turn it on** if priority-based shedding is actually needed — it adds in-flight state to the EPP that a simple 429-on-saturation baseline doesn't carry.
+- **Start every new `InferencePool` without flow control enabled, prove the pool's steady-state behavior, then turn it on** if priority-based queueing is actually needed — it adds in-flight state to the EPP that a simple 429-on-saturation baseline doesn't carry.
 - **Treat any inference-extension tutorial's `apiVersion` lines as a first thing to verify, not to trust** — this page's own §6.7 documents a real, currently-published example that targets a superseded API.
 - **Prefer plain `HTTPRoute` and skip `InferencePool` until the workload actually has cache reuse or heterogeneity to exploit** (§9) — an unused scoring pipeline is pure added latency and a pure added failure mode.
 
@@ -700,7 +700,8 @@ is additive rather than a new control plane. They deploy:
 - The existing `HTTPRoute` is changed in one field: `backendRefs` now names the `InferencePool`
   instead of the `Service`. No client-visible change, no SDK change.
 - Flow control left **disabled** at rollout — the team wants to observe cache-aware routing's
-  effect before adding priority-based shedding on top of it.
+  effect before adding priority-based queueing on top of it. Requests with a negative
+  priority are still shed with `429` when the pool is saturated (§6.5).
 
 **Operational playbook.** Canary one pool (the smallest model family) for one week behind a
 feature-flagged `HTTPRoute` weight split (90% old `Service` backend, 10% new `InferencePool`),

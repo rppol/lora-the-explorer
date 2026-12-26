@@ -62,7 +62,7 @@ Every `any`, every `as`, every un-parsed `fetch` response is an unproven premise
 5. **`strict` is an umbrella over 9 flags**, and each may be re-enabled or disabled after it.
 6. **`target` is emitted syntax; `lib` is assumed APIs.** They default together and are
    independently overridable.
-7. **Type information flows only through `.d.ts` files.** A package with no declarations and no
+7. **The types of a compiled package come from its `.d.ts` files.** A package with no declarations and no
    `@types` entry is `any` at every call site.
 8. **Configuration layers via `extends`, and the merge is shallow** — a nested object such as
    `paths` is replaced wholesale, never merged key by key.
@@ -96,7 +96,7 @@ and `files` are absent, and picks up only `.ts`, `.tsx` and `.d.ts` — plus `.j
 ```
 
 Five groups, and knowing an option's group tells you what breaks when you change it:
-**language semantics** (`strict` and its 8 members, `exactOptionalPropertyTypes`), **syntax and
+**language semantics** (`strict` and its 9 members, `exactOptionalPropertyTypes`), **syntax and
 API surface** (`target`, `lib`), **module system** (`module`, `moduleResolution`,
 `verbatimModuleSyntax` — module 8's territory), **output** (`outDir`, `rootDir`, `declaration`,
 `sourceMap`, `noEmit`), and **checking scope and speed** (`skipLibCheck`, `types`, `allowJs`,
@@ -359,8 +359,8 @@ try { risky(); } catch (e) { console.log(e.message); }   // 'e' is of type 'unkn
 ```
 
 The migration order that works is the reverse of the table: land the six cheap flags in a day,
-then `noImplicitAny`, then `strictNullChecks` last and **per directory** via a nested
-`tsconfig.json` or project references
+then `noImplicitAny`, then `strictNullChecks` last, together with `strictPropertyInitialization`,
+which needs it, and **per directory** via a nested `tsconfig.json` or project references
 (`../typescript_in_large_codebases/typescript_in_large_codebases.md`). One `strict: true` commit
 on 100k lines produces 3,000-9,000 errors and gets reverted.
 
@@ -391,7 +391,7 @@ const p: Patch = { name: undefined };   // error unless declared `name?: string 
 `noUncheckedIndexedAccess` is the highest-value flag outside `strict` and the noisiest: it is
 honest about a real unsoundness (`arr[99]` is typed `T` and is `undefined`), adding 400+ errors
 per 10k array-heavy lines. `exactOptionalPropertyTypes` matters wherever absent and undefined
-differ at runtime — `in` checks, `Object.keys()`, `JSON.stringify`, and a partial update that
+differ at runtime — `in` checks, `Object.keys()`, a spread over defaults, and a partial update that
 would otherwise null a column.
 
 ### 6.5 `target` vs `lib`
@@ -428,7 +428,7 @@ export { User } from "./types";
 // Re-exporting a type when 'isolatedModules' is enabled requires using 'export type'. ts(1205)
 export type { User } from "./types";        // FIX
 
-const enum Level { Low }                    // also rejected under isolatedModules
+const enum Level { Low }                    // fine here, but reading one from a .d.ts is ts(2748)
 ```
 
 `declaration` is what makes a package consumable by another TypeScript project; without it,
@@ -518,7 +518,7 @@ unchanged packages — module 14's mechanism, and why `references` is not inheri
 | `noUncheckedIndexedAccess` | 400+ errors per 10k array-heavy lines | Closes the largest remaining unsoundness |
 | `skipLibCheck: true` | Dependency declaration bugs surface later | 15-30% faster checks, unblocked builds |
 | `declaration: true` | 5-15% longer build, `.d.ts` in output | The package is consumable by TypeScript |
-| `isolatedModules: true` | Bans `const enum` and untyped re-exports | Works with every single-file transpiler |
+| `isolatedModules: true` | Bans reading a `const enum` from a `.d.ts`, and untyped re-exports | Works with every single-file transpiler |
 
 | Approach to checking | Speed | Fidelity | Where it fits |
 |----------------------|-------|----------|---------------|
@@ -705,7 +705,7 @@ site. A package author should disable it in CI so the declarations they publish 
 before release.
 
 **Q: What does `isolatedModules` guarantee, and what does it forbid?**
-**Short:** It guarantees every file can be transpiled with no knowledge of any other file, which bans `const enum` and re-exporting a type without `export type`.
+**Short:** It guarantees every file can be transpiled with no knowledge of any other file, which bans reading a `const enum` from a `.d.ts` and re-exporting a type without `export type`.
 
 Single-file transpilers — esbuild, SWC, Babel, Bun, Node's type stripper — cannot know whether
 `export { User } from "./types"` names a type or a value, so they cannot decide whether to erase
@@ -804,8 +804,8 @@ is a 5-10% increase in emitted output size and no runtime cost at all, since
 3. **Run `tsc --noEmit` as its own required CI job.** Your bundler does not type-check.
 4. **Enable `noUncheckedIndexedAccess`, `noImplicitOverride` and
    `exactOptionalPropertyTypes` on new projects from commit one**, when the cost is zero.
-5. **Migrate to `strict` in reverse cost order** — the five cheap flags, then `noImplicitAny`,
-   then `strictNullChecks` per directory. Never in one commit.
+5. **Migrate to `strict` in reverse cost order** — the six cheap flags, then `noImplicitAny`,
+   then `strictNullChecks` and `strictPropertyInitialization` per directory. Never in one commit.
 6. **Set `isolatedModules` and `verbatimModuleSyntax`** in anything a single-file transpiler
    will touch, which is nearly everything.
 7. **Keep semantics in the base config and paths in the leaf** so a monorepo compiles one
@@ -886,8 +886,8 @@ checkJs: false` in one leaf project rather than the workspace root.
 **Outcome after one quarter.** Full type-check fell from 4m 50s to **31s** — the 7.0 Go compiler
 accounts for most of it, and dropping `target: es5` removed the down-level transform entirely.
 The CI job lost its `continue-on-error` flag the day the last error cleared. The 612
-`noUncheckedIndexedAccess` errors contained 4 genuine crash sites, one the reconciliation path
-above, and `exactOptionalPropertyTypes` caught 23 places where a present-but-`undefined` field
+`noUncheckedIndexedAccess` errors contained 4 genuine crash sites, on top of the
+reconciliation path above, and `exactOptionalPropertyTypes` caught 23 places where a present-but-`undefined` field
 nulled a required column in a partial update. Bundle size fell 11%, all erased `es5` helpers.
 
 **The lesson.** A `tsconfig.json` is the only file in a repository that can make thousands of

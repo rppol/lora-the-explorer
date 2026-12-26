@@ -702,7 +702,7 @@ Request-Response (`Mono` in, `Mono` out), Request-Stream (`Mono` in, `Flux` out)
 **Q: What is metadata push and when do you use it?**
 **Short:** Metadata push sends a metadata-only frame with no payload and no response, used for control-plane signals.
 
-Metadata push sends a metadata-only frame with no data payload and no response, used for out-of-band signals like cache invalidation, a config change nudge, or a lease update. It bypasses normal routing to a business handler and is handled at the connection level. Use it for lightweight control-plane messages, not for carrying business data.
+Metadata push sends a metadata-only frame with no data payload and no response, used for out-of-band signals like cache invalidation or a config change nudge. It bypasses normal routing to a business handler and is handled at the connection level. Use it for lightweight control-plane messages, not for carrying business data.
 
 **Q: How does routing work in Spring RSocket if there are no URLs?**
 **Short:** Spring RSocket routes on a metadata string matched against @MessageMapping patterns, not a URL.
@@ -815,7 +815,7 @@ flowchart LR
     classDef mathOp fill:#d19a66,stroke:#e67e22,color:#1a1a1a,font-weight:bold
     classDef base   fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    feed(["Exchange feed<br/>multicast ticks"]) --> hub("Tick hub<br/>one hot Flux per symbol")
+    feed(["Exchange feed<br/>multicast ticks"]) --> hub("Tick hub<br/>one hot Flux per symbol<br/>and the day's tick log")
     hub --> ui("prices.ui route<br/>sample, keep latest")
     hub --> risk("prices.risk route<br/>bounded buffer, then error")
     ui -->|"WebSocket transport"| tab(["Browser dashboards"])
@@ -847,11 +847,12 @@ class PriceStreamController {
                 .onBackpressureLatest();          // after sample: sample errors without demand
     }
 
-    // Risk services need every tick in order: hold a bounded backlog, then fail loudly
+    // Risk services need every tick in order: hold a bounded backlog, then fail loudly.
+    // The payload is the last sequence number the client has, so a new subscription has no gap.
     @MessageMapping("prices.risk.{symbol}")
-    Flux<Tick> risk(@DestinationVariable String symbol) {
-        return hub.ticks(symbol)
-                .onBackpressureBuffer(10_000);    // overflow -> error -> client resubscribes
+    Flux<Tick> risk(@DestinationVariable String symbol, @Payload long lastSequence) {
+        return hub.ticksAfter(symbol, lastSequence)   // replays the tick log, then goes live
+                .onBackpressureBuffer(10_000);    // 33 s at 300 ticks/s; overflow -> error
     }
 }
 ```
@@ -871,10 +872,19 @@ RSocketRequester feedRequester(RSocketRequester.Builder builder) {
         .tcp("prices.internal", 7000);
 }
 
-Flux<Tick> ticks = feedRequester.route("prices.risk.{symbol}", "AAPL")
+AtomicLong lastSequence = new AtomicLong();
+
+Flux<Tick> ticks = Flux.defer(() -> feedRequester.route("prices.risk.{symbol}", "AAPL")
+        .data(lastSequence.get())
         .retrieveFlux(Tick.class)
-        .limitRate(256);   // REQUEST_N in batches of 256, refilled after 192 arrive
+        .limitRate(256))   // REQUEST_N in batches of 256, refilled after 192 arrive
+    .doOnNext(tick -> lastSequence.set(tick.sequence()))
+    .retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofMillis(200))   // after an overflow error
+        .maxBackoff(Duration.ofSeconds(5))
+        .transientErrors(true));   // each tick resets the wait, so a long gap still catches up
 ```
+
+Resumption covers a short drop. A drop or a stall that overflows the buffer ends the stream with an error, and the retry asks for the ticks after the last one it has.
 
 The server enables resumption too, through an `RSocketServerCustomizer` that calls
 `resume(new Resume().sessionDuration(Duration.ofMinutes(2)))`. Resumption works only when

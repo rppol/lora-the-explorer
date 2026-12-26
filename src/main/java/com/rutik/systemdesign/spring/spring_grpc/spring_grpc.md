@@ -592,7 +592,7 @@ public UserResponse lookup(long id) {
   hop 1  user       takes  40 ms  ->  remaining = 300 - 40         = 260 ms
   hop 2  pricing    takes 120 ms  ->  remaining = 260 - 120        = 140 ms
   hop 3  inventory  GC pause, needs 400 ms
-                    sees remaining 140 ms, already short  -> DEADLINE_EXCEEDED
+                    the caller stops waiting after 140 ms  -> DEADLINE_EXCEEDED
 
   contrast: per-hop timeouts of 300 ms each
     worst-case wall clock = 300 + 300 + 300                        = 900 ms
@@ -603,11 +603,13 @@ That 900 ms is the "reset at each hop" bug. The caller believes it bounded the r
 300 ms; the actual bound is 300 ms times the depth of the call tree, and the depth grows
 every time someone adds a service in the middle.
 
-**Why the server-side check exists.** Without `deadline.isExpired()`, inventory would
+**Why the server-side checks exist.** Without `isExpired()` and `isCancelled()`, inventory would
 happily start 400 ms of work for a client that has already given up — burning a thread and
-a database connection on a response nobody will read. Reading the propagated deadline lets
-the deepest hop fail in microseconds instead, which is what turns a cascading pile-up back
-into a fast, clean error.
+a database connection on a response nobody will read. A paused JVM answers nothing, so the
+caller's own deadline ends the wait. When the pause is over, inventory reads the waiting calls
+together with the cancel that each caller sent. `Context.current().isCancelled()` is true, so it
+drops each one instead of working through the backlog. `isExpired()` can still be false for these
+calls: the request carries the remaining time, and the server starts that clock when it reads the headers.
 
 On the server, observe the propagated deadline and cancellation:
 
@@ -695,7 +697,7 @@ To test against a real bound port instead — e.g. verifying TLS or a load balan
 
 **Auth via interceptor, not per-method code.** A logistics platform validates a JWT in a single `AuthServerInterceptor` that decodes the token, builds a `JwtAuthenticationToken`, and binds it into the gRPC `Context`. Method-level `@Secured("ROLE_DISPATCH")` then works exactly as in Spring MVC — because net.devh's security bridge copies the context identity into `SecurityContextHolder` before the handler runs.
 
-**Deadline budget preventing a cascade.** An order service calls user → pricing → inventory in sequence with a single 300ms deadline set at the top. When inventory suffered a GC pause, the deadline had already been consumed by the first two hops; inventory saw `Context.current().getDeadline().isExpired()` and returned `DEADLINE_EXCEEDED` in microseconds instead of hanging, so the order service failed fast and served a degraded response rather than exhausting its thread pool.
+**Deadline budget preventing a cascade.** An order service calls user → pricing → inventory in sequence with a single 300ms deadline set at the top. When inventory suffered a GC pause, it answered nothing. The order service's own deadline ended the call with `DEADLINE_EXCEEDED` at 300 ms, so it served a degraded response rather than exhausting its thread pool. After the pause, inventory saw `Context.current().isCancelled()` on the calls that had queued up and dropped them without doing the work.
 
 **Tracing an incident in 90 seconds.** A slow checkout was traced by pasting the `traceparent` trace ID (captured from the response) into Tempo. The trace showed `order (12ms) → pricing (280ms) → currency-rate DB (270ms)`, isolating a missing index — all because `ObservationGrpcClientInterceptor` propagated `traceparent` through gRPC metadata across four services.
 
@@ -868,7 +870,7 @@ large the result set grows.
 
 ```yaml
 # FIXED (prefer): paginate or server-stream instead of one giant message.
-# If you truly must, raise the client-side limit (Boot 4.1 native):
+# If you truly must, raise the limit on the side that receives (Boot 4.1 native):
 spring:
   grpc:
     client:
@@ -876,10 +878,14 @@ spring:
         user-service:
           inbound:
             message:
-              max-size: 8MB
+              max-size: 8MB     # large responses
+    server:
+      inbound:
+        message:
+          max-size: 8MB         # large requests
 ```
 
-The server side has no dedicated Boot property for this — override it with a custom `ServerBuilder`/`NettyServerBuilder` post-processor bean, or, on net.devh, the equivalent `grpc.server.max-inbound-message-size` / `grpc.client.user-service.max-inbound-message-size` properties. Either way, raising the cap is the fallback, not the fix — pagination or streaming keeps peak memory bounded regardless of how large the result set grows.
+On net.devh the equivalent properties are `grpc.server.max-inbound-message-size` and `grpc.client.user-service.max-inbound-message-size`. Either way, raising the cap is the fallback, not the fix — pagination or streaming keeps peak memory bounded regardless of how large the result set grows.
 
 ### Pitfall 5: Trace/security context lost across a thread boundary
 
@@ -1122,6 +1128,7 @@ public class PricingGrpcService extends PricingServiceGrpc.PricingServiceImplBas
             obs.onError(Status.DEADLINE_EXCEEDED.asRuntimeException());
             return;   // don't compute a price no one will wait for
         }
+        if (Context.current().isCancelled()) return;   // client already gave up
         Money price = pricingEngine.price(req.getSku(), req.getQty());
         obs.onNext(QuoteResponse.newBuilder().setCents(price.cents()).build());
         obs.onCompleted();
@@ -1172,7 +1179,7 @@ public class PlatformGrpcExceptionAdvice {
 
 **Results.**
 
-During a later incident, the pricing engine hit a 4-second GC pause. Because the order service set a 150ms deadline that had already been partly consumed upstream, pricing saw an expired deadline and returned `DEADLINE_EXCEEDED` in microseconds. The order service caught it and served an "unavailable" quote placeholder; the checkout flow stayed up. Before gRPC deadlines, the equivalent event drained the order service's thread pool and took checkout down for 8 minutes.
+During a later incident, the pricing engine hit a 4-second GC pause. Pricing answered nothing during the pause, but the order service had set a 150ms deadline, so its gRPC client ended each call with `DEADLINE_EXCEEDED` when that time was up. The order service caught it and served an "unavailable" quote placeholder; the checkout flow stayed up. Before gRPC deadlines, the equivalent event drained the order service's thread pool and took checkout down for 8 minutes.
 
 | Metric | Before (JSON/HTTP) | After (Spring gRPC) |
 |--------|--------------------|---------------------|

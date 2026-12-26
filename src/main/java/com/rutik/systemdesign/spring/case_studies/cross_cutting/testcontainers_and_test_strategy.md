@@ -189,6 +189,9 @@ class OrderRepositoryTest {
     @Autowired
     private TestEntityManager entityManager;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @Test
     @Transactional
     void findByCustomerIdAndStatus_shouldRespectDatabaseIndex() {
@@ -206,16 +209,16 @@ class OrderRepositoryTest {
     @Test
     void concurrentUpdate_shouldRespectOptimisticLocking() {
         // Test that @Version optimistic locking actually works on PostgreSQL
-        Order order = orderRepository.save(new Order(...));
-        long originalVersion = order.version();
+        Order order = orderRepository.saveAndFlush(new Order(...));
 
-        // Simulate concurrent update
-        jdbcTemplate.update("UPDATE orders SET status='PROCESSING' WHERE id=?", order.id());
+        // Simulate a concurrent update: another writer also raises the version
+        jdbcTemplate.update(
+            "UPDATE orders SET status='PROCESSING', version=version+1 WHERE id=?", order.id());
 
-        // Now try to update via JPA — should throw OptimisticLockException
+        // The JPA update looks for the old version and finds 0 rows
         order.setStatus(OrderStatus.CANCELLED);
         assertThatThrownBy(() -> orderRepository.saveAndFlush(order))
-            .isInstanceOf(OptimisticLockException.class);
+            .isInstanceOf(ObjectOptimisticLockingFailureException.class);  // Spring's translation
     }
 }
 ```
@@ -377,11 +380,12 @@ public class TestKafkaConsumer {
 }
 ```
 
-### 6.3 Transaction isolation test — catches H2 divergence
+### 6.3 Row lock test on real PostgreSQL
 
 ```java
-// This test ONLY works on real PostgreSQL (H2 does not enforce REPEATABLE READ correctly)
+// Real PostgreSQL: row locks behave as in production
 @DataJpaTest
+@Transactional(propagation = Propagation.NOT_SUPPORTED)  // the seed row must commit, both threads read it
 @Testcontainers
 class InventoryTransactionTest {
 
@@ -414,9 +418,9 @@ class InventoryTransactionTest {
             .map(f -> { try { return f.get(); } catch (Exception e) { return false; } })
             .collect(Collectors.toList());
 
-        // Exactly one should succeed; one should fail (lock wait timeout or rollback)
+        // One succeeds; the other waits for the row lock, then finds 0 in stock
         long successes = outcomes.stream().filter(Boolean::booleanValue).count();
-        assertThat(successes).isEqualTo(1);  // H2 would often let both through
+        assertThat(successes).isEqualTo(1);
     }
 }
 ```
@@ -556,12 +560,12 @@ assert one row: three lines that catch the whole class of at-least-once bugs des
 
 | Approach | Test fidelity | Speed | Infrastructure complexity | Use case |
 |----------|--------------|-------|--------------------------|---------|
-| Testcontainers real DB | High — exact production behaviour | Slow (5–30s startup) | Docker in CI required | Integration + slice tests for data layer |
+| Testcontainers real DB | High — exact production behaviour | Medium (1 to 2 s start with a cached image) | Docker in CI required | Integration + slice tests for data layer |
 | H2 in-memory | Low — dialect differences, wrong isolation | Very fast | None | Acceptable only for pure JPQL syntax checks |
 | `EmbeddedKafkaBroker` | Medium — single-broker, no partitioning behaviour | Fast (2-3s) | None | Simple produce/consume unit tests |
 | Testcontainers Kafka | High | Medium (8-10s) | Docker in CI | Idempotency, consumer group, rebalance tests |
 | WireMock | Medium — controls response; no state | Fast (1s) | None | External HTTP APIs (Stripe, Twilio) |
-| Testcontainers + WireMock | High for HTTP contracts | Medium | Docker | Provider-side contract tests |
+| Testcontainers + WireMock | High for HTTP contracts | Medium | Docker | Consumer-side contract tests |
 | In-process Redis (`embedded-redis`) | Low — no TTL accuracy, no pub/sub | Fast | None | Avoid; use Testcontainers Redis instead |
 
 ---
@@ -583,7 +587,7 @@ assert one row: three lines that catch the whole class of at-least-once bugs des
 
 ### Do NOT use Testcontainers when:
 - Docker is unavailable in the CI environment (some air-gapped environments)
-- The test must run in <100ms (Testcontainers adds a minimum of 2–5s JVM-lifetime startup)
+- The test must run in <100ms (a container start adds 1 to 2 s even with a cached image)
 - You are testing pure business logic with no infrastructure dependencies
 
 ---
@@ -637,8 +641,8 @@ class OrderTest {
 }
 ```
 
-A non-static container starts and stops for every `@Test` method — 5–10s per method for
-PostgreSQL. A static container starts once for the whole class — typically 200–500ms amortised
+A non-static container starts and stops for every `@Test` method, which costs 1 to 2 s per method for
+PostgreSQL once the image is cached. A static container starts once for the whole class — typically 200–500ms amortised
 per test.
 
 ---
@@ -719,12 +723,12 @@ bean-override support, not Boot's.
 **Short:** H2 has a different dialect, isolation and locking behaviour, so only a real PostgreSQL container tests the SQL and transactions that production runs.
 
 H2 is a different database engine from PostgreSQL — it has different SQL dialect, different
-transaction isolation behaviour, no support for JSON column operators, no `FOR UPDATE SKIP LOCKED`,
+transaction isolation behaviour, no support for JSON column operators, different locking behaviour,
 and different index behaviour. A query that works in H2 tests may fail in production PostgreSQL
 due to a missing sequence, a PostgreSQL-specific feature, or a transaction isolation difference.
 Testcontainers starts a real PostgreSQL Docker container for tests, ensuring that test SQL,
-transaction boundaries, and query plans are identical to production. The startup cost (5–10s per
-test class with a static container, or once per JVM with a singleton) is not a per-test overhead. The bug
+transaction boundaries, and query plans are identical to production. The startup cost (1 to 2 s per
+test class with a static container and a cached image, or once per JVM with a singleton) is not a per-test overhead. The bug
 detection improvement — especially for transaction isolation and locking bugs — easily justifies
 the cost.
 
@@ -788,19 +792,20 @@ once per JVM fork, where a `static @Container` field starts once per test class.
 call `.withReuse(true)` on the container and set `testcontainers.reuse.enable=true` in
 `~/.testcontainers.properties`. Testcontainers then finds the running container by a hash of
 its configuration and skips Ryuk cleanup, so the container outlives the JVM; use it in
-developer local loops (saves 5–10s per test run), not in CI. (3) Alpine images — `postgres:18-alpine` is
+developer local loops (saves 1 to 2 s per container and test run), not in CI. (3) Alpine images — `postgres:18-alpine` is
 ~100 MB vs the Debian-based `postgres:18` at ~450 MB; faster to pull and start. (4) Testcontainers Cloud — offloads
 container startup to a remote daemon; removes the Docker requirement from CI agents.
 
 **Q: How do you test optimistic locking behaviour with Testcontainers?**
-**Short:** Load the same versioned row in two transactions, commit one update, and assert the second save throws OptimisticLockException on real PostgreSQL.
+**Short:** Load the same versioned row in two transactions, commit one update, and assert that the other update throws ObjectOptimisticLockingFailureException from the repository.
 
 `@Version` field optimistic locking in JPA throws `OptimisticLockException` when two
 transactions both read an entity with version N and both try to save with version N (only
 the first `UPDATE` succeeds; the second sees 0 rows updated and throws). Testing this requires
 real PostgreSQL: (1) Load entity in transaction A, (2) load the same entity in transaction B
 (simulated with a second connection via `DataSource` directly), (3) transaction B updates and
-commits, (4) transaction A tries to update → `OptimisticLockException`. H2 supports this test
+commits, (4) transaction A tries to update through the repository →
+`ObjectOptimisticLockingFailureException`, Spring's translation of the JPA exception. H2 supports this test
 but with different timing behaviour. Real PostgreSQL with `SERIALIZABLE` isolation can produce
 different exception types. Testcontainers ensures the test runs on the exact PostgreSQL version
 and configuration of production.
@@ -906,7 +911,9 @@ class TwoLevelCacheIntegrationTest {
         new GenericContainer<>("redis:8-alpine").withExposedPorts(6379);
 
     @Autowired private ProductService productService;
+    @Autowired private ProductAdminService productAdminService;
     @Autowired private CacheManager caffeineCacheManager;
+    @MockitoSpyBean private ProductRepository productRepository;   // counts the DB calls
 
     @Test
     void cacheEvict_shouldInvalidateL1ViaRedisPubSub() throws InterruptedException {
@@ -915,7 +922,7 @@ class TwoLevelCacheIntegrationTest {
         assertThat(caffeineCacheManager.getCache("products").get("prod-1")).isNotNull();
 
         // Evict via the service (triggers Redis Pub/Sub)
-        productService.updateProduct("prod-1", newData);
+        productAdminService.update(newData);   // newData has id "prod-1"
 
         // Wait for async Pub/Sub listener to invalidate L1
         await().atMost(2, SECONDS)
@@ -930,9 +937,6 @@ class TwoLevelCacheIntegrationTest {
         // Prime: no cache entry
         caffeineCacheManager.getCache("products").evict("prod-2");
 
-        AtomicInteger dbCallCount = new AtomicInteger(0);
-        // (Inject a spy on the repository to count calls)
-
         int threads = 10;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
@@ -946,7 +950,7 @@ class TwoLevelCacheIntegrationTest {
         pool.awaitTermination(5, SECONDS);
 
         // sync=true: Caffeine locking means exactly 1 DB call despite 10 concurrent threads
-        assertThat(dbCallCount.get()).isEqualTo(1);
+        verify(productRepository, times(1)).findById("prod-2");
     }
 }
 ```

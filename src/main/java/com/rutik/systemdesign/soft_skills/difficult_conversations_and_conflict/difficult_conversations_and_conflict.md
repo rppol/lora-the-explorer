@@ -294,7 +294,7 @@ wrong.
 
 Text conversations lose tone, so the reader invents one — and under stress, people invent
 the worst available tone. A flat "this doesn't work" reads as contempt in a thread and
-reads as nothing at all said out loud on a call, same eleven characters. The written
+reads as nothing at all said out loud on a call, same three words. The written
 de-escalation move is to **narrate the thing you'd normally convey with tone**: "I want to
 flag — genuinely not trying to be sharp here, just want to get the API right before
 Thursday" costs one extra sentence and removes the ambiguity a terse comment leaves open.

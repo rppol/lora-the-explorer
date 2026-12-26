@@ -258,7 +258,8 @@ limits of `as`: it allows a narrowing to a subtype and rejects unrelated types. 
 `@type` cast no longer narrows the variable in control flow, matching `as`.
 
 `@satisfies` `[5.0]` checks `LIMITS` and keeps its inferred type, so `LIMITS.free` stays a
-`number` property and a typo in a key is still an error. `@type` widens the value to the
+`number` property and a typo such as `LIMITS.fre` is still an error. A misspelled key inside the
+literal passes here, because `Record<string, number>` allows every key. `@type` widens the value to the
 annotation, which is what you want for `PLANS`.
 
 ### 6.3 `@typedef`, `@callback` and unions
@@ -796,8 +797,8 @@ The overload rows were the dangerous ones: they produced only 33 errors inside t
 results were assigned to annotated variables, but the generated declaration lost both
 overloads. On 6.0, `dist/request.d.ts` held two `export function get(...)` signatures. On 7.0
 it held one `export declare const get: (url: string, opts?: { json?: boolean }) => ...` with
-the implementation's union return type, so every consumer lost the per-call result types with
-no error in the SDK's own CI. The `send` constant, whose Closure type no longer parsed, was
+the implementation's union return type, so every consumer lost the per-call result types, and
+no error in the SDK's own CI pointed at the declaration. The `send` constant, whose Closure type no longer parsed, was
 emitted as `Function`. The maintainers found both only because they diffed `dist/*.d.ts`
 between the two builds.
 
@@ -844,6 +845,6 @@ which would have reached every consumer, was caught by a declaration diff and is
 type test.
 
 **The lesson.** In a JSDoc codebase the published `.d.ts` is the product, and the SDK's own
-errors measure only part of an upgrade. The overload change made no error in the library and
-would have broken its consumers. Diff the emitted declarations on every compiler change, and
+errors measure only part of an upgrade. The overload change made 33 errors in the library,
+none of them about the published types, and would have broken its consumers. Diff the emitted declarations on every compiler change, and
 pin the public signatures with type tests.

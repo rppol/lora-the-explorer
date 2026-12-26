@@ -209,7 +209,7 @@ public class RetryAspect {
                 lastException = e;
                 if (attempt < maxAttempts) {
                     System.out.println("Attempt " + attempt + " failed, retrying...");
-                    Thread.sleep(delay * attempt);  // exponential backoff
+                    Thread.sleep(delay * attempt);  // linear backoff: 1x, 2x, 3x the delay
                 }
             }
         }
@@ -540,9 +540,9 @@ If `@Around` advice calls `pjp.proceed()` and the target throws an exception, an
 `within(com.example.service..*)` matches all method executions in classes within the specified package. `@within(com.example.annotation.Monitored)` matches all method executions in classes that are annotated with `@Monitored`. The difference: `within` matches by package/class name; `@within` matches by annotation on the class. Similarly, `@annotation` matches by annotation on the method. Use `@within` when you want to apply advice to all methods of annotated classes (e.g., all methods in `@RestController` classes).
 
 **Q: What is the performance cost of Spring AOP?**
-**Short:** Spring AOP proxy dispatch costs only a few nanoseconds per call, not a real-world bottleneck.
+**Short:** Spring AOP proxy dispatch costs tens of nanoseconds per call, which is not a real-world bottleneck.
 
-Spring AOP adds two costs: proxy creation (one-time at startup, typically negligible) and per-call proxy dispatch overhead. Both CGLIB and JDK proxies dispatch to the target the same way today — `CglibAopProxy` no longer uses CGLIB's `MethodProxy`, it calls `AopUtils.invokeJoinpointUsingReflection()` and runs the advice through a `ReflectiveMethodInvocation`, exactly as the JDK proxy does. The cost is nanoseconds, not microseconds: measured on JDK 23, a single JDK dynamic proxy over a trivial method costs about 1 ns per call once the JIT inlines it, and a three-deep proxy chain (the shape of three stacked aspects) costs about 34 ns. Even at a million calls/second that is 3% of one core, so proxy dispatch only shows up in genuinely tight loops. Pointcut evaluation is the larger cost, but it is matched once per method and cached in `AbstractAutoProxyCreator`'s advised-bean map rather than re-evaluated per call. Mitigation for the rare hot path: AspectJ compile-time weaving, which removes the indirection entirely.
+Spring AOP adds two costs: proxy creation (one-time at startup, typically negligible) and per-call proxy dispatch overhead. Both CGLIB and JDK proxies dispatch to the target the same way today — `CglibAopProxy` no longer uses CGLIB's `MethodProxy`, it calls `AopUtils.invokeJoinpointUsingReflection()` and runs the advice through a `ReflectiveMethodInvocation`, exactly as the JDK proxy does. The cost is nanoseconds, not microseconds: measured on JDK 23, a single JDK dynamic proxy over a trivial method costs about 1 ns per call once the JIT inlines it, a Spring proxy with one no-op interceptor about 27 ns, and a three-deep proxy chain (the shape of three stacked aspects) costs about 34 ns. Even at a million calls/second that is 3% of one core, so proxy dispatch only shows up in genuinely tight loops. Static pointcuts (`execution`, `within`) are matched once per method and cached. Dynamic ones (`args`, `@annotation`, `@within`, `this`, `target`) also run a check on every call, 0.1 to 0.2 µs in the [designator benchmark](pointcut_designators.md). Mitigation for the rare hot path: AspectJ compile-time weaving, which removes the indirection entirely.
 
 **Q: How would you implement method-level audit logging using AOP?**
 **Short:** An @Around aspect matching a custom annotation can log every call with zero business-logic changes.
@@ -687,7 +687,7 @@ public class TraceIdFilter extends OncePerRequestFilter {
 
 **Scale:** 40 endpoints, 8k req/min peak, audit log must include user identity + request hash + response status, latency buckets reported to Prometheus every 10s.
 
-AOP proxy chain (outermost first, highest `@Order` first):
+AOP proxy chain (outermost first, lowest `@Order` value first):
 
 ```mermaid
 sequenceDiagram
@@ -715,7 +715,7 @@ sequenceDiagram
 
 `@Order(1)` on `RateLimitAspect` makes it the outermost wrapper, so a rejected request never reaches `AuditAspect` or `LatencyAspect` — the same nesting shows up as before-logic running outside-in and after-logic running inside-out.
 
-**Rate-limit aspect with Redis token bucket:**
+**Rate-limit aspect with a Redis fixed-window counter:**
 
 ```java
 @Aspect
@@ -905,17 +905,16 @@ public class PaymentProcessor {
 }
 ```
 
-**BROKEN→FIX: @Transactional + @Audited ordering causes audit to see pre-commit state**
+**BROKEN→FIX: the audit save joins a transaction that the caller opened**
 
 ```java
-// BROKEN: @Transactional wraps @Audited; audit save inside tx
-// If the outer transaction rolls back, the audit entry also rolls back — silent data loss
+// BROKEN: AuditAspect (order 2) runs outside the transaction of transfer(), but this caller
+// already has one. The audit save joins it, and a rollback of the batch deletes the audit entry.
 @Service
-public class PaymentService {
+public class SettlementService {
     @Transactional
-    @Audited   // audit save is inside the same tx — rolled back on failure!
-    public void transfer(Transfer t) {
-        // ... business logic that might throw
+    public void settle(List<Transfer> batch) {
+        batch.forEach(paymentService::transfer);   // transfer() is @Transactional and @Audited
     }
 }
 
@@ -955,7 +954,7 @@ public void saveAudit(AuditEntry entry) {
 
 **How do you prevent the audit aspect from inadvertently logging sensitive PII in argsHash?** Hash the arguments with SHA-256 (as shown) rather than logging them verbatim. For regulatory compliance (GDPR), the hash satisfies "who did what" without exposing "what the arguments were". If specific arguments must be logged, use a custom `@AuditField` annotation and only extract annotated method parameters.
 
-**What happens to aspect ordering when @Transactional is also on the target method?** `@Transactional` is itself an AOP aspect with a default order of `Integer.MAX_VALUE` (lowest precedence — innermost proxy). Your aspects with lower `@Order` values wrap the transactional proxy. This means your `@Audited` aspect runs outside the transaction; if you want audit saves inside the same transaction, use `Propagation.MANDATORY` in the audit save method.
+**What happens to aspect ordering when @Transactional is also on the target method?** `@Transactional` is itself an AOP aspect with a default order of `Integer.MAX_VALUE` (lowest precedence — innermost proxy). Your aspects with lower `@Order` values wrap the transactional proxy. This means your `@Audited` aspect runs outside the transaction. If you want audit saves inside the same transaction, make the transaction advisor the outer one, for example `@EnableTransactionManagement(order = 0)` with the audit aspect at order 2. `Propagation.MANDATORY` on the audit save then throws if a transaction is ever missing.
 
 ---
 

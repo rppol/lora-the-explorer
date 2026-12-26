@@ -49,7 +49,7 @@ Spring Boot 3.2+ ships with virtual thread integration: `spring.threads.virtual.
 | Annotation | When It Fires | Transaction | Thread |
 |---|---|---|---|
 | `@EventListener` | Synchronously, inline in publisher's call stack | Inherits publisher's transaction | Publisher's thread |
-| `@Async @EventListener` | After publisher returns, on executor thread | None — new transaction must be opened explicitly | Executor thread |
+| `@Async @EventListener` | From `publishEvent` on, on an executor thread, so possibly before the commit | None — new transaction must be opened explicitly | Executor thread |
 | `@TransactionalEventListener(AFTER_COMMIT)` | After the surrounding transaction commits | None by default; use `@Transactional(REQUIRES_NEW)` | Publisher's thread (by default) |
 | `@TransactionalEventListener(BEFORE_COMMIT)` | Just before the surrounding transaction commits | Participates in the same transaction | Publisher's thread |
 | `@TransactionalEventListener(AFTER_ROLLBACK)` | After the transaction rolls back | None | Publisher's thread |
@@ -139,11 +139,11 @@ sequenceDiagram
     S->>M: publisher.publishEvent(OrderCreatedEvent)
     M->>L1: dispatch (synchronous, same TX)
     L1-->>S: sendConfirmation() completes in-TX
+    M->>L3: dispatch (TaskExecutor thread, no TX context, may run before the commit)
     Note over S,DB: transaction commits here
     Note over L1,L3: @TransactionalEventListener(AFTER_COMMIT) runs only after the commit
     M->>L2: dispatch (no rollback possible)
     L2-->>L2: notificationService.push(), kafkaTemplate.send(), fire-and-forget
-    M->>L3: dispatch (TaskExecutor thread, no TX context)
 ```
 
 ### Distributed Scheduling with ShedLock
@@ -624,7 +624,7 @@ ShedLock uses an `INSERT ... WHERE lock_until < NOW()` statement (or equivalent)
 **Q: Can you use `@Transactional` on an `@Async` method, and what are the pitfalls?**
 **Short:** Yes, but the async method's transaction is fully independent of the caller's, so its failure never rolls back the caller.
 
-Yes, but with important caveats. An `@Async` method runs on a different thread with no transaction context from the caller. Adding `@Transactional` on the async method opens a new transaction on that thread — the async method's transaction is completely independent. Pitfall 1: the caller's transaction commits before the async method starts, so the async method sees the committed state (usually desired). Pitfall 2: if the async method's transaction fails, the caller's transaction is NOT rolled back — they are independent. Pitfall 3: `SecurityContextHolder` (which is `ThreadLocal`) is not propagated to the async thread by default. Set `spring.task.execution.propagate-context=true`, or wrap a custom executor. Pitfall 4: the reverse case is worse. If the caller's transaction rolls back after it started the async work, the async method may already have committed, which leaves an orphaned write. Start the async side effect from a `@TransactionalEventListener(phase = AFTER_COMMIT)` method marked `@Async`, so it runs only after the outer transaction commits.
+Yes, but with important caveats. An `@Async` method runs on a different thread with no transaction context from the caller. Adding `@Transactional` on the async method opens a new transaction on that thread — the async method's transaction is completely independent. Pitfall 1: the async method can start before the caller's transaction commits, so it may not see the rows that the caller wrote. Pitfall 2: if the async method's transaction fails, the caller's transaction is NOT rolled back — they are independent. Pitfall 3: `SecurityContextHolder` (which is `ThreadLocal`) is not propagated to the async thread by default. Set `spring.task.execution.propagate-context=true`, or wrap a custom executor. Pitfall 4: the reverse case is worse. If the caller's transaction rolls back after it started the async work, the async method may already have committed, which leaves an orphaned write. Start the async side effect from a `@TransactionalEventListener(phase = AFTER_COMMIT)` method marked `@Async`, so it runs only after the outer transaction commits.
 
 **Q: Log lines from an `@Async` method have no `traceId`, and its outbound HTTP calls show up as separate traces. Why, and how do you fix it in Boot 4.1?**
 **Short:** The observation and MDC are ThreadLocal on the caller; set spring.task.execution.propagate-context=true or register a ContextPropagatingTaskDecorator.
@@ -740,7 +740,7 @@ This section covers one incident from the scheduling half of that design.
 **Context.** A marketplace settlement service pays out to 42,000 sellers. At 02:00 every
 night, `@Scheduled(cron = "0 0 2 * * *")` selects the day's cleared transactions, writes a
 NACHA payout file, and hands it to the bank's SFTP drop. The job runs for roughly 40
-seconds. The service runs 6 pods on Kubernetes, and ShedLock guards the schedule:
+seconds. The service runs 6 pods on Kubernetes, and ShedLock guards the schedule, with a lock table that uses the database clock:
 
 ```java
 @Scheduled(cron = "0 0 2 * * *", zone = "Europe/London")
@@ -755,7 +755,7 @@ That configuration ran without incident for nine months.
 A routine rolling deploy was scheduled through a change window that happened to overlap
 02:00. Two pods of the new version came up while two pods of the old version were still
 draining. The bank rejected the morning's submission for a duplicate batch id, and
-reconciliation found **two payout files for the same date, 4.3 seconds apart, totalling
+reconciliation found **two payout files for the same date, 44 seconds apart, totalling
 £1.87M of duplicate instructions**. A little over £200k of it had already settled before the
 bank's own duplicate check stopped the rest.
 
@@ -764,7 +764,7 @@ sequenceDiagram
     autonumber
     participant P1 as Pod-1 (old, clock +0.0s)
     participant DB as shedlock table
-    participant P4 as Pod-4 (new, clock -4.1s)
+    participant P4 as Pod-4 (new, clock -44s)
     P1->>DB: 02:00:00 UPDATE shedlock WHERE lock_until is in the past
     DB-->>P1: acquired, lock_until = 02:10:00
     Note over P1: generatePayouts() runs for 40s
@@ -779,9 +779,10 @@ sequenceDiagram
 
 1. **`lockAtLeastFor` was never set**, so it defaulted to zero and the lock was released as
    soon as the task returned — 40 seconds after it was taken, not 10 minutes.
-2. **The pods' clocks disagreed.** Pod-4 had just started on a node whose NTP sync was
-   4.1 seconds behind. Its scheduler fired its own `02:00:00` tick at what Pod-1 already
-   considered `02:00:44`. By then the lock row said the window was over.
+2. **The pods' clocks disagreed.** Pod-4 had just started on a node whose clock was 44 seconds
+   behind, because NTP had not synced it yet. Its scheduler fired its own `02:00:00` tick at what
+   Pod-1 and the database already considered `02:00:44`. By then the lock row said the window was
+   over.
 
 Neither fault is sufficient alone. With a correct `lockAtLeastFor`, the skewed clock is
 harmless. With perfectly synchronised clocks, the missing `lockAtLeastFor` is harmless.
@@ -811,17 +812,17 @@ LockProvider lockProvider(DataSource dataSource) {
         JdbcTemplateLockProvider.Configuration.builder()
             .withJdbcTemplate(new JdbcTemplate(dataSource))
             .withTableName("shedlock")
-            .usingDbTime()          // every lock comparison uses the DATABASE clock
+            .usingDbTime()          // was there already: lock comparisons use the DATABASE clock
             .build());
 }
 ```
 
-`usingDbTime()` is the structural half of the fix and the more important one.
-Without it, each pod writes `lock_until` from its own `System.currentTimeMillis()`, so the
-lock's validity is only as good as the worst clock in the cluster. With it, every
-comparison and every timestamp comes from a single PostgreSQL `now()`, and node clock skew
-stops being able to affect correctness at all. `lockAtLeastFor` then covers the remaining
-case — two pods whose *scheduler triggers* fire at different wall-clock moments.
+`lockAtLeastFor` is the change that closes the hole. `usingDbTime()` is needed too, but it could
+not prevent this incident. Without it, each pod writes `lock_until` from its own
+`System.currentTimeMillis()`, so the lock's validity is only as good as the worst clock in the
+cluster. With it, every comparison and every timestamp comes from a single PostgreSQL `now()`.
+The *scheduler trigger* in each pod still fires by the pod's own clock, and `lockAtLeastFor`
+covers that case: a late trigger finds the lock still held.
 
 Sizing rule the team adopted: **`lockAtLeastFor` ≥ the worst tolerated clock skew, and
 `lockAtMostFor` ≥ 2 × the p99 task duration.** Here: 5 minutes and 10 minutes against a

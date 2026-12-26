@@ -64,14 +64,14 @@ flowchart TD
         e3["Create new index CONCURRENTLY on PostgreSQL\nno table lock"]
     end
     subgraph P2["PHASE 2: MIGRATE (deploy new code; old code still compatible)"]
-        m1["Deploy new app version\nwrites new column, reads with null fallback"]
-        m2["Backfill existing rows (batch UPDATE)"]
+        m1["Deploy new app version\nwrites both columns, still reads the old one"]
+        m2["Backfill all rows in batches\nafter every instance writes both"]
         m3["Old instances still running: ignore the new column"]
     end
     subgraph P3["PHASE 3: CONTRACT (final cleanup; old code is gone)"]
-        c1["Add NOT NULL constraint\nafter all instances run new code"]
-        c2["Drop old column"]
-        c3["Remove compatibility logic from new code"]
+        c1["Add NOT NULL constraint\nafter the backfill"]
+        c2["Switch reads to the new column\nthen stop writing the old one"]
+        c3["Drop old column\nwhen no instance reads or writes it"]
     end
 
     P1 --> P2 --> P3
@@ -240,10 +240,12 @@ DROP INDEX CONCURRENTLY idx_users_email_verified;   -- also cannot run in a tran
 -- CORRECT: add new column, backfill, then drop old (3-phase Expand-Contract)
 -- Phase 1 migration:
 ALTER TABLE orders ADD COLUMN order_status VARCHAR(50);
-UPDATE orders SET order_status = status;  -- backfill (use batch if millions of rows)
 
--- Phase 2: app code reads order_status with NULL fallback to status
--- Phase 3 migration (after all pods on new code):
+-- Phase 2: app code writes both columns and still reads status
+-- Backfill after all pods write both, else an old pod can make order_status stale again
+UPDATE orders SET order_status = status;  -- use batches if millions of rows
+
+-- Phase 3: app code reads order_status, a later release stops writing status, then:
 ALTER TABLE orders DROP COLUMN status;
 ```
 
@@ -297,7 +299,7 @@ t=5min: Pod3 replaced; Flyway adds nullable 'order_status'
                                 |
                             DB: [status col + order_status col (nullable)]
 v1.0 pods: read 'status' (ignores order_status) ← BACKWARD COMPATIBLE
-v2.0 pods: read 'order_status' with null-fallback to 'status'
+v2.0 pods: read 'status' too, because v1.0 pods do not update 'order_status'
 
 t=10min: All pods on v2.0
 +--------+   +--------+   +--------+
@@ -305,9 +307,10 @@ t=10min: All pods on v2.0
 |  pod1  |   |  pod2  |   |  pod3  |
 +--------+   +--------+   +--------+
                                 |
-                            DB: [status + order_status (both populated)]
+                            DB: [status + order_status (both written, backfill now)]
 
-t+1 day: Phase 3 migration — DROP status column (separate deployment)
+t+1 day: v2.1 reads order_status; v2.2 stops writing status
+t+2 days: Phase 3 migration — DROP status column (separate deployment)
 ```
 
 ### Graceful shutdown timeline
@@ -344,20 +347,26 @@ DROP TABLE order_temp;                                      -- breaks v1 code if
 -- If v1 and v2 coexist for 5 minutes: v1 pods fail to read 'status' → 500 errors
 ```
 
-**Fixed — three separate deployments:**
+**Fixed — separate deployments, each safe next to the one before:**
 ```
-Deployment A (v2.0 migration):
+Deployment A (migration):
   ALTER TABLE orders ADD COLUMN order_status VARCHAR(50);   -- safe: nullable, additive
-  UPDATE orders SET order_status = status WHERE order_status IS NULL;  -- backfill
 
 Deployment B (v2.0 code):
-  App reads 'order_status' with null coalesce to 'status'
-  App writes both 'status' AND 'order_status' during transition
+  App writes both 'status' AND 'order_status', still reads 'status'
+  When every pod runs v2.0, backfill in batches:
+  UPDATE orders SET order_status = status WHERE order_status IS DISTINCT FROM status;
 
-Deployment C (v2.1 cleanup, after v2.0 fully deployed):
-  ALTER TABLE orders DROP COLUMN status;                    -- safe: no code reads it
-  ALTER TABLE orders ALTER COLUMN order_status SET NOT NULL; -- safe: all rows backfilled
-  ALTER TABLE orders ALTER COLUMN total SET NOT NULL;        -- safe: all rows have total
+Deployment C (v2.1 code):
+  App reads 'order_status', still writes both               -- v2.0 pods still read 'status'
+
+Deployment D (v2.2 code):
+  App writes only 'order_status'                            -- v2.1 pods no longer read 'status'
+  If 'status' is NOT NULL, drop that constraint first
+
+Deployment E (cleanup, after v2.2 is on every pod):
+  ALTER TABLE orders DROP COLUMN status;                    -- safe: no code reads or writes it
+  Set NOT NULL on order_status and total with the CHECK steps of Pitfall 6
 ```
 
 ---
@@ -395,7 +404,9 @@ public class OrderServiceReadinessHealthIndicator implements HealthIndicator {
     @Override
     public Health health() {
         try (Connection conn = dataSource.getConnection()) {
-            conn.isValid(2);   // 2-second timeout
+            if (!conn.isValid(2)) {   // 2-second timeout
+                return Health.down().withDetail("database", "connection not valid").build();
+            }
         } catch (SQLException e) {
             // Return DOWN: pod will be removed from traffic
             return Health.down()
@@ -710,10 +721,11 @@ spring.lifecycle.timeout-per-shutdown-phase: 30s
 
 ### Pitfall 5 — `@RefreshScope` on a `@KafkaListener` bean
 
-`@RefreshScope` proxies the bean and re-creates it on `/actuator/refresh`. If a `@KafkaListener`
-bean is in `@RefreshScope`, its Kafka container (the listener thread) is stopped and a new one
-is started on each refresh. During the 100–200ms restart, messages are not consumed — causing
-consumer lag spikes. Fix: keep `@KafkaListener` beans in non-`@RefreshScope` beans and inject
+`@RefreshScope` proxies the bean, drops the target on `/actuator/refresh`, and creates a new one on
+the next call through the proxy. Spring Kafka does not follow this. The container that it registered
+for the old instance keeps running with the old config, and a new instance registers one more
+container, or fails with "Another endpoint is already registered" when the listener has a fixed `id`.
+Fix: keep `@KafkaListener` beans in non-`@RefreshScope` beans and inject
 the `@RefreshScope` config via a non-proxied accessor method.
 
 ---
@@ -769,13 +781,13 @@ schema changes must be readable by both versions simultaneously.
 
 Expand-Contract (also called Parallel Change) is a three-phase approach to making
 non-backward-compatible schema changes without downtime. Phase 1 (Expand): add the new
-structure alongside the old one — add nullable columns, new tables, new indexes. Deploy code
-that writes to both old and new structures. Phase 2 (Migrate): backfill existing data from
-the old to the new structure; both old and new code versions continue working. Phase 3 (Contract):
-once all instances run the new code and data is fully migrated, remove the old structure —
-drop the old column, add NOT NULL constraints, remove the compatibility code. The key constraint
-is that each phase is a separate deployment, separated by time: Phase 1 must complete on all
-instances before Phase 2 is deployed, and Phase 2 must run everywhere before Phase 3.
+structure alongside the old one — add nullable columns, new tables, new indexes. Phase 2
+(Migrate): deploy code that writes both structures and still reads the old one. When every
+instance writes both, backfill the existing rows. Phase 3 (Contract): once the data is fully
+migrated, add NOT NULL constraints and switch reads to the new structure, then stop writing the
+old one, and drop the old column only when no instance reads or writes it. Each of these steps is
+its own deployment and must reach every instance before the next one starts, so two adjacent
+releases always work side by side.
 
 **Q: Why must liveness and readiness probes use separate implementations?**
 **Short:** A failed liveness probe restarts the pod, so it must check only internal state, while readiness only removes the pod from traffic and can check dependencies.
@@ -803,7 +815,8 @@ drain first, then later phases such as Kafka listener containers); beans such as
 pool are destroyed after the phases end. If requests don't complete within the timeout, they are forcibly terminated.
 Related settings: `terminationGracePeriodSeconds` in the Kubernetes pod spec must be set to
 at least `preStop sleep time + spring.lifecycle.timeout-per-shutdown-phase + 10s buffer`.
-With `preStop sleep 5s` and `timeout 30s`, set `terminationGracePeriodSeconds: 60` minimum.
+With `preStop sleep 5s` and `timeout 30s`, set `terminationGracePeriodSeconds` to at least 45; the
+example in §4.2 uses 60.
 Without this coordination, Kubernetes sends SIGKILL before Spring finishes graceful shutdown.
 
 **Q: How do you handle configuration changes that must propagate to all instances without a restart?**
@@ -978,10 +991,12 @@ public CustomerOutput process(Customer input) {
 
 **Phase 3 migration (deployed after 100% rollout of Phase 2):**
 ```sql
--- SAFE: all rows now have tier_version set by Phase 2 batch runs
-UPDATE customers SET tier_version = 1 WHERE tier_version IS NULL;  -- backfill
-ALTER TABLE customers ALTER COLUMN tier_version SET DEFAULT 1,
-                      ALTER COLUMN tier_version SET NOT NULL;
+ALTER TABLE customers ALTER COLUMN tier_version SET DEFAULT 1;
+UPDATE customers SET tier_version = 1 WHERE tier_version IS NULL;  -- backfill, in batches
+ALTER TABLE customers ADD CONSTRAINT tier_version_nn CHECK (tier_version IS NOT NULL) NOT VALID;
+ALTER TABLE customers VALIDATE CONSTRAINT tier_version_nn;         -- reads and writes continue
+ALTER TABLE customers ALTER COLUMN tier_version SET NOT NULL;      -- uses the CHECK, no scan
+ALTER TABLE customers DROP CONSTRAINT tier_version_nn;
 ```
 
 **Key result:** The batch job continued processing during the entire 3-phase migration with no

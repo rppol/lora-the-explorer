@@ -648,8 +648,8 @@ Triton's Prometheus endpoint on 8002 is the operational backbone. The metrics a 
 | Metric | Type | What it tells you |
 |--------|------|-------------------|
 | `nv_inference_request_success` / `_failure` | counter | Request volume and error rate per model |
-| `nv_inference_count` | counter | Total *inferences* (sum of batch sizes) — divide by requests for avg batch |
-| `nv_inference_exec_count` | counter | Number of batched executions — `request_count / exec_count` = avg batch size |
+| `nv_inference_count` | counter | Total *inferences* (sum of batch sizes) — divide by requests for the avg samples per request |
+| `nv_inference_exec_count` | counter | Number of batched executions — `nv_inference_count / nv_inference_exec_count` = avg batch size |
 | `nv_inference_queue_duration_us` | counter (histogram-like) | **Time spent waiting in the queue — the autoscaling signal** |
 | `nv_inference_compute_input_duration_us` | counter | Input copy/format time (H2D, layout) |
 | `nv_inference_compute_infer_duration_us` | counter | Pure model execution time |
@@ -723,13 +723,13 @@ The recurring gotcha across all four is **shape/precision mismatch between build
 
 ### 6.27 Precision and Quantization — a Build-Time Decision, Not a Config Toggle
 
-Section 6.26 noted that TensorRT precision is baked in at build time — that generalizes across every backend that quantizes. Precision is decided when the model **artifact** is produced, never by a field in `config.pbtxt`:
+Section 6.26 noted that TensorRT precision is baked in at build time — that generalizes across every backend that quantizes. Precision is decided when the model **artifact** is produced, not by a field in `config.pbtxt`. The one exception is the TensorRT accelerator of ONNX Runtime (§6.22):
 
 - **TensorRT** — FP16, INT8, and FP8 kernels are selected inside the TensorRT builder (`trtexec` or the builder API) when the `.plan` engine is compiled. FP8 support requires **Hopper (H100/H200) or newer**, since FP8 Tensor Cores do not exist on Ampere. Changing precision means re-running the build, not editing the config.
 - **TensorRT-LLM** — quantization schemes like **SmoothQuant** and **AWQ** are applied during the TensorRT-LLM checkpoint-conversion/engine-build step, producing a quantized engine as its own artifact separate from the unquantized one.
-- **ONNX Runtime** — INT8/FP16 quantization happens at **model-export time** (`onnxruntime.quantization` tooling, or exporting directly from a quantization-aware-trained checkpoint), producing a distinct `.onnx` file; the execution provider inside Triton just runs whatever precision the graph already carries.
+- **ONNX Runtime** — INT8/FP16 quantization happens at **model-export time** (`onnxruntime.quantization` tooling, or exporting directly from a quantization-aware-trained checkpoint), producing a distinct `.onnx` file; the CUDA and CPU execution providers inside Triton just run whatever precision the graph already carries. The TensorRT accelerator is different: it builds engines from ONNX subgraphs at load time, so its `precision_mode` (`FP32`, `FP16`, `BF16` or `INT8`) does choose the precision. INT8 also needs Q/DQ nodes in the model or a calibration table.
 
-Triton's role is to **serve whatever precision the artifact carries** — there is no `precision: INT8` field in `config.pbtxt` that reaches into a loaded model and reduces its numerics at runtime. This has a direct capacity-planning consequence: each precision needs its own build, and on TensorRT specifically each build is also pinned to one GPU architecture (the compute-capability gotcha from §6.26), so a fleet serving both A10s and H100s at both FP16 and INT8 is really maintaining up to four separate engine artifacts. Anchor the tradeoff on the arithmetic from §6.25: INT8 roughly **doubles throughput over FP16** for the same model and batch, which is the number that justifies the extra build-pipeline complexity.
+Triton's role is to **serve whatever precision the artifact carries** — apart from that accelerator there is no field in `config.pbtxt` that reduces a loaded model's numerics. This has a direct capacity-planning consequence: each precision needs its own build, and on TensorRT specifically each build is also pinned to one GPU architecture (the compute-capability gotcha from §6.26), so a fleet serving both A10s and H100s at both FP16 and INT8 is really maintaining up to four separate engine artifacts. Anchor the tradeoff on the arithmetic from §6.25: INT8 roughly **doubles throughput over FP32** for the same model and batch (7 ms against 14 ms), which is the number that justifies the extra build-pipeline complexity.
 
 ### 6.28 FIL and DALI Backends
 
@@ -740,7 +740,7 @@ Two backends solve non-neural problems that still belong on the GPU:
 
 ### 6.29 The API Surface — Endpoint Catalog
 
-Triton implements the KServe v2 protocol plus Triton extensions; the endpoints a senior operator should know (each has an HTTP form on 8000 and a gRPC RPC on 8001):
+Triton implements the KServe v2 protocol plus Triton extensions; the endpoints a senior operator should know (each has an HTTP form on 8000 and most have a gRPC RPC on 8001; `/metrics` is HTTP only, on 8002):
 
 | Endpoint | Purpose |
 |----------|---------|
@@ -866,7 +866,7 @@ Returning `None` (not a response list) is the decoupled contract — the respons
 
 ## 10. Common Pitfalls (Production War Stories)
 
-- **Batching silently off.** A team sets `max_batch_size: 0` (or their client sends batches of 1 with a default scheduler) and wonders why a `dynamic_batching {}` block does nothing. The batch dimension contract was never enabled — GPU utilization sits at 15% under heavy load. Fix: `max_batch_size > 0`, confirm batch sizes in the `nv_inference_exec_count` vs `nv_inference_request_count` ratio.
+- **Batching silently off.** A team sets `max_batch_size: 0` (or their client sends batches of 1 with a default scheduler) and wonders why a `dynamic_batching {}` block does nothing. The batch dimension contract was never enabled — GPU utilization sits at 15% under heavy load. Fix: `max_batch_size > 0`, confirm batch sizes with the ratio `nv_inference_count / nv_inference_exec_count`.
 - **perf_analyzer looks great, prod does not.** `perf_analyzer` at concurrency 64 fills batches of 8 and reports fantastic throughput; production QPS is bursty and rarely puts two requests in the queue at once, so batches are size 1 and latency is worse than the benchmark. The benchmark's synthetic concurrency never existed in prod. Fix: benchmark at *realistic* concurrency and inter-arrival, and set `max_queue_delay` from real traffic.
 - **GPU OOM from instance count.** `instance_group.count: 4` on a model that needs 6 GB weights plus activations silently multiplies to ~24 GB+ and OOMs mid-deploy on a 24 GB card. Fix: capacity = `instance_count x (weights + peak activations)`; audit before raising count.
 - **TensorRT engine on the wrong GPU.** A `.plan` built for compute capability 8.0 (A100) is shipped to a mixed pool that also has 8.6 (A10); on the A10 node Triton rebuilds/refuses the engine, producing a 10-minute cold start or a hard failure. Fix: build one engine per arch, tag repos by GPU, or ship ONNX and let ORT handle heterogeneity.
@@ -902,7 +902,7 @@ dynamic_batching {
 instance_group [ { count: 2, kind: KIND_GPU } ]   # 2 x (weights + activations) must fit in VRAM
 ```
 
-The delay is a ceiling, not a fixed wait: if a full `max_batch_size` batch forms during it, the batch is sent at once. Confirm the change with the ratio `nv_inference_request_count / nv_inference_exec_count`, which is the average batch size and should rise from ~1 toward 8-16; then re-run `perf_analyzer` at production concurrency, because a 2 ms delay is pure added latency for a model that never sees two requests at once.
+The delay is a ceiling, not a fixed wait: if a full `max_batch_size` batch forms during it, the batch is sent at once. Confirm the change with the ratio `nv_inference_count / nv_inference_exec_count`, which is the average batch size and should rise from ~1 toward 8-16; then re-run `perf_analyzer` at production concurrency, because a 2 ms delay is pure added latency for a model that never sees two requests at once.
 
 ---
 
@@ -1085,8 +1085,8 @@ Serve it on the FIL backend when the tree ensemble is large or latency-critical,
 A gRPC stream cancellation propagates to the backend as a cancellation flag the backend must poll, and an unchecked backend keeps generating anyway. TRT-LLM and vLLM backends check request-cancellation state between decode steps and stop early, but a custom backend that never polls burns GPU time generating tokens for a client that already hung up. HTTP has no mid-request cancellation primitive at all, so a client abort there leaves the backend running to completion regardless. Prefer gRPC for any LLM streaming route and confirm your backend actually polls for cancellation before relying on it to free capacity.
 
 **Q: Can you change a served model's precision from FP16 to INT8 by editing config.pbtxt, without rebuilding it?**
-**Short:** Precision is baked into the compiled artifact at build time, so changing it requires rebuilding, not editing config.
-No — precision is baked into the artifact at build time, not a runtime toggle in config.pbtxt. A TensorRT engine's FP16/INT8/FP8 kernels are selected when the engine is compiled (FP8 requires Hopper or newer), SmoothQuant/AWQ quantization is applied during the TensorRT-LLM build step, and ONNX Runtime quantization happens at model-export time — Triton's config only selects which pre-built artifact and backend to load. A precision change therefore means rebuilding and redeploying a new artifact, typically as a separate model version, not editing a config field. Budget capacity accordingly: INT8 roughly doubles throughput over FP16 for the same model, so plan one engine build per precision-per-GPU-architecture combination you intend to serve.
+**Short:** Not for a TensorRT engine: its precision is fixed when it is compiled, so a change needs a rebuild. Only the ONNX Runtime TensorRT accelerator takes a precision_mode in config.
+No for a compiled engine: precision is baked into the artifact at build time, not a runtime toggle in config.pbtxt. A TensorRT engine's FP16/INT8/FP8 kernels are selected when the engine is compiled (FP8 requires Hopper or newer), SmoothQuant/AWQ quantization is applied during the TensorRT-LLM build step, and ONNX Runtime quantization happens at model-export time — Triton's config only selects which pre-built artifact and backend to load. The exception is an ONNX model with the `tensorrt` execution accelerator, which builds its engines at load time and reads `precision_mode` from config.pbtxt; INT8 there still needs Q/DQ nodes or a calibration table. A precision change therefore means rebuilding and redeploying a new artifact, typically as a separate model version, not editing a config field. Budget capacity accordingly: INT8 roughly doubles throughput over FP32 in §6.25, the gain over FP16 is smaller and must be measured, so plan one engine build per precision-per-GPU-architecture combination you intend to serve.
 
 ---
 

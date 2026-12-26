@@ -534,7 +534,7 @@ team leads raised objections live, in front of their own reports, and — becaus
 concern in public commits you to defending it — all three spent the next month defending
 positions they might have abandoned in a private conversation twenty minutes long. The
 project shipped four months late. The fix, applied to the next platform launch by the same
-team, was the pre-wire protocol in §6.1; that launch shipped on schedule with the same
+team, was the pre-wire protocol in §6.2; that launch shipped on schedule with the same
 technical content.
 
 **Winning the argument and losing the adoption.** A staff engineer at a logistics company won
@@ -782,7 +782,7 @@ one retry implementation.
 
 **What Marcus did.** He built a four-role stakeholder map: Priya (checkout's tech lead, most
 likely objector — she inherited institutional memory of a 2024 payments incident involving
-retry storms), the platform director (influencer on the decider), the checkout team itself
+retry storms), the platform director (decider), the checkout team itself
 (affected), and checkout's EM (accountable if migration breaks a release). He messaged Priya
 first, named the specific proposal, and asked what would make her say no. She surfaced a real
 gap: the fork had a retry ceiling under partial outages that the shared library lacked. Marcus

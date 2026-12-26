@@ -113,10 +113,11 @@ The history is resent every turn, so input tokens grow linearly through a sessio
 | Event arrival rate | 150 / 10 s | 15 events/sec |
 | Naive commits per response, one per event | 150 | 150 |
 | Naive commits if uncoalesced | 600 | 600 |
-| Characters parsed under naive re-parse | sum of prefix lengths, 600 × 601 / 2 × 3.6 | ~649,000 |
-| **Re-parse blow-up** | 649,000 / 2,160 | **300x the message length** |
+| The same if uncoalesced, one parse per token | 600 × 601 / 2 × 3.6 | ~649,000, 300x the message length |
+| Characters parsed under naive re-parse, one parse per event | sum of prefix lengths, 150 × 151 / 2 × 14.4 | ~163,000 |
+| **Re-parse blow-up** | 163,000 / 2,160 | **75x the message length** |
 
-That last row is the whole performance argument in one number. Re-parsing a growing string from character zero on every update is O(n²) in the length of the answer: for a 2.2 KB response the parser walks 649 KB. Double the answer length and it quadruples. On a laptop this is survivable and on a mid-range Android phone it is not, which is why §4.3 exists.
+That last row is the whole performance argument in one number. Re-parsing a growing string from character zero on every update is O(n²) in the length of the answer: for a 2.2 KB response the parser walks 163 KB. Double the answer length and it quadruples. On a laptop this is survivable and on a mid-range Android phone it is not, which is why §4.3 exists.
 
 **Client memory over a long session**
 
@@ -281,7 +282,7 @@ The load-bearing edge is the one from the reader to the buffer that produces **n
 
 // BROKEN — one setState per SSE event, on a growing string.
 // 150 commits per response, each re-parsing the whole partial message from
-// character zero. The parse is O(n^2) in answer length: 649,000 characters
+// character zero. The parse is O(n^2) in answer length: 163,000 characters
 // walked for a 2,160-character answer (see section 2). On a Moto G this
 // consumes 84% of the main thread for the full 10 seconds of the stream,
 // so the Stop button takes 384 ms to respond -- during a stream the user
@@ -343,8 +344,8 @@ function useChatStream(convId: string, tailRef: RefObject<HTMLElement>) {
 
 | Strategy | React commits | Markdown parses | Chars parsed | Main-thread busy over 10 s | INP p75 | Dropped frames |
 |----------|--------------|-----------------|--------------|---------------------------|---------|----------------|
-| `setState` per event | 150 | 150 | 649,000 | 8.4 s, 84% | 384 ms | 71% |
-| rAF-coalesced `setState` | 138 | 138 | 596,000 | 6.1 s, 61% | 268 ms | 44% |
+| `setState` per event | 150 | 150 | 163,000 | 8.4 s, 84% | 384 ms | 71% |
+| rAF-coalesced `setState` | 138 | 138 | 150,000 | 6.1 s, 61% | 268 ms | 44% |
 | Plus memoized settled blocks | 138 | 138 tail-only | 24,800 | 1.1 s, 11% | 96 ms | 9% |
 | Plus tail out of React state | **9** | **9** | **2,900** | **0.34 s, 3.4%** | **41 ms** | **2%** |
 
@@ -352,7 +353,7 @@ function useChatStream(convId: string, tailRef: RefObject<HTMLElement>) {
 
 ### 4.3 The Block Cache
 
-Once a markdown block is settled, it can never change. That is a stronger guarantee than React's usual memoization heuristics can infer, and it is worth exploiting explicitly.
+Once a markdown block is settled, this design never changes it. A link reference definition further down could still change it under CommonMark, so the design accepts that such a link stays plain text. That is a stronger guarantee than React's usual memoization heuristics can infer, and it is worth exploiting explicitly.
 
 ```tsx
 // components/MarkdownBlock.tsx
@@ -424,7 +425,7 @@ flowchart LR
 // lib/blockSplit.ts
 const FENCE = /^ {0,3}(```|~~~)/;
 
-// Returns the blocks that can never change again, plus the still-growing tail.
+// Returns the blocks this design treats as final, plus the still-growing tail.
 export function splitSettled(pending: string): { done: string[]; tail: string } {
   const lines = pending.split("\n");
   let openFence = false;
@@ -620,7 +621,7 @@ At 10 seconds per stream and mobile users walking between cells, a measurable fr
 ```ts
 // hooks/useResume.ts — reconnect keeps the same buffer and asks for the rest
 async function resume(turnId: string, buf: TokenBuffer, attempt: number) {
-  const delay = Math.min(500 * 2 ** attempt, 8000) * (0.5 + Math.random()); // full jitter
+  const delay = Math.random() * Math.min(500 * 2 ** attempt, 8000); // full jitter
   await sleep(delay);
   const res = await fetch(`/api/chat/${turnId}/stream`, {
     headers: { "last-event-id": buf.lastId },   // resume, do not regenerate
@@ -850,7 +851,7 @@ Assert on **commit count**, not on the final text. The final text is identical i
 
 ### 9.1 The Quadratic Re-parse Nobody Saw on a Laptop
 
-The first version put the streaming message in `useState` and rendered it through `react-markdown` (§4.2, row 1). On the team's laptops, streaming was smooth and the Performance panel showed nothing alarming. On a Moto G-class Android phone the same stream consumed **84% of the main thread for its full 10 seconds**, and the numbers only became visible once field data was segmented by device class: **INP p75 during streaming was 384 ms against 62 ms while idle**, and 71% of frames were dropped. The Stop button — the control a user reaches for precisely when a response is going badly — took **384 ms to respond on average and over 900 ms at p95**. Because every answer eventually rendered correctly, no bug was ever filed; the signal was a support theme, "the app freezes while it is answering", that had been open for four months. The fix was the fourth row of the §4.2 table: commits per turn fell from 150 to 9, main-thread occupancy from 84% to 3.4%, and streaming INP p75 to 41 ms. **Mid-range Android session length rose 19%** in the four weeks after.
+The first version put the streaming message in `useState` and rendered it through `react-markdown` (§4.2, row 1). On the team's laptops, streaming was smooth and the Performance panel showed nothing alarming. On a Moto G-class Android phone the same stream consumed **84% of the main thread for its full 10 seconds**, and the numbers only became visible once field data was segmented by device class: **INP p75 during streaming was 384 ms against 62 ms while idle**, and 71% of frames were dropped. The Stop button — the control a user reaches for precisely when a response is going badly — took **384 ms to respond at p75 and over 900 ms at p95**. Because every answer eventually rendered correctly, no bug was ever filed; the signal was a support theme, "the app freezes while it is answering", that had been open for four months. The fix was the fourth row of the §4.2 table: commits per turn fell from 150 to 9, main-thread occupancy from 84% to 3.4%, and streaming INP p75 to 41 ms. **Mid-range Android session length rose 19%** in the four weeks after.
 
 ### 9.2 The Abort That Stopped the UI and Not the Bill
 
@@ -909,7 +910,7 @@ Shiki being lazy-loaded on first code block matters more than its size suggests:
 | Instances for concurrency | 185 / 2,000 | 1, so 3 for AZ redundancy |
 | Egress per day, coalesced at 4 tokens | §2 | 2.9 GB |
 | Monthly egress at $0.085/GB | 87 GB × 0.085 | ~$7 |
-| Redis delta persistence, 30-min TTL | 185 peak × 22 KB × 2 | ~8 MB working set |
+| Redis delta persistence, 30-min TTL | 18.5 turns/s peak × 1,800 s × 22 KB × 2 | ~1.5 GB working set |
 
 The infrastructure is trivial, and stating that plainly is part of the answer: **a chat client's server cost is dominated entirely by inference, and the connection handling is a rounding error.** Do not spend interview time sizing SSE instances.
 
@@ -934,7 +935,7 @@ Inference is **99.9%** of the bill, and that reframes every optimization in this
 The traffic is one-way for the entire life of the response: the server sends tokens, the client sends nothing until the next message, which is a fresh `POST`. SSE is plain HTTP, so it multiplexes onto an existing HTTP/2 connection, inherits your auth and passes every proxy and CDN you already run, whereas a WebSocket is a separate connection with its own upgrade handshake and its own middlebox problems. SSE also puts event ids, `Last-Event-ID` and a retry hint in the protocol, all of which you would hand-roll over a WebSocket. The honest cost is that browser `EventSource` cannot send a body or an auth header, so a real client uses `fetch` with a `POST` and reads `response.body` — which means parsing SSE framing yourself and giving up the automatic reconnect. WebSocket becomes correct when the traffic is genuinely bidirectional and high-frequency: voice mode, collaborative cursors, or tool calls where the model asks the client to do something and waits.
 
 **Q: Tokens arrive at 60 per second. What breaks if you call `setState` on each one?**
-Two things, and the second is worse. First, you get a React commit per token on a growing string, which re-renders the message and, unless the transcript is carefully memoized, its siblings too. Second, the markdown parse restarts from character zero every time, so the total parsing work is quadratic in the answer length: for a 2,160-character answer the parser walks about 649,000 characters, 300 times the message. Measured on a Moto G-class phone that consumes 84% of the main thread for the full ten seconds of the stream, pushing INP during streaming to 384 ms — so the Stop button, the one control the user wants when a response is going badly, takes almost half a second to respond. Nothing renders *wrong*, which is why it ships.
+Two things, and the second is worse. First, you get a React commit per token on a growing string, which re-renders the message and, unless the transcript is carefully memoized, its siblings too. Second, the markdown parse restarts from character zero every time, so the total parsing work is quadratic in the answer length: for a 2,160-character answer the parser walks about 649,000 characters, 300 times the message. Four tokens per event bring that to 163,000, and measured on a Moto G-class phone even that consumes 84% of the main thread for the full ten seconds of the stream, pushing INP during streaming to 384 ms — so the Stop button, the one control the user wants when a response is going badly, takes almost half a second to respond. Nothing renders *wrong*, which is why it ships.
 
 **Walk me through the fix, and be honest about which part does the work.**
 Three changes, and they are not equally valuable. Tokens append to a ref rather than to state, so arrival causes no render at all. A single `requestAnimationFrame` callback is the only writer, so paints are capped at one per frame. And the message is split into settled markdown blocks, which are parsed once and memoized forever, plus a still-growing tail written directly to a DOM node via `textContent`, which React never reconciles. Measured, rAF coalescing alone takes main-thread busy from 8,400 ms to 6,100 ms — only 27%, because at 15 coalesced events per second most events already own their own frame. The parse memoization takes it to 1,100 ms and moving the tail out of React takes it to 340 ms. So name rAF for what it actually does, which is **bounding the worst case** when a proxy or a resume replay dumps 200 tokens in one read, and put the real win on not re-parsing settled text.
@@ -943,7 +944,7 @@ Three changes, and they are not equally valuable. Tokens append to a ref rather 
 No, and it is the most common React-shaped wrong answer. `useDeferredValue` lowers the priority of a render so an expensive one does not block input — it is the right tool when one render is slow. Here the problem is 150 renders arriving faster than any of them completes, and a low-priority render that is superseded every 66 ms simply never commits, so you get the same total parse work and now also a tail that lags the stream. It also does nothing about the quadratic parse, because the parse happens inside whichever render eventually runs. The fix has to reduce the number of parses, not their priority.
 
 **Q: How do you render markdown that is only half-written?**
-Split the buffer at the last point that can never change again, render everything before it as memoized markdown, and render everything after it as plain text. The boundary is a blank line, with one critical exception: a blank line inside an open code fence does not end a block, so the splitter tracks fence state as it scans. Skipping that toggle splits a long code sample into several paragraphs at its internal blank lines and it never recovers once the closing fence arrives. Deliberately do *not* repair the tail by synthesizing a closing fence and parsing it as if complete — that makes the tail's rendering depend on a guess about the model's next tokens, so it can change retroactively, and a paragraph turning into a table row is more jarring than plain text firming up into formatted text.
+Split the buffer at the last finished block, render everything before it as memoized markdown, and render everything after it as plain text. The boundary is a blank line, with one critical exception: a blank line inside an open code fence does not end a block, so the splitter tracks fence state as it scans. Skipping that toggle splits a long code sample into several paragraphs at its internal blank lines and it never recovers once the closing fence arrives. Deliberately do *not* repair the tail by synthesizing a closing fence and parsing it as if complete — that makes the tail's rendering depend on a guess about the model's next tokens, so it can change retroactively, and a paragraph turning into a table row is more jarring than plain text firming up into formatted text.
 
 **Q: Can you use `dangerouslySetInnerHTML` if the HTML comes from your own model?**
 No, and "our own model" is the reasoning that produces the vulnerability. Model output is derived from a training corpus, from the user's prompt, and — the moment you add retrieval or tools — from documents someone else authored, so a prompt-injected model will emit `<img onerror=...>` faithfully. Parse markdown to an AST, disable raw HTML passthrough at the parser, sanitize the AST against an allowlist, and render to React elements so no HTML string ever reaches the DOM. Add a CSP without `unsafe-inline` as the second line of defence, restrict link protocols to https and mailto, and proxy remote images, because a markdown image with an attacker-chosen URL is an exfiltration channel that reads its own access log.

@@ -89,7 +89,7 @@ in §10.
 - **The decision document** — asks the reader to approve, fund, or choose between named
   options. Structure: BLUF stating the recommendation, then Minto's pyramid (governing
   thought, supporting arguments, data), then a MECE options table, then risks. The ask is
-  in the first sentence, not the last paragraph.
+  in the opening paragraph, not the last one.
 - **The status update** — informs without asking for a decision. Structure: what changed
   since the last update, what's blocked, what's next — three short sections, no burying a
   decision request inside what looks like a status update (the "buried ask" failure in
@@ -274,7 +274,7 @@ engineering prose gets bloated without getting more precise.
 > Increase the timeout from 200ms to 500ms. p99 latency is 340ms, and we are timing out
 > real requests today.
 
-**What changed:** every hedge word is gone, replaced by two numbers and a stated
+**What changed:** every hedge word is gone, replaced by three numbers and a stated
 consequence. A reader cannot act on "maybe... probably... at some point" without first
 extracting the actual recommendation buried inside it.
 
@@ -335,7 +335,7 @@ running late to the meeting where they were supposed to grant it.
 
 > Ingest drops 0.4% of events under peak load.
 
-**What changed:** the first two sentences were deleted and nothing was lost. Throat-
+**What changed:** the opener was deleted and nothing was lost. Throat-
 clearing openers ("as you may know," "in today's environment") signal that the writer has
 not yet found the actual first sentence — the fix is almost always to delete the opener,
 not to improve it.

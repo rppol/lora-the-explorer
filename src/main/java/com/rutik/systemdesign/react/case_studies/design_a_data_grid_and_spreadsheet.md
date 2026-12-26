@@ -129,7 +129,7 @@ The baseline loads in one response. The stretch target does not: 8 MB at 10 Mbps
 | Parse cost, assuming ~100 ns per character for a JavaScript state-machine parser | 4,000,000 x 100 ns | ~400 ms |
 | Undo entry for the paste (old values only) | 400,000 x ~40 B | ~16 MB |
 
-400 ms of parsing in one task is a frozen grid. The parser yields every 20,000 rows of input or runs in a worker (§4.6), and the undo entry stores old values columnar, not as 400,000 patch objects.
+400 ms of parsing in one task is a frozen grid. The parser yields every 1,000 rows of input, about 20 ms, or runs in a worker (§4.6), and the undo entry stores old values columnar, not as 400,000 patch objects.
 
 ---
 
@@ -195,7 +195,7 @@ sequenceDiagram
     U->>K: Ctrl+V on cell B2
     K->>C: paste event with clipboardData
     C->>W: text/plain, 4 MB of TSV
-    W-->>C: rows of values, yields every 20,000 rows
+    W-->>C: rows of values, yields every 1,000 rows
     C->>S: one PasteCommand at B2, 20,000 x 20
     S->>T: read old values, write new values
     T-->>V: notify only the 560 mounted cell keys
@@ -551,7 +551,7 @@ Excel ends a copied range with a trailing line break, which is why the final `if
 
 **Read the paste event, not the async API.** The `paste` event's `clipboardData.getData("text/plain")` is available synchronously inside the user's own paste gesture. `navigator.clipboard.readText()` needs a permission prompt or a browser paste confirmation in some browsers, which is the wrong experience for `Ctrl+V`. The async API is for a toolbar "Paste" button, where no paste event exists.
 
-**Large pastes yield.** Parsing 4 MB in one task is about 400 ms of frozen grid (§2). The adapter parses in slices of 20,000 rows and awaits `scheduler.yield()` where available, or a `MessageChannel` tick where not, between slices, and shows a progress bar after 100 ms. A worker is the next step if parsing ever exceeds a second, at the cost of copying the string across. The parsed result goes to the command stack as one command, so the store applies it in one pass and notifies once per mounted key.
+**Large pastes yield.** Parsing 4 MB in one task is about 400 ms of frozen grid (§2). The adapter parses in slices of 1,000 rows and awaits `scheduler.yield()` where available, or a `MessageChannel` tick where not, between slices, and shows a progress bar after 100 ms. A worker is the next step if parsing ever exceeds a second, at the cost of copying the string across. The parsed result goes to the command stack as one command, so the store applies it in one pass and notifies once per mounted key.
 
 ### 4.7 Undo and redo as commands with inverse patches
 
@@ -859,7 +859,7 @@ The design fits the 400 MB budget with room for the browser's own overhead. The 
 | Stretch sheet over the wire | §2 | ~8 MB |
 | First range for the stretch sheet | 2,000 rows x 40 columns x 20 B x 0.2 | ~320 KB |
 | Time to first rows at 10 Mbps | 320 KB / 1.25 MB/s | ~0.26 s plus RTT |
-| Background ranges | 48 ranges of 1,000 rows, 4 in flight | ~6.4 s total, while the user works |
+| Background ranges | 48 ranges of 1,000 rows, 4 in flight, 7.68 MB / 1.25 MB/s | ~6.1 s plus RTT, while the user works |
 | Sheet API rate at 2,000 concurrent editors opening sheets at 1 per 5 min | 2,000 / 300 x 49 ranges | ~330 rps |
 
 Range loading changes one rule in the store: a cell in an unloaded range renders a placeholder and subscribes as usual, and the store notifies it when the range arrives. Sort and filter wait for the full sheet, with a "loading 38,000 of 50,000 rows" note, because sorting a partial sheet gives a wrong answer that looks right.

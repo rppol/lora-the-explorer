@@ -3,7 +3,7 @@
 "13vpbxx1inr-r2": {"ws":"folder|1","pa":"package|1","pc":"package|1","bin":"terminal-window|1","lib":"book|1","tst":"test-tube|1","m1":"file-code","m2":"file-code","m3":"file-code"},
 "15nfk37onw1-r2": {"tasks":"scene:threads","acq":"hourglass|1","pool":"scene:slots|1","err":"x-circle|1","bouncer":"funnel|1","pg":"database|1","rows":"rows"},
 "1689nkuk2ih-r2": {"ARGS":"sliders","WALK":"folder|1","JOBS":"list-numbers|1","CACHE":"scene:cache","HIT":"lightning|9","READ":"file-text|9","PARSE":"scene:tree|9","RULES":"list-checks|1","MERGE":"arrows-merge|1","OUT":"terminal-window","STORE":"floppy-disk|1"},
-"16xzwf5uwui-r2": {"impl":"code","t":"plug","ok1":"check-circle","ty":"scene:class","ok2":"check-circle","err":"prohibit|1"},
+"kol6335oq3-r2": {"impl":"code","t":"plug","ok1":"check-circle","ty":"scene:class","ok2":"check-circle","err":"prohibit|1"},
 "17lq8kdlgpe-r2": {"start":"scene:pointer","isGraph":"graph","arena":"scene:array","owners":"users","boxed":"package","threads":"scene:threads","rc":"link","arc":"share-network","mutate1":"pencil-simple","mutate2":"pencil-simple","cell":"swap","refcell":"shield-check","atomic":"atom","lock":"lock-key"},
 "18n9h3lhb64-r2": {"kafka":"scene:broker","cons":"scene:consumer","budget":"scene:slots","chans":"scene:lanes|1","part":"scene:worker|1","zstd":"archive","up":"upload-simple","s3":"scene:bucket","commit":"bookmark","stop":"power","koff":"scene:broker|9"},
 "1a5tdyausu5-r2": {"p":"warning-octagon","hook":"scroll|1","mode":"sliders","ab":"stop-circle|1","un":"scene:callstack|1","edge":"wall","caught":"check-circle|1","th":"scene:threads|1","ffi":"stop-circle|1","dbl":"stop-circle|1"},

@@ -104,7 +104,7 @@ The 9% below the window is the number that decides whether raising the floor is 
 Consumer fixture: 1 file, imports Billing, calls 12 endpoints.
 
   tsc --noEmit --extendedDiagnostics on the fixture
-  Lines of Library:       +29,800   (our .d.ts, one format)
+  Lines:                  +29,800   (our .d.ts, one format)
   Types:                  +18,400
   Instantiations:         +41,000
   Check time:             +0.31 s   (budget 0.5 s)
@@ -244,7 +244,7 @@ That is the TypeScript 7.0 output, which points at the returned expression. `tsc
 same problem at the method name as `TS9008: Method must have an explicit return type annotation
 with --isolatedDeclarations.` Either way the build stops.
 
-Without the flag, this compiles. Declaration emit then either fails with a "cannot be named" error for `Page` or, if `http.get` returns `any` somewhere upstream, writes `list(params?: InvoiceListParams): any` into the `.d.ts` with no error. The consumer's autocomplete goes blank and nobody on the SDK team sees it, because the SDK's own tests run against `src/`.
+Without the flag, this compiles. Declaration emit then writes `Page` as a local type that a consumer sees but cannot import. If `http.get` returns `any` somewhere upstream, it writes `list(params?: InvoiceListParams): any` into the `.d.ts` with no error. The consumer's autocomplete goes blank and nobody on the SDK team sees it, because the SDK's own tests run against `src/`.
 
 ```ts
 // FIX: export the shape and annotate the boundary
@@ -371,7 +371,7 @@ TypeScript decides the format of `cjs/index.d.ts` from the nearest `package.json
 }
 ```
 
-Conditions match in object order, and `default` matches everything, so `types` is never reached. A consumer on `node16` resolves `import` to a `.js` file, finds no sibling declaration it trusts, and the import is typed from whatever fallback exists. Under `require`, a CJS consumer would read ESM-shaped declarations. `publint` and `attw` both flag it:
+Conditions match in object order, and `default` matches everything, so `types` is never reached. TypeScript then looks for a `.d.ts` beside the `.js` file it resolved, so the types work only as long as the two stay side by side. Moving that single `types` entry to the top is not the fix: a CJS consumer would then read the ESM declarations under `require`. `publint` flags the first form and `attw` the second:
 
 ```
 publint:  pkg.exports["."].types should be the first in the object as required by TypeScript
@@ -641,7 +641,7 @@ Majors are expensive for consumers, so 2.0 batches every breaking change the tea
 
 `attw` now runs with `--profile esm-only`, which ignores CJS resolution failures that are expected for an ESM-only package. The gate keeps a separate smoke test: a `.cjs` file that calls `require("@acme/billing")` on Node 22 and asserts the export exists. That test catches an accidental top-level `await`, which would make `require` throw `ERR_REQUIRE_ASYNC_MODULE`.
 
-**TS floor 6.0.** Raising the floor lets the generator emit `NoInfer` and `const` type parameters without a second declaration copy. It breaks 28% of TypeScript consumers (the 5.8 and 5.9 share from §2), so it only ships here.
+**TS floor 6.0.** Raising the floor cuts the compiler matrix from four versions to two, and the generator may emit anything 6.0 can parse without a second declaration copy. It breaks 28% of TypeScript consumers (the 5.8 and 5.9 share from §2), so it only ships here.
 
 **`metadata` narrowed from `any`.** 1.x typed `metadata` as `Record<string, any>`. The API only accepts string values. The fix narrows a parameter, which module 9 classifies as major even though it changes no runtime behaviour:
 
@@ -730,7 +730,7 @@ An SDK whose API team will not pin versions must choose open unions and say so i
 |--------|-------------|-------------|
 | "Types are `any` after upgrading" | `attw` on the published tarball | A condition order regression, or an inferred return that slipped past review before `isolatedDeclarations` |
 | "New compile error on a minor" | API report diff for that version | A widened response union or a narrowed parameter classified wrong |
-| "Works in ESM, untyped in CJS" (1.x) | Does `dist/cjs/package.json` exist in the tarball? | The nested `"type": "commonjs"` marker missing from `files` |
+| "TS1479 on an `import` in a CommonJS file under `node16`, but the code runs" (1.x) | `attw` on the published tarball: `Masquerading as ESM`? | One `types` entry for both formats, so a CommonJS file reads the ESM declarations |
 | "`ERR_REQUIRE_ASYNC_MODULE` on 2.0" | Grep the build for top-level `await` | A module that awaits at load time, which `require(esm)` refuses |
 | "Errors on TypeScript 5.7" | The peer dependency floor | Consumer below the window. Point them at the last 1.x that supported it |
 
@@ -766,15 +766,15 @@ The version matrix ran with `skipLibCheck: true` copied from the main tsconfig. 
 
 ### 9.3 The masquerading CJS declaration
 
-In a 1.x minor, `dist/cjs/package.json` was generated by a post-build script that a refactor deleted. The CJS `.d.ts` files were now read as ESM. `tsc` over `src/` passed. Runtime tests passed, because `require` loaded the right `.js`.
+In a 1.x minor, a refactor of the build script merged the two `types` conditions in `exports` into one, `./dist/esm/index.d.ts`, at the top. Both formats now resolved to the ESM declarations. `tsc` over `src/` passed. Runtime tests passed, because `require` loaded the right `.js`.
 
 **Impact:** `attw` reported `Masquerading as ESM` on the first release job after the refactor and blocked the publish. Cost: 20 minutes. Without the gate, every `require()` consumer on `node16` resolution would have read ESM-shaped declarations for a CommonJS module. This is the one pitfall in this section that the pipeline caught before it shipped, and it is why the gate reads the tarball and not the repo.
 
 ### 9.4 The deprecation nobody saw
 
-1.1 deprecated `invoices.pay()` with a line in the changelog only, no `@deprecated` tag. 2.0 removed it. 63% of the issues filed in the first week of 2.0 were about the removed method.
+1.1 deprecated two methods. `invoices.pay()` got the `@deprecated` tag. `customers.archive()` got only a line in the changelog. 2.0 removed both. 63% of the issues filed in the first week of 2.0 were about `customers.archive()`.
 
-**Impact:** a 2.0.1 that re-added `pay()` as a deprecated alias for one more major. The rule now: nothing is removed in a major unless it carried an `@deprecated` JSDoc tag for at least 2 minors, enforced by `expectDeprecated` in the type tests of the release that adds the tag.
+**Impact:** a 2.0.1 that re-added `archive()` as a deprecated alias for one more major. The rule now: nothing is removed in a major unless it carried an `@deprecated` JSDoc tag for at least 2 minors, enforced by `expectDeprecated` in the type tests of the release that adds the tag.
 
 ### 9.5 The 2.4-second import
 
@@ -859,7 +859,7 @@ The type surface is a public API checked by the consumer's compiler. Fixing `Rec
 TypeScript reads a `.d.ts` as ESM or CJS from its extension or the nearest `package.json` `type`. Serving ESM declarations under `require` is what `attw` reports as `Masquerading as ESM`. A nested `package.json` with `"type": "commonjs"` in the CJS output folder is the lightest fix.
 
 **Q: Why put `types` first inside each `exports` branch?**
-**Short:** Conditions match in object order and `default` matches everything, so a `types` key after it is never read and the consumer falls back to an untyped or wrong file.
+**Short:** Conditions match in object order and `default` matches everything, so a `types` key after it is never read and the consumer depends on a `.d.ts` that happens to sit beside the `.js`.
 
 `publint` reports this ordering directly. The failure is quiet because a top-level `types` field can hide it for resolvers that ignore `exports`, while every modern resolver reads only the condition.
 

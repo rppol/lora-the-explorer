@@ -34,7 +34,7 @@ This module assumes [Hooks Rules and the Hook Model](../hooks_rules_and_the_hook
 - **If the code has no external system, it does not belong in an effect.** Derivation belongs in render, resets belong to `key`, user-initiated work belongs in the handler.
 - **StrictMode's double invocation is a test of your cleanup, and it is development-only.** Production mounts once. A ref guard added to silence it hides the defect it found.
 - **Effect timing is a spectrum, not a choice of style.** `useInsertionEffect` before layout reads, `useLayoutEffect` before paint, `useEffect` normally after paint. Moving up the list costs frame time.
-- **Cleanups run child-first, and all of them finish before any setup runs, also child-first.** No effect may assume another effect has already executed.
+- **Cleanups run child-first, and all of them finish before any setup runs, also child-first.** A deleted subtree is the exception: its cleanups run parent first. No effect may assume another effect has already executed.
 - **Any effect that only calls `setState` from props or state is a rendering bug wearing effect clothing.** It costs a full extra commit and briefly paints a value that is wrong.
 
 ---
@@ -224,7 +224,7 @@ function ChatRoom({ roomId }: { roomId: string }) {
 
 Mounting with `roomId = "general"` runs setup once. Changing the prop to `"design"` runs `conn.disconnect()` for `general` and *then* a fresh setup for `design`. Unmounting runs `conn.disconnect()` for `design`. There is no fourth case. React stores the returned function on the effect node in the fiber's circular effect list and calls it as `destroy` at the start of the next commit that touches this effect, whatever the reason.
 
-The failure this shape prevents is arithmetic. Drop the `return`, and 12 room switches during a session leave 12 open WebSockets, all pushing into the same `setMessages`, so every message appears 12 times. The symptom presents as a duplicate-message bug on the server team's ticket queue.
+The failure this shape prevents is arithmetic. Drop the `return`, and 12 room switches during a session leave 13 open WebSockets, 12 of them for a room the user has left, all pushing into the same `setMessages`. Messages from old rooms appear in the open one, and a room visited twice delivers each message twice. The symptom presents as a message-routing bug on the server team's ticket queue.
 
 ### 6.2 You might not need an effect — the catalogue and its fixes
 
@@ -603,11 +603,11 @@ function Row({ user }: { user: User }) {
 }
 ```
 
-**A `didInit` ref to silence StrictMode.** The guard makes the second setup a no-op without adding a cleanup, so the leak simply waits for the first real dependency change in production. Write the cleanup instead.
+**A `didInit` ref to silence StrictMode.** The guard makes every later setup a no-op without adding a cleanup, so the first handler is never removed and a changed dependency never subscribes. Write the cleanup instead.
 
 ```tsx
-// BROKEN: dev logs one subscription, so it looks fixed. In production, every
-// channel change adds a listener and none is removed. After 10 switches: 10 handlers.
+// BROKEN: dev logs one subscription, so it looks fixed. After 10 channel switches
+// there is still 1 handler, on the first channel, and unmount does not remove it.
 const didInit = useRef(false);
 useEffect(() => {
   if (didInit.current) return;
@@ -622,7 +622,7 @@ useEffect(() => {
 }, [channel]);
 ```
 
-Note the second bug the guard hides: after the first run, a changed `channel` never subscribes at all, because the ref is still `true`.
+A changed `channel` never subscribes, because the ref is still `true`. Remove the guard and keep the missing cleanup, and 10 switches leave 11 handlers.
 
 **Forgetting the `AbortError` filter.** `ac.abort()` rejects the fetch promise, so a bare `.catch(setError)` renders an error banner on every keystroke of a typeahead.
 
@@ -727,7 +727,7 @@ Derived values are computed during render, with `useMemo` only when a profile ju
 **Q: When does an effect's cleanup function run?**
 **Short:** Cleanup runs before every re-synchronization as well as at unmount, so it fires once per dependency change rather than once per page.
 
-Changing `roomId` from `general` to `design` runs the previous setup's cleanup and then a fresh setup. Unmount is simply the last cleanup with no setup after it, which is why writing cleanup as "unmount code" leaks once per change: 12 room switches leave 12 open sockets. Setup and cleanup must be exact mirrors — subscribe/unsubscribe, connect/disconnect, `setInterval`/`clearInterval`. If you cannot write the cleanup, you do not yet understand what the setup started.
+Changing `roomId` from `general` to `design` runs the previous setup's cleanup and then a fresh setup. Unmount is simply the last cleanup with no setup after it, which is why writing cleanup as "unmount code" leaks once per change: 12 room switches leave 12 stale sockets open. Setup and cleanup must be exact mirrors — subscribe/unsubscribe, connect/disconnect, `setInterval`/`clearInterval`. If you cannot write the cleanup, you do not yet understand what the setup started.
 
 **Q: What problem does useEffectEvent solve?**
 **Short:** Non-reactive extraction lets an effect read the newest value of something without listing it as a dependency, so a value that is merely read stops re-triggering the whole synchronization.
@@ -883,7 +883,7 @@ function PriceDetail({ productId, currency }: { productId: string; currency: str
 }
 ```
 
-`<StrictMode>` was then re-enabled — it had been removed 14 months earlier by a commit whose message read "stop double-fetching in dev". With it on, defect 2 fails on the very first mount, since the double invocation leaves two live subscriptions where there should be one.
+`<StrictMode>` was then re-enabled — it had been removed 14 months earlier by a commit whose message read "stop double-fetching in dev". With it on, the broken defect 2 code fails on the very first mount, since without a cleanup the double invocation leaves two live subscriptions where there should be one.
 
 **Results.**
 

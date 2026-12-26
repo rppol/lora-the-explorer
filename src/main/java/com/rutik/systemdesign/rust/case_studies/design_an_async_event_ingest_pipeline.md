@@ -576,13 +576,13 @@ before it.
 ```
 offsets in the log:   1000 ......... 1997  (compacted gap)  2003 ......... 2999  3000 .. 3499
 events delivered:     |=== object A ===|                     |=== object B ===|   |= object C =|
-ranges, as tiled:     [1000 ............................ 2003)[2003 ........... 3000)[3000 .. 3500)
+ranges, as tiled:     [1000 .......... 1998)[1998 ............................. 3000)[3000 .. 3500)
 upload finishes:            third                                  first                second
 watermark:            1000 -> 1000 (B done) -> 1000 (C done) -> 3500 (A done, jumps two ranges)
 ```
 
-A's range ends at 2003, the start of B, so the compacted gap is covered and the watermark can
-cross it.
+B's range starts at 1998, where A's range ends, and not at B's first event, 2003. So B's range
+covers the compacted gap and the watermark can cross it.
 
 ```rust
 use std::collections::BTreeMap;
@@ -618,12 +618,12 @@ impl OffsetTracker {
 
 fn main() {
     let mut t = OffsetTracker::new(1_000);
-    assert_eq!(t.complete(2_003, 3_000), None, "B first: A is missing");
+    assert_eq!(t.complete(1_998, 3_000), None, "B first: A is missing");
     assert_eq!(t.complete(3_000, 3_500), None, "C next: still blocked on A");
     assert_eq!(t.pending(), 2);
-    assert_eq!(t.complete(1_000, 2_003), Some(3_500), "A closes the gap");
+    assert_eq!(t.complete(1_000, 1_998), Some(3_500), "A closes the gap");
     assert_eq!(t.pending(), 0);
-    assert_eq!(t.complete(1_000, 2_003), None, "a duplicate receipt is ignored");
+    assert_eq!(t.complete(1_000, 1_998), None, "a duplicate receipt is ignored");
 }
 ```
 
@@ -690,9 +690,11 @@ now instead of after `session.timeout.ms` (default 45,000 ms).
 return value of every task until `join_next` reads it, and "This can cause the process to run
 out of memory". A tracker removes tasks as they exit, and nothing here needs task results.
 
-A clean shutdown produces no duplicates, because every receipt that exists is committed. The
-cost is re-reading the open objects. The average open object is half full, so the next owners
-re-read about 64 x 32 MiB = 2 GiB. At 300 MB/s of catch-up fetch that is about 7 seconds.
+When every sealed upload succeeds before the deadline, the shutdown produces no duplicates,
+because the final commit covers every receipt. A failed upload or a hard stop can leave a hole:
+receipts behind the missing object stay uncommitted, and the next owner writes those events
+again. The normal cost is re-reading the open objects. The average open object is half full, so
+the next owners re-read about 64 x 32 MiB = 2 GiB. At 300 MB/s of catch-up fetch that is about 7 seconds.
 
 ---
 
@@ -902,10 +904,9 @@ far above their poll counts.
 **`await` on a full channel in the poll loop.** A refactor replaced `try_send` with
 `send().await` "to keep it simple". During an 11-minute brownout the loop stopped, librdkafka
 hit `max.poll.interval.ms` after 300 seconds, and the process left the group. The new owner hit
-the same brownout and was evicted too. **Impact: 23 rebalances in 11 minutes, every one dropped
-all open objects, the brokers served 46 GiB of re-reads, and lag took 52 minutes to clear
-instead of the expected 19.** The pause path in §4.3 is the fix, with a test that fails the
-build if the consumer module awaits a chunk sender.
+the same brownout and was evicted too. **Impact: 2 evictions in 11 minutes, each one dropped
+all open objects, the brokers served at least 4 GiB of re-reads, and all 64 partitions stood
+still.** The pause path in §4.3 is the fix, with a test that fails the build if the consumer module awaits a chunk sender.
 
 **Committing on hand-off.** A contributor moved the commit into `seal` "to commit sooner",
 which needed a second constructor for the receipt, named `Uploaded::pending`. It passed review.
@@ -1003,7 +1004,7 @@ The Go sibling acknowledges producers on enqueue, so a batch in memory holds eve
 has. This pipeline pulls from Kafka and commits only after a receipt. An open object holds
 events above the committed offset, and dropping it returns its budget and leaves the offsets
 where they are. On shutdown, drop open objects, let sealed objects finish uploading, and run a
-final synchronous commit. That gives zero duplicates on a clean shutdown and avoids 64 small
+final synchronous commit. That gives zero duplicates when every sealed upload succeeds, and avoids 64 small
 objects per deploy. The cost is a re-read of about 2 GiB, about 7 seconds at catch-up rates.
 
 **Q: Where does the offset commit sit relative to the upload `.await`, and why does that make cancellation safe?**

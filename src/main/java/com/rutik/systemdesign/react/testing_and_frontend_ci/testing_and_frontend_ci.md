@@ -62,7 +62,7 @@ The versions this module is written against, verified 2026-10-18 (Vitest on 2026
 | `findBy*` | returns a Promise | rejects after the timeout, default 1000 ms | the element appears after an async update |
 | `getAllBy*` / `queryAllBy*` / `findAllBy*` | as above | throws / `[]` / rejects | collections, with a length assertion |
 
-The trap is `await waitFor(() => expect(screen.queryByText("Saved")).toBeInTheDocument())`, which is `findByText` written in eight times the characters, with a worse failure message. And `getBy*` inside `waitFor` is fine — it throws, so `waitFor` retries; `queryBy*` inside `waitFor` never retries, because `null` is not a throw.
+The trap is `await waitFor(() => expect(screen.queryByText("Saved")).toBeInTheDocument())`, which is `findByText` written in eight times the characters, with a worse failure message. And `getBy*` inside `waitFor` is fine — it throws, so `waitFor` retries. A bare `waitFor(() => screen.queryByText("Saved"))` never retries, because `null` is not a throw, so it resolves at once with nothing found.
 
 ### 4.3 Where a test can run, and what each environment can see
 
@@ -268,7 +268,7 @@ await user.tab();                                // real tab-order traversal
 await user.selectOptions(screen.getByRole("combobox", { name: "Region" }), "eu-west-1");
 ```
 
-**`userEvent.setup()` is called once per test, before `render`, and every method is awaited.** It installs a fake clock advance so that internal delays between the dispatched events do not depend on real time. Calling the API without `setup()` still works but uses the legacy direct-call path and loses the pointer-event sequence, which is exactly the part you wanted.
+**`userEvent.setup()` is called once per test, before `render`, and every method is awaited.** It returns one instance that keeps the state of the keyboard and pointer across calls. Between some events it waits for a real `setTimeout`, 0 ms by default, so a test with fake timers must pass `advanceTimers` (§10). Calling the API without `setup()` still works, but each call gets its own instance, so a key held down in one call is not held in the next.
 
 ### 6.3 `act()` and what the warning is really telling you
 
@@ -535,7 +535,7 @@ Two more gates belong on the merge, and neither is an assertion:
 
 ## 7. Real-World Examples
 
-**The 2,300-test suite that caught nothing.** A logistics dashboard had 2,300 tests and 87% coverage, and shipped four user-visible regressions in one quarter. An audit found 1,900 of the tests were shallow renders asserting on props, and 380 were whole-tree snapshots. Rewriting 340 of the highest-traffic tests against roles and user actions — and deleting 1,700 outright — took the suite to 640 tests, cut CI from 22 minutes to 6, and caught three of the next quarter's four regressions before merge. The deleted 1,700 had never failed for a reason anyone could act on.
+**The 2,300-test suite that caught nothing.** A logistics dashboard had 2,300 tests and 87% coverage, and shipped four user-visible regressions in one quarter. An audit found 1,900 of the tests were shallow renders asserting on props, and 380 were whole-tree snapshots. Rewriting 340 of the highest-traffic tests against roles and user actions — and deleting 1,300 outright, with 22 inline snapshots in place of the 380 trees — took the suite to 642 tests, cut CI from 22 minutes to 6, and caught three of the next quarter's four regressions before merge. The deleted 1,300 had never failed for a reason anyone could act on.
 
 **The mocked hook that hid a 40-second cache.** A team mocked `useOrders` in every test, so the component's markup was well covered and its TanStack Query configuration was covered by nothing. A `staleTime` typo of `40_000` where `4_000` was meant shipped, and users saw 40-second-old order statuses for eleven days. Moving to MSW handlers surfaced it in the first test run, because the real query client was now in the test.
 
@@ -609,9 +609,9 @@ await user.click(screen.getByRole("button", { name: "Export CSV" }));
 expect(await screen.findByRole("status")).toHaveTextContent("Preparing export");
 ```
 
-**`queryBy` inside `waitFor`.** `waitFor` retries on a thrown error. `queryBy` returns `null` instead of throwing, so `waitFor(() => expect(screen.queryByText("Saved")).toBeInTheDocument())` fails once and never retries — it just burns the full timeout before reporting. Use `findBy*` to wait for presence, and `queryBy*` only for a synchronous absence assertion.
+**`queryBy` inside `waitFor` without an assertion.** `waitFor` retries on a thrown error. `queryBy` returns `null` instead of throwing, so `waitFor(() => screen.queryByText("Saved"))` resolves on the first call and waits for nothing. With an `expect` around it the callback does throw and retry, but it is a longer `findBy*` with a worse message. Use `findBy*` to wait for presence, and `queryBy*` only to assert absence.
 
-**Asserting absence immediately after an action.** `expect(screen.queryByRole("dialog")).not.toBeInTheDocument()` right after a close click passes before the dialog has closed *and* after, so it can never fail. Use `await waitFor(() => expect(...).not.toBeInTheDocument())`, or better, wait for the positive fact — focus returning to the trigger.
+**Asserting absence immediately after an action.** `expect(screen.queryByRole("dialog")).not.toBeInTheDocument()` right after a close click fails while an exit animation or a pending request still holds the dialog, so the test is flaky. The same line after an action that must not open a dialog passes before the app had time to open one. Use `await waitFor(() => expect(...).not.toBeInTheDocument())` for the first, and for the second wait for a positive fact, such as the saved message, before you assert absence.
 
 **A fixed `setTimeout` as a wait.** `await new Promise(r => setTimeout(r, 500))` passes on a laptop and fails on a loaded CI runner, and it costs 500 ms every run even when the DOM settled in 12 ms.
 
@@ -685,7 +685,7 @@ A component test costs 5-30 ms and localises a failure to one file, so loading, 
 **Q: When do you use `getBy`, `queryBy` and `findBy`?**
 **Short:** getBy throws when the element is missing, queryBy returns null and exists only for absence assertions, and findBy returns a promise that polls until the element appears.
 
-The most common bug is `waitFor(() => expect(screen.queryByText("Saved")).toBeInTheDocument())`. `waitFor` retries on a throw, and `queryBy` returns `null` rather than throwing, so it never retries — it burns the full 1000 ms timeout and then fails. `findByText` is the correct form and gives a better message. The mirror-image bug is asserting absence synchronously right after a close click, which passes both before and after the close and therefore can never fail; wait for the positive fact instead, such as focus returning to the trigger.
+The most common bug is `waitFor(() => screen.queryByText("Saved"))`. `waitFor` retries on a throw, and `queryBy` returns `null` rather than throwing, so it resolves at once and waits for nothing. `findByText` is the correct form, and it also beats `waitFor` around an `expect(queryByText(...))`, which does retry but gives a worse message. The mirror-image bug is asserting absence too early: right after an action, the element that should not appear has not had time to appear, so the test passes for the wrong reason. Wait for a positive fact first, then assert absence.
 
 **Q: Why prefer `userEvent` over `fireEvent`?**
 **Short:** fireEvent dispatches a single synthetic event, while a real click produces nine in order with focus moving in the middle — a difference that changes component behaviour.
@@ -759,7 +759,7 @@ Run `tsc --noEmit` as its own job so a type error does not wait four minutes beh
 - Query by role and accessible name first, and treat a query that needs a test id as a defect in the component rather than in the test.
 - Use `screen`, not the destructured return of `render`, so portaled dialogs and toasts stay queryable.
 - Call `userEvent.setup()` once per test before `render`, and await every interaction.
-- Use `findBy*` to wait for appearance and `queryBy*` only for synchronous absence, never `queryBy*` inside `waitFor`.
+- Use `findBy*` to wait for appearance and `queryBy*` only to assert absence, inside `waitFor` when the element leaves with a delay.
 - Mock the network with MSW handlers, run with `onUnhandledFrame: "error"`, and reset handlers in `afterEach`.
 - Share one handler array across tests, Storybook and E2E, and back it with one contract test against the real service.
 - Send layout, focus, scroll and computed-style assertions to a browser test, and keep it to 5-10% of the component suite.
@@ -822,11 +822,11 @@ test("a 502 does not double-approve", async () => {
 });
 ```
 
-Alongside it: 1,700 prop-assertion tests deleted outright and 340 rewritten against roles; all 380 tree snapshots removed, with 22 replaced by inline snapshots of formatted strings; the mocked hooks replaced by one MSW handler set shared with Storybook 10; and CI restructured into a standalone `tsc --noEmit` job, 3 Vitest shards with merged blob reports, one browser-mode project for the virtualized invoice grid, 18 Playwright specs on a stored buyer session, plus `size-limit` and Chromatic gates. Retries dropped from 3 to 1 with a flake counter and a 14-day quarantine.
+Alongside it: 1,300 prop-assertion tests deleted outright and 340 rewritten against roles; all 380 tree snapshots removed, with 22 replaced by inline snapshots of formatted strings; the mocked hooks replaced by one MSW handler set shared with Storybook 10; and CI restructured into a standalone `tsc --noEmit` job, 3 Vitest shards with merged blob reports, one browser-mode project for the virtualized invoice grid, 18 Playwright specs on a stored buyer session, plus `size-limit` and Chromatic gates. Retries dropped from 3 to 1 with a flake counter and a 14-day quarantine.
 
 **Results.**
 
-- Suite size: 2,300 tests to 640, plus 18 E2E specs.
+- Suite size: 2,300 tests to 642, plus 18 E2E specs.
 - Pipeline wall time: 22 minutes to 6 minutes 10, on fewer billed minutes than before.
 - Coverage: 87% to 71%, and the team stopped treating the number as a target.
 - Regressions reaching production the following quarter: 4 to 1, and that one was a server bug.
@@ -834,4 +834,4 @@ Alongside it: 1,700 prop-assertion tests deleted outright and 340 rewritten agai
 - Flaky specs surfaced by the counter: 9, of which 3 were real races including the double-approval retry.
 - Test files changed per refactor PR, sampled over 12 PRs: 31 average to 3.
 
-**Lesson.** The suite was large, fast to write and structurally incapable of failing for a reason worth acting on, because it asserted on things no user can see. Deleting 74% of it and rewriting 340 tests against roles and real network handlers improved every metric that mattered while making the headline coverage number worse — which is the clearest evidence available that the number was never measuring what the team thought it was.
+**Lesson.** The suite was large, fast to write and structurally incapable of failing for a reason worth acting on, because it asserted on things no user can see. Deleting 73% of it and rewriting 340 tests against roles and real network handlers improved every metric that mattered while making the headline coverage number worse — which is the clearest evidence available that the number was never measuring what the team thought it was.

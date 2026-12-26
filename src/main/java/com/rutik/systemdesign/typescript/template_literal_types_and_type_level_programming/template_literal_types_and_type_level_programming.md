@@ -263,7 +263,7 @@ type CamelCase<S extends string> =
 type A = CamelCase<"created_at_utc">;   // "createdAtUtc"
 ```
 
-That is level 2 territory and defensible. `type-fest` ships `CamelCasedProperties` doing exactly
+That is level 3 territory, and defensible for one short key. `type-fest` ships `CamelCasedProperties` doing exactly
 this — reach for the library before writing your own, because theirs has the edge cases for digits,
 leading underscores and consecutive separators that yours will not.
 
@@ -297,8 +297,8 @@ get("/users/:id/posts/:postId", (req) => {
 
 Two things make this work and both are easy to lose. `P extends string` on the function's type
 parameter is what makes TypeScript infer the **literal** `"/users/:id"` instead of widening to
-`string`; without it `Params<string>` resolves to `Record<string, string>` and every autocomplete
-disappears. And `Prettify` exists purely so hovers show `{ id: string; postId: string }` rather than
+`string`. With a plain `path: string`, `Params<string>` matches no colon and resolves to `{}`, so
+every autocomplete disappears. And `Prettify` exists purely so hovers show `{ id: string; postId: string }` rather than
 `Record<"id", string> & Record<"postId", string>` — it is a no-op at the type level and a large
 improvement in the error messages your users read.
 
@@ -396,7 +396,7 @@ flowchart LR
     b2 --> cat
     cat --> len(["read the length<br/>property, get 7"])
     len --> cost{{"7 instantiations<br/>for one addition"}}
-    cost --> stop(["past about 999<br/>it is ts 2589"])
+    cost --> stop(["an operand past 999<br/>is ts 2589"])
     class n src
     class b1,b2,cat,cost step
     class len ok
@@ -413,14 +413,14 @@ type Sub<A extends number, B extends number> =
 
 type S1 = Add<3, 4>;      // 7   -- 7 instantiations
 type S2 = Sub<10, 4>;     // 6
-type S3 = Add<600, 600>;
+type S3 = Add<1000, 1>;
 // Type instantiation is excessively deep and possibly infinite. ts(2589)
 ```
 
 This is genuinely impressive and almost always a mistake. The honest accounting: `Add<600, 600>` is
-one addition a CPU does in under a nanosecond, and here it is 1,200 type instantiations that then
-fail. No negative numbers, no decimals, no multiplication that is not repeated addition, and it
-collapses at 999. The narrow cases where it earns its place are bounded and small — a fixed-size
+one addition a CPU does in under a nanosecond, and here it is two tuples grown by one element at a
+time, 1,200 steps in all. No negative numbers, no decimals, no multiplication that is not repeated
+addition, and it collapses when one operand passes 999. The narrow cases where it earns its place are bounded and small — a fixed-size
 vector of exactly `N` elements, a depth counter limited to 10 — all of them single digits.
 
 Reaching for `Add` on a number that came from real data means you are trying to make the checker
@@ -737,7 +737,7 @@ tuple, an object or a template literal silently reverts you to the 100-frame lim
 symptom is a `ts(5114)`, or `ts(2589)` on 7.0, twenty times earlier than expected.
 
 **Q: How does type-level arithmetic work, and why is it a warning sign?**
-**Short:** Counting is done by building tuples of `unknown` as tally marks and reading their `length`, which costs one instantiation per counted unit and collapses past about 999.
+**Short:** Counting is done by building tuples of `unknown` as tally marks and reading their `length`, which costs one instantiation per counted unit and collapses when an operand passes 999.
 
 `Add<A, B>` is `[...Tuple<A>, ...Tuple<B>]["length"]`; `Sub` matches a prefix and reads the rest's
 length. There are no negatives, no decimals, and multiplication is repeated addition. The narrow
@@ -854,9 +854,9 @@ Then a new outcome value was added.
 ```ts
 // BROKEN — the grammar as a cross product. Adding one Outcome member takes the
 // union from 96,768 to 108,864 and past the checker's 100,000-constituent limit.
-type Surface = "web" | "ios" | /* 7 more */ "watch";        // 9
-type Verb = "view" | "click" | /* 12 more */ "expire";      // 14
-type Entity = "cart" | "order" | /* 94 more */ "webhook";   // 96
+type Surface = "web" | "ios" | /* 6 more */ "watch";        // 9
+type Verb = "view" | "click" | /* 11 more */ "expire";      // 14
+type Entity = "cart" | "order" | /* 93 more */ "webhook";   // 96
 type Outcome = "ok" | "error" | /* 6 more */ "cancelled";   // 9 after the change
 
 type EventName = `${Surface}.${Verb}.${Entity}.${Outcome}`;

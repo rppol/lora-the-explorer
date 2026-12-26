@@ -133,7 +133,7 @@ flowchart TD
     PROM1 --> RET
 
     subgraph WRITE["Write / Invalidation Path"]
-        CP["@CachePut:\nupdate L2 (Redis)"] --> EV["@CacheEvict\nL1 locally"]
+        CP["@CachePut or @CacheEvict:\nupdate L2 (Redis)"] --> EV["update or evict\nL1 locally"]
         EV --> PUB["CacheInvalidationPublisher\n.publishInvalidation()"]
         PUB --> CH
         CH@{ icon: "logos:redis", form: "square", label: "Redis Pub/Sub", pos: "b", h: 44 }
@@ -248,14 +248,14 @@ public class TwoLevelCache implements Cache {
 
     @Override
     public void put(Object key, @Nullable Object value) {
-        l1.put(key, value);
         l2.put(key, value);                    // writes go to both levels
+        l1.put(key, value);
     }
 
     @Override
     public void evict(Object key) {
+        l2.evict(key);                         // Redis DEL first, or a reader promotes the old value
         l1.evict(key);
-        l2.evict(key);                         // local eviction + Redis DEL
     }
 }
 ```
@@ -274,20 +274,34 @@ public class ProductService {
 
     @CachePut(value = "products", key = "#product.id")
     public Product updateProduct(Product product) {
-        Product saved = productRepository.save(product);
-        cacheInvalidationPublisher.publishInvalidation("products", product.getId());
-        return saved;
+        return productRepository.save(product);
     }
 
     @CacheEvict(value = "products", key = "#productId")
     public void deleteProduct(String productId) {
         productRepository.deleteById(productId);
-        cacheInvalidationPublisher.publishInvalidation("products", productId);
     }
 
     @Cacheable(value = "pricing", key = "#productId + ':' + #customerId")
     public Price getPrice(String productId, String customerId) {
         return productRepository.calculatePrice(productId, customerId);
+    }
+}
+
+// The write entry point. @CachePut and @CacheEvict change Redis after the method returns, so the
+// message goes out here: sent earlier, another instance could reload the old value from Redis.
+@Service
+public class ProductAdminService {
+
+    public Product update(Product product) {
+        Product saved = productService.updateProduct(product);
+        cacheInvalidationPublisher.publishInvalidation("products", saved.getId());
+        return saved;
+    }
+
+    public void delete(String productId) {
+        productService.deleteProduct(productId);
+        cacheInvalidationPublisher.publishInvalidation("products", productId);
     }
 }
 ```
@@ -449,7 +463,8 @@ public Product getProductOrSentinel(String productId) {
 
 public Product getProduct(String productId) {
     Product p = getProductOrSentinel(productId);
-    if (p == MISS) throw new ProductNotFoundException(productId);
+    // Compare the ID: a marker read back from Redis is a new object, not the MISS instance
+    if (MISS.getId().equals(p.getId())) throw new ProductNotFoundException(productId);
     return p;
 }
 // register "products" misses with a short entryTtl variant, or accept the 1h default --
@@ -705,7 +720,7 @@ Breakout:
 
 **Runbook 5: Cache warming fails silently, cold-start stampede on deploy**
 - Symptom: after a rolling deploy, DB CPU spikes for the first 30-60s per new pod; `cache.l1.hit.rate` starts near 0% instead of inheriting a warm state
-- Diagnose: check `CacheWarmingRunner` (§4.7) logs for `warmedEntries`; if 0 or an exception was swallowed, the readiness probe still passed, because `ApplicationRunner` failures do not block startup by default
+- Diagnose: check `CacheWarmingRunner` (§4.7) logs for `warmedEntries`; if 0, the query returned nothing or the runner caught an exception and went on, so the readiness probe still passed (an exception that leaves an `ApplicationRunner` fails the startup)
 - Mitigate: usually nothing urgent if L2 Redis is healthy — the pod's L1 fills from L2 within seconds as real traffic arrives, at ~1ms per miss instead of ~0.1ms; only urgent if L2 is *also* cold (e.g., a full Redis cluster restart coincided with the deploy)
 - Resolve: make warming failures loud — wrap the runner body in try/catch that increments a `cache.warming.failure` counter and logs at ERROR, so a swallowed exception is visible instead of silently producing a cold pod that still looks healthy; add `cache.warming.duration` as a timer and alert if it exceeds 30s
 
@@ -729,7 +744,7 @@ A service cached `Cart` objects by ID in Caffeine. The cache returned the same `
 
 A Redis primary failed and was not replaced by Sentinel for ~45 seconds (a configuration bug: `sentinel monitor redis localhost 6379 2` but only 1 Sentinel was running). During those 45 seconds, all 20,000 req/sec fell through to the database. The database was provisioned for ~3,000 read req/sec. Connection pool exhaustion hit within 10 seconds; the database started dropping connections within 20 seconds; total outage at 45 seconds.
 
-**Fix:** Deploy the two-level cache so L1 Caffeine (in-process, always available) absorbs the hot 50% of traffic during Redis outage. At L1 hit rate = 70%, the DB sees only 30% of total traffic during Redis failover — 6,000 req/sec against a DB provisioned for 3,000. That is 2× over, not 6.7× over: latency degrades and the pool queues, but the DB stays up long enough for Sentinel to promote a replica. The circuit breaker prevents retries from hammering the dead Redis primary.
+**Fix:** Deploy the two-level cache so L1 Caffeine (in-process, always available) absorbs the hot 50% of traffic during Redis outage. The DB then sees the other 50% during Redis failover — 10,000 req/sec against a DB provisioned for 3,000. That is 3.3× over, not 6.7× over: latency degrades and the pool queues, but the DB stays up long enough for Sentinel to promote a replica. The circuit breaker prevents retries from hammering the dead Redis primary.
 
 ### War Story 4: TTL Configuration Mistake — All Keys Expire Simultaneously
 
@@ -769,6 +784,9 @@ After a routine JVM heap bump (`-Xmx1g` to `-Xmx2g`) to reduce OOM risk, P99 rea
 ### Memory and shard math
 
 ```
+Growth case: the full catalog in cache, after the Redis Cluster migration that §1 leaves out
+(§2 sizes the design as built: 50,000 hot objects, one instance)
+
 Cached objects:    500,000 (full product catalog)
 Object size:       2 KB average
 Raw working set:   500,000 × 2 KB = 1 GB
@@ -905,7 +923,7 @@ A: Spring's cache abstraction only caches a *return value* — an exception prop
 **Q: Beyond caching nulls, how do you defend against cache penetration from an enumerable ID space?**
 **Short:** Check a Bloom filter of real IDs before the cache, which rejects IDs that never existed with no cache or database access.
 
-A: A Bloom filter (§4.9) sitting in front of the cache lookup entirely. Unlike sentinel caching, which still costs one L1/L2 round-trip per repeated miss, a Bloom filter answers "definitely absent" in O(1) with no cache or DB access at all, at the cost of a small, tunable false-positive rate (§10: ~600 KB for 500,000 products at 1% false-positive rate) and zero false negatives — a real product is never incorrectly filtered out. Populate it once from the full catalog at startup and update it on every product creation; it only helps when the ID space is guessable or sequential, since a Bloom filter checked against random UUIDs offers no protection a scraper would actually trigger.
+A: A Bloom filter (§4.9) sitting in front of the cache lookup entirely. Unlike sentinel caching, which still costs one L1/L2 round-trip per repeated miss, a Bloom filter answers "definitely absent" in O(1) with no cache or DB access at all, at the cost of a small, tunable false-positive rate (§10: ~600 KB for 500,000 products at 1% false-positive rate) and zero false negatives — a real product is never incorrectly filtered out. Populate it once from the full catalog at startup and update it on every product creation; it rejects any ID that was never added, whatever the ID format, but it pays off mainly for guessable or sequential IDs, because those are the ones a scraper can enumerate.
 
 **Q: When would you choose Caffeine's `maximumWeight` over `maximumSize`, and what changes?**
 **Short:** Use maximumWeight when entry sizes vary widely, so the cache is bounded by memory cost through a weigher instead of by entry count.

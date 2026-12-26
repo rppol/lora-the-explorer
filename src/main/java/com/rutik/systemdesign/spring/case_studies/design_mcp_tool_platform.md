@@ -387,7 +387,8 @@ ChatClient assistantClient(ChatClient.Builder builder, ToolCallbackProvider mcpT
 
 **Result.** 340 tools → ~62 after scope filtering → ~9 loaded per session. Catalogue cost
 **85,000 → ~2,250 tokens (-97%)**, `tools/list` P99 **310 → 24 ms**, wrong-tool selection
-**19% → 4%**. The deterministic-ordering rule matters here too: servers "**SHOULD** return
+**19% → 4%**. Part two runs in the host, which the platform does not own (§1): a host with no
+search step loads all ~62 scope-filtered tools, 15,500 tokens, and misses the 6,000-token target. The deterministic-ordering rule matters here too: servers "**SHOULD** return
 tools in a deterministic order," which lets clients cache the list and "improves LLM prompt
 cache hit rates when tools are included in model context." Sorting by name is one line.
 
@@ -556,26 +557,41 @@ token TTL the authorization server sees roughly **0.13 exchanges per second**, n
 ### 4.6 Scope Enforcement and the Step-Up Flow
 
 Filtering `tools/list` hides a tool; it does not stop a caller who knows the name. Enforce at
-the call too — an `@Around` advice on `@annotation(...McpTool)` that looks the required scope
-up in the same registry the filter uses and throws `InsufficientScopeException`. One registry,
-two consumers: discovery and enforcement can never disagree.
+the call too — a servlet filter that looks the required scope up in the same registry the
+discovery filter uses and refuses the request. One registry, two consumers: discovery and
+enforcement can never disagree. The check sits in front of the MCP transport for a reason: Spring
+AI turns a `RuntimeException` from a tool method into a tool result with `isError=true` on an HTTP
+200, so an `@ExceptionHandler` never sees it and the client never starts the step-up flow.
 
 ```java
-@ControllerAdvice
-class InsufficientScopeAdvice {
+class ToolScopeFilter extends OncePerRequestFilter {     // added after the bearer token filter
 
-    /**
-     * 403 + WWW-Authenticate triggers the client's step-up flow. Emit ALL scopes the
-     * operation needs in ONE challenge -- incremental challenges cost a round trip each.
-     */
-    @ExceptionHandler(InsufficientScopeException.class)
-    ResponseEntity<Void> handle(InsufficientScopeException ex) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .header(HttpHeaders.WWW_AUTHENTICATE,
-                        "Bearer error=\"insufficient_scope\", scope=\"" + ex.required()
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !"/mcp".equals(request.getServletPath());
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res,
+                                    FilterChain chain) throws IOException, ServletException {
+        CachedBodyRequest request = new CachedBodyRequest(req);   // the transport reads it again
+        JsonNode message = json.readTree(request.body());
+        if ("tools/call".equals(message.path("method").asString(""))) {
+            String tool = message.path("params").path("name").asString("");
+            String required = scopes.requiredScope(tool);
+            if (required != null && !grantedScopes().contains(required)) {
+                audit.denied(currentSubject(), tool);
+                // Emit ALL scopes the operation needs in ONE challenge:
+                // incremental challenges cost a round trip each.
+                res.setStatus(HttpStatus.FORBIDDEN.value());
+                res.setHeader(HttpHeaders.WWW_AUTHENTICATE,
+                        "Bearer error=\"insufficient_scope\", scope=\"" + required
                                 + "\", resource_metadata=\"https://mcp.internal.example.com"
-                                + "/.well-known/oauth-protected-resource\"")
-                .build();
+                                + "/.well-known/oauth-protected-resource\"");
+                return;
+            }
+        }
+        chain.doFilter(request, res);
     }
 }
 ```
@@ -632,7 +648,7 @@ Every tool call is a business event before it is a technical one.
 ```java
 @Aspect
 @Component
-@Order(Ordered.LOWEST_PRECEDENCE)     // inside the scope aspect: only real invocations land here
+@Order(Ordered.LOWEST_PRECEDENCE)     // only real invocations; §4.6's filter audits refused ones
 class ToolAuditAspect {
 
     private final BlockingQueue<AuditRecord> queue;   // drained by a batched writer
@@ -894,8 +910,8 @@ Nobody noticed for months because it degrades quality rather than raising an err
 **2. Token passthrough shipped for six weeks.** The first refund tool forwarded the caller's
 MCP token to the billing service, which at the time did not validate `aud`, so nothing failed.
 A routine audit found that **every one of 1,240 refund calls in that window was authorized by a
-token minted for a different service**, with billing's log naming the MCP server rather than
-the human. Fix: one token-exchange service and a cache. Incident review: two weeks and a
+token minted for a different service**: billing's log showed the MCP server as the audience on
+each call. Fix: one token-exchange service and a cache. Incident review: two weeks and a
 control gap on the SOC 2 report.
 
 **3. Tools with no scope mapping.** Three tools shipped without an entry in the scope registry.
@@ -956,7 +972,7 @@ tools/call peak                                40 rps
 Time in the tool method (p50 / p99)      35 ms / 380 ms   (dominated by the downstream call)
 Little's Law: concurrency = 40 x 0.380  =  15.2 concurrent requests at p99
   Virtual threads: 15 concurrent blocking calls is nothing. The real limit is the
-  downstream pool -> 30 connections per service, 3 replicas = 90. Sized 3x headroom.
+  downstream pool -> 30 connections per service, 3 replicas = 90. About 6x headroom.
 
 Distinct (audience, caller) pairs per 5-min token TTL:
   ~120 users active in any 5-min window x 4 audiences = 480 pairs / 300 s = 1.6/s worst case
@@ -1033,8 +1049,8 @@ identifier with a bounded lifetime that subsequent tools take as an ordinary arg
 **Q: How do you stop the model calling a tool the user is not allowed to use?**
 Two layers, and you need both. Filtering `tools/list` by granted scopes hides the tool from
 discovery, which is where most of the benefit is and simultaneously the biggest context saving.
-But filtering is not enforcement — a client that knows the name can still call it — so every
-tool also checks its required scope at invocation and returns 403 with `WWW-Authenticate:
+But filtering is not enforcement — a client that knows the name can still call it — so a servlet
+filter checks the required scope on every `tools/call` and returns 403 with `WWW-Authenticate:
 error="insufficient_scope"`, triggering the client's step-up flow. The trap is the filter's
 default: returning every tool when no scope mapping exists turns an omission into a silent
 authorization hole, so deny is safe and the startup gate fails the deploy on an unmapped tool.

@@ -12,8 +12,8 @@ structure** implements `Serialize` and `Deserialize` and describes itself in ter
 **data model**: 29 types such as `bool`, `i64`, `str`, `seq`, `map`, `struct` and four kinds of
 enum variant. A **data format** (serde_json, postcard, rmp-serde, serde_yaml-style crates)
 implements `Serializer` and `Deserializer` and maps those 29 types onto bytes. `#[derive]`
-writes the first half for you, and the format crate ships the second half. Any derived type
-works with any format, with no runtime reflection.
+writes the first half for you, and the format crate ships the second half. One derive
+serves every format, with no runtime reflection. A few attributes need a self-describing format.
 
 The derive generates plain Rust code that is monomorphized per format. There is no type
 registry, no field lookup by string at runtime beyond a `match` on field names, and no
@@ -54,7 +54,7 @@ memory), error messages that say "did not match any variant" with no field name 
 time), and formats or attributes that make old data unreadable after a deploy (data loss).
 
 **Key insight**: choose the attribute by its cost, not only by the JSON shape it produces. An
-externally or adjacently tagged enum streams. An internally tagged or untagged one buffers.
+externally tagged enum streams. An adjacently tagged one streams if the tag comes first. An internally tagged or untagged one buffers.
 `flatten` buffers. Borrowed fields avoid copies but tie the result to the input's lifetime.
 
 ---
@@ -149,7 +149,8 @@ flowchart LR
 ```
 
 Types and formats meet only at the data model. Adding a format to a codebase needs no change to
-any derived type, and a new type works with every format already in use.
+any derived type, and a new type works with every format already in use, unless one of its
+attributes needs a self-describing format.
 
 ### 5.2 Streaming vs buffering deserialization
 
@@ -324,7 +325,7 @@ struct Hit<'a> {
 }
 ```
 
-`&'de str` cannot represent a JSON string with an escape such as `\"` or `é`, because the
+`&'de str` cannot represent a JSON string with an escape such as `\"` or `\u00e9`, because the
 unescaped text does not exist in the input. A literal UTF-8 `é` has no escape and borrows fine. serde_json then fails with "expected a borrowed
 string". `Cow<'de, str>` borrows only when it is marked `#[serde(borrow)]`; without the
 attribute it always allocates. A function that reads from a socket and returns the value must
@@ -699,7 +700,7 @@ client. Converting at the server boundary fixes all clients at once. serde_with'
 does it for the type everywhere.
 
 **Q: Which enum representation should a public JSON API use?**
-**Short:** An internally tagged enum (`tag = "type"`) is the most familiar JSON shape, while adjacent tagging keeps streaming and works for tuple variants.
+**Short:** An internally tagged enum (`tag = "type"`) is the most familiar JSON shape, while adjacent tagging works for tuple variants and streams if the tag comes first.
 
 Internal tagging gives `{"type":"Login","user":"a"}`, the shape most API consumers expect.
 It buffers until it finds the tag and does not allow tuple variants. Adjacent tagging gives
@@ -862,4 +863,4 @@ the allocator from the profile, and simd-json would have needed a mutable copy o
 **Result.** CPU per pod fell from 3.1 to 1.4 cores at the same traffic, p99 latency for a batch
 fell from 22 ms to 9 ms, and the version prefix let the consumer roll out a schema change a
 month later with no lost messages. The rule they wrote down: borrow inside one request,
-own anything that crosses a function or task boundary, and version anything that is stored.
+own anything that crosses a task boundary or outlives the input buffer, and version anything that is stored.

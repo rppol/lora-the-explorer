@@ -137,8 +137,8 @@ those four units the surprise belongs to.
 | Root-package workspace | `[package]` and `[workspace]` | a main crate plus helper crates |
 | Virtual workspace | `[workspace]` only | many peer crates, a monorepo service fleet |
 
-A virtual workspace has no `[package]`, so it has no edition. It must set `resolver`
-explicitly. See §10.3.
+A virtual workspace has no `[package]`, so it has no edition. Set `resolver`
+explicitly, or the workspace uses resolver 1. See §10.3.
 
 ---
 

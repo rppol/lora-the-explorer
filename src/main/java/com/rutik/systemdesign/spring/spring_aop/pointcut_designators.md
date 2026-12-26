@@ -143,7 +143,7 @@ xychart-beta
     bar [0, 27, 32, 33, 107, 109, 148, 156, 175, 199, 237]
 ```
 
-Deliberately crude harness — 20M calls, best of five slices, single thread, no-op interceptor, Apple M3, JDK 23, Spring 7.0.8. **Treat the ratio as the finding, not the absolute nanoseconds.** The static designators land within a few nanoseconds of a bare proxy that has no pointcut at all; every dynamic designator costs three to six times that. A second run on a busier machine shifted every bar upward but preserved the ordering and the ratio.
+Deliberately crude harness — 20M calls, best of five slices, single thread, no-op interceptor, Apple M3, JDK 23, Spring 7.0.8. **Treat the ratio as the finding, not the absolute nanoseconds.** The static designators land within a few nanoseconds of a bare proxy that has no pointcut at all; every dynamic designator costs four to nine times a bare proxy. A second run on a busier machine shifted every bar upward but preserved the ordering and the ratio.
 
 ### `this` vs `target` under the two proxy mechanisms
 
@@ -215,7 +215,7 @@ if (interceptorOrInterceptionAdvice instanceof InterceptorAndDynamicMethodMatche
 4. allocates a fresh `RuntimeTestWalker` to re-run the `this(TYPE)` residue against `thisObject.getClass()` — the fix for SPR-2979, whose comment in the source says it exists because "without this check, we get incorrect match on this(TYPE) where TYPE matches the target type but not 'this' (as would be the case of JDK dynamic proxies)";
 5. calls `bindParameters(pmi, joinPointMatch)`, which does `invocation.setUserAttribute(resolveExpression(), jpm)` — lazily allocating a `HashMap` on the invocation.
 
-Five steps, two allocations, one thread-local read, on a method that may be called a million times a second. That is where the 3–6x in §5 comes from. No reflection *cache miss* is involved; it is simply real work per call that the static designators skip entirely.
+Five steps, two allocations, one thread-local read, on a method that may be called a million times a second. That is where the 4x to 9x in §5 comes from. No reflection *cache miss* is involved; it is simply real work per call that the static designators skip entirely.
 
 ### Static resolution of subtype-sensitive variables
 
@@ -429,7 +429,7 @@ Reference them from any aspect as `com.shop.aop.Pointcuts.auditedService()`. The
 
 | Dimension | Static (`execution`, `within`, `bean`) | Dynamic (`args`, `@args`, `this`, `target`, `@target`, and the wrapped `@annotation`/`@within`) |
 |-----------|----------------------------------------|---------------------------------------------------|
-| Per-call cost | Within a few ns of a bare proxy | 3–6x a bare proxy in the measurement above |
+| Per-call cost | Within a few ns of a bare proxy | 4x to 9x a bare proxy in the measurement above |
 | Allocations per call | none | `JoinPointMatch`, `RuntimeTestWalker`, lazily a `HashMap` |
 | Can bind values? | no | yes — the whole point |
 | Failure visibility | silent zero-match on a typo | silent zero-match, plus silent per-call non-match |
@@ -618,7 +618,7 @@ Verified by printing the chain types from `AdvisedSupport.getInterceptorsAndDyna
 **Q: What actually happens on every invocation when a pointcut is dynamic?**
 **Short:** Spring reads a ThreadLocal, looks up the cached ShadowMatch, allocates a JoinPointMatch and a RuntimeTestWalker, and binds parameters into the invocation.
 
-`AspectJExpressionPointcut.matches(Method, Class, Object...)` calls `ExposeInvocationInterceptor.currentInvocation()`, fetches the `ShadowMatch` from the global `ShadowMatchUtils` cache, runs `shadowMatch.matchesJoinPoint(thisObject, targetObject, args)`, allocates a fresh `RuntimeTestWalker` to re-check the `this(TYPE)` residue against the proxy's real class, and calls `setUserAttribute` to publish the `JoinPointMatch`. That is two allocations and a thread-local read per call. It is why a dynamic designator measured 3–6x a bare proxy in a simple loop benchmark, and why the direction of that result is structural rather than incidental.
+`AspectJExpressionPointcut.matches(Method, Class, Object...)` calls `ExposeInvocationInterceptor.currentInvocation()`, fetches the `ShadowMatch` from the global `ShadowMatchUtils` cache, runs `shadowMatch.matchesJoinPoint(thisObject, targetObject, args)`, allocates a fresh `RuntimeTestWalker` to re-check the `this(TYPE)` residue against the proxy's real class, and calls `setUserAttribute` to publish the `JoinPointMatch`. That is two allocations and a thread-local read per call. It is why a dynamic designator measured 4x to 9x a bare proxy in a simple loop benchmark, and why the direction of that result is structural rather than incidental.
 
 **Q: How does the parameter name in `args(account)` reach your advice method?**
 **Short:** Through a ParameterNameDiscoverer chain — argNames first, then Kotlin reflection, then `-parameters` reflection, then deduction from the pointcut.
@@ -742,7 +742,7 @@ It passed review — the expression reads exactly like the requirement — and i
 
 **What went wrong.** Two symptoms appeared within an hour of deploy. Startup time went from 4.1 s to 11.3 s. And p99 latency across *every* endpoint rose by roughly 40 ms, including endpoints that touch no PII at all and write no audit rows.
 
-**Diagnosis.** `@args` cannot be resolved by `ClassFilter`, and it cannot be resolved by `matches(Method, Class)` either — the annotation is on the runtime type of an argument Spring has not seen yet. So `AopUtils.canApply` returned true for every bean, and `AnnotationAwareAspectJAutoProxyCreator` created a CGLIB subclass for all ~1,100 of them. That is the startup regression. Then every method call on every one of those beans took the `InterceptorAndDynamicMethodMatcher` path, running `shadowMatch.matchesJoinPoint(...)` with two allocations, purely to conclude "no". Reproduced locally:
+**Diagnosis.** `@args` cannot be resolved by `ClassFilter`, and it cannot be resolved by `matches(Method, Class)` either — the annotation is on the runtime type of an argument Spring has not seen yet. So `AopUtils.canApply` returned true for every bean, and `AnnotationAwareAspectJAutoProxyCreator` created a CGLIB subclass for all ~1,100 of them. That is the startup regression. Then every method call on every one of those beans took the `InterceptorAndDynamicMethodMatcher` path, running `shadowMatch.matchesJoinPoint(...)` with two allocations, purely to conclude "no". One check costs about 0.2 µs (§5), and the slowest requests here convert long lists row by row through mapper, validator, and formatter beans, about 200,000 calls: 200,000 × 0.2 µs = 40 ms. Reproduced locally:
 
 ```
 @args(PiiBearing)   un-annotated Plain class   classFilter=true   staticMatch=true
@@ -768,8 +768,8 @@ public Object audit(ProceedingJoinPoint pjp) throws Throwable { ... }
 
 ```java
 // The methods that take a PII entity are known from the signatures.
-@Pointcut("execution(* com.shop.service..*.*(com.shop.model.Customer, ..)) || " +
-          "execution(* com.shop.service..*.*(com.shop.model.PaymentMethod, ..))")
+@Pointcut("execution(* com.shop.service..*.*(.., com.shop.model.Customer, ..)) || " +
+          "execution(* com.shop.service..*.*(.., com.shop.model.PaymentMethod, ..))")
 public void auditedPii() {}
 ```
 

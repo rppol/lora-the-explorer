@@ -22,7 +22,7 @@ Boundaries with the neighbours are strict here. Rendering strategies, client hyd
 
 **Why it matters**: the cost of a dependency stops being uniform. A date library, a markdown parser, a schema validator, an ORM, a 900-entry country table — used in a Server Component, each costs the browser nothing. The same libraries used one level lower, inside a Client Component, cost their full gzipped weight on every page load. Two versions of the same feature can differ by 300 KB with identical rendered output.
 
-**Key insight**: **`"use client"` is not a label on a component, it is a door into the client graph.** People read it as "this component is interactive" and sprinkle it on leaves. It actually means "everything importable from here downward is client code". Putting it on a leaf changes nothing about that leaf's parents; putting it on a layout drags the entire subtree into the bundle. Almost every RSC bundle-size surprise is this one sentence, misunderstood.
+**Key insight**: **`"use client"` is not a label on a component, it is a door into the client graph.** People read it as "this component is interactive" and sprinkle it on leaves. It actually means "everything importable from here downward is client code". Putting it on a leaf changes nothing about that leaf's parents; putting it on a layout drags everything the layout file imports into the bundle. Almost every RSC bundle-size surprise is this one sentence, misunderstood.
 
 ---
 
@@ -75,7 +75,7 @@ The fourth row people expect — "server-only utility" — does not exist by con
 
 | Placement | Client bundle effect | When it is right |
 |-----------|---------------------|------------------|
-| Root layout | everything ships, RSC bought nothing | never, outside a migration's first day |
+| Root layout | everything the layout imports ships with every route | never, outside a migration's first day |
 | Route page | the whole route ships | a genuinely app-like screen, an editor or a canvas |
 | Section wrapper | that section plus its imports | a tab strip, a filter panel, a chart container |
 | Interactive leaf | that leaf plus its imports | the default target — a button, an input, a menu |
@@ -290,7 +290,7 @@ import { CATEGORY_TREE } from "@/lib/catalog";   // 240 KB constant, now in the 
 
 `CATEGORY_TREE` has no directive of its own and never asked to be client code. It is in the bundle because a file with the directive imports it, transitively and without limit. The directive is only needed on the file at the *edge* — files imported by a `"use client"` file are already client code and adding the directive to each of them is noise.
 
-The inverse mistake is placing the directive high. A `"use client"` on `app/layout.tsx` puts every descendant in the client graph and the entire RSC benefit disappears in one line, with no error and no warning — only a bundle report shows it.
+The inverse mistake is placing the directive high. A `"use client"` on `app/layout.tsx` puts every module the layout imports in the client graph of every route, with no error and no warning — only a bundle report shows it. Pages that arrive as `children` stay Server Components.
 
 ### 6.4 What can and cannot cross
 
@@ -531,7 +531,7 @@ export default defineConfig({ plugins: [rsc()] });
 
 **The 412 KB directive.** A documentation site rendered release notes through remark, rehype and Shiki in a Server Component: First Load JS was 94 KB. A refactor added a copy-to-clipboard button and the quickest fix was `"use client"` at the top of the notes component. Nothing looked different in review, every test passed, and First Load JS became 506 KB — Largest Contentful Paint on a mid-range Android went from 1.3 s to 3.1 s. The correct fix was 9 lines: extract the button into its own `"use client"` file and leave the renderer on the server.
 
-**The provider that ate the app.** A team wrapped their root layout in a theme provider, hit "createContext is not a function" in a Server Component, and resolved it by marking `layout.tsx` as `"use client"`. Every route in the application became a Client Component in one line. Nobody noticed for six weeks because the app still worked correctly; the bundle report showed 380 KB of ORM types and server utilities in the client chunk. Moving the provider into a 6-line `Providers.tsx` and reverting the layout recovered all of it.
+**The provider that ate the app.** A team wrapped their root layout in a theme provider, hit "createContext is not a function" in a Server Component, and resolved it by marking `layout.tsx` as `"use client"`. Everything the layout imported became client code on every route in one line. Nobody noticed for six weeks because the app still worked correctly; the bundle report showed 380 KB of ORM types and server utilities in the client chunk. Moving the provider into a 6-line `Providers.tsx` and reverting the layout recovered all of it.
 
 **The delete button anyone could press.** An admin panel exposed `deleteUser(id)` as a Server Function, imported only by a page behind an admin route guard. A security review reproduced the whole thing with `curl`: read the action id from the public bundle, POST it with a normal user session, and the delete ran. The guard was on the route, not the function. The fix added a role check as the first two lines of the function, and a lint rule rejecting any `"use server"` export whose body does not call `requireSession`.
 
@@ -610,7 +610,7 @@ export async function deleteOrder(rawId: string) {
 
 **`"use client"` on a leaf, expecting it to contain the leaf.** It contains nothing; it opens a door. Every module the leaf imports, and every module those import, is now client code — including the 240 KB constant nobody thought about.
 
-**`"use client"` on a layout to fix a context error.** It works, and it converts the entire subtree to client code with no warning. Extract a `Providers.tsx` for a provider that holds client state, or render the `"use client"` context directly from the layout when it only passes a server value `[19.3]`; either way the layout stays a Server Component.
+**`"use client"` on a layout to fix a context error.** It works, and it converts everything the layout file imports to client code with no warning. Extract a `Providers.tsx` for a provider that holds client state, or render the `"use client"` context directly from the layout when it only passes a server value `[19.3]`; either way the layout stays a Server Component.
 
 **Passing a class instance across the boundary.** An ORM row, a `Decimal`, a `URL`, a domain model — all class instances, all rejected with `Only plain objects, and a few built-ins, can be passed to Server Functions.` Map to a DTO at the boundary.
 
@@ -657,7 +657,7 @@ The payload is a serialization format, so anything carrying behaviour or identit
 **Q: Does putting "use client" on a leaf component keep its parents server-only?**
 **Short:** The directive marks an entry point into the client graph rather than labelling one component, so it never affects parents and it pulls every module the marked file imports into the bundle.
 
-Parents are unaffected because the bundler walks *downward* from the directive, following imports. What surprises people is the other direction: a `"use client"` leaf that imports a 240 KB constant or an 18 KB formatter has just added all of it to the client bundle, transitively and without limit. The mirror mistake is placing the directive on a layout to fix a `createContext` error, which converts every descendant route to client code silently — the app still works, and only a per-route bundle report reveals it. The rule that follows is to push the directive as far down the tree as possible and pass server-rendered content back down through it as `children`.
+Parents are unaffected because the bundler walks *downward* from the directive, following imports. What surprises people is the other direction: a `"use client"` leaf that imports a 240 KB constant or an 18 KB formatter has just added all of it to the client bundle, transitively and without limit. The mirror mistake is placing the directive on a layout to fix a `createContext` error, which converts everything the layout imports to client code on every route, silently — the app still works, and only a per-route bundle report reveals it. The rule that follows is to push the directive as far down the tree as possible and pass server-rendered content back down through it as `children`.
 
 **Q: Is a Server Function private because it is only imported by an admin page?**
 **Short:** Every exported "use server" function is a public HTTP endpoint whose id ships in the client bundle, so route guards protect the page and never the function itself.
@@ -766,13 +766,14 @@ They are usually described as one incident and they are not. Two are **remote co
 **Root cause.** One directive in the wrong file, and one function trusting its caller.
 
 ```tsx
-// BROKEN: the layout is the door, so every route below it is client code. And the inline
+// BROKEN: the layout is the door, so everything it imports is client code. And the inline
 // action closes over the whole row, serializing costBasis and vendorTaxId to the browser.
 "use client";
 import { ThemeProvider } from "@/providers/theme";
+import { InvoiceSummary } from "@/features/invoices";   // reaches ORM types, table, PDF library
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <ThemeProvider>{children}</ThemeProvider>;
+  return <ThemeProvider><InvoiceSummary />{children}</ThemeProvider>;
 }
 
 // invoices/page.tsx
@@ -797,9 +798,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return <ThemeProvider>{children}</ThemeProvider>;
 }
 
-// layout.tsx is a Server Component again; everything in {children} stays server-side.
+// layout.tsx is a Server Component again; InvoiceSummary and its imports stay server-side.
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  return <Providers>{children}</Providers>;
+  return <Providers><InvoiceSummary />{children}</Providers>;
 }
 
 // invoices/actions.ts — one exported function, id only, all four gates inside it.
@@ -816,7 +817,7 @@ export async function voidInvoice(rawId: string) {
 }
 ```
 
-The list rows became Server Components again, so the currency table, the PDF library and the ORM types left the client graph with them. `VoidButton` stayed a `"use client"` leaf receiving the plain id it needed. The `react-server-dom-webpack` package was moved from 19.2.1 to 19.2.9 in the same release, the 19.2 patch that clears every RSC advisory published through 2026-10-14.
+The layout and its summary became Server Components again, so the currency table, the PDF library and the ORM types left the client graph with them. `VoidButton` stayed a `"use client"` leaf receiving the plain id it needed. The `react-server-dom-webpack` package was moved from 19.2.1 to 19.2.9 in the same release, the 19.2 patch that clears every RSC advisory published through 2026-10-14.
 
 **Results.**
 
@@ -827,4 +828,4 @@ The list rows became Server Components again, so the currency table, the PDF lib
 - Columns leaked to the browser per row: 14 to 0.
 - Files changed: 4, one of which deleted a single directive line.
 
-**Lesson.** Neither defect was a React bug or a performance problem in the usual sense. The bundle was four times too large because one file was on the wrong side of a module boundary, and the security hole existed because a function's visibility in the UI was mistaken for its reachability on the network. Both are the same misunderstanding from opposite ends: `"use client"` is a door into the bundle, and `"use server"` is a door out to the internet — and neither one describes where the component appears in the tree.
+**Lesson.** Neither defect was a React bug or a performance problem in the usual sense. The bundle was more than five times too large because one file was on the wrong side of a module boundary, and the security hole existed because a function's visibility in the UI was mistaken for its reachability on the network. Both are the same misunderstanding from opposite ends: `"use client"` is a door into the bundle, and `"use server"` is a door out to the internet — and neither one describes where the component appears in the tree.

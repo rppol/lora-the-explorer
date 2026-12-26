@@ -61,7 +61,7 @@ This module assumes the language. Generics, constraints, inference and variance 
 | `type Props = { ... }` | Anything computed — unions, mapped, conditional | Cannot be reopened later |
 | `PropsWithChildren<P>` | Adding `children?: ReactNode` to an existing shape | Makes `children` optional even when it is required |
 | `ComponentPropsWithoutRef<'el'>` | A wrapper that must forward native attributes | Pulls in ~260 props; slower to hover |
-| `ComponentProps<typeof Comp>` | Wrapping another component you do not control | Breaks if that component's props are not exported |
+| `ComponentProps<typeof Comp>` | Wrapping another component you do not control | On a generic component the type parameter becomes `unknown` |
 
 ### 4.3 Advanced component-typing patterns, ranked by cost
 
@@ -321,7 +321,7 @@ Type '{ variant: "link"; href: string; onClick: () => void; }' is not assignable
     Type '() => void' is not assignable to type 'undefined'.
 ```
 
-Two mechanics make this work. **Destructuring defeats it** — `function Action({ variant, href, onClick }: ActionProps)` narrows nothing, because narrowing operates on the discriminant *property access*, not on the destructured bindings. Keep `props` whole and narrow with `props.variant`. And the `onClick?: never` entries are what block the excess property; without them the object literal is assignable to the first member with the extra key merely flagged by excess-property checking, which a spread bypasses entirely.
+Two mechanics make this work. **Destructuring keeps it only in the simple form.** With `function Action({ variant, href, onClick }: ActionProps)` a check on `variant` narrows `href` and `onClick`, as long as every member declares both keys and no binding is reassigned. A default on `variant` or a reassignment of any binding turns the narrowing off, and a key left inside `...rest` is not narrowed. Then keep `props` whole and narrow with `props.variant`. And the `onClick?: never` entries are what block the excess property; without them the object literal is assignable to the first member with the extra key merely flagged by excess-property checking, which a spread bypasses entirely.
 
 A generic component and a prop union compose badly, and it is worth knowing before you try. Inference resolves the type parameter against one union member at a time and takes the first that fits, so `Select<T>` with a `{ multiple: true; value: T[] } | { multiple?: false; value: T }` union frequently infers `T` from the wrong branch and reports a mismatch pointing at the `value` prop rather than at `multiple`. Two exported components — `Select` and `MultiSelect` — cost 15 lines and produce errors a reader can act on.
 
@@ -493,9 +493,9 @@ Two defences, both cheap. Type the argument as an explicitly plain shape rather 
 
 **A design system that rejected every string child.** A `Card` component declared `children: ReactElement` because its author had only ever passed `<CardBody />`. The build was green in the package and red in 3 consuming apps, with 47 errors reading `Type 'string' is not assignable to type 'ReactElement'`. The fix was one word — `ReactNode` — and shipped as a patch release the same afternoon.
 
-**The polymorphic primitive that doubled editor latency.** A component library added `as` to `Box`, `Text`, `Stack` and `Flex`. Hover-to-tooltip on a component in VS Code went from 90 ms to 780 ms, and `tsc --extendedDiagnostics` showed instantiations rising from 1.1 M to 6.4 M. Narrowing three of the four to fixed tags and keeping `as` only on `Box` brought it back to 140 ms.
+**The polymorphic primitive that slowed the editor.** A component library added `as` to `Box`, `Text`, `Stack` and `Flex`. Hover-to-tooltip on a component in VS Code went from 90 ms to 780 ms, and `tsc --extendedDiagnostics` showed instantiations rising from 1.1 M to 6.4 M. Narrowing three of the four to fixed tags and keeping `as` only on `Box` brought it back to 140 ms.
 
-**A Server Function that saved a stale timestamp.** An editor passed its domain object straight to a Server Function. The object had a `get wordCount()` getter and a `updatedAt` field backed by a getter over `Date.now()`. Serialization froze both at their values at call time, so every saved draft recorded the timestamp of the page load. Nothing errored; the bug was found 3 weeks later by a report that showed 400 drafts with identical `updatedAt` values.
+**A Server Function that saved a stale timestamp.** An editor passed its domain object straight to a Server Function. The object had a `get wordCount()` getter and an `updatedAt` field set once, when the page built the object. Serialization copied both values as they were, so every save from that page sent the time of the page load. Nothing errored; the bug was found 3 weeks later by a report that showed 400 drafts with an `updatedAt` older than their last edit. Set such a timestamp on the server.
 
 **The React 19 upgrade that failed on 118 files.** A migration from `@types/react` 18 to 19 broke the build in one pass on `useRef()` calls with no argument — `Expected 1 arguments, but got 0.` — spread across timers, observers and mutable counters. A codemod rewriting `useRef<T>()` to `useRef<T | undefined>(undefined)` cleared 114 of them; the remaining 4 were DOM refs that should have been `useRef<T>(null)` all along and had been silently typed as always-present.
 
@@ -513,7 +513,7 @@ Two defences, both cheap. Type the argument as an explicitly plain shape rather 
 | `type` for props | Unions, mapped and conditional shapes are available | No augmentation path for library consumers |
 | Extending `ComponentPropsWithoutRef` | ~260 native props forwarded for free | Slower hovers, and a wide surface you did not review |
 | Generic component | Callbacks typed from data with zero annotations | Inference degrades badly if combined with a prop union |
-| Discriminated prop union | Illegal combinations do not compile, zero runtime cost | Destructuring in the signature silently disables narrowing |
+| Discriminated prop union | Illegal combinations do not compile, zero runtime cost | A default on the discriminant, a reassignment, or a key left in `...rest` loses narrowing |
 | Polymorphic `as` | One component covers every element | High checker cost and unreadable errors; rarely worth it |
 | Strict context factory | No `\| undefined` at any consumer | A thrown error replaces a default value at runtime |
 | Trusting types at the Server Function boundary | Nothing to write | A serialization failure the compiler cannot see |
@@ -555,7 +555,7 @@ interface CardProps { children: ReactElement }
 interface CardProps { children: ReactNode }
 ```
 
-**Destructuring props kills union narrowing.** `function Action({ variant, href }: ActionProps)` compiles the destructure and then reports `Property 'href' does not exist on type ActionProps` — narrowing needs the discriminant read off the whole object, so keep `props` intact and branch on `props.variant`.
+**A destructure that loses union narrowing.** `function Action({ variant, ...rest }: ActionProps)` leaves `rest.href` as `string | undefined` after a check on `variant`. A default value on `variant` or a reassigned binding does the same. And if one member of the union does not declare `href`, the destructure itself reports `Property 'href' does not exist`. In these cases keep `props` intact and branch on `props.variant`.
 
 **`useRef()` with no argument.** `@types/react` 19 removed the zero-argument overload, so `useRef<Timer>()` fails with `Expected 1 arguments, but got 0.` Write `useRef<Timer | undefined>(undefined)`. Migrations from React 18 hit this on the first build, usually in dozens of files at once.
 
@@ -697,7 +697,7 @@ Because `items: readonly T[]` and `renderItem: (item: T, index: number) => React
 - Declare `ref?: Ref<T>` as an ordinary prop. Reach for `forwardRef` only in a package that still supports React 18.
 - Pass a `useState` type parameter whenever the initial value is `null` or `[]`, and skip it when the initial value already covers the domain.
 - Give every action union a literal `type` discriminant and close the reducer's `switch` with a `never` assignment. The exhaustiveness patterns are in [Unions, Narrowing and Exhaustiveness](../../typescript/unions_narrowing_and_exhaustiveness/unions_narrowing_and_exhaustiveness.md).
-- Keep `props` undestructured in any component whose props are a discriminated union — destructuring in the signature disables narrowing.
+- In a component whose props are a discriminated union, destructure the discriminant without a default, name every key that you narrow, and reassign nothing, or keep `props` whole.
 - Wrap every context in a factory whose hook throws on `undefined`, so consumers read a plain `T`.
 - Declare generic components with the `function` keyword. It sidesteps the `.tsx` angle-bracket ambiguity and reads better than `<T,>`.
 - Type Server Function arguments as an explicit `Pick` of primitives, and validate them with a schema at the top of the function.

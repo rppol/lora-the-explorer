@@ -504,7 +504,7 @@ A batch check in OpenFGA takes 50 items by default, so it matches a page. `ListO
 **Q: In what order do you combine a scope check and a relation check?**
 **Short:** Put the scope check first. It reads the token in memory, and allOf stops at the first denial, so a caller without the scope never reaches the engine.
 
-The final decision is the same in both orders. The load is not. With the local check first, a client with no scope caused zero engine calls in the lab. This also protects the engine from unauthenticated scans.
+The final decision is the same in both orders. The load is not. With the local check first, a client with no scope caused zero engine calls in the lab. This also protects the engine from logged-in callers that scan without the scope. Unauthenticated callers do not reach the engine in either order, because the relation manager denies them before its remote call.
 
 **Q: What does allOf return if every manager abstains?**
 **Short:** It grants access by default, while anyOf denies by default. Pass an explicit denied decision to allOf when any of its managers can abstain.

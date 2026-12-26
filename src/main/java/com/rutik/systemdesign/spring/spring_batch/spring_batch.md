@@ -85,7 +85,7 @@ flowchart TD
     process -->|"exception"| skipProcess{"skip or fail"}
     process --> write["write batch"]
     write -->|"exception"| retry{"retry up to retryLimit, with back-off"}
-    retry -->|"exhausted"| scan["binary search: isolate the bad item"]
+    retry -->|"exhausted"| scan["scan: write items one by one"]
     scan --> skipWrite{"skip or fail"}
 
     class read,process,write train
@@ -227,7 +227,7 @@ public FlatFileItemReader<CsvRecord> csvReader(@JobParameter String file) {
         .build();
 }
 
-// FIX: @StepScope = prototype-scoped, created per StepExecution — params available
+// FIX: @StepScope = its own scope, one instance per StepExecution — params available
 @Bean
 @StepScope
 public FlatFileItemReader<CsvRecord> csvReader(
@@ -453,6 +453,8 @@ what makes the blocks disjoint, and dropping it double-processes one row per bou
   check: partition 0 ends at 999,999 and partition 1 starts at 1,000,000 -> disjoint
 ```
 
+The example counts ids from 0. Identity columns start at 1, so there id 10,000,000 would never be read: start the ranges at `MIN(id)` and close the last one at `MAX(id)`.
+
 Drop the `- 1` and partition 0 would end at `1,000,000`, exactly where partition 1
 begins: every boundary row is then read by two workers and written twice. With
 `gridSize = 10` that is 9 duplicated rows — small enough to survive testing and large
@@ -548,7 +550,7 @@ A run that failed needs the opposite: relaunch it with its old parameters, becau
 Without a unique sort key, page boundaries are non-deterministic — records can be missed or duplicated across restarts.
 
 ### Pitfall 4: Large `ItemWriter` transactions rolling back the full chunk
-If `ItemWriter` calls a slow external API and one call fails, the entire chunk transaction rolls back — all N items are re-processed. Use `@Transactional(propagation = REQUIRES_NEW)` in the writer for external calls, or use `RetryTemplate` with back-off inside the writer.
+If `ItemWriter` calls a slow external API and one call fails, the entire chunk transaction rolls back — all N items are re-processed. Retry the one failed call with `RetryTemplate` and back-off inside the writer, and send an idempotency key with each call, because a rollback does not undo the calls that already went out.
 
 ### Pitfall 5: `@EnableBatchProcessing` conflict in Spring Boot
 Spring Boot auto-configures Spring Batch when `spring-boot-starter-batch` is on the classpath. Adding `@EnableBatchProcessing` overrides the auto-configuration and may cause duplicate beans or incorrect schema initialization. Leave it off and configure batch behaviour through `application.properties`. Reach for it only when you genuinely need to hand-configure the infrastructure — and in Batch 6 pair it with the store-specific `@EnableJdbcJobRepository` or `@EnableMongoJobRepository` rather than the deprecated `modular = true` attribute.
@@ -622,7 +624,7 @@ In chunk-oriented processing, items flow through three phases — `ItemReader`, 
 **Q: Describe the skip and retry policies. How does Spring Batch handle a bad item that causes an exception?**
 **Short:** Skip logs and discards a bad item up to a limit; retry re-attempts a failing chunk, then scans items to isolate it.
 
-`faultTolerant().skip(ExceptionClass.class).skipLimit(N)` configures item-level skipping. When an exception occurs during read or process, Spring Batch increments the skip count and marks the item as skipped (logged to `BATCH_STEP_EXECUTION.SKIP_COUNT`). `faultTolerant().retry(ExceptionClass.class).retryLimit(M).backOffPolicy(policy)` configures writer-level retry: if the writer throws a retryable exception, the entire chunk is retried up to M times with the specified back-off. If all retries are exhausted, Spring Batch performs a "binary search" — it re-processes each item in the chunk individually to identify the bad one, then skips it (up to `skipLimit`). This item-scan pass ensures bad items are isolated without re-committing all other items.
+`faultTolerant().skip(ExceptionClass.class).skipLimit(N)` configures item-level skipping. When an exception occurs during read or process, Spring Batch increments the skip count and marks the item as skipped (logged to `BATCH_STEP_EXECUTION.SKIP_COUNT`). `faultTolerant().retry(ExceptionClass.class).retryLimit(M).backOffPolicy(policy)` configures writer-level retry: if the writer throws a retryable exception, the entire chunk is retried up to M times with the specified back-off. If all retries are exhausted, Spring Batch scans the chunk — it writes each item on its own to identify the bad one, then skips it (up to `skipLimit`). This item-scan pass ensures bad items are isolated without re-committing all other items.
 
 **Q: What causes `JobInstanceAlreadyCompleteException` and how do you prevent it for repeatable jobs?**
 **Short:** JobInstanceAlreadyCompleteException fires when the same Job and parameters already completed, needing a time-varying parameter to rerun.
@@ -760,17 +762,17 @@ pick-lists in chunks of 500 across 8 range partitions. The estate is on Spring B
 Spring Batch 5.2. The upgrade to Boot 4.1 / Batch 6 was booked for a Saturday maintenance
 window, sized at four hours: sweep imports, run the schema migration, redeploy.
 
-It took eleven hours, and the overrun had nothing to do with the code.
+It took almost ten hours, and the overrun had nothing to do with the code.
 
 ### What actually broke
 
 On the Thursday before the window, `reconcile-orders` failed at partition 5 of 8 —
 the warehouse API returned 503s past the `skipLimit`. Normal operations: the checkpoint is
 in `BATCH_STEP_EXECUTION_CONTEXT`, so a restart resumes partitions 5-8 and skips the 3.2
-million rows already written. The on-call engineer left it for Monday, because Monday is
-cheaper than a 2am restart.
+million rows already written. The on-call engineer left it for the window on Saturday, because the
+whole team would be online then.
 
-Monday was Batch 6. The restart failed:
+When they came to it, the repository already ran Batch 6. The restart failed:
 
 ```
 org.springframework.batch.core.repository.JobRestartException:
@@ -808,7 +810,7 @@ flowchart LR
 
     scan(["Scan old executions<br/>before the window"]) --> comp{"STATUS?"}
     comp -->|COMPLETED| safe(["Migrates cleanly<br/>no action"])
-    comp -->|STARTED, no JVM alive| stuck(["JobOperator.recover()<br/>marks it FAILED"])
+    comp -->|STARTED, no JVM alive| stuck(["Mark it FAILED<br/>by SQL on Batch 5"])
     comp -->|FAILED| decide{"Is the remaining<br/>work still needed?"}
     stuck --> decide
     decide -->|yes| rerun(["restart() to COMPLETED<br/>on Batch 5"])
@@ -827,22 +829,27 @@ flowchart LR
 The gate query is one statement, and it belongs in the runbook as a hard stop:
 
 ```sql
--- Must return 0 rows before the Batch 6 deployment starts.
+-- Must return 0 rows before the Batch 6 deployment starts. Only the latest execution of each
+-- instance counts: a FAILED one that a later restart completed is settled.
 SELECT e.JOB_EXECUTION_ID, i.JOB_NAME, e.STATUS, e.START_TIME
 FROM   BATCH_JOB_EXECUTION e
 JOIN   BATCH_JOB_INSTANCE  i ON i.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID
-WHERE  e.STATUS NOT IN ('COMPLETED', 'ABANDONED');
+WHERE  e.STATUS NOT IN ('COMPLETED', 'ABANDONED')
+AND    e.JOB_EXECUTION_ID = (SELECT MAX(x.JOB_EXECUTION_ID)
+                             FROM   BATCH_JOB_EXECUTION x
+                             WHERE  x.JOB_INSTANCE_ID = e.JOB_INSTANCE_ID);
 ```
 
-The Thursday failure would have shown up here as one row, four days early, when restarting
+The Thursday failure would have shown up here as one row, two days early, when restarting
 it cost 40 minutes of unattended runtime instead of a maintenance window.
 
 ### `recover()` vs `abandon()` — the distinction that decides the night
 
 Two of the 14 jobs were not FAILED but stuck in `STARTED`: a Kubernetes node had been
-drained mid-chunk and the pod died without ever writing a terminal status. Before Batch 6
-the fix was a store-specific `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED' ...` that
-every team wrote slightly differently. Batch 6 gives it a name:
+drained mid-chunk and the pod died without ever writing a terminal status. The team set
+both to FAILED with a store-specific `UPDATE BATCH_JOB_EXECUTION SET STATUS='FAILED' ...` and
+restarted them on Batch 5, because Batch 6 cannot restart an instance that v5 launched. For an
+execution that Batch 6 itself started, the call has a name:
 
 ```java
 // Stuck in STARTED because the JVM died: no terminal status was ever written.
@@ -911,7 +918,7 @@ your batch metrics vanish without a single error in the log.
 |---|---|---|---|
 | Import sweep (OpenRewrite + review) | 90 min | 70 min | Mechanical, as expected |
 | Schema migration | 20 min | 20 min | One `ALTER SEQUENCE`, versioned in Flyway |
-| Two `STARTED` orphans | not planned | 15 min | `recover()` then `restart()` |
+| Two `STARTED` orphans | not planned | 15 min | SQL `UPDATE` to FAILED, then `restart()` on Batch 5, before the deploy |
 | The FAILED v5 instance | not planned | **7 h** | Unrestartable under v6; full 5M-row re-run |
 | Smoke run of all 14 jobs | 60 min | 60 min | Clean |
 
