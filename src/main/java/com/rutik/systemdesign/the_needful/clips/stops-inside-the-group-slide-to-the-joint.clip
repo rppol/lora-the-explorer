@@ -1,0 +1,123 @@
+# Three stops inside the groups of words, then one pause at the joint
+writer needful-02
+page the_needful/fluency_pauses_and_confidence/fluency_pauses_and_confidence.md
+stage 3.6 4.15 100
+S user 0.8,0.74 grey h=30 beside "speaker"
+E user 2.75,0.74 grey h=30 beside "listener"
+G1 cells 3.27,1.75 grey "_" side=156 tall=114 "first group"
+G2 cells 3.27,3.14 grey "_" side=156 tall=78 below "second group"
+a value 1.25,1.2 blue "I called the"
+s1 value 1.25,1.56 purple "stop"
+b value 1.25,1.92 blue "electrician on"
+s2 value 1.25,2.28 purple "stop"
+c value 1.25,2.64 blue "Sunday"
+d value 1.25,3 blue "and he"
+s3 value 1.25,3.36 purple "stop"
+e value 1.25,3.72 blue "came the next day"
+la value 3.27,1.39 blue hidden "I called the"
+lb value 3.27,1.75 blue hidden "electrician on"
+lc value 3.27,2.11 blue hidden "Sunday"
+ld value 3.27,2.96 blue hidden "and he"
+le value 3.27,3.32 blue hidden "came the next day"
+t1 value 3.27,1.75 purple hidden "stop"
+t2 value 3.27,2.11 purple hidden "stop"
+t3 value 3.27,3.32 purple hidden "stop"
+pz value 1.25,2.28 purple hidden "pause"
+tz value 3.27,2.52 purple hidden "pause"
+j1 text 0.92,2.28 right hidden "joint"
+j2 text 3.7,2.52 left hidden "joint"
+k1 text 0.6,4.09 left "3 stops inside: 0 waits with half a phrase"
+k2 text 0.6,4.29 left hidden "1 pause at the joint: 0 waits with half a phrase"
+lg text 0.6,4.49 left "purple: silence. red: half a phrase. green: whole group"
+
+> The speaker stops after "the". The listener has half a phrase, and waits.
+quote I called the [stop] electrician on [stop] Sunday and he [stop] came the next day.
+quote In the first, the listener waits three times for half a phrase.
+math 1 + 1 + 1 = 3
+example 0 1 2 waits counted one by one up to the three of the page
+show la from a
+then show t1 from s1
+then paint G1[0] red
+set k1 "3 stops inside: 1 wait with half a phrase"
+then
+expect 1 G1 red
+
+> The next stop comes after "on". On which day? The group is still open.
+quote I called the [stop] electrician on [stop] Sunday and he [stop] came the next day.
+hide t1
+paint G1[0] grey
+then show lb from b
+then show t2 from s2
+then paint G1[0] red
+set k1 "3 stops inside: 2 waits with half a phrase"
+then
+expect 1 G1 red
+
+> "Sunday" ends the first group. But then the voice stops after "and he".
+quote In the first, the listener waits three times for half a phrase.
+hide t2
+paint G1[0] grey
+then show lc from c
+then paint G1[0] green
+show ld from d
+then show t3 from s3
+then paint G2[0] red
+set k1 "3 stops inside: 3 waits with half a phrase"
+then
+expect 1 G1 green
+expect 1 G2 red
+
+> The last words come. Three stops, and three waits with half a phrase.
+quote In the first, the listener waits three times for half a phrase.
+hide t3
+paint G2[0] grey
+then show le from e
+then paint G2[0] green
+expect 3 s1+s2+s3 purple
+expect 2 G1+G2 green
+
+> Start again, same words. The three stops become one pause before "and".
+quote The first has three stops, the second has one. The words are the same.
+quote Pause at the joints.
+quote A joint is the end of a sentence, or the place before "and"
+hide la+lb+lc+ld+le
+paint G1[0]+G2[0] grey
+then move s1 2.2,1.56
+move s2 2.2,2.28
+move s3 2.2,3.36
+then move b 1.25,1.56
+then move c 1.25,1.92
+then move d 1.25,2.64
+then move e 1.25,3
+then show j1
+then move s1 2.2,2.28
+move s3 2.2,2.28
+then move s1 1.25,2.28
+move s2 1.25,2.28
+move s3 1.25,2.28
+then hide s1+s2+s3
+show pz
+expect 1 pz purple
+expect 0 s1+s2+s3
+
+> Now the first group comes in one go. The pause falls after it, at the joint.
+quote Say it in one go, up to the next joint.
+quote I called the electrician on Sunday, [pause] and he came the next day.
+show la from a
+then show lb from b
+then show lc from c
+then paint G1[0] green
+then show tz from pz
+then show j2
+expect 1 G1 green
+expect 1 tz purple
+
+> Then the second group. One pause, and no half phrase.
+quote The first has three stops, the second has one. The words are the same.
+math 3 - 3 = 0
+show ld from d
+then show le from e
+then paint G2[0] green
+then show k2
+expect 2 G1+G2 green
+expect 1 tz purple

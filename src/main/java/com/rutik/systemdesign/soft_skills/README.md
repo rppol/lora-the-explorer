@@ -86,6 +86,7 @@ layer and links out rather than re-teaching the mechanism.
 | [`hld/`](../hld/README.md) | the architecture itself | getting the architecture approved — the design doc, the RFC, the alternatives-considered section, the skeptical reviewer |
 | [`cs_fundamentals/dsa_patterns/interview_execution_playbook.md`](../cs_fundamentals/dsa_patterns/interview_execution_playbook.md) | the coding round — UMPIRE, thinking aloud on an algorithm | the behavioural round — the story portfolio, the LP mapping, the follow-up probe |
 | [`devops/cloud_cost_optimization_finops`](../devops/cloud_cost_optimization_finops/cloud_cost_optimization_finops.md) | tagging, rightsizing, committed-use discounts | the finance vocabulary itself, and presenting a cost case to someone who owns the budget |
+| [`the_needful/`](../the_needful/README.md) | speaking itself: stress, pauses, fluency drills, everyday and Indian office phrases | what a term means, how sure you sound, and which method fits the conversation |
 
 **Soft Skills owns**: career ladders and level scope, the four professional vocabularies,
 written-artifact craft, influence and negotiation, feedback and conflict, mentorship and

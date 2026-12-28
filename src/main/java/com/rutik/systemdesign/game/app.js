@@ -21,7 +21,7 @@ const SECTION_LABELS = {
   cs_fundamentals: "CS fundamentals", cuda: "GPU programming", database: "Databases", devops: "DevOps and cloud", fintech: "Payments and trading",
   go: "Go", hld: "High-level design", java: "Java", lld: "Low-level design",
   llm: "LLM engineering", ml: "Machine learning", mlops: "MLOps and ML infra", python: "Python", rust: "Rust", fastapi: "FastAPI", spring: "Spring",
-  technologies: "Technologies", soft_skills: "Soft skills and leadership", career: "Career paths",
+  technologies: "Technologies", soft_skills: "Soft skills and leadership", the_needful: "The Needful (spoken English)", career: "Career paths",
   typescript: "TypeScript", frontend_platform: "Frontend platform", react: "React",
 };
 
@@ -55,6 +55,7 @@ const SECTION_IDENTITY = {
   lld:             { accent: "#c778e4", glyph: "{ }" },   // 295  purple
   technologies:    { accent: "#ee76c2", glyph: "⌗" },     // 320  magenta
   soft_skills:     { accent: "#eb7099", glyph: "“" },     // 340  rose
+  the_needful:     { accent: "#ffb4c3", glyph: "”" },     // blush; OKLab >= 0.140 from every accent
   career:          { accent: "#9fb0c3", glyph: "↗" },     // slate; the one low-chroma accent
   frontend_platform:{accent: "#d8ed6e", glyph: "▤" },     //  70  lime
   typescript:      { accent: "#7a6eed", glyph: "TS" },    // 246  indigo
@@ -69,7 +70,7 @@ const SECTION_GROUPS = [
   ["Frontend", ["typescript", "frontend_platform", "react"]],
   ["AI and ML", ["ml", "llm", "mlops", "cuda"]],
   ["Infrastructure", ["devops", "technologies"]],
-  ["Domains and skills", ["fintech", "soft_skills", "career", "book"]],
+  ["Domains and skills", ["fintech", "soft_skills", "the_needful", "career", "book"]],
 ];
 function sectionGroups(secs = state.index.sections) {
   const grouped = SECTION_GROUPS.flatMap(([, ss]) => ss);
@@ -519,6 +520,12 @@ const STUDY_ORDER = {
     "soft_skills/mentorship_and_sponsorship","soft_skills/technical_leadership_and_execution","soft_skills/technical_strategy_and_vision","soft_skills/cross_functional_collaboration","soft_skills/team_health_and_sustainable_pace",
     "soft_skills/behavioral_interview_systems","soft_skills/story_portfolio_and_star_frameworks","soft_skills/interviewing_as_the_interviewer","soft_skills/performance_reviews_and_promotions",
     "soft_skills/ai_era_engineering_leadership",
+  ],
+  the_needful: [
+    "the_needful/speaking_baseline_and_daily_practice","the_needful/clear_speech_and_word_stress","the_needful/fluency_pauses_and_confidence",
+    "the_needful/thinking_before_and_while_speaking","the_needful/building_sentences_aloud","the_needful/explaining_ideas_and_opinions",
+    "the_needful/exact_words_for_clear_thought","the_needful/office_english_in_india","the_needful/corporate_phrases_and_tone","the_needful/tech_talk_verbs_and_phrases","the_needful/everyday_english_and_small_talk",
+    "the_needful/meetings_calls_and_quick_replies",
   ],
   career: [
     "career/choosing_a_path","career/first_program_and_project",

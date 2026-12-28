@@ -1,0 +1,125 @@
+# photograph, photographer, photographic: the beat moves inside one family
+writer needful-01
+page the_needful/clear_speech_and_word_stress/clear_speech_and_word_stress.md
+stage 3.6 5.25 100
+A cells 1.57,1.45 blue "pho to graph" side=62 tall=26
+B cells 1.9,2.59 blue hidden "pho to gra pher" side=62 tall=26
+C cells 1.9,3.73 blue hidden "pho to gra phic" side=62 tall=26
+A1 cells 0.91,1.26 orange hidden "PHO" side=62 tall=64
+B1 cells 0.91,2.4 orange hidden "PHO" side=62 tall=64
+B2 cells 1.57,2.4 orange hidden "TO" side=62 tall=64
+C1 cells 0.91,3.54 orange hidden "PHO" side=62 tall=64
+C3 cells 2.23,3.54 orange hidden "GRA" side=62 tall=64
+a dot 0.91,0.84 gold hidden "beat"
+b dot 0.91,1.98 gold hidden
+c dot 0.91,3.12 gold hidden
+va bar 0.91,1.72 purple hidden w=62 1 "" "vowel foh: full"
+vb bar 0.91,2.86 purple hidden w=62 1 "" "vowel foh: full"
+vc bar 0.91,4 purple hidden w=62 1 "" "vowel foh: full"
+wa text 3.2,1.72 right "photograph"
+wb text 3.2,2.86 right hidden "photographer"
+wc text 3.2,4 right hidden "photographic"
+E user 3.68,5.02 grey h=42 "listener" ""
+K cells 1.98,4.93 grey "PHO TO GRA|photograph photographer photographic" side=88 tall=24 below "words the listener knows, by strong part"
+p1 value 0.91,1.13 orange hidden "PHO"
+p2 value 0.91,2.27 orange hidden "PHO"
+p3 value 1.57,2.27 orange hidden "TO"
+p4 value 2.23,3.41 orange hidden "GRA"
+lg text 0.6,5.55 left "orange: strong part. purple bar: the first vowel"
+
+> The beat makes PHO strong. The listener uses this part to find the word.
+quote You say PHO-to-graph.
+quote The stress is on the first part, and the first vowel is a full, clear "foh".
+quote English listeners use strong parts as a clue
+show a
+then hide A[0]
+show A1
+show va
+then show p1
+then move p1 3.68,1.13
+then move p1 3.68,4.4
+then move p1 1.06,4.4
+then paint K[0,0] green
+paint K[1,0] green
+set E "right word"
+expect 2 K green
+
+> Say photographer with the beat still on PHO. A listener may find photograph.
+quote If they're wrong, the list of suggestions is wrong too.
+quote may need a second to find it
+hide p1
+paint K[0,0] grey
+paint K[1,0] grey
+set E ""
+hide B[0]
+show B
+show B1
+show b
+show vb
+show wb
+then show p2
+then move p2 3.68,2.27
+then move p2 3.68,4.4
+then move p2 1.06,4.4
+then paint K[0,0] red
+paint K[1,0] red
+set E "wrong word"
+expect 2 K red
+
+> The beat belongs on TO. When it leaves PHO, the first vowel shrinks to "fuh".
+quote The stress is on the second part, and the first vowel shrinks to "fuh".
+hide p2
+paint K[0,0] grey
+paint K[1,0] grey
+set E ""
+then move b 1.57,1.98
+then hide B1
+show B[0]
+hide B[1]
+show B2
+fill vb 2/5
+set vb "vowel fuh: weak"
+expect 1 B2 orange
+
+> Now the strong part leads the listener to photographer.
+quote You say pho-TO-gra-pher.
+show p3
+then move p3 3.68,2.27
+then move p3 3.68,4.4
+then move p3 1.98,4.4
+then paint K[0,1] green
+paint K[1,1] green
+set E "right word"
+expect 2 K green
+
+> In photographic, the beat moves on to GRA. This time the first vowel stays full.
+quote The stress is on the third part, and the first vowel keeps its full "foh".
+hide p3
+paint K[0,1] grey
+paint K[1,1] grey
+set E ""
+hide C[0]
+show C
+show C1
+show c
+show vc
+show wc
+then move c 2.23,3.12
+then hide C1
+show C[0]
+hide C[2]
+show C3
+expect 1 C3 orange
+
+> One family, three strong places. Learn each word with its strong part.
+quote Learn the strong part with the word.
+quote You say pho-to-GRA-phic.
+show p4
+then move p4 3.68,3.41
+then move p4 3.68,4.4
+then move p4 2.9,4.4
+then paint K[0,2] green
+paint K[1,2] green
+set E "right word"
+expect 2 K green
+expect 4 A1+B2+C3+p4 orange

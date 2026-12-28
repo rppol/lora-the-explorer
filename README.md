@@ -1,6 +1,6 @@
 # System Design Master Repository
 
-A comprehensive, one-stop repository for learning **Low-Level Design (LLD)**, **High-Level Design (HLD)**, **Large Language Models (LLM)**, **Machine Learning (ML)**, **MLOps & ML Infra**, **Java**, **Spring**, **Python**, **FastAPI**, **Go**, **Rust**, **TypeScript**, **Frontend Platform**, **React**, **Backend Engineering**, **Database Engineering**, **Fintech (Payments, Ledgers & Trading)**, **DevOps / Cloud / Platform Engineering**, **Technologies (per-tool deep dives)**, **CS Fundamentals**, and **Soft Skills & Leadership** — with practical examples, real-world scenarios, and interview preparation material.
+A comprehensive, one-stop repository for learning **Low-Level Design (LLD)**, **High-Level Design (HLD)**, **Large Language Models (LLM)**, **Machine Learning (ML)**, **MLOps & ML Infra**, **Java**, **Spring**, **Python**, **FastAPI**, **Go**, **Rust**, **TypeScript**, **Frontend Platform**, **React**, **Backend Engineering**, **Database Engineering**, **Fintech (Payments, Ledgers & Trading)**, **DevOps / Cloud / Platform Engineering**, **Technologies (per-tool deep dives)**, **CS Fundamentals**, **Soft Skills & Leadership**, and **The Needful (Spoken English)** — with practical examples, real-world scenarios, and interview preparation material.
 
 ---
 
@@ -1570,6 +1570,21 @@ Plus 8 case studies — a full Amazon behavioural loop, getting a migration appr
 
 ---
 
+### The Needful - Spoken English for Engineers
+
+For an engineer who reads and writes English every day and wants to speak it with more ease, more exact words, and a clearer point. Each page has sentences to say aloud, drills for one person, and questions built from real situations. Indian English is treated as a variety, with a note on where each phrase travels. Progress is measured with a recording in weeks 0, 2, 4, 8, and 12.
+
+| Area | Modules |
+|------|---------|
+| Fluency and clear speech | [speaking_baseline_and_daily_practice](src/main/java/com/rutik/systemdesign/the_needful/speaking_baseline_and_daily_practice/speaking_baseline_and_daily_practice.md), [clear_speech_and_word_stress](src/main/java/com/rutik/systemdesign/the_needful/clear_speech_and_word_stress/clear_speech_and_word_stress.md), [fluency_pauses_and_confidence](src/main/java/com/rutik/systemdesign/the_needful/fluency_pauses_and_confidence/fluency_pauses_and_confidence.md) |
+| Thinking aloud | [thinking_before_and_while_speaking](src/main/java/com/rutik/systemdesign/the_needful/thinking_before_and_while_speaking/thinking_before_and_while_speaking.md), [building_sentences_aloud](src/main/java/com/rutik/systemdesign/the_needful/building_sentences_aloud/building_sentences_aloud.md), [explaining_ideas_and_opinions](src/main/java/com/rutik/systemdesign/the_needful/explaining_ideas_and_opinions/explaining_ideas_and_opinions.md) |
+| Words and phrases | [exact_words_for_clear_thought](src/main/java/com/rutik/systemdesign/the_needful/exact_words_for_clear_thought/exact_words_for_clear_thought.md), [office_english_in_india](src/main/java/com/rutik/systemdesign/the_needful/office_english_in_india/office_english_in_india.md), [corporate_phrases_and_tone](src/main/java/com/rutik/systemdesign/the_needful/corporate_phrases_and_tone/corporate_phrases_and_tone.md), [tech_talk_verbs_and_phrases](src/main/java/com/rutik/systemdesign/the_needful/tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md), [everyday_english_and_small_talk](src/main/java/com/rutik/systemdesign/the_needful/everyday_english_and_small_talk/everyday_english_and_small_talk.md) |
+| Live conversations | [meetings_calls_and_quick_replies](src/main/java/com/rutik/systemdesign/the_needful/meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) |
+
+Plus 5 case studies: a stand-up nobody followed, the question after the demo, "do the needful" in London, ten minutes with the new director, and a refund call. See the [section index](src/main/java/com/rutik/systemdesign/the_needful/README.md).
+
+---
+
 ### Book Summaries — Read the Section, Skip the Book
 
 In-depth, chapter-by-chapter summaries of foundational engineering books, written so that reading the section is as close as possible to reading the book — then cross-linked back into the topic deep dives (`database/`, `hld/`, `backend/`). Organized by book (one folder per book; one sub-folder per chapter), using a book-faithful chapter template that mirrors each chapter's own section order so nothing is dropped.
@@ -1613,6 +1628,7 @@ The [career paths](src/main/java/com/rutik/systemdesign/career/README.md) show w
 | **DevOps / SRE / Platform engineer** | `devops/` phase 1-2 (Linux → containers → Kubernetes) → phase 3-4 (CI/CD, IaC) → phase 6 (Observability, SRE) → DevOps case studies |
 | **Algorithm / coding interview prep** | `cs_fundamentals/` phase 1 (Big-O) → phase 2 (data structures) → phase 3 (algorithms) → `cs_fundamentals/case_studies/` for walkthroughs |
 | **Behavioural / leadership interview prep** | `soft_skills/` phase 1 (ladders + scope) → phase 2 (vocabulary) → phase 6 (behavioural systems + story portfolio) → `soft_skills/case_studies/the_amazon_loop.md` |
+| **Engineer who wants to speak English with more ease** | `the_needful/` page 1 (record a baseline) → fluency and thinking pages → the word pages, ten phrases a week → `the_needful/case_studies/the_standup_nobody_followed.md` |
 | **Senior engineer going for Staff** | `soft_skills/` phases 1-5 in order, principal tier → `soft_skills/case_studies/writing_the_promotion_packet.md` |
 | **Senior AI + Java engineer** | `java/` phases 1-4 → `spring/spring_ai/` → `llm/foundations_and_architecture/` → `llm/agents_and_tool_use/` → `llm/` case studies; cross-reference `hld/consensus_algorithms/` + `ml/neural_network_fundamentals/` |
 

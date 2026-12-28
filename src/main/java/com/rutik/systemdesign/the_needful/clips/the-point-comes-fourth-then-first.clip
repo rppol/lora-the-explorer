@@ -1,0 +1,108 @@
+# An answer with the point near the end, then with the point first
+writer needful-02
+page the_needful/thinking_before_and_while_speaking/thinking_before_and_while_speaking.md
+stage 3.6 4.5 100
+S user 0.8,0.74 grey h=30 beside "speaker"
+E user 2.85,0.74 grey h=30 beside "listener"
+P cells 3.45,1.28 grey "?" side=118 tall=38 "the point"
+Y cells 3.45,1.96 grey "?" side=118 tall=38 "why"
+N cells 3.45,2.64 grey "?" side=118 tall=38 "what now"
+H cells 3.45,3.7 grey "_|_|_" side=118 tall=36 "held, use unknown"
+b value 1.2,1.28 grey hidden "at the bank"
+q value 1.2,1.72 grey hidden "a queue"
+f value 1.2,2.16 grey hidden "form changed"
+s value 1.2,2.6 gold hidden "Dad's signature"
+c value 1.2,3.04 grey hidden "couldn't do it"
+a value 1.2,2.64 grey hidden "sign it tonight?"
+lb value 2.3,3.3 orange hidden "at the bank"
+lq value 2.3,3.7 orange hidden "a queue"
+lf value 2.3,4.1 orange hidden "form changed"
+ls value 2.3,2.6 gold hidden "Dad's signature"
+lc value 2.3,4.1 orange hidden "couldn't do it"
+la value 3.45,2.64 blue hidden "sign it tonight?"
+k1 text 0.6,4.46 left "first take: 0 parts held before the point"
+k2 text 0.6,4.66 left hidden "point first: 0 parts held"
+lg text 0.6,4.86 left "gold: point. orange: held. blue: in place. red: missing"
+
+> A story about the bank begins. What is it about? The listener holds each part.
+quote So I went to the bank, and there was a queue
+example 0 1 2 parts counted one by one on the listener's side
+show b
+then show lb from b
+then move lb 3.45,3.3
+then set k1 "first take: 1 part held before the point"
+show q
+then show lq from q
+then move lq 3.45,3.7
+then set k1 "first take: 2 parts held before the point"
+expect 2 lb+lq orange
+
+> The form has changed. That is one more part to hold, and still no point.
+quote and the man said the form had changed
+quote the listener has to sit through the first job to get the result of the second
+math 2 + 1 = 3
+show f
+then show lf from f
+then move lf 3.45,4.1
+then set k1 "first take: 3 parts held before the point"
+expect 3 lb+lq+lf orange
+
+> The point comes fourth. Only now is it clear that the form is the reason.
+quote and I need Dad's signature
+quote The point was hiding at the end
+show s
+then show ls from s
+then move ls 2.3,1.28
+then set P[0] ""
+move ls 3.45,1.28
+then
+then move lf 2.3,4.1
+then move lf 2.3,1.96
+then set Y[0] ""
+move lf 3.45,1.96
+then paint lf blue
+expect 1 ls gold
+expect 1 lf blue
+
+> The talk ends with three parts still held. Nobody said what to do now.
+quote so I couldn't do it
+quote what does this person need to do, decide, or know after I stop?
+show c
+then show lc from c
+then move lc 3.45,4.1
+then paint N[0] red
+expect 3 lb+lq+lc orange
+expect 1 N red "?"
+
+> Now the other order. The point goes up, and parts with no use stay out.
+quote the last thing he learned became the first thing he says. The queue's gone.
+hide lb+lq+lf+ls+lc
+paint N[0] grey
+set P[0] "?"
+set Y[0] "?"
+hide b+q+c
+then move s 2.3,2.6
+then move s 2.3,1.28
+move f 1.2,1.96
+then move s 1.2,1.28
+then show a
+expect 1 s gold
+expect 3 s+f+a
+
+> The point lands first. The form comes next and goes straight to "why".
+quote The bank needs Dad's signature. Their form changed. Can he sign it tonight?
+move ls 3.45,1.28
+then show ls from s
+then set P[0] ""
+then show lf from f
+then set Y[0] ""
+expect 1 lf blue
+
+> The request ends it. Each part found its place at once, with nothing to hold.
+quote The bank needs Dad's signature. Their form changed. Can he sign it tonight?
+math 3 - 3 = 0
+show la from a
+then set N[0] ""
+then show k2
+expect 1 ls gold
+expect 2 lf+la blue

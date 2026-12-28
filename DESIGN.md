@@ -141,7 +141,7 @@ Buttons are full pills. An option has a 0.875rem radius. A popover, a toast and 
 
 ### Pictograms
 
-Each subject has one mark, and the mark goes with it to Today, Practice, Study, the subject page, results and Progress. `assets/pictograms.svg` holds 41 symbols: 23 subjects, 6 app marks, 3 medals and 9 awards. `pictogram(id, cls)` in `app.js` draws one.
+Each subject has one mark, and the mark goes with it to Today, Practice, Study, the subject page, results and Progress. `assets/pictograms.svg` holds 43 symbols: 25 subjects, 6 app marks, 3 medals and 9 awards. `pictogram(id, cls)` in `app.js` draws one.
 
 The drawing rules:
 
