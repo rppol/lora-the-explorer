@@ -354,7 +354,7 @@ assembled APK: required entries (including `paths.json` and `tech.json`), a
 parseable shipped `app.js`, graph count equal to the section count, bank count
 equal to sections + 3, one drawing for each diagram key, no diagram engine, an unstamped
 `sw.js`, and a size in the 15-200 MiB window, so a white-screen build cannot reach the stable download at
-`releases/latest/download/systemdesign-daily.apk`.
+`releases/latest/download/lora.apk`.
 
 Two seams in `app.js` are the only places behavior forks from the Pages
 build. The first is gated on `IS_APK` (`location.hostname ===

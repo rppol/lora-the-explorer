@@ -121,14 +121,14 @@ jobs:
         run: |
           gradle -p android :app:assembleRelease
           cp android/app/build/outputs/apk/release/app-release.apk \
-             android/app/build/outputs/apk/release/systemdesign-daily.apk
+             android/app/build/outputs/apk/release/lora.apk
 
       - name: Smoke-test APK payload
         # Everything below is a white-screen-class failure that a green build
         # would otherwise publish to releases/latest. unzip/zipinfo/python3/node
         # only — aapt is not guaranteed on the runner.
         run: |
-          APK=android/app/build/outputs/apk/release/systemdesign-daily.apk
+          APK=android/app/build/outputs/apk/release/lora.apk
           for f in assets/www/game/index.html assets/www/game/app.js \
                    assets/www/game/style.css assets/www/game/ui.css assets/www/game/sw.js \
                    assets/www/game/assets/fonts/archivo.woff2 assets/www/game/assets/fonts/symbols.woff2 assets/www/game/assets/pictograms.svg \
@@ -193,17 +193,17 @@ jobs:
 
       - name: Publish GitHub Release
         # Primary delivery: a stable latest URL at
-        # releases/latest/download/systemdesign-daily.apk. Auth via GITHUB_TOKEN.
+        # releases/latest/download/lora.apk. Auth via GITHUB_TOKEN.
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-v${{ steps.ver.outputs.code }}
           name: APK ${{ steps.ver.outputs.name }}
-          files: android/app/build/outputs/apk/release/systemdesign-daily.apk
+          files: android/app/build/outputs/apk/release/lora.apk
           make_latest: true
 
       - name: Upload APK artifact (fallback)
         uses: actions/upload-artifact@v4
         with:
-          name: systemdesign-daily.apk
-          path: android/app/build/outputs/apk/release/systemdesign-daily.apk
+          name: lora.apk
+          path: android/app/build/outputs/apk/release/lora.apk
           if-no-files-found: error
