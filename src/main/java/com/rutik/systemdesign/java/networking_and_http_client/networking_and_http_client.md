@@ -14,9 +14,9 @@ For server-side networking, NIO's `Selector` enables a single thread to monitor 
 
 **Mental model**: Every network connection involves waiting — for DNS, TCP handshake, server processing, data transfer. In blocking I/O, waiting means a thread is parked doing nothing. In NIO, a `Selector` monitors multiple channels; when any becomes readable/writable, the single event-loop thread handles it. With virtual threads, the JVM unmounts blocked virtual threads from carrier threads, achieving the same concurrency as NIO without the complexity.
 
-**Why it matters**: Understanding when to use blocking vs NIO vs virtual threads is a key system design decision. `HttpClient` is the standard for HTTP/1.1 and HTTP/2 in Java 11+. NIO's Reactor pattern is the architecture behind Netty, which powers gRPC, Spring WebFlux, and Kafka's network layer.
+**Why it matters**: Understanding when to use blocking vs NIO vs virtual threads is a key system design decision. `HttpClient` is the standard for HTTP/1.1 and HTTP/2 in Java 11+. NIO's Reactor pattern is the architecture behind Netty, which powers gRPC and Spring WebFlux, and behind Kafka's own network layer.
 
-**Key insight**: NIO does NOT mean faster I/O transfer speed — the network is the bottleneck, not the Java API. NIO means fewer OS threads, which means lower memory and lower context-switch overhead. At 10,000 concurrent connections: blocking = 10,000 threads (~10GB stack), NIO = 1 thread, virtual threads = 10,000 virtual threads (~few MB total).
+**Key insight**: NIO does NOT mean faster I/O transfer speed — the network is the bottleneck, not the Java API. NIO means fewer OS threads, which means lower memory and lower context-switch overhead. At 10,000 concurrent connections: blocking = 10,000 threads (~10GB stack), NIO = 1 thread, virtual threads = 10,000 virtual threads (~40 MB of stacks at ~4 KB each).
 
 ---
 
@@ -585,7 +585,7 @@ Blocking reads on these channels work with virtual threads the same way TCP chan
 
 ## 7. Real-World Examples
 
-- **Netty**: Uses NIO `Selector`-based event loops internally (one thread per CPU core, N channels per thread). Powers gRPC, Apache Cassandra's network layer, and Kafka's network communication.
+- **Netty**: Uses NIO `Selector`-based event loops internally (one thread per CPU core, N channels per thread). Powers gRPC and Apache Cassandra's network layer. Kafka does not use it: its network layer is its own `Selector` loop.
 - **Spring WebFlux**: Built on Project Reactor + Netty; uses NIO under the hood; non-blocking HTTP server for reactive applications.
 - **Java's `HttpClient` in microservices**: Standard choice for service-to-service HTTP calls in Java 11+; HTTP/2 multiplexing reduces connection overhead in high-throughput scenarios.
 - **Virtual threads replacing NIO for application code** (Java 21): Tomcat, Jetty, and Helidon support virtual-thread-per-request mode, making NIO complexity unnecessary for most CRUD services.
@@ -631,10 +631,10 @@ burns a connection timeout before falling back to HTTP/2.
 A developer implemented a NIO server but forgot `keys.remove()` after processing each `SelectionKey`. The same key was processed every loop iteration — the server appeared to hang, processing phantom events. **Fix**: Always call `keys.remove()` (on the iterator, not `selector.selectedKeys().remove()`) after processing each key.
 
 ### War Story 2: `HttpClient` instance created per request
-A team created `new HttpClient.newHttpClient()` for every outbound request. `HttpClient` maintains a connection pool and should be shared across requests. Each new instance started its own connection pool, connection to the same host required a new TCP handshake every time, and the old instances' connection pools were never closed. Under load, FD (file descriptor) exhaustion occurred. **Fix**: Create one `HttpClient` per target service (or one application-wide) and reuse it.
+A team called `HttpClient.newHttpClient()` for every outbound request. `HttpClient` maintains a connection pool and should be shared across requests. Each new instance started its own connection pool, connection to the same host required a new TCP handshake every time, and the old instances' connection pools were never closed. Under load, FD (file descriptor) exhaustion occurred. **Fix**: Create one `HttpClient` per target service (or one application-wide) and reuse it.
 
 ### War Story 3: Blocking inside a NIO event loop
-A developer added a database call inside the `isReadable()` handler of a Selector event loop to validate an incoming request. One slow DB query blocked the thread for 500ms — during which NO other connections could be served. For 100ms per query average, the server maxed out at 2 requests/second per selector thread. **Fix**: Hand off work to a separate thread pool immediately; only do minimal parsing in the event loop.
+A developer added a database call inside the `isReadable()` handler of a Selector event loop to validate an incoming request. One slow DB query blocked the thread for 500ms — during which NO other connections could be served. At 500ms per query, the server maxed out at 2 requests/second per selector thread. **Fix**: Hand off work to a separate thread pool immediately; only do minimal parsing in the event loop.
 
 ```
 throughput ceiling = 1 / t_handler
@@ -673,10 +673,8 @@ handler stalls every channel that thread owns.
                    = 20,000 requests/second per selector thread
 ```
 
-Note the arithmetic mismatch in the paragraph above: `2 requests/second` is what the stated
-500 ms blocking time produces, whereas a 100 ms average query would give `1 / 0.100 = 10`
-requests/second. Both numbers are plausible descriptions of the same incident (worst-case
-vs average query), but the `2 req/s` figure is the one that follows from 500 ms.
+A faster query only raises the ceiling: at 100 ms it is `1 / 0.100 = 10` requests/second per
+selector thread, still far below the 20,000 of a loop that never blocks.
 
 ### War Story 4: HTTP/2 multiplexing misconfigured
 A service made 20 parallel `HttpClient.sendAsync()` calls but response times didn't improve over sequential calls. Investigation revealed `HttpClient` was negotiating HTTP/1.1 (server didn't support HTTP/2 or TLS was not configured). HTTP/1.1 doesn't multiplex — each request needed its own connection, and the connection pool limit was 10. **Fix**: Ensure server supports HTTP/2; enable TLS (HTTP/2 typically requires HTTPS); set `HttpClient.Version.HTTP_2`.
@@ -704,7 +702,7 @@ A service made 20 parallel `HttpClient.sendAsync()` calls but response times did
 **Q1: How does `HttpClient.sendAsync()` work internally?**
 **Short:** HttpClient.sendAsync() returns a CompletableFuture immediately, doing I/O via async NIO underneath.
 
-`HttpClient.sendAsync()` returns a `CompletableFuture<HttpResponse<T>>` immediately. Internally, the `HttpClient` uses an `Executor` (configurable; defaults to `ForkJoinPool.commonPool()` if not set) for completion callbacks. The actual I/O is handled via the JDK's internal async HTTP implementation which uses NIO (selectors) for HTTP/1.1 and a separate multiplexed connection pool for HTTP/2. When the response arrives, the completion callbacks (`.thenApply()` etc.) run on the executor. Best practice: provide a custom executor (`Executors.newVirtualThreadPerTaskExecutor()`) to control thread usage.
+`HttpClient.sendAsync()` returns a `CompletableFuture<HttpResponse<T>>` immediately. Internally, the `HttpClient` uses an `Executor` (configurable; by default each client makes its own cached thread pool) for its own tasks and the body handlers. The actual I/O is handled via the JDK's internal async HTTP implementation which uses NIO (selectors) for HTTP/1.1 and a separate multiplexed connection pool for HTTP/2. When the response arrives, your dependent stages (`.thenApply()` etc.) run on the default executor of `CompletableFuture`, normally `ForkJoinPool.commonPool()`, also when the client has a custom executor. Best practice: never block in those stages, or pass your own executor with `thenApplyAsync(fn, executor)`.
 
 **Q2: What is the difference between NIO `Selector` and NIO2 asynchronous channels?**
 **Short:** NIO Selector is a synchronous polling model; NIO2 async channels use OS-driven completion callbacks.
@@ -749,7 +747,7 @@ With virtual threads (Java 21), blocking I/O calls like `socket.read()` are reim
 **Q10: What happens to in-flight `HttpClient` requests when the application shuts down?**
 **Short:** HttpClient.close() (Java 21) waits for in-flight requests to finish before closing the connection pool.
 
-`HttpClient` implements `AutoCloseable` (Java 21) — the same [Effective Java Item 9: "Prefer try-with-resources to try-finally"] contract that already governs sockets and channels now extends to the client itself. If not explicitly closed, the client's internal connection pool and executor survive until GC. For clean shutdown: call `client.close()` (Java 21) which waits for in-flight requests to complete then closes connections, or `client.shutdown()` (Java 21) which initiates graceful shutdown and returns a `CompletableFuture<Void>` completing when done. In Java 11-20, there is no `close()` method — shutdown is handled by the provided executor's shutdown. Best practice: use a custom executor so you control its lifecycle independently of the `HttpClient`.
+`HttpClient` implements `AutoCloseable` (Java 21) — the same [Effective Java Item 9: "Prefer try-with-resources to try-finally"] contract that already governs sockets and channels now extends to the client itself. If not explicitly closed, the client's internal connection pool and executor survive until GC. For clean shutdown: call `client.close()` (Java 21) which waits for in-flight requests to complete then closes connections, or `client.shutdown()` (Java 21) which starts a graceful shutdown and returns at once; `awaitTermination(Duration)` waits for its end. In Java 11-20, there is no `close()` method — shutdown is handled by the provided executor's shutdown. Best practice: use a custom executor so you control its lifecycle independently of the `HttpClient`.
 
 **Q11: How does `Selector`-based NIO differ from a thread-per-connection model, and what did Java 21 virtual threads change?**
 **Short:** Virtual threads give thread-per-connection's simple code with NIO's scalability to 100,000-plus connections.
@@ -860,7 +858,7 @@ Open `ServerSocketChannel.open(StandardProtocolFamily.UNIX)`, bind a `UnixDomain
 9. **Monitor connection pool usage** in production — connection pool exhaustion manifests as `HttpTimeoutException`.
 10. **Call `request(1)` in every overridden `WebSocket.Listener` receive method and serialize sends**; reconnect with backoff from `onClose` and `onError`.
 11. **Delete a Unix-domain socket file before `bind()` and on shutdown**, and restrict it with file permissions.
-12. **Provide a custom executor to `HttpClient`**: controls thread priority and lifecycle for the async callback threads.
+12. **Provide a custom executor to `HttpClient`** to control the threads for its own tasks and body handlers; give dependent stages their own executor with `thenApplyAsync(fn, executor)`.
 
 ---
 
@@ -868,7 +866,7 @@ Open `ServerSocketChannel.open(StandardProtocolFamily.UNIX)`, bind a `UnixDomain
 
 ### Migrating from HttpURLConnection to Java 11 HttpClient
 
-**Scenario.** A pricing service makes **~50,000 external API calls/day** to a partner enrichment API (peak ~5/sec, bursts to 40/sec). The legacy code used `HttpURLConnection` (the Java 1.1 API): one new TCP+TLS connection per call, blocking I/O, and manual stream handling. A connection-leak bug — unclosed input streams under error paths — periodically exhausted ephemeral ports and produced `Too many open files`, paging on-call ~twice a month. The migration to the **Java 11 `HttpClient`** delivered HTTP/2 multiplexing (many concurrent requests over **one** TCP connection instead of thousands), a `CompletableFuture`-based async API, and built-in connection pooling — and the leak class disappeared because the new API manages the body lifecycle.
+**Scenario.** A pricing service makes **~50,000 external API calls/day** to a partner enrichment API (peak ~5/sec, bursts to 40/sec). The legacy code used `HttpURLConnection` (the Java 1.1 API): blocking I/O, manual stream handling, and a `disconnect()` after each success, so every call paid for a new TCP+TLS connection. A connection-leak bug — unclosed input streams under error paths — periodically exhausted ephemeral ports and produced `Too many open files`, paging on-call ~twice a month. The migration to the **Java 11 `HttpClient`** delivered HTTP/2 multiplexing (many concurrent requests over **one** TCP connection instead of thousands), a `CompletableFuture`-based async API, and built-in connection pooling — and the leak class disappeared because the new API manages the body lifecycle.
 
 ```mermaid
 flowchart LR
@@ -903,13 +901,15 @@ flowchart LR
 ### Broken: HttpURLConnection Leaking Connections
 
 ```java
-// BROKEN — input stream not closed on the error path; on HTTP 500 the body
-// stream stays open, the underlying socket is never released, FDs/ports leak.
+// BROKEN — on HTTP 500 getInputStream() throws and the error stream stays open, so
+// the socket and its FD leak. On success disconnect() closes the socket: no reuse.
 String fetch(String url) throws IOException {
     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
     conn.setConnectTimeout(5000);
     InputStream in = conn.getInputStream();          // throws on >=400, leaving conn open
-    return new String(in.readAllBytes(), UTF_8);     // and `in` never closed even on success
+    String body = new String(in.readAllBytes(), UTF_8);
+    conn.disconnect();                               // the next call needs a new handshake
+    return body;
 }
 // Symptom under load: java.net.SocketException: Too many open files
 ```
@@ -920,11 +920,11 @@ String fetch(String url) throws IOException {
 public final class EnrichmentClient {
     private final HttpClient client;
 
-    public EnrichmentClient(ExecutorService callbackPool) {
+    public EnrichmentClient(ExecutorService clientPool) {
         this.client = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_2)        // multiplex over one connection
             .connectTimeout(Duration.ofSeconds(5))     // never hang on connect
-            .executor(callbackPool)                    // controls async callback threads
+            .executor(clientPool)                      // client tasks and body handlers
             .build();                                  // connection pool is built-in
     }
 
@@ -990,13 +990,14 @@ ephemeral ports are all sized by the peak concurrency, never by the daily averag
     HttpClient pooled: one per pool refresh = a handful
 ```
 
-The `~50,000 TLS handshakes/day` row is the leak's real cost. Each handshake is a fresh
-ephemeral port that lingers in `TIME_WAIT` after close, which is the mechanism behind the
-`Too many open files` failure described in the scenario — not a bug in the request logic.
+The `~50,000 TLS handshakes/day` row is the cost of `disconnect()`. Each handshake uses a fresh
+ephemeral port that lingers in `TIME_WAIT` after close, and in a burst or a retry storm those
+ports run out. A `TIME_WAIT` socket holds no file descriptor: the `Too many open files` failure
+comes from the error streams that nobody closed, because each one keeps its socket open.
 
 ### Common Pitfalls
 
-**`HttpURLConnection` input stream not closed -> connection/pool leak.** On both success and error paths the body stream must be drained and closed (or the error stream consumed) for the socket to return to the keep-alive pool. The Java 11 `HttpClient` removes this footgun: the `BodyHandler` reads and releases the body for you.
+**`HttpURLConnection` input stream not closed -> connection/pool leak.** On both success and error paths the body stream must be drained and closed (or the error stream consumed) for the socket to return to the keep-alive pool; `disconnect()` closes the socket instead. The Java 11 `HttpClient` removes this footgun: the `BodyHandler` reads and releases the body for you.
 
 **Blocking `send()` on the common ForkJoinPool.** Calling the synchronous `client.send(...)` from inside a `parallelStream()` or a `CompletableFuture.supplyAsync(...)` (which default to the common pool) parks a shared carrier thread; enough blocked calls starve every other parallel task in the JVM.
 ```java
@@ -1014,7 +1015,7 @@ A blocking `send()` on a *virtual thread* (Java 21) is fine — it unmounts from
 
 ### Interview Discussion Points
 
-**What does HTTP/2 multiplexing buy a high-volume client?** Many concurrent requests share a single TCP connection as independent streams, eliminating per-request handshakes and head-of-line blocking at the connection level; for 50 concurrent calls that is 1 connection instead of up to 50, slashing TLS cost and FD pressure.
+**What does HTTP/2 multiplexing buy a high-volume client?** Many concurrent requests share a single TCP connection as independent streams, eliminating per-request handshakes and the wait behind an earlier response on the same connection (a lost TCP packet still stalls all streams); for 50 concurrent calls that is 1 connection instead of up to 50, slashing TLS cost and FD pressure.
 
 **Difference between `connectTimeout` and a request `timeout`?** `connectTimeout` (on the `HttpClient`) bounds only the TCP/TLS connection setup; the per-request `.timeout(...)` (on the `HttpRequest`) bounds the whole exchange including the response body — you need both, because a connected-but-stalled server defeats the connect timeout.
 

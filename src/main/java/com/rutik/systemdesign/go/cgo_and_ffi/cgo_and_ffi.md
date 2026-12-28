@@ -42,10 +42,11 @@ building has thousands of tiny desks (goroutines on 2 KB stacks) that the facili
 reshuffles constantly. The C building has a few hundred large fixed offices and a
 management that will fire anyone who moves furniture. To visit C, a Go worker must first
 step off their movable desk onto a fixed one at the bridge entrance (the M's system stack),
-hand their building pass to a colleague so the Go building keeps running without them (the
-P is released), then cross. A pointer to a Go desk handed over at the bridge is only valid
-while the visitor stands there — the facilities team may move that desk the second they
-turn around.
+then cross. Their building pass (the P) stays reserved for them, but if the visit lasts
+longer than about 20 µs, a colleague takes the pass so the Go building keeps running. A
+pointer to a Go desk handed over at the bridge is only valid while the visitor stands there,
+unless `runtime.Pinner` holds the desk in place — the facilities team may move an unpinned
+desk the second they turn around.
 
 **Why it matters**: nearly every cgo production incident is one of three shapes, and all
 three are visible in that image. A team crosses the bridge once per row instead of once per
@@ -192,7 +193,7 @@ sequenceDiagram
     RT->>M: switch g to the M system stack
     Note over M: goroutine stack is 2 KB and movable<br/>C needs a fixed large stack
     RT->>P: mark M as in a syscall
-    Note over P: P can now be handed to another M<br/>so other goroutines keep running
+    Note over P: P stays attached at first<br/>sysmon can retake it after about 20 µs
     M->>CL: native call, no Go stack growth
     CL-->>M: return value
     M->>RT: reacquire a P
@@ -304,7 +305,7 @@ A generated stub for `C.compress` compiles to roughly `runtime.cgocall(_cgo_comp
    starts at 2 KB and grows by *copying* to a larger allocation; C code holds raw pointers
    into its own frames and cannot survive a stack move, so C never runs on a goroutine
    stack.
-2. Calls `entersyscall`, which puts the M's **P** into the `_Psyscall` state. The P stays
+2. Calls `entersyscall`, which puts the goroutine into the `_Gsyscall` state. The M's **P** stays
    attached — nothing is handed off yet, which is why a 45 ns call returns straight into
    its own P. Only if the call is still running when `sysmon` next sweeps, after roughly
    20 µs, does the P get retaken and given to another M so goroutines keep running.
@@ -379,8 +380,8 @@ text := unsafe.String((*byte)(unsafe.Pointer(cs)), n)
 
 `C.CString` allocates with `malloc`, so it is invisible to the Go GC and to `pprof`'s heap
 profile. A leaked `C.CString` shows up as RSS growth with a flat Go heap — the signature
-that sends teams hunting for a goroutine leak for two days. Every `C.CString` needs a
-`defer C.free` on the next line, with no exceptions, and a lint rule if your team is large.
+that sends teams hunting for a goroutine leak for two days. Outside a loop, every
+`C.CString` needs a `defer C.free` on the next line, and a lint rule if your team is large.
 
 `defer` inside a loop is the trap that follows: the frees all run at function exit, so a
 loop over 100,000 rows holds 100,000 C allocations live. Free explicitly inside the loop.
@@ -540,7 +541,7 @@ subprocess or `wazero` gives you an error value.
 
 ## 10. Common Pitfalls
 
-### 10.1 The per-element call in a loop — 450 ms of pure overhead
+### 10.1 The per-element call in a loop — 1.35 s of pure overhead
 
 A telemetry service enriched every incoming metric name through a C string-interning
 library. At 500,000 metrics/second the service could not keep up on 8 cores and the CPU
@@ -548,8 +549,9 @@ profile showed 68% of time in `runtime.cgocall` and `runtime.exitsyscall` — no
 library at all.
 
 ```go
-// BROKEN: one boundary crossing per element. 10M elements = ~450 ms of pure overhead,
-// before the C library does a single byte of useful work.
+// BROKEN: three boundary crossings per element (CString's malloc, intern, free).
+// 10M elements = 30M crossings = ~1.35 s of pure overhead, before the C library does a
+// single byte of useful work.
 func InternAll(names []string) []uint32 {
     out := make([]uint32, len(names))
     for i, n := range names {
@@ -937,9 +939,9 @@ nanoseconds.
 boundary so the Go side could apply a watermark between decode and encode.
 
 ```go
-// BROKEN: one cgo crossing per image row. A 3000-row image costs 3000 crossings,
-// about 135 us of pure boundary overhead per image before any work happens.
-// At 1200 images/s that is 162 ms of CPU per second burned on customs paperwork.
+// BROKEN: two cgo crossings per image row. A 3000-row image costs 6000 crossings,
+// about 270 us of pure boundary overhead per image before any work happens.
+// At 1200 images/s that is 324 ms of CPU per second burned on customs paperwork.
 func thumbnail(src *C.VipsImage, rows int) []byte {
     var out bytes.Buffer
     for y := 0; y < rows; y++ {
@@ -952,8 +954,8 @@ func thumbnail(src *C.VipsImage, rows int) []byte {
 }
 
 // FIX: move the loop into C. The watermark becomes a libvips composite operation
-// configured once, and the whole pipeline is a single crossing per image.
-// 3000 crossings -> 1 crossing. Boundary overhead per image: ~135 us -> ~45 ns.
+// configured once, and the whole pipeline is a single crossing per image, plus one C.free.
+// 6000 crossings -> 2 crossings. Boundary overhead per image: ~270 us -> ~90 ns.
 func thumbnail(src *C.VipsImage, wm *C.VipsImage, w, h int) ([]byte, error) {
     var out unsafe.Pointer // cgo maps the C out-param void** to *unsafe.Pointer
     var n C.size_t

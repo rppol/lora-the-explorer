@@ -98,8 +98,9 @@ code rather than 100x.
   into `reflect` heap-allocates, and the compiler can no longer see what the code does.
 - **If a type parameter or an interface would do, use that.** Reflection is for when the set
   of types is genuinely open at compile time.
-- **`unsafe.Pointer` is tracked by the garbage collector; `uintptr` is not.** Every unsafe
-  bug is a `uintptr` that outlived the thing it pointed at.
+- **`unsafe.Pointer` is tracked by the garbage collector; `uintptr` is not.** The two classic
+  `unsafe` bugs are a `uintptr` that outlived the thing it pointed at and an `unsafe.String`
+  whose bytes somebody rewrote.
 - **The six documented conversion patterns are the whole contract.** Anything outside them
   is undefined behaviour that happens to work today.
 - **`unsafe.Sizeof`, `Alignof` and `Offsetof` are compile-time constants** — no runtime cost,
@@ -284,9 +285,10 @@ runtime rewrites every real pointer it finds in the old stack. It cannot rewrite
 an integer, because it cannot know an integer is an address.
 ```
 
-The rule collapses to a single sentence you can carry: **a `uintptr` may exist only inside
-the expression that consumes it**. Everything valid is one expression; everything invalid
-has a semicolon in the middle.
+The rule collapses to a single sentence you can carry: **a `uintptr` that becomes a pointer
+again, or goes to a syscall, may exist only inside the expression that consumes it**. A valid
+round trip is one expression; an invalid one has a semicolon in the middle. A `uintptr` you
+only print or compare, as in (2), can live in a variable.
 
 ### What reflection actually costs
 
@@ -386,8 +388,8 @@ func walk(v reflect.Value, depth int) {
 
 Two traps in that shape. `v.IsNil()` panics on kinds that cannot be nil, so it must sit
 inside a case that guarantees the kind. And `v.IsValid()` is a distinct question — the zero
-`reflect.Value` is what `reflect.ValueOf(nil)` and a missing `FieldByName` return, and every
-method on it panics. Library code checks `IsValid` first, then `Kind`, then `IsNil`.
+`reflect.Value` is what `reflect.ValueOf(nil)` and a missing `FieldByName` return, and nearly
+every method on it except `IsValid`, `Kind` and `String` panics. Library code checks `IsValid` first, then `Kind`, then `IsNil`.
 
 ### 6.3 The three laws, stated exactly
 
@@ -690,9 +692,10 @@ func Marshal(v any) []byte {
 }
 ```
 
-Everything expensive happens once per type, for the life of the process: the field walk, the
-tag parse, the name resolution, and the per-kind dispatch that becomes a stored function
-pointer. The steady-state path is an indexed field access and a direct call. `sync.Map` is
+Everything expensive happens on the first use of a type: the field walk, the tag parse, the
+name resolution, and the per-kind dispatch that becomes a stored function pointer. Two
+goroutines that meet a new type together may both build the plan; `LoadOrStore` keeps one and
+both use it. The steady-state path is an indexed field access and a direct call. `sync.Map` is
 the right cache here for once — this is exactly its documented case, a key set that stabilises
 after warm-up and is then read-only.
 
@@ -1053,9 +1056,8 @@ a fixed-layout binary format read directly from an mmap, and a syscall wrapper.
 library other people depend on unless the boundary is airtight — you are spending their
 compatibility promise, not yours.
 
-**Do not keep a `uintptr` in a variable.** If your code has one that is not being passed
-straight into a syscall in the same expression, it is a bug regardless of whether it has
-fired yet.
+**Do not keep a `uintptr` in a variable if you will turn it back into a pointer.** That is a
+bug regardless of whether it has fired yet. Only a number you print or compare may live there.
 
 ---
 
@@ -1182,11 +1184,11 @@ job that ran for 40 minutes** — roughly 3 seconds of total wall time.
 
 ### Pitfall 5 — the struct tag typo nothing caught
 
-An API response omitted a field for eight weeks.
+An API response sent an empty field for eight weeks instead of leaving it out.
 
 ```go
-// BROKEN: a space after the comma makes " omitempty" an unrecognised option,
-// and the field name silently becomes the Go name.
+// BROKEN: a space after the comma makes " omitempty" an unrecognised option.
+// The name is still request_id, but an empty value is no longer left out.
 type Response struct {
     RequestID string `json:"request_id, omitempty"`
 }
@@ -1198,9 +1200,9 @@ type Response struct {
 ```
 
 **Impact.** Tags are strings and the compiler does not read them, so the typo was invisible.
-The field marshalled under a name with a leading space, which every JSON client treated as an
-unknown key and dropped. Client-side request tracing was silently unavailable for **eight
-weeks**, and the support team resolved 60 tickets without the correlation ID that would have
+Responses without an ID carried `"request_id":""`, and the client library, which makes its own
+ID only when the key is absent, logged the empty string. Client-side request tracing was
+silently unavailable for **eight weeks**, and the support team resolved 60 tickets without the correlation ID that would have
 made each of them a two-minute lookup. `go vet`'s `structtag` check reports this and had been
 disabled in the repo's lint config to silence an unrelated warning.
 
@@ -1458,15 +1460,15 @@ method the compiler checks, and use `google/go-cmp` in tests where you want opti
 readable diff.
 
 **Q: What is the zero reflect.Value and why does it matter?**
-**Short:** It represents no value at all, every method on it panics, and it is what a failed field or method lookup returns.
+**Short:** It represents no value at all, nearly every method on it panics, and it is what a failed field or method lookup returns.
 
 `reflect.ValueOf(nil)`, `v.FieldByName` on a name that does not exist, and
 `v.MethodByName` on a missing method all return the zero `Value`, whose `Kind` is
-`reflect.Invalid`. Calling anything else on it panics, so `IsValid()` is the first check in
+`reflect.Invalid`. Nearly every other call on it panics, so `IsValid()` is the first check in
 any lookup path. It is distinct from the two other nil-shaped questions: `IsNil()` asks
 whether a pointer, map, slice, channel, func or interface is nil and itself panics on other
-kinds, and `IsZero()` asks whether a value equals its type's zero value and works on
-everything. Confusing the three is how a walker crashes on the first `nil` field it meets.
+kinds, and `IsZero()` asks whether a value equals its type's zero value and works on every
+valid `Value`. Confusing the three is how a walker crashes on the first `nil` field it meets.
 
 **Q: What does using unsafe cost you beyond the risk of a bug?**
 **Short:** The Go 1 compatibility promise, because the package's own documentation says such programs may break when the implementation changes.
@@ -1490,7 +1492,7 @@ faster, only harder to upgrade.
 - **Start from a pointer.** `reflect.ValueOf(&x).Elem()` is the only route to a settable
   `Value`; anything else holds a copy.
 - **Check `IsValid`, then `Kind`, then `CanSet` or `IsNil`** — in that order. Each guards a
-  different panic, and the zero `Value` panics on everything.
+  different panic, and the zero `Value` panics on nearly everything.
 - **Switch on `Kind`, compare on `Type`.** A `Type` switch where a `Kind` switch belongs
   silently ignores every named type.
 - **Build the plan once per type, cache it by `reflect.Type` in a `sync.Map`.** Resolve names
@@ -1506,8 +1508,8 @@ faster, only harder to upgrade.
 - **Prefer `go-cmp` to `reflect.DeepEqual`, and keep both out of production paths.**
 - **Treat `unsafe` as needing a benchmark, a boundary and a comment.** No measured win, no
   `unsafe`.
-- **Never let a `uintptr` live in a variable.** If it is not being consumed inside the
-  expression that produced it, it is a bug that has not fired yet.
+- **Never let a `uintptr` that becomes a pointer again live in a variable.** If the way back
+  is not in the same expression, it is a bug that has not fired yet.
 - **Use `unsafe.Add` rather than spelling out the `uintptr` arithmetic** — it makes the
   one-expression rule structural instead of a thing you have to remember.
 - **Copy anything you retain.** `unsafe.String` and `unsafe.Slice` alias; a retained map key,
@@ -1640,8 +1642,7 @@ func planFor(t reflect.Type) []fieldPlan {
     return actual.([]fieldPlan)
 }
 
-// getterFor returns a typed extractor, so the steady-state path has no kind switch
-// and no boxing for the common scalar cases.
+// getterFor returns a typed extractor, so the steady-state path has no kind switch.
 func getterFor(t reflect.Type) func(reflect.Value) any {
     switch t.Kind() {
     case reflect.String:
@@ -1717,8 +1718,8 @@ original was removed, because it was saving roughly 14 ns per record on a path t
 spent 4,900, and it was the cause of the most expensive incident of the four.
 
 What changed is *when* the reflection happens. The expensive part — walking the type, parsing
-tags, resolving names, choosing a per-kind extractor — now runs once per struct type for the
-life of the process, and the steady-state path is an indexed field access and a direct call
+tags, resolving names, choosing a per-kind extractor — now runs on the first use of each
+struct type, and the steady-state path is an indexed field access and a direct call
 through a stored function pointer. That is a 12x improvement from moving work, not from
 removing it, and it is the same transformation `encoding/json` applies internally.
 

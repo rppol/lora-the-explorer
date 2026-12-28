@@ -287,8 +287,9 @@ func NewUploader(dst *os.File) Uploader { ... }
 
 Returning a concrete type is strictly more useful. A caller can always assign `*Uploader`
 to any interface it satisfies; it cannot recover a method you hid behind an interface. It
-also means adding a method to `*Uploader` is a non-breaking change, whereas adding one to
-an exported `Uploader` interface breaks every external implementor.
+also means adding a method to `*Uploader` breaks no caller of it (§6.6 has the one edge case,
+a type that embeds it), whereas adding one to an exported `Uploader` interface breaks every
+external implementor.
 
 The rule has exactly two legitimate exceptions:
 
@@ -332,8 +333,11 @@ func NewService(s store) *Service {
 ```
 
 ```go
-// package postgres — the PRODUCER. It has never heard of package order.
+// package postgres — the PRODUCER. It uses order's data types and has never heard of
+// order's unexported store interface.
 package postgres
+
+import "example.com/shop/order"
 
 type Store struct{ db *sql.DB }
 
@@ -344,15 +348,15 @@ func (s *Store) ByID(ctx context.Context, id order.ID) (order.Order, error) { ..
 ```
 
 ```go
-// package main — the only place that knows both exist.
+// package main — the only place that imports both.
 db, err := sql.Open("pgx", dsn)
 svc := order.NewService(postgres.New(db))
 ```
 
 Three properties fall out for free. The interface has two methods rather than the fifteen a
 producer-declared `Store` would grow. A test fake is a ten-line struct in
-`order/service_test.go` with no mocking library. And `postgres` does not import `order` for
-the interface, so the graph has no cycle to break. Method-set and satisfaction mechanics —
+`order/service_test.go` with no mocking library. And `order` never imports `postgres`, so
+the graph has no cycle to break. Method-set and satisfaction mechanics —
 including why a value type may fail to satisfy a pointer-receiver interface — are in
 [Interfaces, Methods and Embedding](../interfaces_methods_and_embedding/interfaces_methods_and_embedding.md).
 
@@ -515,8 +519,8 @@ what actually breaks.
 The guard for the interface case:
 
 ```go
-// Handler is implemented by the transports in this package. It is not implementable
-// outside it: the unexported method reserves the right to add methods later.
+// Handler is implemented by the transports in this package. No outside type can define
+// unexported() itself, which reserves the right to add methods later.
 type Handler interface {
     Handle(context.Context, Request) (Response, error)
     unexported()
@@ -524,11 +528,11 @@ type Handler interface {
 
 type baseHandler struct{}
 func (baseHandler) unexported() {}
-// Implementors embed baseHandler. External packages cannot, so adding a method is safe.
+// Implementors embed baseHandler, which external packages cannot name. An outside struct can
+// only embed Handler itself, and then it inherits each new method, so adding one is safe.
 ```
 
-`ast.Node` and `driver.Rows`-adjacent types in the standard library use this shape. It is a
-deliberate trade: you give up third-party implementations to keep the freedom to extend.
+`ast.Expr` and `testing.TB` in the standard library use this shape. It is a deliberate trade: you give up third-party implementations to keep the freedom to extend.
 Choose it consciously and say so in the doc comment.
 
 Past `v1`, a breaking change requires **semantic import versioning**: the module path gains
@@ -902,9 +906,10 @@ the shape users write whether you supported it or not.
 Because satisfaction is structural, anyone anywhere may have written a type satisfying your
 interface without telling you. Add a fifteenth method and every one of them fails to build
 on the next `go get -u`. The standard guard is to include an unexported method in the
-interface and provide an embeddable base type that implements it — external packages then
-cannot implement the interface at all, so you keep the freedom to extend, at the deliberate
-cost of third-party implementations. The alternative when you want both is to leave the
+interface and implement it on an unexported base type — an external type can then only
+satisfy the interface by embedding the interface itself, which hands it every new method
+too, so you keep the freedom to extend, at the deliberate cost of third-party
+implementations. The alternative when you want both is to leave the
 original interface alone and add a separate narrow one, type-asserting for it at the call
 site so old implementations keep working and new ones opt in.
 
@@ -1073,7 +1078,7 @@ does not belong in this package — and if not, why not?
   functional options last.
 - **Validate in the constructor and return an error**, rather than panicking at first use.
 - **Translate errors at the package boundary** and wrap once with the context the caller
-  lacks. Never let a driver or transport error type escape.
+  lacks. Never make callers branch on a driver or transport error type.
 - **Treat every exported sentinel error and error type as permanent API.** Add them
   reluctantly and document them in the function's doc comment.
 - **Grow APIs additively.** New function, new option, new narrow interface — never a new
@@ -1171,7 +1176,8 @@ func NewService(s store, inv invoicer, opts ...Option) (*Service, error) { ... }
 //   internal/platform/retry/   Do(ctx context.Context, n int, f func() error) error
 func (o Order) Validate() error { ... }
 
-// FIX 4 — errors translated at the boundary. The driver type never escapes.
+// FIX 4 — errors translated at the boundary. Callers branch on order's own errors; the
+// driver error stays wrapped inside for the log and is no part of the contract.
 var (
     ErrNotFound  = errors.New("order: not found")
     ErrDuplicate = errors.New("order: duplicate idempotency key")

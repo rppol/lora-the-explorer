@@ -539,8 +539,8 @@ String tzVersion = ZoneRulesProvider.getVersions("Europe/London").lastKey();   /
 
 ## 10. Common Pitfalls
 
-### War Story 1: The reminder that fired an hour early twice a year
-A scheduling service stored reminders as wall-clock `LocalDateTime` and computed the next fire time by adding `Duration.ofHours(24)`. Twice a year, on DST transition days, every daily reminder fired an hour off — early in spring, late in autumn — because 24 real hours is not "the same wall-clock time tomorrow." **Fix**: store the anchor as a `ZonedDateTime` with the user's `ZoneId` and advance with `Period.ofDays(1)` (or store UTC + zone and recompute). The type carried the DST rules automatically.
+### War Story 1: The reminder that moved by an hour twice a year
+A scheduling service stored the next fire time as an `Instant` and computed the one after it by adding `Duration.ofHours(24)`. Twice a year, on DST transition days, every daily reminder moved by an hour — later in spring, earlier in autumn — because 24 real hours is not "the same wall-clock time tomorrow." **Fix**: store the anchor as a `ZonedDateTime` with the user's `ZoneId` and advance with `Period.ofDays(1)` (or store UTC + zone and recompute). The type carried the DST rules automatically.
 
 ### War Story 2: `SimpleDateFormat` corrupting audit logs under load
 A shared `static final SimpleDateFormat` formatted timestamps in a high-throughput audit path. Under concurrency it intermittently produced dates like `2026-07-03` mixed into the wrong record, and occasionally threw `NumberFormatException`. The bug was invisible in single-threaded tests. **Fix**: replace with a `static final DateTimeFormatter` — immutable and thread-safe by design.
@@ -612,7 +612,7 @@ A `ZoneId` is a named region whose UTC offset changes over the year according to
 **Q: What happens if you construct a `ZonedDateTime` at a local time that falls in the spring-forward gap?**
 **Short:** Constructing a ZonedDateTime in the spring-forward gap silently shifts it forward, without an error.
 
-The local time does not exist, so java.time silently shifts it forward by the DST offset rather than throwing — `02:30` on a US spring-forward night becomes `03:30`. `ZonedDateTime.of(...)` and `atZone(...)` apply this rule automatically, which makes the bug silent. If exact local firing matters, work in UTC or validate the local time against `ZoneRules.getTransition(...)`.
+The local time does not exist, so java.time silently shifts it forward by the DST offset rather than throwing — `02:30` on a US spring-forward night becomes `03:30`. `ZonedDateTime.of(...)` and `atZone(...)` apply this rule automatically, which makes the bug silent. If exact local firing matters, work in UTC or validate the local time against `ZoneRules.getTransition(...)` and its `isGap()`.
 
 **Q: What happens at a fall-back overlap, and how do you disambiguate?**
 **Short:** At a fall-back overlap java.time defaults to the earlier offset unless told otherwise.
@@ -690,7 +690,7 @@ Use `ChronoUnit` for a single unit — `ChronoUnit.DAYS.between(start, end)` or 
 
 ### Designing a Timezone-Correct Reminder & Scheduling Service
 
-**Scenario.** A consumer app lets **8M users** set reminders ("remind me every weekday at 09:00," "one-off on 2026-03-08 at 07:30"). Peak fan-out is **~4,000 reminders/sec** at the top of each minute. Users are spread across 40+ time zones, travel between them, and expect a reminder set for "9am" to fire at 9am *local* — including across DST transitions and after a phone's zone changes. The original build stored each reminder as a `LocalDateTime` in the server's default zone and advanced recurring ones with `Duration.ofHours(24)`. Twice a year it misfired every daily reminder by an hour, and users who flew across zones got reminders at the wrong local time.
+**Scenario.** A consumer app lets **8M users** set reminders ("remind me every weekday at 09:00," "one-off on 2026-03-08 at 07:30"). Peak fan-out is **~4,000 reminders/sec** at the top of each minute. Users are spread across 40+ time zones, travel between them, and expect a reminder set for "9am" to fire at 9am *local* — including across DST transitions and after a phone's zone changes. The original build stored each reminder as a `LocalDateTime` in the server's default zone, which has no DST, and advanced recurring ones with `Duration.ofHours(24)`. Twice a year every daily reminder in a DST zone moved by an hour, and users who flew across zones got reminders at the wrong local time.
 
 ```mermaid
 flowchart LR
@@ -718,7 +718,7 @@ The invariant: **the queue and the "due?" check run entirely in `Instant`/UTC**,
 ```java
 record Reminder(long id, LocalTime localTime, ZoneId zone, boolean daily) {}
 
-/** Next UTC instant this reminder should fire, at/after 'after'. */
+/** Next UTC instant this reminder should fire, always later than 'after'. */
 Instant nextFireUtc(Reminder r, Instant after) {
     ZonedDateTime cursor = after.atZone(r.zone())               // user's local "now"
             .with(r.localTime())                                // set wall-clock to 09:00 local
@@ -774,17 +774,18 @@ The last figure is the capacity check the design has to pass. Firing all 8M remi
 #### BROKEN → FIX at the heart of the outage
 
 ```java
-// BROKEN: stored wall-clock time, advanced by real hours, in the server default zone.
-LocalDateTime next = reminder.getFireTime().plus(Duration.ofHours(24)); // drifts across DST
+// BROKEN: wall-clock time of the server zone (no DST), advanced by real hours.
+LocalDateTime next = reminder.getFireTime().plus(Duration.ofHours(24)); // user's 09:00 moves with DST
 if (LocalDateTime.now().isAfter(next)) { fire(reminder); }              // server-zone dependent
 ```
 
 ```java
-// FIX: due-check in UTC; recompute next fire from local intent with calendar arithmetic.
-Instant next = nextFireUtc(reminder, Instant.now(clock));  // clock injected for tests
-if (!Instant.now(clock).isBefore(next)) {
+// FIX: due-check in UTC on the stored instant; recompute the next one from local intent.
+Instant now = Instant.now(clock);                           // clock injected for tests
+Instant due = row.nextFireUtc();                            // stored column next_fire_utc
+if (!now.isBefore(due)) {
     fire(reminder);
-    scheduleNext(reminder, next.plusSeconds(1));            // recompute from local intent
+    saveNextFire(reminder.id(), nextFireUtc(reminder, now)); // calendar arithmetic, always after now
 }
 ```
 
@@ -796,7 +797,8 @@ A one-off reminder set for `02:30` on a US spring-forward morning names a local 
 ZoneId zone = ZoneId.of("America/New_York");
 LocalDateTime wanted = LocalDateTime.of(2026, 3, 8, 2, 30);
 ZoneRules rules = zone.getRules();
-if (rules.getTransition(wanted) != null) {          // non-null => wanted falls in a gap
+ZoneOffsetTransition change = rules.getTransition(wanted);  // non-null in a gap and in an overlap
+if (change != null && change.isGap()) {
     // java.time would push 02:30 -> 03:30; surface that to the user instead of firing silently.
     ZonedDateTime resolved = wanted.atZone(zone);   // 2026-03-08T03:30-04:00
     warnUser(resolved);                             // "That time is skipped by DST; firing at 03:30"
@@ -815,11 +817,11 @@ assert next.equals(Instant.parse("2026-03-08T13:00:00Z"));
 
 ### Common Pitfalls (production war stories)
 
-**1. Advancing recurring reminders with `Duration.ofHours(24)`.** Every daily reminder drifted an hour twice a year on DST days. Fix: advance with `Period.ofDays(1)` on a `ZonedDateTime` so the wall-clock time is preserved.
+**1. Advancing recurring reminders with `Duration.ofHours(24)`.** Every daily reminder in a DST zone moved by an hour twice a year. Fix: advance with `Period.ofDays(1)` on a `ZonedDateTime` in the user's zone so the wall-clock time is preserved.
 
 **2. Storing `next_fire` as `LocalDateTime` in the server default zone.** A migration to UTC hosts shifted every reminder's meaning. Fix: store the fire time as an `Instant` (UTC) and the intent (`LocalTime` + `ZoneId`) separately.
 
-**3. Ignoring the spring-forward gap.** Reminders set for skipped local times fired an hour late with no explanation. Fix: probe `ZoneRules.getTransition(localDateTime)` and surface the resolved time to the user.
+**3. Ignoring the spring-forward gap.** Reminders set for skipped local times fired an hour late with no explanation. Fix: probe `ZoneRules.getTransition(localDateTime)`, check `isGap()`, and surface the resolved time to the user.
 
 **4. Untestable static `now()`.** Time-dependent scheduling tests were flaky and slept for seconds. Fix: inject a `Clock`; use `Clock.fixed` in tests.
 

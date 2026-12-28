@@ -552,7 +552,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
         case ev := <-h.events:
             // Push the write deadline out 30s for THIS connection only.
             if err := rc.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
-                return // HTTP/2 or a wrapped ResponseWriter that does not support it
+                return // a wrapped ResponseWriter that does not support it
             }
             if _, err := fmt.Fprintf(w, "data: %s\n\n", ev.JSON()); err != nil {
                 return
@@ -561,6 +561,7 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
                 return
             }
         case <-tick.C:
+            _ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
             _, _ = io.WriteString(w, ": keepalive\n\n")
             _ = rc.Flush()
         }
@@ -644,7 +645,9 @@ is a safe grace period.
 
 For hijacked connections — WebSockets, raw TCP upgrades —
 `srv.RegisterOnShutdown(func(){ hub.CloseAll() })` gives you a hook that fires when
-`Shutdown` starts, so you can send close frames yourself.
+`Shutdown` starts, so you can send close frames yourself. SSE streams need the same hook:
+`Shutdown` does wait for them, but it does not cancel `r.Context()`, so an open stream holds
+the drain until its deadline.
 
 ### 6.8 HTTP/2, h2c, and the `[1.27]` priority change
 
@@ -926,7 +929,7 @@ proposes an event loop.
 
 ## 10. Common Pitfalls
 
-### Pitfall 1 — the zero-value `Server` that ran out of file descriptors
+### Pitfall 1 — the zero-value `Server` that ran out of memory
 
 A public API was deployed as `http.ListenAndServe(":8080", mux)`, which constructs a
 `Server` with every timeout at zero.
@@ -1137,10 +1140,10 @@ Migrating an old router to `[1.22]` patterns, a team hit a panic on startup and 
 mux.Handle("GET /users/{id}/posts", h1)
 mux.Handle("GET /users/me/{resource}", h2) // panics: neither is more specific
 
-// FIX: make one of them strictly more specific, or split the paths.
+// FIX: drop the {resource} wildcard and name each path under /users/me.
 mux.Handle("GET /users/{id}/posts", h1)
-mux.Handle("GET /users/me/posts", h2Posts)   // exact beats both wildcards
-mux.Handle("GET /users/me/{resource}", h2)   // now unambiguous for everything else
+mux.Handle("GET /users/me/posts", h2Posts)       // strictly more specific, so it wins
+mux.Handle("GET /users/me/settings", h2Settings) // overlaps with nothing
 ```
 
 **Quantified impact**: the panic is the feature. On the previous router the same two routes
@@ -1267,8 +1270,9 @@ specificity, so `GET /items/{id}` beats `/items/{id}`. When neither pattern's re
 contains the other's — `/a/{x}/c` versus `/a/b/{y}`, both matching `/a/b/c` — `ServeMux`
 panics on the conflicting `Handle` call. That panic is a feature: routers that resolve
 ambiguity by registration order route real traffic to the wrong handler silently, and the
-resulting bug looks like a data problem rather than a routing problem. The fix is to add an
-exact pattern that is strictly more specific than both, not to recover from the panic.
+resulting bug looks like a data problem rather than a routing problem. The fix is to change
+one of the two until it is strictly more specific or the overlap is gone, not to recover from
+the panic. A third, exact pattern does not help: the first two still conflict.
 
 **Q: What does the {$} wildcard do, and when do you need it?**
 **Short:** It anchors a pattern to the end of the URL, so `/items/{$}` matches only `/items/` and nothing beneath it.
@@ -1539,7 +1543,7 @@ Four incidents, in the order they arrived:
 1. **The reconnect storm.** Nothing set `WriteTimeout`, so SSE streams *worked* — until an
    operator added `WriteTimeout: 30 * time.Second` while hardening the service, and every one
    of 24,000 streams began dying at 30 seconds. TLS handshake rate went from 36/second to
-   1,600/second and ingress CPU pinned for three weeks before anyone connected the two
+   800/second and ingress CPU pinned for three weeks before anyone connected the two
    changes.
 
 2. **The OOM loop.** A partner integration retried a 20 MB upload in a tight loop after each
@@ -1570,18 +1574,20 @@ func main() {
     mux.HandleFunc("GET /v1/documents/{id}", h.Get)
     mux.HandleFunc("PUT /v1/documents/{id}", h.Put)
     mux.HandleFunc("DELETE /v1/documents/{id}", h.Delete)
-    mux.HandleFunc("GET /v1/documents/{id}/events", h.Events)
     mux.HandleFunc("POST /v1/upload", h.Upload)
     mux.HandleFunc("GET /healthz", health.Ready)
     mux.HandleFunc("GET /{$}", h.Index) // exact root only
 
-    handler := Chain(mux,
+    // The SSE route is registered beside the timed routes, so no 3s budget covers it.
+    root := http.NewServeMux()
+    root.Handle("/", Chain(mux, Timeout(3*time.Second), Auth))
+    root.Handle("GET /v1/documents/{id}/events", Chain(http.HandlerFunc(h.Events), Auth))
+
+    handler := Chain(root,
         Recover,                    // outermost: catches everything, writes a real 500
         Logging,                    // measures the whole request
         RequestID,
         otelhttp.NewMiddleware("documents"),
-        Timeout(3*time.Second),     // not applied to the SSE route, see below
-        Auth,
     )
 
     srv := &http.Server{
@@ -1589,11 +1595,12 @@ func main() {
         Handler:           handler,
         ReadHeaderTimeout: 5 * time.Second,
         ReadTimeout:       60 * time.Second,  // sized for a 20 MB upload on a slow link
-        WriteTimeout:      30 * time.Second,  // SSE opts out per connection, below
+        WriteTimeout:      30 * time.Second,  // SSE pushes this out on each event, below
         IdleTimeout:       120 * time.Second,
         MaxHeaderBytes:    1 << 20,
         ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelError),
     }
+    srv.RegisterOnShutdown(h.hub.CloseAll) // ends the SSE streams, or they hold the drain
 
     // pprof on loopback only, never on the public listener.
     go func() {
@@ -1653,9 +1660,12 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 
     for {
         select {
-        case <-r.Context().Done(): // client hung up, or the server is shutting down
+        case <-r.Context().Done(): // client hung up
             return
-        case ev := <-sub.C:
+        case ev, ok := <-sub.C:
+            if !ok { // hub.CloseAll ran: the server is shutting down
+                return
+            }
             if err := rc.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
                 return
             }
@@ -1674,14 +1684,14 @@ func (h *Handler) Events(w http.ResponseWriter, r *http.Request) {
 
 | Change | Result |
 |--------|--------|
-| Four timeouts set explicitly | slowloris connections closed at 5s; peak connection count fell from 8,200 to 640 per pod |
-| `ResponseController.SetWriteDeadline` on the SSE route | median stream lifetime went from 30s back to 11 minutes; TLS handshakes fell from 1,600/s to 38/s |
+| Four timeouts set explicitly | slowloris connections closed at 5s; peak connection count fell from 8,200 to 1,640 per pod, about 1,000 of them SSE streams |
+| `ResponseController.SetWriteDeadline` on the SSE route | median stream lifetime went from 30s back to 11 minutes; TLS handshakes fell from 800/s to 38/s |
 | `MaxBytesReader` + streaming `Put` | peak upload-path heap fell from 800 MB to under 12 MB; the OOM loop ended |
 | `http.Error` instead of write-then-status | failed uploads returned 500; the client's real success rate turned out to be 97.4%, not 99.98% |
 | Method and wildcard patterns, `GET /{$}` | 404s for mistyped paths; two ambiguous routes surfaced as a startup panic and were fixed in one commit |
 | Own mux, pprof on 127.0.0.1:6060 | profiling endpoints no longer reachable from the internet |
 | Readiness-then-sleep-then-`Shutdown` | connection resets per deploy went from ~26,000 to 0 across six deploys a day |
-| `Timeout` middleware skipped for the SSE route | a 3-second budget on ordinary requests, unlimited on the stream, without touching the server default |
+| SSE route registered outside the `Timeout` middleware | a 3-second budget on ordinary requests, none on the stream, without touching the server default |
 
 **The two lessons worth carrying.** First, `http.ListenAndServe(addr, mux)` is a
 demonstration function; a production server is an `http.Server` literal you can review in a

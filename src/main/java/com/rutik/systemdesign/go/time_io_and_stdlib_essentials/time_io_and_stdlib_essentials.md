@@ -79,9 +79,9 @@ paid for itself.
   carry one*; the moment either side lost its monotonic half they fall back to the wall
   reading. `Format`, `Unix`, marshalling and everything that crosses a process boundary use
   the wall reading unconditionally.
-- **Serialization strips the monotonic reading.** Marshal, unmarshal, `Round`, `Truncate`,
-  `UTC`, `Local` and `In` all return a `Time` with no monotonic part. Never subtract across
-  one of those.
+- **Serialization strips the monotonic reading.** Marshalling writes the wall reading only, and
+  unmarshalling gives back a wall-only `Time`. `Round`, `Truncate`, `UTC`, `Local` and `In`
+  also return a `Time` with no monotonic part. Never subtract across one of those.
 - **Store instants in UTC, format in a location.** A stored local time is a stored
   ambiguity, because the same wall-clock string occurs twice during a DST fall-back.
 - **Every `Ticker` must be stopped.** Unreferenced timers and tickers are collectable
@@ -188,7 +188,7 @@ time.Time - one struct, two independent readings
       Time still carries                  a monotonic reading; otherwise these
                                           fall back to the wall reading too
 
-    Operations that RETURN a Time with the monotonic half STRIPPED:
+    Operations that STRIP the monotonic half:
       .UTC()  .Local()  .In(loc)  .Round(d)  .Truncate(d)  .AddDate()
       MarshalJSON / UnmarshalJSON / gob / any wire format
 
@@ -299,8 +299,8 @@ xychart-beta
     bar [100, 100, 97, 41, 0]
 ```
 
-Nothing here errors. The loop simply ends and the program reports success on 41% of the
-file. The single-line minified-JSON case reads zero records and prints "processed 0 rows"
+Nothing here errors out loud. The loop simply ends, `scanner.Err()` holds the reason, and a
+program that never asks reports success on 41% of the base64 file. The single-line minified-JSON case reads zero records and prints "processed 0 rows"
 with exit status 0, which is the version of this bug that reaches production, because a
 0-row import looks like an empty input file.
 
@@ -1027,7 +1027,7 @@ cmd := exec.Command("big-generator")
 stdout, _ := cmd.StdoutPipe()
 cmd.Start()
 cmd.Wait()                       // Wait closes the pipe...
-data, _ := io.ReadAll(stdout)    // ...so this reads nothing, or blocks
+data, _ := io.ReadAll(stdout)    // ...so this fails with "file already closed"
 
 // FIX: read the pipe to EOF BEFORE Wait.
 cmd.Start()
@@ -1039,7 +1039,7 @@ return cmd.Wait()
 ```
 
 The documented contract is that `Wait` closes the pipes after seeing the command exit, so
-any read after `Wait` is a race with the close. Worse, the child blocks writing into a full
+a read after `Wait` comes too late and loses the output. Worse, the child blocks writing into a full
 64 KB pipe buffer while you block in `Wait` for a child that will never exit. Read first,
 then `Wait`.
 
@@ -1131,7 +1131,7 @@ reason `time.Since` on a deserialized timestamp is a bug.
 | Code | 1 line | 3 lines | 1 line | 4 lines |
 | Safe on untrusted input | no | yes | yes | yes |
 | Random access afterwards | yes | yes | no | no |
-| Fails how | OOM kill | a typed 413 | a decode error | silently short, unless you check `Err()` |
+| Fails how | OOM kill | silently cut at the ceiling, unless you check the length and send a 413 | a decode error | silently short, unless you check `Err()` |
 
 ### 8.2 Timer shapes
 
@@ -1207,7 +1207,7 @@ rely on** `filepath.Clean` plus a prefix check, which a symlink defeats.
 
 ## 10. Common Pitfalls
 
-### Pitfall 1 — the p99 latency that read 4 ms because half the samples were negative
+### Pitfall 1 — the p99 latency that read 40 ms too low while 11% of samples were negative
 
 An API gateway measured upstream latency by taking a `time.Time` out of a JSON envelope
 written by the calling service and subtracting it from `time.Now()`.
@@ -1231,11 +1231,11 @@ type Envelope struct {
 }
 ```
 
-**Impact.** NTP kept the fleet within roughly 40 ms, and about 30% of measured latencies
-were faster than the real value, with **11% of samples negative**. Prometheus histograms
-clamp negative observations into the lowest bucket, so the dashboard read a p99 of 4 ms
-against a true p99 of 180 ms. The team ran an entire capacity-planning cycle on that number
-and under-provisioned the upstream pool by a factor of three. The incident that surfaced it
+**Impact.** NTP kept the fleet within roughly 40 ms, and the gateway's clock sat at the slow
+end, so every measured latency was about 40 ms too low, with **11% of samples negative**.
+Prometheus histograms clamp negative observations into the lowest bucket, so nothing looked
+broken: the dashboard read a p99 of 140 ms against a true p99 of 180 ms. The team ran an entire
+capacity-planning cycle on that number and made the upstream pool about a fifth too small. The incident that surfaced it
 was a customer complaint, not an alert — every alert was green for **four months**.
 
 ### Pitfall 2 — the import that succeeded on 76% of the file
@@ -1569,10 +1569,10 @@ v7 ID reveals its creation time to millisecond precision; use v4 for tokens or a
 users where that leaks information.
 
 **Q: What is the deadlock in exec.Cmd's StdoutPipe, and what is the correct order?**
-**Short:** Wait closes the pipes, so reading after Wait races the close while the child blocks on a full 64 KB pipe buffer.
+**Short:** Wait closes the pipes, so a read after Wait is too late, and a child that fills the 64 KB pipe buffer blocks and never exits.
 
 `cmd.StdoutPipe()` gives you a pipe that `Wait` closes once it sees the command exit, so any
-`io.ReadAll` placed after `Wait` reads nothing or blocks. Worse, if the child produces more
+`io.ReadAll` placed after `Wait` fails with "file already closed". Worse, if the child produces more
 than the operating system's pipe buffer — 64 KB on Linux — it blocks writing while you block
 in `Wait` for it to exit, and neither side moves. The rule is `Start`, then read the pipe to
 EOF, then `Wait`. For anything short-lived, `cmd.Output()` avoids the whole question and
@@ -1677,7 +1677,7 @@ termination grace period is 30 seconds, and the collector rejects bodies above 8
 **The failing version.**
 
 ```go
-// BROKEN: six defects in forty lines.
+// BROKEN: seven defects in forty lines.
 func (s *Shipper) tail(ctx context.Context, path string) error {
     f, err := os.Open(path)
     if err != nil {
@@ -1691,7 +1691,8 @@ func (s *Shipper) tail(ctx context.Context, path string) error {
     w := bufio.NewWriter(gz)
     defer w.Flush()                        // 2. error discarded, and wrong order
 
-    tick := time.NewTicker(5 * time.Second) // 3. never stopped
+    tick := time.NewTicker(5 * time.Second)
+    s.ticks[path] = tick                   // 3. kept in a map and never stopped
 
     for sc.Scan() {
         line := sc.Bytes()
@@ -1736,13 +1737,14 @@ Four incidents, in the order they arrived:
 
 3. **A memory limit breach with no allocation site.** `s.pending = append(s.pending, line)`
    stored a slice aliasing the scanner's internal buffer. Every retained entry pointed at the
-   same 64 KB array, so `pending` looked like 40,000 distinct lines and was in fact 40,000
-   copies of the most recent one, while pinning the buffer. Combined with the never-stopped
-   ticker on a per-file goroutine — one per rotated log file, so **340 live tickers** after a
-   week — the sidecar was OOMKilled every **6 to 9 hours**.
+   same 64 KB array, so `pending` looked like 40,000 distinct lines while later reads had
+   overwritten the bytes of the older ones, and it kept growing. Combined with the never-stopped
+   tickers that the `ticks` map kept alive — one per rotated log file, so **340 live tickers**
+   after a week — the sidecar was OOMKilled every **6 to 9 hours**.
 
 4. **The shipping-lag dashboard was meaningless.** `time.Since(ack.ReceivedAt)` subtracted
-   the collector's wall clock from the sidecar's. With the fleet within about 40 ms of NTP
+   the collector's wall clock from the sidecar's, and it covered only the way back of the ack,
+   not the upload before it. With the fleet within about 40 ms of NTP
    sync, **17% of observations were negative** and clamped into the first histogram bucket.
    The reported p99 lag was 11 ms against a true p99 of 340 ms, so the alert threshold was
    never approached and a genuine 4-minute collector stall produced no page.
@@ -1784,7 +1786,10 @@ func (s *Shipper) tail(ctx context.Context, path string) error {
         }
         select {
         case <-ctx.Done():
-            return s.ship(ctx, b)                 // flush what we have on shutdown
+            // ctx is already cancelled, so the last batch gets a fresh deadline.
+            final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+            defer cancel()
+            return s.ship(final, b)
         case <-tick.C:
             if err := s.ship(ctx, b); err != nil {
                 return err
@@ -1881,7 +1886,7 @@ func main() {
         log.Printf("shutting down: %v", cause)
     }
     // The final ship happens inside tail's ctx.Done branch, bounded by a
-    // 20s context so it always completes inside the 30s grace period.
+    // fresh 20s context so it ends inside the 30s grace period.
     if err != nil && !errors.Is(err, context.Canceled) {
         os.Exit(1)
     }

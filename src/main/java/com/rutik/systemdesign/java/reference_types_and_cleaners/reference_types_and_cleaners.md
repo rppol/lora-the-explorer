@@ -107,8 +107,10 @@ stateDiagram-v2
     [*] --> StronglyReachable: object allocated,\nassigned to a live variable
     StronglyReachable --> SoftlyReachable: last strong path dropped,\nonly a SoftReference remains
     StronglyReachable --> WeaklyReachable: last strong path dropped,\nonly a WeakReference remains
-    SoftlyReachable --> WeaklyReachable: GC clears the SoftReference\n(idle too long for current free heap)
-    WeaklyReachable --> PhantomReachable: GC clears the WeakReference,\nfinalization (if any) has completed
+    SoftlyReachable --> WeaklyReachable: GC clears the SoftReference\n(idle too long for current free heap),\na WeakReference to it is left
+    SoftlyReachable --> Unreachable: cleared, no other\nreference is left
+    WeaklyReachable --> PhantomReachable: GC clears the WeakReference,\na PhantomReference to it is left
+    WeaklyReachable --> Unreachable: cleared, no other\nreference is left
     PhantomReachable --> Unreachable: GC clears the PhantomReference\nand enqueues it
     Unreachable --> [*]: memory reclaimed
     note right of PhantomReachable
@@ -130,7 +132,7 @@ Entry extends WeakReference<ThreadLocal<?>>        (java.lang.ThreadLocal source
 
 Pooled thread's ThreadLocalMap after the ThreadLocal instance itself goes out of scope:
   key == null (already cleared)   but   value != null (still strongly pinned)
-  ==> a "stale entry" that only set()/get()/remove() probing THIS slot expunges.
+  ==> a "stale entry" that stays until a later set()/get()/remove() on this thread sweeps its slot.
   An idle pooled thread can carry stale values indefinitely.
 ```
 
@@ -172,7 +174,7 @@ The self-tuning is the appeal and also the problem. The same cache is a differen
     200 x 100 = 20,000 ms                             =    20 s   (10x more aggressive)
 ```
 
-Two orders of magnitude of behaviour change — 33 minutes down to 2 seconds — driven entirely
+Three orders of magnitude of behaviour change — 33 minutes down to 2 seconds — driven entirely
 by a number the application never sees. That is why the module recommends a bounded cache
 instead: a load test on a roomy staging heap exercises the 2,000-second branch and tells you
 nothing about the 2-second branch production will actually take under pressure.
@@ -293,7 +295,7 @@ public final class ConnectionHandle implements AutoCloseable {
 
     @Override
     public void close() {
-        cleanable.clean();   // deterministic path; safe to call exactly once
+        cleanable.clean();   // deterministic path; a second call does nothing
     }
 }
 
@@ -367,13 +369,13 @@ static class Entry extends WeakReference<ThreadLocal<?>> {
 }
 ```
 
-The table starts at 16 slots; `setThreshold(len)` sets the resize threshold to `len * 2 / 3` (~10 of 16 initially) — a tighter effective load factor than `HashMap`'s 0.75, chosen because `ThreadLocalMap` also uses that threshold to trigger opportunistic stale-entry cleanup (`cleanSomeSlots`) before it ever resizes. On a `ThreadLocal` that a pooled worker thread never `remove()`s: the *key* — the `ThreadLocal` instance — can still become weakly unreachable and get cleared by the GC entirely on its own. The *value*, however, survives as a stale entry until some future `set()`/`get()`/`rehash()` on that exact thread happens to probe that exact slot and expunge it. A mostly-idle pooled thread, or one that only ever touches a *different* still-live `ThreadLocal` afterward, can carry that stale value indefinitely — this is the mechanical root of the classic "ThreadLocal leak in a thread pool" (§10).
+The table starts at 16 slots; `setThreshold(len)` sets the resize threshold to `len * 2 / 3` (~10 of 16 initially) — a tighter effective load factor than `HashMap`'s 0.75, and `ThreadLocalMap` uses that threshold for cleanup too. A `set()` that adds a new entry first sweeps a few slots (`cleanSomeSlots`). When that removes nothing and the size has reached the threshold, `rehash()` sweeps the whole table, and doubles it only if it is still three-quarters of the threshold full. On a `ThreadLocal` that a pooled worker thread never `remove()`s: the *key* — the `ThreadLocal` instance — can still become only weakly reachable and get cleared by the GC entirely on its own. The *value*, however, survives as a stale entry until some future `set()`/`get()`/`rehash()` on that exact thread happens to reach that slot and expunge it. A mostly-idle pooled thread, or one that only ever touches a *different* still-live `ThreadLocal` afterward, can carry that stale value indefinitely — this is the mechanical root of the classic "ThreadLocal leak in a thread pool" (§10).
 
-**What this actually says.** "`ThreadLocalMap` resizes earlier than a `HashMap` would — at two-thirds full rather than three-quarters — because the resize path is also the only reliable moment it gets to sweep out dead entries, so it deliberately buys sweeps more often than it strictly needs capacity."
+**What this actually says.** "`ThreadLocalMap` resizes earlier than a `HashMap` would — at two-thirds full rather than three-quarters — because reaching the threshold is also the only moment it sweeps the whole table for dead entries, so it deliberately buys sweeps more often than it strictly needs capacity."
 
 Reading `2/3` as a *cleanup* schedule rather than a *capacity* schedule is what makes the
-design make sense. Nothing else in the class is guaranteed to run; the threshold is the
-janitor's timetable.
+design make sense. A new entry sweeps only a few slots; the threshold is the timetable for
+the full sweep.
 
 | Symbol | What it is |
 |--------|------------|
@@ -381,7 +383,7 @@ janitor's timetable.
 | `len * 2 / 3` | The resize threshold, in **integer** arithmetic — it truncates |
 | Load factor | Threshold divided by length: 0.625 here, versus `HashMap`'s 0.75 |
 | Stale entry | Slot whose weak key was cleared by the GC but whose strong value survives |
-| `cleanSomeSlots` | Opportunistic sweep run on the way to a resize, not on a schedule |
+| `cleanSomeSlots` | Partial sweep of about `log2(size)` slots, run each time `set()` adds a new entry |
 
 **Walk one example.** Trace the threshold across the first few table sizes and compare against `HashMap`.
 
@@ -397,13 +399,14 @@ janitor's timetable.
   the gap
     HashMap resizes on the 12th entry
     ThreadLocalMap resizes on the 10th
-    -> ~17% earlier, which is 2 extra sweep opportunities per 16 slots
+    -> ~17% earlier, so the full sweep comes 2 entries sooner
 ```
 
-Ten entries, not twelve, is the whole design intent: a pooled thread that touches only a
-handful of `ThreadLocal`s never reaches even 10 and therefore never triggers the sweep at
-all. That is precisely the War Story 1 shape — the cleanup mechanism is load-triggered, and
-an idle or low-variety thread supplies no load, so the stale values just sit there.
+A pooled thread that keeps setting the same handful of `ThreadLocal`s only replaces values: it
+adds no entry, runs no partial sweep, and never reaches the tenth entry, so a stale value just
+sits there. War Story 1 is the other case. Each request adds a new entry, so sweeps do run, but
+they free only entries whose key the GC has already cleared. A key that moved to the old
+generation waits for an old-generation collection, and the table doubles in the meantime.
 
 ---
 
@@ -457,12 +460,12 @@ an idle or low-variety thread supplies no load, so the stale values just sit the
 
 ### War Story 1: `ThreadLocal` Created Per-Request on a Pooled Thread
 
-A payment-authorization service ran a fixed 128-thread worker pool. A fraud-check servlet filter created a fresh `ThreadLocal<byte[]>` on every request instead of holding one in a `static final` field, then stored a 1MB scratch buffer in it. Each request's `ThreadLocal` *instance* eventually became weakly unreachable and its key was cleared by the GC on its own — but the *value* survived as a stale `Entry` until some unrelated future operation on that exact pooled thread happened to probe that exact slot. Over one day of traffic, MAT's dominator tree showed the pool's 128 live `Thread` objects collectively retaining 3.4GB through stale `ThreadLocalMap` entries — an average of 26.6MB of dead-but-pinned buffers per thread. **Fix**: hold `ThreadLocal` instances in `static final` fields only, and always call `.remove()` in a `finally` block; never construct a `ThreadLocal` per call.
+A payment-authorization service ran a fixed 128-thread worker pool. A fraud-check servlet filter created a fresh `ThreadLocal<byte[]>` on every request instead of holding one in a `static final` field, then stored a 1MB scratch buffer in it. Each request's `ThreadLocal` *instance* eventually became only weakly reachable and its key was cleared by the GC on its own — but the *value* survived as a stale `Entry` until some unrelated future operation on that exact pooled thread happened to probe that exact slot. Over one day of traffic, MAT's dominator tree showed the pool's 128 live `Thread` objects collectively retaining 3.4GB through stale `ThreadLocalMap` entries — an average of 26.6MB of dead-but-pinned buffers per thread. **Fix**: hold `ThreadLocal` instances in `static final` fields only, and always call `.remove()` in a `finally` block; never construct a `ThreadLocal` per call.
 
-**The idea behind it.** "A per-request `ThreadLocal` turns a thread's map into an append-only log: every request adds one more entry that nothing will ever come back and remove, so the retained memory is `pool_size x buffers_never_expunged x buffer_size` and it only goes up."
+**The idea behind it.** "A per-request `ThreadLocal` turns a thread's map into a pile of dead entries: every request adds one more, and it goes only when a later `set()` sweeps it after the GC has cleared its key, so the retained memory is `pool_size x buffers_not_yet_expunged x buffer_size` and it stays high."
 
 The multiplication is what turns a subtle correctness slip into 3.4 GB. Each individual
-leaked buffer is unremarkable; there is simply no term in that product that ever decreases.
+leaked buffer is unremarkable; the GC alone cannot lower any term in that product.
 
 | Symbol | What it is |
 |--------|------------|
@@ -554,7 +557,7 @@ Because the map's values are held by ordinary strong references, and a value tha
 
 **Q: Why doesn't calling `ThreadLocal.remove()` fully solve leaks if a fresh `ThreadLocal` instance is created on every request?**
 **Short:** remove() only clears the slot for that exact ThreadLocal instance, so a freshly created ThreadLocal per request still leaks.
-Because `remove()` only clears the slot for the specific `ThreadLocal` instance it is called on, and a per-request `ThreadLocal` is a different instance every time. Each pooled thread's `ThreadLocalMap` accumulates one `Entry` per distinct `ThreadLocal` object it has ever seen; the old instance's key does get weakly cleared by the GC on its own, but its value becomes a stale entry that survives until an unrelated future `set()`/`get()` on that same thread happens to probe that exact slot. The fix is always to hold `ThreadLocal` instances in `static final` fields, never construct them per call.
+Because `remove()` only clears the slot for the specific `ThreadLocal` instance it is called on, and a per-request `ThreadLocal` is a different instance every time. Each pooled thread's `ThreadLocalMap` gets one more `Entry` for each new `ThreadLocal` object; the old instance's key does get weakly cleared by the GC on its own, but its value becomes a stale entry that survives until an unrelated future `set()`/`get()` on that same thread happens to probe that exact slot. The fix is always to hold `ThreadLocal` instances in `static final` fields, never construct them per call.
 
 **Q: How many times does a registered `Cleaner` action run, and what triggers it?**
 **Short:** A registered Cleaner action runs at most once, triggered by either an explicit clean() call or phantom-reachability.
@@ -727,9 +730,7 @@ that product for you.
 ```
 
 The 2 + 26 = 28 identity is what makes the diagnosis certain rather than plausible: the
-histogram count times the known payload reproduces the observed RSS almost exactly. Note the
-narrative above describes this as growing "13x" while `28 / 2` is 14x — 13x is the increase
-*over* baseline (26 GB added to 2 GB), and both readings point at the same 26 GB.
+histogram count times the known payload reproduces the observed RSS almost exactly.
 
 #### Root cause
 
@@ -819,7 +820,7 @@ RSS plateaued at ~2.2GB across the 48-hour soak, matching the pooled-instance co
 
 ### Interview Discussion Points
 
-**Why did the Java heap and GC logs look completely healthy while native memory grew 13x?** Because the leak was never in the Java heap — small Java wrapper objects (~32 bytes each) retained large native buffers (~2MB each) that only the `Cleaner` could free, and the `Cleaner` fires only after the GC proves a wrapper unreachable — which stayed slow because Java-heap churn was low.
+**Why did the Java heap and GC logs look completely healthy while the RSS grew 14x?** Because the leak was never in the Java heap — small Java wrapper objects (~32 bytes each) retained large native buffers (~2MB each) that only the `Cleaner` could free, and the `Cleaner` fires only after the GC proves a wrapper unreachable — which stayed slow because Java-heap churn was low.
 
 **Why does forcing a GC (`jcmd <pid> GC.run`) and watching RSS drop count as evidence, not just a workaround?** If RSS falls sharply right after a forced collection, the native memory's release is demonstrably tied to Java object reachability — ruling out an unrelated native leak (a raw buffer overrun, a native-side cache with no Java tie-in) that a GC could never affect.
 

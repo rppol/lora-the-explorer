@@ -84,8 +84,9 @@ which is a strictly cheaper contract to enforce.
 pointer write in your program goes through a compiler-inserted hook. That is a real per-write cost on
 the mutator, paid so the collector never has to freeze the world to re-establish the invariant.
 
-**3. Pauses are bounded by root count, not by heap size.** The two stop-the-world phases scan
-goroutine stacks' roots and finish bookkeeping. Nothing in them walks the heap. This is why Go's
+**3. Pauses do not grow with heap size.** The two stop-the-world phases stop every P, switch the
+write barrier and finish bookkeeping; the goroutine stacks are scanned during concurrent mark.
+Nothing in the two phases walks the heap. This is why Go's
 latency story survives a large heap and why "we grew the heap and pauses stayed flat" is the expected
 result, not a surprise.
 
@@ -145,7 +146,7 @@ allocations **under 80 bytes up to 30% faster** at a cost of about **60 KB** of 
 | Memory-limited | `GOMEMLIMIT` at ~85% of the container limit, `GOGC` left at 100 | Any containerised service. This is the default recommendation |
 | Throughput-tuned | `GOGC=200` or higher, `GOMEMLIMIT` still set | Batch/analytics work with RAM to spare and a measured GC CPU cost above 10% |
 | Latency-tuned | `GOGC=50`, `GOMEMLIMIT` set | Small live heaps where a lower peak matters more than CPU |
-| Fully limit-driven | `GOGC=off` plus a hard `GOMEMLIMIT` | Single-tenant process with an exclusive, known memory budget and a live heap comfortably below it |
+| Fully limit-driven | `GOGC=off` plus a `GOMEMLIMIT` | Single-tenant process with an exclusive, known memory budget and a live heap comfortably below it |
 
 ### Green Tea GC `[1.26]`
 
@@ -260,9 +261,10 @@ xychart-beta
 ```
 
 The lower line is the live heap, the upper line is the peak the pacer aims for, and the flat line is
-`GOMEMLIMIT`. Up to `t3` the peak is simply `2 x live`, exactly what `GOGC=100` prescribes. From `t4`
-onward the limit binds: the pacer stops doubling and starts collecting more often, trading CPU for
-bytes. Past `t5` the two curves nearly touch, which is the death-spiral warning sign in §10.
+`GOMEMLIMIT`. Up to `t4` the peak is `2 x live`, what `GOGC=100` prescribes when the roots are too small
+to show. At `t5` the limit binds: the pacer stops doubling and starts collecting more often, trading
+CPU for bytes. When the live line itself climbs until it nearly touches the limit, that is the
+death-spiral warning sign in §10.
 
 ### Where resident memory actually goes
 
@@ -326,8 +328,8 @@ starts early enough that marking is projected to finish just as the heap reaches
 previous cycle's measured mark throughput.
 
 When `GOMEMLIMIT` is set, the goal becomes the **minimum** of the `GOGC`-derived goal and a
-limit-derived goal computed as the limit minus everything else the runtime owns (stacks, metadata,
-free-but-unreturned spans). That is why the two knobs compose rather than conflict: `GOGC` is the
+limit-derived goal computed as the limit minus the other memory the runtime owns (stacks, metadata),
+less a 3% reserve, and never below the live heap. That is why the two knobs compose rather than conflict: `GOGC` is the
 normal driver, and `GOMEMLIMIT` is a ceiling that clamps it.
 
 Mark assist is the enforcement arm. Each cycle the pacer computes an **assist ratio** — bytes of mark
@@ -499,8 +501,8 @@ func (c *Cache[K, V]) Get(k K, load func() *V) *V {
 ```
 
 A missing key returns the zero `weak.Pointer`, whose `Value()` is nil, so the lookup needs no
-`ok` check. The map holds no strong reference, so an entry nobody else holds is dropped at the next
-cycle: this deduplicates live values, it does not retain hot ones. A retention cache still needs a
+`ok` check. The map holds no strong reference, so a value nobody else holds dies at the next cycle,
+and the cleanup that runs after it deletes the map entry: this deduplicates live values, it does not retain hot ones. A retention cache still needs a
 size bound and an eviction policy.
 
 ### Runtime metrics worth exporting
@@ -562,7 +564,7 @@ subtracted the sidecar's 128 MiB before computing `GOMEMLIMIT`.
 | Property | Go (concurrent mark-sweep) | JVM G1 | JVM ZGC | CPython refcounting |
 |----------|---------------------------|--------|---------|---------------------|
 | Pause time | Sub-millisecond, flat in heap size | 10–200 ms, tracks live data evacuated | Sub-millisecond, flat in heap size | No pauses, but cycle detector stops the world briefly |
-| Pause scaling | Root count | Grows with heap | Root count | Container size at collection |
+| Pause scaling | `GOMAXPROCS` and bookkeeping | Grows with heap | Constant, stacks are scanned concurrently | Container size at collection |
 | Moves objects | No | Yes, evacuating | Yes, concurrently relocating | No |
 | Barrier cost | Write barrier during marking only | Write barrier, always on | **Load** barrier on every reference read, always on | Refcount increment/decrement on every reference operation |
 | Generational | No | Yes | Yes | No, plus a generational cycle detector |
@@ -595,7 +597,7 @@ prompt-destruction guarantee.
 | 100 (default) | 2x | Baseline | Start here |
 | 200 | 3x | Roughly half | Measured GC CPU over 10% and RAM available |
 | 400 | 5x | Roughly a quarter | Batch jobs with a known bounded live set |
-| `off` | Unbounded | None until `GOMEMLIMIT` binds | Only with a hard `GOMEMLIMIT` set |
+| `off` | Unbounded | None until `GOMEMLIMIT` binds | Only with a `GOMEMLIMIT` set |
 
 ---
 
@@ -616,7 +618,7 @@ prompt-destruction guarantee.
 - `gctrace` shows GC above 10–15% of wall time, *and* peak RSS has headroom under `GOMEMLIMIT`.
 - The workload is throughput-bound batch processing, not latency-bound serving.
 
-**Use `GOGC=off` with a hard `GOMEMLIMIT` when:**
+**Use `GOGC=off` with a `GOMEMLIMIT` when:**
 - The process owns its memory budget exclusively (a dedicated VM or a single-container pod).
 - The live heap is comfortably below the limit — say under 50% — so the limit-driven pacer has room.
 - You want GC to happen as rarely as physically possible. A batch converter that allocates 40 GiB of
@@ -649,12 +651,12 @@ Nobody could explain the restarts.
 //
 // The arithmetic nobody did:
 //   live heap at the evening peak        450 MiB
-//   peak heap at GOGC=100 (2x live)      900 MiB
-//   goroutine stacks, 20k x 8 KiB        160 MiB
+//   peak heap at GOGC=100 (2x live or more) 900 MiB
+//   goroutine stacks, 20k x 8 KiB        156 MiB
 //   runtime metadata, ~2% of heap         18 MiB
 //   binary text and data                  30 MiB
 //   ---------------------------------------------
-//   total resident                      1108 MiB   >  1024 MiB limit  ->  OOMKilled
+//   total resident                      1104 MiB   >  1024 MiB limit  ->  OOMKilled
 
 // FIX: tell the runtime how much room it actually has. GOMEMLIMIT covers the heap,
 // stacks and runtime metadata, but NOT the binary, so subtract that plus headroom.
@@ -686,18 +688,19 @@ retry path. After the fix, zero `OOMKilled` events in six months; steady-state G
 
 ### Pitfall 2: the `GOMEMLIMIT` death spiral
 
-The same team, six months later, grew the live heap to 780 MiB against that 850 MiB limit. The pod
+The same team, six months later, grew the live heap to 700 MiB against that 850 MiB limit. The pod
 stopped being killed and started being *useless*: p99 latency went from 40 ms to 2.6 seconds, CPU
 pinned at the pod's limit, and throughput dropped by roughly half.
 
 ```
-gc 4102 @611.20s 47%: 0.031+140+0.055 ms clock, ...  832->846->781 MB, 850 MB goal, 41 MB stacks, ...
-gc 4103 @611.36s 47%: 0.029+138+0.061 ms clock, ...  834->847->782 MB, 850 MB goal, 41 MB stacks, ...
-gc 4104 @611.51s 47%: 0.034+141+0.058 ms clock, ...  833->848->781 MB, 850 MB goal, 41 MB stacks, ...
+gc 4102 @611.20s 47%: 0.031+140+0.055 ms clock, ...  752->766->701 MB, 770 MB goal, 41 MB stacks, ...
+gc 4103 @611.36s 47%: 0.029+138+0.061 ms clock, ...  754->767->702 MB, 770 MB goal, 41 MB stacks, ...
+gc 4104 @611.51s 47%: 0.034+141+0.058 ms clock, ...  753->768->701 MB, 770 MB goal, 41 MB stacks, ...
 ```
 
 The three signatures, all visible in three consecutive lines: **cycle numbers advancing 6+ times per
-second**, the **`goal` frozen exactly at the limit**, and the **cumulative GC percentage at 47%** —
+second**, the **`goal` frozen just under the limit** (850 less 41 of stacks, about 15 of metadata and
+the pacer's 3% reserve), and the **cumulative GC percentage at 47%** —
 brushing the 50% ceiling where the GC CPU limiter engages and lets the limit be exceeded anyway.
 
 The fix is never "raise the limit a bit". A limit that binds continuously is telling you the live set
@@ -793,7 +796,7 @@ object passes silently.
 
 The live heap is the smallest of five numbers that share the container limit. With `GOGC=100` the heap
 alone peaks at roughly twice live before a cycle runs, so a 450 MiB live heap already implies a 900 MiB
-peak; add 160 MiB of goroutine stacks, about 2% of heap in runtime metadata, and 30 MiB of binary text
+peak; add 156 MiB of goroutine stacks, about 2% of heap in runtime metadata, and 30 MiB of binary text
 and you are over 1 GiB. The dashboard showed 450 MiB the whole time. Fix it by setting `GOMEMLIMIT` to
 about 85% of the container limit so the pacer knows the real budget, and verify with
 `/memory/classes/total:bytes` rather than a heap-only panel.
@@ -819,12 +822,12 @@ which is why you still want headroom under the container limit and an alert on
 `/gc/limiter/last-enabled:gc-cycle`.
 
 **Q: What does the GOMEMLIMIT death spiral look like and how do you detect it?**
-**Short:** Cycle numbers advance several times per second with the heap goal frozen at the limit and cumulative GC time near 47%.
+**Short:** Cycle numbers advance several times per second with the heap goal frozen just under the limit and cumulative GC time near 47%.
 
 It happens when the live set grows close to the limit: every cycle reclaims almost nothing, so the
 pacer immediately starts another, and the program spends nearly half its CPU marking. Three signatures
-appear together in `gctrace` — cycles per second above 5, `N MB goal` identical on every line and equal
-to the limit, and the leading percentage climbing toward 50. Raising the limit slightly only buys days;
+appear together in `gctrace` — cycles per second above 5, `N MB goal` identical on every line and just
+under the limit, and the leading percentage climbing toward 50. Raising the limit slightly only buys days;
 the real fix is to shrink the live set (usually an unbounded in-process cache) or move to a bigger box,
 and the design rule is to keep live heap under 60–70% of `GOMEMLIMIT`.
 
@@ -880,8 +883,8 @@ object by removing its last reference mid-cycle. The insertion half shades the n
 but only while the writing goroutine's own stack has not yet been scanned. Together they guarantee a
 stack, once scanned, needs no second look, which removed the mark-termination re-scan whose cost grew
 with goroutine count and dominated pauses before Go 1.8. That is the change that took pauses from tens
-of milliseconds to sub-millisecond, and it is why pause time is now a function of root count rather
-than of heap size.
+of milliseconds to sub-millisecond, and it is why pause time no longer grows with the number of
+goroutine stacks.
 
 **Q: Where exactly do the stop-the-world pauses fall in a GC cycle?**
 **Short:** At sweep termination, which turns the write barrier on, and at mark termination, which turns it off — both under a millisecond.
@@ -965,7 +968,7 @@ is 8 GB of roots, the `N MB stacks` field in `gctrace` climbs, and mark time cli
 field alongside `/sched/goroutines:goroutines`; a rising stacks number with a flat live heap is a
 goroutine leak, and the `goroutineleak` profile `[1.27]` will name it.
 
-**Q: When is GOGC=off with a hard GOMEMLIMIT the right configuration?**
+**Q: When is GOGC=off with a GOMEMLIMIT the right configuration?**
 **Short:** When one process owns a known memory budget exclusively and its live set sits well under it, so collections should happen as rarely as physically possible.
 
 Turning `GOGC` off removes the proportional trigger entirely, so nothing schedules a cycle until the
@@ -1171,13 +1174,13 @@ seconds over a fortnight, and throughput per replica fell from 45,000 to 26,000 
 alerted, because nothing was down.
 
 ```
-gc 9871 @1102.44s 44%: 0.036+156+0.058 ms clock, ...  1712->1729->1651 MB, 1740 MB goal, 3 MB stacks, ...
-gc 9872 @1102.61s 44%: 0.038+159+0.061 ms clock, ...  1714->1731->1653 MB, 1740 MB goal, 3 MB stacks, ...
+gc 9871 @1102.44s 44%: 0.036+156+0.058 ms clock, ...  1622->1639->1561 MB, 1650 MB goal, 3 MB stacks, ...
+gc 9872 @1102.61s 44%: 0.038+159+0.061 ms clock, ...  1624->1641->1563 MB, 1650 MB goal, 3 MB stacks, ...
 ```
 
-Six cycles per second, the goal frozen at 1740 MiB — the exact `GOMEMLIMIT` — and 44% of wall time in
-GC, approaching the 50% ceiling where the limiter would start letting the limit slide. The live heap
-was 1651 MiB against a 1740 MiB limit: **95%**, far past the 60–70% design rule.
+Six cycles per second, the goal frozen at 1650 MiB, just under the 1740 MiB `GOMEMLIMIT`, and 44% of
+wall time in GC, approaching the 50% ceiling where the limiter would start letting the limit slide. The
+live heap was 1561 MiB against a 1740 MiB limit: **90%**, far past the 60–70% design rule.
 
 The cause was the reference-data cache. It had been written as an unbounded `map[string]*Reference`
 and the reference dataset had grown from 400,000 to 4.1 million entries. Two problems at once: the

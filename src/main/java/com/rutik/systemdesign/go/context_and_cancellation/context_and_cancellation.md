@@ -46,8 +46,8 @@ can extend their mandate past their manager's.
 **Why it matters**: the resource a distributed service runs out of first is rarely CPU — it
 is **in-flight work nobody is waiting for**. A client hangs up after 2 seconds; without
 propagation, the database query it started keeps a connection busy for 30. At 500 requests
-per second that is 15,000 abandoned queries occupying a pool of 50 connections, and the
-service falls over serving nothing. Context is the mechanism that turns "the caller left"
+per second that is 15,000 abandoned requests in flight. 50 of their queries hold the whole
+50-connection pool, the rest wait in line, and the service falls over serving nothing. Context is the mechanism that turns "the caller left"
 into "stop paying for this", end to end.
 
 **Key insight**: a context carries **two unrelated things** and the confusion between them
@@ -278,9 +278,10 @@ ctx.Value(userKey) starting from the deepest node:
   [WithCancel     ]
   [Background     ] --Value--> nil, walk ends
 
-Six pointer hops and six interface comparisons for one lookup. Attach hot values
-NEAR the root of the request subtree, and read them once into a local variable
-instead of calling Value inside a loop.
+Three parent hops and three key comparisons for this match. A key that nobody set
+walks all the way to Background. A value attached CLOSE to the context you read from
+is found sooner. Read a hot value once into a local variable instead of calling
+Value inside a loop.
 ```
 
 ---
@@ -345,8 +346,8 @@ Three consequences worth memorising. **It is idempotent**: calling `cancel()` te
 free and safe, which is why `defer cancel()` next to an already-fired timeout costs nothing.
 **The first cause wins**: a subsequent `cancel(otherErr)` after the deadline fired does not
 overwrite `DeadlineExceeded`. And **children are cancelled while the parent's lock is held**,
-so the whole subtree transitions to cancelled before any external observer can see a
-half-cancelled tree.
+so no new child can join halfway through. The parent's `Done` closes first, though: a waiter on
+the parent can wake while a child's `Done` is still open.
 
 ### 6.4 How a child attaches to its parent — and the goroutine you did not ask for
 
@@ -355,8 +356,9 @@ that is a `*cancelCtx` it recognises, and adds the child to that ancestor's `chi
 That map entry is the leak: **until the child is cancelled, the parent holds a reference to
 it**, and everything the child references, for as long as the parent lives.
 
-If the parent is a **custom** `Context` implementation — your own type, or a wrapper from a
-framework — the package cannot reach inside it. It falls back to spawning a goroutine:
+A **custom** `Context` that forwards `Done` and `Value` to a standard parent still uses that
+parent's map. If the custom type returns its own `Done` channel, the package cannot reach
+inside it. Unless the type has an `AfterFunc` method, the package falls back to a goroutine:
 
 ```go
 go func() {
@@ -369,7 +371,7 @@ go func() {
 ```
 
 One goroutine per derivation, alive until one side finishes. This is the concrete cost of
-writing your own `Context` type instead of deriving from the standard ones, and it is why
+a `Context` type with its own `Done` channel instead of deriving from the standard ones, and it is why
 "implement `context.Context` on our request object" is a bad idea at any request rate.
 
 ### 6.5 The deadline is a minimum, computed at derivation time
@@ -556,7 +558,7 @@ the error values that come back out of a cancelled tree are
 |-----------|------------------------|
 | 1 root, 50 children, depth 2 | 50 map iterations + 50 channel closes, single-digit microseconds |
 | Depth 200 chain of `WithValue` | Cancellation is O(1) — `valueCtx` has no children map — but every `Value()` read is 200 hops |
-| Parent is a custom `Context` type | One extra goroutine **per derivation**, alive until either side ends |
+| Parent is a custom `Context` type with its own `Done` channel | One extra goroutine **per derivation**, alive until either side ends |
 
 ---
 
@@ -620,7 +622,7 @@ for attempt := 0; attempt < 3; attempt++ {
 nodes for a full 3 seconds, the parent context's `children` map held roughly 10,000 live
 entries at steady state, each pinning a timer and the closure graph behind it. RSS climbed
 from 900 MB to 6.4 GB over 40 minutes and the pod was `OOMKilled` on a 7 GB limit, twice an
-hour, for nine days. `go vet`'s `lostcancel` analyzer — which runs by default under `go test`
+hour, for nine days. `go vet`'s `lostcancel` analyzer — part of the `go vet ./...` step in CI
 — had been reporting it the entire time in output nobody read in CI.
 
 Note the second half of the fix: **`defer cancel()` inside a loop body is itself a bug**,
@@ -775,7 +777,7 @@ always a design error.
 
 | Tool | What it does for context and cancellation |
 |------|-------------------------------------------|
-| `go vet` `lostcancel` | Flags a `CancelFunc` that is discarded or not called on all paths; runs by default under `go test` |
+| `go vet` `lostcancel` | Flags a `CancelFunc` that is discarded or not called on all paths; run `go vet ./...`, because `go test` leaves it out |
 | `golangci-lint` `contextcheck` | Flags a function that creates `context.Background()` when a context was available from its caller — the reset-the-budget bug |
 | `golangci-lint` `containedctx` | Flags a `context.Context` stored as a struct field |
 | `golangci-lint` `noctx` | Flags an HTTP request or SQL call made without a context variant |
@@ -813,9 +815,8 @@ the only thing that removes it is cancellation. Under a long-lived parent — a 
 context, or a request handling a slow fan-out — the map grows with every uncancelled
 derivation, holding a `timerCtx`, an armed `time.Timer`, and the closure graph each one
 references. It is a textbook slow leak: nothing fails, RSS climbs, and the pod is OOMKilled
-hours later. `go vet`'s `lostcancel` analyzer catches the discarded return value and runs
-automatically under `go test`, so the fix is usually reading CI output rather than writing
-code. Inside a loop, call it explicitly — a `defer` there fires at function exit, not
+hours later. `go vet`'s `lostcancel` analyzer catches the discarded return value, but
+`go test` leaves it out of its vet subset, so run `go vet ./...` in CI. Inside a loop, call it explicitly — a `defer` there fires at function exit, not
 iteration exit.
 
 **Q: What is the difference between Canceled and DeadlineExceeded, and why does a caller care?**
@@ -958,8 +959,8 @@ with nil. A request that accumulates a trace id, a request id, a principal, a te
 locale is five nodes deep before any timeouts are layered on, and every lookup from the leaf
 pays all five hops. It is nanoseconds, not microseconds — but it is nanoseconds *inside* a
 loop that runs a million times, which is a real profile entry. Read the value once into a
-local at the top of the function, and attach frequently-read values near the root of the
-request subtree rather than at the deepest frame.
+local at the top of the function, and attach a frequently-read value close to the code that
+reads it rather than at the root of the request.
 
 **Q: What happens to a handler's context when the HTTP client disconnects?**
 **Short:** Request.Context is cancelled the moment the connection drops, so any downstream call that respects it stops immediately.
@@ -1224,14 +1225,14 @@ func deadlineOf(ctx context.Context) time.Time {
 | Derive from `r.Context()` | Client hang-ups released four outbound connections within 1 ms instead of 5 s. In-flight requests per pod dropped from a peak of 3,100 to 210 |
 | Budget minus a measured response cost | The 40 ms reservation removed a class of "backends succeeded, write timed out" errors, previously 0.3% of requests during spikes |
 | `errgroup.WithContext` | A required-backend failure at 12 ms cancelled the other three at 13 ms instead of 5,000 ms. Wasted backend work fell by 97% on the error path |
-| `defer bcancel()` on every path | RSS growth of 340 MB/hour went to zero. Steady-state `timerCtx` count fell from ~64,000 to under 400 |
-| Optional-vs-required classification | Model-server degradation stopped affecting edge latency at all: p99 stayed at 391 ms while that backend sat at 4.2 s |
+| `defer bcancel()` on every path | The 340 MB of RSS above baseline went to zero. Steady-state `timerCtx` count per pod fell from ~3,600 to under 400 |
+| Optional-vs-required classification | Model-server degradation can delay a response only up to the budget: p99 stayed at 391 ms while that backend sat at 4.2 s |
 | `WithoutCancel` for the audit write | Audit completeness went from 88% (records lost whenever the request finished first) to 100%, with the trace id preserved |
 
 **The residual risk, named.** `backendBudget` is a single number shared by four backends with
 very different latency profiles. A p99 of 40 ms for pricing and 180 ms for the model server
-means pricing is given four times the budget it can use. The next iteration derives each
-backend's budget from its own observed p99 rather than an even split — but that is a
+means pricing is given up to 360 ms, nine times its own p99. The next iteration derives each
+backend's budget from its own observed p99 rather than one shared number — but that is a
 refinement of a system that already works, and the numbers above are what the six lines of
 context discipline bought before any tuning at all.
 

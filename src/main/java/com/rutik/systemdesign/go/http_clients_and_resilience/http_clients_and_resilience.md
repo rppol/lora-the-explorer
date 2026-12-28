@@ -18,8 +18,9 @@ type Client struct {
 }
 ```
 
-Construct a `Client` per request and you construct a `Transport` per request, and a
-per-request pool is not a pool. Every call dials a fresh TCP connection, performs a fresh TLS
+Give each request its own `Client` with its own `Transport`, and each request gets its own pool. A
+per-request pool is not a pool. (A `Client` with a nil `Transport` shares `http.DefaultTransport`.)
+Every call dials a fresh TCP connection, performs a fresh TLS
 handshake, and — because the old `Transport` is garbage before its idle connections are ever
 reused — leaves a socket in `TIME_WAIT` behind. The service works fine in a load test at 10
 requests/second and dies at 500 with `dial tcp: cannot assign requested address`, which is
@@ -60,12 +61,12 @@ This page is Go's implementation of them.
 ## 2. Intuition
 
 > **One-line analogy**: a `Transport` is a **taxi rank**, not a taxi. `Client` is the company
-> policy about how long a ride may take. Buying a new company for each ride means the rank
+> policy about how long a ride may take. Building a new rank for each ride means the rank
 > is always empty.
 
 **Mental model**: imagine a rank that is allowed to keep exactly **2** cabs waiting per
-destination. Cabs that return to a full rank are scrapped. If you dispatch 80 rides an hour
-to the same destination, 78 of those cabs are built from scratch and scrapped on return. The
+destination. Cabs that return to a full rank are scrapped. If 80 rides to the same destination run at the same
+time, 2 of the 80 cabs park on return and 78 are scrapped, so the next 80 rides need 78 new cabs. The
 rides still complete — that is why nobody notices — but you are paying to manufacture a
 vehicle per trip, and the scrapyard (`TIME_WAIT`) eventually fills the whole lot.
 
@@ -77,8 +78,8 @@ be resolved into DNS, connect, TLS, or the server's own think time — which are
 incidents with four different owners.
 
 **Key insight**: the client is not one timeout, it is a **ladder** of them, and they compose
-multiplicatively with retries. `Client.Timeout` is per `Do` call, so wrapping three retries
-around a client with a 3-second timeout produces a 9-second worst case plus backoff, not a
+multiplicatively with retries. `Client.Timeout` is per `Do` call, so making three attempts
+with a client that has a 3-second timeout produces a 9-second worst case plus backoff, not a
 3-second one. The only structure that holds under load is: one **total budget** from the
 caller's context, one **per-attempt** deadline derived from it, and a retry loop that checks
 the remaining budget before each attempt rather than after it.
@@ -314,7 +315,7 @@ sequenceDiagram
 2,000 req/s to one host, mean RTT 40 ms  ->  80 concurrent connections needed
 
   MaxIdleConnsPerHost = 2 (the default)
-  completions/s: 2000        parked: 2        closed: ~1,998
+  completions/s: 2000        parked: 2        closed/s: ~1,950
   new dials/s:   ~1,950      TIME_WAIT after 60s: ~117,000 sockets
   ephemeral ports available (32768-60999):        28,232
                                                   ^^^^^^ exhausted
@@ -470,7 +471,7 @@ func attemptOnce(ctx context.Context, c *http.Client, mk func(context.Context) *
 
 Two subtleties. `context.WithTimeout(ctx, 800*time.Millisecond)` is a **ceiling**, not a
 reset: if the caller's remaining budget is 300 ms, the attempt gets 300 ms, and
-`ctx.Err()` at the top of the loop stops you from starting a fourth attempt against a dead
+`ctx.Err()` at the top of the loop stops you from starting another attempt against a dead
 clock. And cancelling an attempt context invalidates its response body: `Body.Read` on a
 response whose context is cancelled returns `context.Canceled`, not the bytes. That is why
 `attemptOnce` reads the body itself and the helper returns `[]byte` rather than a live
@@ -564,18 +565,22 @@ type breakerRT struct {
     cb   *gobreaker.CircuitBreaker[*http.Response]
 }
 
+var errServerStatus = errors.New("upstream returned a 5xx") // only the breaker sees it
+
 func (b *breakerRT) RoundTrip(req *http.Request) (*http.Response, error) {
-    return b.cb.Execute(func() (*http.Response, error) {
+    resp, err := b.cb.Execute(func() (*http.Response, error) {
         resp, err := b.next.RoundTrip(req)
-        if err != nil {
-            return nil, err
+        if err == nil && resp.StatusCode >= 500 {
+            return resp, errServerStatus // count a failure, keep the response
         }
-        if resp.StatusCode >= 500 {
-            // Count it as a failure, but hand the response back so the caller can read it.
-            return resp, fmt.Errorf("upstream status %d", resp.StatusCode)
-        }
-        return resp, nil
+        return resp, err
     })
+    if errors.Is(err, errServerStatus) {
+        // Return a response OR an error. Client.Do drops the response when both are set,
+        // and nobody closes its body.
+        return resp, nil
+    }
+    return resp, err
 }
 ```
 
@@ -1064,7 +1069,7 @@ one `GotConn` log line, would have found it in ten minutes.
 ## 12. Interview Questions with Answers
 
 **Q: What goes wrong if you construct an http.Client inside the function that makes the request?**
-**Short:** Each call gets a private connection pool that is empty by construction, so every request pays a full TCP and TLS handshake and leaves a socket in TIME_WAIT.
+**Short:** With its own Transport, each call gets a private, empty connection pool, so every request pays a full TCP and TLS handshake and leaves a socket in TIME_WAIT.
 
 The pool lives on `http.Transport`, not on `Client`, so a per-request `Transport` means there
 is never a warm connection to reuse. There is one saving grace worth knowing: a
@@ -1105,7 +1110,7 @@ the caller, and past 256 KB a new connection is cheaper than the download. What 
 changed is the obligation to close on every path, including non-2xx and error returns.
 
 **Q: How does Client.Timeout interact with retries, and what should you use instead?**
-**Short:** It applies per Do call rather than per logical operation, so three retries against a three-second client is a nine-second worst case plus backoff.
+**Short:** It applies per Do call rather than per logical operation, so three attempts with a three-second client is a nine-second worst case plus backoff.
 
 `Client.Timeout` starts when `Do` is called and ends when the body is fully read, covering
 connect, redirects and transfer. Because it resets on every call, a retry loop around it
@@ -1341,7 +1346,7 @@ number you can read before you ship any instrumentation at all.
 
 ### Rescuing a checkout service from its own HTTP client
 
-**Context.** A checkout service runs on 30 pods and calls three dependencies per order: a
+**Context.** A checkout service runs on 3 pods, one per zone, and calls three dependencies per order: a
 pricing API, an inventory API, and an external payment processor over mutual TLS. Peak is
 1,800 orders/second. The product SLO is a 400 ms p99 at the edge. It was meeting 340 ms in
 staging at 5% of production traffic and was measured at 2,100 ms p99 on its first
@@ -1386,13 +1391,13 @@ func (s *Checkout) Place(ctx context.Context, o Order) error {
 
 What each defect produced, in the order they were diagnosed:
 
-1. **Handshake CPU.** At 1,800 orders/second the payment path performed 1,800 mutual-TLS
+1. **Handshake CPU.** At 1,800 orders/second each of the 3 pods performed 600 mutual-TLS
    handshakes per second. At roughly 1.5 ms of CPU per RSA-2048 client-certificate handshake
-   that is 2.7 CPU-seconds per second — most of two cores on a 4-core pod, spent before any
+   that is 0.9 CPU-seconds per second — almost one core of a 4-core pod, spent before any
    request byte was written. Handshake latency alone added 60 ms of the 2,100 ms p99, and the
    CPU contention added far more.
 
-2. **Port exhaustion.** 1,800 connections/second against 60-second `TIME_WAIT` wanted 108,000
+2. **Port exhaustion.** 600 connections/second per pod against 60-second `TIME_WAIT` wanted 36,000
    sockets from 28,232 ephemeral ports. From about 12 minutes into every load test, pods
    returned `dial tcp: cannot assign requested address` in bursts of 20 to 40 seconds.
 
@@ -1405,13 +1410,13 @@ What each defect produced, in the order they were diagnosed:
    twice. In the staging environment this was an inconvenience; the same code had been three
    days from production.
 
-5. **Synchronised retries.** All 30 pods used a fixed 200 ms backoff, so every failure
+5. **Synchronised retries.** All 3 pods used a fixed 200 ms backoff, so every failure
    produced a coordinated burst 200 ms later — a self-inflicted load spike against a
    processor that was already the bottleneck.
 
 6. **File-descriptor exhaustion.** The non-200 path never closed the body. At a 40% error
-   rate during the spike, roughly 720 descriptors leaked per second; pods hit the 65,536
-   limit in about 90 seconds and then failed *everything*, including health checks.
+   rate during the spike, roughly 240 descriptors leaked per second in each pod; pods hit the 65,536
+   limit in about 4.5 minutes and then failed *everything*, including health checks.
 
 7. **No cancellation.** `payClient.Post` takes no context, so a client that had already given
    up at the edge still had its payment attempt running for the full 5 seconds, holding a
@@ -1440,10 +1445,10 @@ func NewCheckout(mtls *tls.Config, cb *gobreaker.CircuitBreaker[*http.Response])
     }
 
     return &Checkout{
-        // Little's law: 1800 orders/s / 30 pods = 60 rps per pod, 80ms mean -> ~5 concurrent.
+        // Little's law: 1800 orders/s / 3 pods = 600 rps per pod, 80ms mean -> 48 concurrent.
         // Size for a 4x burst, not for the mean.
         pay: &http.Client{
-            Transport: &breakerRT{cb: cb, next: newTransport(24, mtls)},
+            Transport: &breakerRT{cb: cb, next: newTransport(192, mtls)},
             Timeout:   0, // the context owns the budget
         },
         price: &http.Client{
@@ -1508,10 +1513,10 @@ func (s *Checkout) Place(ctx context.Context, o Order) error {
 
 | Change | Result |
 |--------|--------|
-| One client per dependency, built once, `Clone`d from `DefaultTransport` | mTLS handshakes fell from 1,800/s to under 4/s; two cores of CPU returned |
-| `MaxIdleConnsPerHost` 24 and 64, `MaxIdleConns` 4x that | connection reuse rate went from 3% to 99.6% |
+| One client per dependency, built once, `Clone`d from `DefaultTransport` | mTLS handshakes fell from 1,800/s to under 4/s; almost one core of CPU returned in each pod |
+| `MaxIdleConnsPerHost` 192 and 64, `MaxIdleConns` 4x that | connection reuse rate went from 3% to 99.6% |
 | `ForceAttemptHTTP2` preserved by `Clone()` | the pricing dependency negotiated HTTP/2 again; its throughput per pod rose from 640 to 3,100 rps |
-| `TIME_WAIT` count per pod | from about 84,000 to under 200; the `cannot assign requested address` errors stopped |
+| `TIME_WAIT` count per pod | from about 28,000, the whole port range, to under 200; the `cannot assign requested address` errors stopped |
 | `Idempotency-Key` generated once per payment | duplicate charges went from 1,180 per load test to 0 |
 | Full jitter, capped, cancellable backoff | the coordinated 200 ms retry spike disappeared from the processor's traffic graph |
 | Body closed on every path via `defer` inside a closure | descriptor leak eliminated; a 40% error rate no longer becomes a 100% outage |

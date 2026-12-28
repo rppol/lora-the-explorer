@@ -307,7 +307,8 @@ Key innovation: colored pointers + load/store barriers
 - Store barrier: marks the old target of a field, records old-to-young references
 - Relocation is concurrent — mutator sees consistent view via the barriers
 
-STW pauses: only the root-scanning pauses (a few hundred microseconds)
+STW pauses: three short ones - mark start, mark end, relocate start (well below 1 ms)
+Roots, thread stacks included, are scanned concurrently (JEP 376, Java 16)
 Concurrent: mark, relocate, remap — all happen while app runs
 Practical result: sub-1ms pauses on multi-TB heaps (16TB maximum)
 ```
@@ -322,7 +323,7 @@ The bit budget is the design. Everything ZGC can and cannot do follows from how 
 | 12 color bits | 4 remapped, 2 marked old, 2 marked young, 2 finalizable, 2 remembered |
 | colored pointer | An object reference carrying GC state inline instead of in a side table |
 | load barrier | Code injected at every reference *read* that inspects and repairs the color |
-| STW phases | Only the root-scanning pauses; they scan GC roots, not the heap |
+| STW phases | Mark start, mark end, relocate start; they switch the GC phase and scan neither the heap nor the thread stacks |
 
 **Walk one example.** The bit budget and what it implies for pause time:
 
@@ -333,10 +334,10 @@ The bit budget is the design. Everything ZGC can and cannot do follows from how 
 
   Pause-time scaling, G1 vs ZGC on the same workload:
     G1  pause work  is proportional to live data evacuated  -> grows with heap
-    ZGC pause work  is proportional to GC root count        -> flat in heap size
+    ZGC pause work  only switches the GC phase              -> flat in heap size
 
     32 GB heap:    G1 ~200 ms target      ZGC < 1 ms
-    1 TB  heap:    G1 pause grows          ZGC still < 1 ms  (same root set)
+    1 TB  heap:    G1 pause grows          ZGC still < 1 ms
 ```
 
 The load barrier is what you pay for that flatness: every single reference read in the application executes a few extra instructions, costing roughly a low-single-digit percentage of throughput. That is the trade in one line — ZGC moves work off the pause and onto the mutator, so you give up a slice of throughput on every read to stop paying for heap size in latency.
@@ -663,7 +664,7 @@ Tri-color marking classifies objects: white (unvisited), gray (visited but refer
 **Q4: Why does ZGC achieve sub-millisecond pauses?**
 **Short:** ZGC uses colored pointers and load barriers so object relocation happens concurrently with the mutator.
 
-ZGC uses *colored pointers* (metadata bits in the 64-bit address) and *load barriers* (code executed on every object reference read). When ZGC relocates an object, it updates the color bits. When a thread reads a reference, the load barrier checks the color — if stale (pre-relocation), it transparently loads the new address. This means relocation can happen concurrently with the mutator. The only STW phases are initial mark and remark — both bounded by GC root count, not heap size, giving sub-1ms pauses even on TB heaps.
+ZGC uses *colored pointers* (metadata bits in the 64-bit address) and *load barriers* (code executed on every object reference read). When ZGC relocates an object, it updates the color bits. When a thread reads a reference, the load barrier checks the color — if stale (pre-relocation), it transparently loads the new address. This means relocation can happen concurrently with the mutator. Three short STW pauses remain: mark start, mark end, and relocate start. They scan neither the heap nor the thread stacks (Java 16 moved stack scanning to a concurrent phase, JEP 376), so they stay below 1 ms even on TB heaps.
 
 **Q5: What happens during class initialization (`<clinit>`)?**
 **Short:** The JVM runs static initializers and field assignments exactly once, in textual order, on first use.
@@ -693,7 +694,7 @@ Safe publication ensures all threads see the fully constructed state of an objec
 **Q10: What is the difference between minor GC, major GC, and full GC?**
 **Short:** Minor GC collects only the young generation, major GC collects old, and full GC collects everything.
 
-Minor GC collects only the young generation (Eden + Survivors) — typically fast (< 100ms), STW. Major GC collects the old generation — can be concurrent (G1, ZGC) or STW (Parallel GC). Full GC collects everything (young + old + metaspace) — always STW, always slow. Full GC is triggered when: concurrent collection fails to keep up (G1 "concurrent mode failure"), explicit `System.gc()`, metaspace exhausted, or JVM cannot allocate in any region.
+Minor GC collects only the young generation (Eden + Survivors) — typically fast (< 100ms), STW. Major GC collects the old generation — can be concurrent (G1, ZGC) or STW (Parallel GC). Full GC collects everything (young + old + metaspace) — always STW, always slow. Full GC is triggered when: concurrent collection fails to keep up (G1 logs `Pause Full (G1 Compaction Pause)`), explicit `System.gc()`, metaspace exhausted, or JVM cannot allocate in any region.
 
 **Q11: What causes OutOfMemoryError: Metaspace?**
 **Short:** It usually comes from runaway dynamic class generation or from a leaked classloader pinning classes.
@@ -711,7 +712,6 @@ Start with ZGC, a fixed pre-touched heap, and structured GC logging, then tune o
 -XX:+AlwaysPreTouch             # Touch all pages at startup (avoid fault latency)
 -XX:+UseTransparentHugePages    # Reduce TLB misses (Linux)
 -Xlog:gc*:file=gc.log:time,uptime:filecount=5,filesize=20m
--XX:MaxGCPauseMillis=10         # Target pause goal (G1 only; ZGC ignores this)
 ```
 For G1 (if ZGC not available):
 ```
@@ -787,7 +787,7 @@ The Vector API represents a SIMD vector as an object holding N lanes, and Java h
   heap (32GB)
   old gen fill -->  [#########################........]  -> mixed GC churns, 2s pauses
                             ^ static Map<String,Config> grows unbounded
-  Fix: WeakReference map -> old gen plateaus -> pauses < 200ms
+  Fix: size + TTL bounded cache -> old gen plateaus -> pauses < 200ms
 ```
 
 #### Investigation commands
@@ -804,7 +804,7 @@ jcmd <pid> JFR.dump  name=leak filename=leak.jfr
 
 # 3. Live heap histogram - which class is growing?
 jcmd <pid> GC.class_histogram | head -20
-#    -> [C (char[]) and Config dominate; Config count climbs every snapshot
+#    -> [B (byte[], the text of the Strings) and Config dominate; Config count climbs every snapshot
 
 # 4. Full heap dump for MAT dominator-tree confirmation.
 jmap -dump:live,format=b,file=heap.hprof <pid>
@@ -832,7 +832,8 @@ private static final Cache<String, Config> CACHE = Caffeine.newBuilder()
         .expireAfterWrite(Duration.ofMinutes(10))
         .build();
 
-// Option B - WeakReference values: GC may evict when memory is tight.
+// Option B - WeakReference values: the next GC clears a value that nobody else holds.
+// The key and the empty reference stay until a ReferenceQueue drain removes them.
 private static final Map<String, WeakReference<Config>> CACHE = new ConcurrentHashMap<>();
 ```
 
@@ -924,7 +925,7 @@ The success criterion is not "no GC" but "old-gen occupancy is flat over the soa
 
 **When would you switch from G1 to ZGC?** When even a well-tuned 200ms G1 pause violates your latency SLA on a large heap. ZGC keeps pauses sub-1ms regardless of heap size, trading some throughput and more CPU/memory overhead for concurrent collection.
 
-**Why is `WeakReference` not a complete fix on its own?** Weak entries are reclaimed only at the GC's discretion and only under memory pressure, giving unpredictable hit rates and no upper bound on entry count between collections. A size+TTL bounded cache gives a deterministic footprint, which is usually what production wants.
+**Why is `WeakReference` not a complete fix on its own?** The next GC that finds no strong reference clears a weak value, whether memory is short or not, so hit rates follow the GC schedule. The map entry itself, key and empty reference, stays until your code removes it, so the entry count has no upper bound. A size+TTL bounded cache gives a deterministic footprint, which is usually what production wants.
 
 **Why fix `-Xms` equal to `-Xmx`?** A growing heap incurs resize pauses and lazily commits OS pages, causing latency jitter as the heap expands under load. Fixing both to the same value commits the full heap at startup, trading a slower boot for predictable steady-state behavior — standard for latency-sensitive services.
 

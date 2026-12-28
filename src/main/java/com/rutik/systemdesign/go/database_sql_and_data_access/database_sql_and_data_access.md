@@ -17,8 +17,8 @@ database refuses them — and Postgres refusing connections takes down every oth
 that box, not just yours. `SetMaxIdleConns` defaults to **2**, so a service doing 500
 queries per second with a 20-connection working set closes and reopens connections
 continuously, paying a TCP handshake and a TLS handshake and an authentication round trip
-for each. An `*sql.Rows` you forget to close holds its connection out of the pool until the
-process exits. An `*sql.Tx` pins one connection for its whole lifetime, so running a query
+for each. An `*sql.Rows` you neither close nor read to the end holds its connection out of
+the pool until the query's context is cancelled, and without a context until the process exits. An `*sql.Tx` pins one connection for its whole lifetime, so running a query
 on `db` instead of `tx` inside a transaction can deadlock against a pool you sized for the
 happy path.
 
@@ -74,7 +74,7 @@ connection, and the discipline is mechanical: acquire, defer the release, then u
   or `PingContext` is the first real connection.
 - **The defaults are wrong.** `MaxOpenConns` is unlimited; `MaxIdleConns` is 2; there is no
   lifetime and no idle timeout. Set all four explicitly.
-- **Every borrowed connection has exactly one release point.** `rows.Close()`,
+- **Every borrowed connection has exactly one release point.** `rows.Close()` (a full read calls it for you),
   `tx.Commit()`/`tx.Rollback()`, `conn.Close()`, `stmt.Close()`.
 - **`rows.Err()` is not optional.** The iteration loop ends on error exactly as it ends on
   exhaustion, and only `Err()` tells you which happened.
@@ -155,8 +155,9 @@ stateDiagram-v2
     InUse --> Idle : rows closed<br/>or tx ended
     Idle --> InUse : next query takes it
     Idle --> Retired : over<br/>ConnMaxLifetime<br/>ConnMaxIdleTime<br/>or MaxIdleConns
-    InUse --> Leaked : rows never closed
-    Leaked --> [*] : at process<br/>exit
+    InUse --> Leaked : rows not closed<br/>and not read<br/>to the end
+    Leaked --> Idle : query context<br/>cancelled
+    Leaked --> [*] : no context,<br/>process exit
     Retired --> [*]
     Failed --> [*]
 
@@ -168,8 +169,8 @@ stateDiagram-v2
     class Retired cold
 ```
 
-The `Leaked` state is the one with no way back. Nothing reclaims that connection: not the
-garbage collector, not a timeout, not `ConnMaxLifetime` — which only applies to a
+The `Leaked` state has one way back: the query's context ends. A query without a context has
+none. Nothing else reclaims that connection: not the garbage collector, not `ConnMaxLifetime` — which only applies to a
 connection that made it back to the pool. Enough of them and every subsequent query blocks
 in `Queued` until its context expires.
 
@@ -344,7 +345,7 @@ func listBad(ctx context.Context, db *sql.DB, id int64) ([]Item, error) {
     for rows.Next() {
         var it Item
         if err := rows.Scan(&it.ID, &it.Name); err != nil {
-            return nil, err          // rows is never closed: connection lost forever
+            return nil, err          // rows is never closed: connection lost until ctx ends
         }
         if it.Name == "" {
             break                     // early break: rows is never closed either
@@ -816,7 +817,7 @@ touched that table. It looked exactly like a database outage, and the database w
 
 ```go
 // BROKEN
-rows, err := db.QueryContext(ctx, q, id)
+rows, err := db.Query(q, id)         // no context: only Close can release the connection
 if err != nil {
     return nil, err
 }
@@ -856,7 +857,9 @@ if err := rows.Err(); err != nil {
 
 The detection that would have caught it in minutes: `db.Stats().InUse` pinned at
 `MaxOpenConns` while the database reports near-zero active queries. That combination means
-exactly one thing. `golangci-lint`'s `rowserrcheck` and `sqlclosecheck` catch both defects
+that Go holds connections which run no query: leaked rows, or transactions left open between two
+queries. `pg_stat_activity` separates them, because the second kind shows `idle in transaction`.
+`golangci-lint`'s `rowserrcheck` and `sqlclosecheck` catch both defects
 statically and cost nothing to enable.
 
 ### The unlimited pool that took down a shared Postgres
@@ -864,8 +867,8 @@ statically and cost nothing to enable.
 A team deployed a Go API without calling `SetMaxOpenConns` at all. It worked for eight
 months at 40 requests/second. A marketing campaign took it to 1,900/second, HPA scaled the
 deployment from 4 pods to 60, and each pod opened as many connections as it had concurrent
-requests. Peak was above 3,000 connections against a `max_connections` of 500. Postgres
-started refusing connections, which took out the two other services sharing that instance —
+requests. At peak the pods asked for more than 3,000 connections against a `max_connections` of 500.
+Postgres refused the rest, which took out the two other services sharing that instance —
 including the one that ran the payment ledger. Recovery took 35 minutes because the API
 pods immediately re-established connections on restart.
 
@@ -924,9 +927,10 @@ statement cache — 40 lines deleted, zero errors after.
 
 An inventory service ran `BeginTx`, took `FOR UPDATE` locks on a batch of SKUs, and then
 called a helper that took `*sql.DB` rather than an interface the `*sql.Tx` satisfied. The
-helper's query blocked on the locks the outer transaction still held. With
-`MaxOpenConns(10)`, ten concurrent requests produced ten transactions each blocked on their
-own second query — a total pool deadlock that only broke when the 30-second context
+helper's query needed a second connection. When the pool had one, the query blocked on the locks the
+outer transaction still held. With `MaxOpenConns(10)`, ten concurrent requests pinned all ten
+connections, so each helper waited inside Go for an eleventh and never reached the database —
+a total pool deadlock that only broke when the 30-second context
 deadlines fired. Nothing in the database's lock view looked unusual; the waiting sessions
 were all Go's.
 
@@ -1010,12 +1014,13 @@ fails. The one error `Open` does return is an unknown driver name, because the d
 lookup is the only thing it actually performs besides DSN parsing.
 
 **Q: What happens if you forget to call `rows.Close()`?**
-**Short:** The connection that result set is using never returns to the pool, and nothing in the runtime ever reclaims it — not the garbage collector, not a timeout.
+**Short:** The connection stays out of the pool until the query's context is cancelled, or until the process exits when it has none. The garbage collector never reclaims it.
 
 An `*sql.Rows` holds a borrowed connection for as long as it is open. Full iteration to
 exhaustion closes it implicitly, which is why the bug hides: the happy path works. An early
 `break` or an early `return` inside the loop does not, so a validation branch that fires
-rarely bleeds one connection per occurrence. With `MaxOpenConns(25)` and a branch hit once
+rarely bleeds one connection per occurrence. A cancelled query context closes the rows, but a
+query without a context has no such exit. With `MaxOpenConns(25)`, no context, and a branch hit once
 in 400 rows at 180 requests per second, the pool is empty in about 90 seconds and every
 query in the process then blocks until its context deadline. The diagnostic signature is
 `db.Stats().InUse` pinned at the maximum while the database reports almost no active
@@ -1319,8 +1324,8 @@ func (r *Repo) ItemsForOrder(orderID int64) ([]Item, error) {
 **Incident one — the leak.** `ErrCorruptRow` fired for about 1 in 400 rows after a bad
 partner import. Each occurrence permanently removed one connection. Because
 `MaxOpenConns` was unlimited, the pool did not run dry — it grew. Within 11 minutes the
-service held 2,900 connections against `max_connections = 500`; Postgres began refusing new
-ones, and the **payment ledger**, sharing the instance, could not connect either. Two
+pods asked for 2,900 connections against `max_connections = 500`; Postgres refused every one
+above its limit, and the **payment ledger**, sharing the instance, could not connect either. Two
 services down, 35 minutes to recover because restarted pods immediately re-established
 connections.
 
@@ -1445,8 +1450,8 @@ func ExportPoolStats(ctx context.Context, db *sql.DB, m *Metrics) {
 
 The alert that names the failure directly: `InUse == MaxOpenConns` sustained for 60 seconds
 **while** the database reports fewer than 2 active queries from this service. That
-conjunction has exactly one cause — leaked `Rows` — and it is the pair of signals nobody
-had.
+conjunction means leaked `Rows` or a transaction left open between queries, and it is the pair of
+signals nobody had.
 
 **Static analysis added to CI**, because the two defects that caused both incidents are
 mechanically detectable:
@@ -1459,15 +1464,15 @@ golangci-lint: enable sqlclosecheck, rowserrcheck, gosec (G201, G202)
 
 | Metric | Before | After |
 |--------|--------|-------|
-| Peak connections against Postgres | 2,900 (of 500 allowed) | 360 at 60 pods |
-| Leaked connections per hour | ~160 | 0 |
+| Peak connections that the pods asked for | 2,900 (500 allowed) | 360 at 60 pods |
+| Leaked connections per hour and pod | ~1,000 | 0 |
 | Requests/second before pool saturation | 180 | 1,400 measured, no saturation |
 | p99 on `GET /orders/{id}` | 3,004 ms (deadline) | 24 ms |
 | Blast radius of an items-table bug | Every endpoint, plus the payment ledger | The one endpoint |
 | Mean time to identify the cause | 20 minutes of looking at the database | The `InUse` alert fires in 60 seconds |
 
-**The transferable lesson.** Four of the six fixes are configuration and one is a `defer`.
-None required a library, a rewrite, or a new dependency — they required knowing that
+**The transferable lesson.** The six fixes are pool options, a ping, a placeholder, a `defer`, a
+non-nil slice and an error check. None required a library, a rewrite, or a new dependency — they required knowing that
 `*sql.DB` is a pool. The reason the incident took 20 minutes to diagnose is that all the
 instrumentation pointed at the database, and the database was healthy: the queue was inside
 the Go process, in a data structure the standard library exposes through exactly one method

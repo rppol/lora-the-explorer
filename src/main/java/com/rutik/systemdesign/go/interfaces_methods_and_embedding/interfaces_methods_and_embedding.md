@@ -51,8 +51,8 @@ instead of a pointer. And the typed-nil trap turns a correct-looking `if err != 
 a wrong branch that reports success as failure.
 
 **Key insight**: satisfaction is checked at the **assignment site**, not the declaration
-site. That is why adding a method to a type can never break a distant package, why deleting
-one breaks it at compile time in exactly the places that used it, and why the smallest
+site. That is why a type that gains a method still satisfies every interface it did before,
+why deleting one breaks the build in exactly the places that used it, and why the smallest
 useful Go interface — one method — is also the most reusable. A one-method interface is
 Go's lambda.
 
@@ -141,14 +141,14 @@ now has to check which. `go vet`'s absence of a warning here is not endorsement.
 | Non-empty interface | `interface{ Read(...) }` | `iface` — `(*itab, data)` | the common case |
 | Empty interface | `any` | `eface` — `(*_type, data)` | `any` is an alias for `interface{}`, added in `[1.18]`; identical type, better prose |
 | Type-set / constraint | `interface{ ~int \| ~string }` | none | usable only as a generic constraint, never as a variable type |
-| `comparable` | built-in constraint | none | satisfied by types whose `==` cannot panic |
+| `comparable` | built-in constraint | none | implemented by types whose `==` cannot panic; ordinary interfaces such as `any` satisfy it too (§6.8) |
 
 ### 4.4 Embedding forms
 
 | Form | Written as | Effect |
 |------|-----------|--------|
 | Struct embedded by value | `type S struct{ Base }` | `Base`'s value-receiver methods promoted to `S`; both receiver kinds promoted to `*S` |
-| Struct embedded by pointer | `type S struct{ *Base }` | all `Base` methods promoted to both `S` and `*S`; nil `*Base` panics on call |
+| Struct embedded by pointer | `type S struct{ *Base }` | all `Base` methods promoted to both `S` and `*S`; with a nil `*Base`, a promoted method that reads `Base` panics |
 | Interface embedded in an interface | `type RW interface{ Reader; Writer }` | union of method sets — the composition algebra |
 | Interface embedded in a struct | `type S struct{ io.Writer }` | `S` satisfies `io.Writer` by delegation; a nil field panics only when the method is called |
 
@@ -547,9 +547,9 @@ func ifaceSum(ss []Shape) float64 {
 
 Three costs, in order of importance:
 
-1. **Lost inlining.** The direct loop compiles to two multiplies and an add with no call.
-   The interface loop cannot: the callee is unknown at compile time, so the body is never
-   inlined and every downstream optimization (bounds-check elimination, constant folding,
+1. **Lost inlining.** The direct loop compiles to one multiply and one add per element, with
+   no call. The interface loop cannot: the callee is unknown at compile time, so without a
+   profile (item 2) the body is not inlined and every downstream optimization (bounds-check elimination, constant folding,
    keeping the value in a register) is blocked at the call boundary. On a hot arithmetic
    loop this is usually a larger effect than the call itself.
 2. **The indirect call.** A load from `itab.Fun[i]` followed by an indirect `CALL`, on the
@@ -584,10 +584,10 @@ _ = a == b // panic: runtime error: comparing uncomparable type []int
 ```
 
 The compiler cannot catch this: the static type is `any`, which *is* comparable. The
-generic constraint `comparable` is stricter — a type argument must be **strictly
-comparable**, meaning `==` on it can never panic. Since `[1.20]` an ordinary interface type
-*satisfies* `comparable` as a type argument even though it does not *implement* it, which
-is why `map[any]struct{}` compiles: the language accepts the risk at that boundary and
+generic constraint `comparable` is stricter — only a **strictly comparable** type, one whose
+`==` can never panic, *implements* it. Since `[1.20]` an ordinary interface type still
+*satisfies* `comparable` as a type argument, which is why `Set[any]` compiles for a
+`type Set[T comparable] map[T]struct{}`: the language accepts the risk at that boundary and
 panics at runtime if you insert a slice.
 
 ---
@@ -824,7 +824,7 @@ confirmed with `go build -gcflags=-m` printing `escapes to heap`.
 
 | Tool | What it does for interfaces and methods |
 |------|----------------------------------------|
-| `go vet` | `copylocks` catches a lock copied by a value receiver; runs automatically under `go test` |
+| `go vet` | `copylocks` catches a lock copied by a value receiver; `go test` leaves it out, so run `go vet ./...` |
 | `gopls` | "Go to implementations" and "go to interface" — the answer to implicit satisfaction's discoverability cost |
 | `golangci-lint` | Aggregates `ireturn` (flags returning an interface), `interfacebloat` (default limit: 10 methods), `nilnil`, `errcheck` |
 | `go build -gcflags=-m` | Prints escape-analysis decisions, including which interface conversions box to the heap |
@@ -972,7 +972,7 @@ type being matched, at the boundary where it maps them to status codes.
 
 An interface call compiles to a load of `itab.Fun[i]` followed by an indirect `CALL`. The
 indirect call itself is cheap once the branch predictor sees a monomorphic site — on the
-order of a nanosecond — but the real cost is the optimization barrier: the body is never
+order of a nanosecond — but the real cost is the optimization barrier: the body is not
 inlined, so bounds-check elimination, constant folding and register allocation all stop at
 the call. On a tight arithmetic loop that is usually a bigger effect than the call
 overhead. Profile-guided optimization `[1.21]` can devirtualize a call site whose profile
@@ -1010,9 +1010,9 @@ equality. If that type has no equality — `[]int`, `map[string]int`, `func()` �
 panics with `comparing uncomparable type []int`. The compiler cannot catch it because the
 static type is `any`, which is comparable. Different dynamic types compare false without
 ever touching the data, so the panic requires a matching pair. The generic constraint
-`comparable` is stricter: a type argument must be strictly comparable, though since
+`comparable` is stricter: only strictly comparable types implement it, though since
 `[1.20]` an ordinary interface type *satisfies* it as a type argument, which is exactly
-what makes `map[any]struct{}` legal and exactly why it can still panic on insert.
+what makes a generic `Set[any]` legal and exactly why it can still panic on insert.
 
 **Q: What does "accept interfaces, return structs" mean and when does it not apply?**
 **Short:** Take the narrowest capability a function actually uses as a parameter, but hand back a concrete type so callers keep every option.
@@ -1061,15 +1061,15 @@ modes implicit satisfaction allows: an ambiguous promoted method disappearing af
 dependency upgrade, and a receiver kind being "tidied" in review.
 
 **Q: What changes when you embed a struct by pointer instead of by value?**
-**Short:** All the embedded type's methods are promoted regardless of receiver kind, and a nil embedded pointer panics on the first promoted call.
+**Short:** All the embedded type's methods are promoted regardless of receiver kind, and a nil embedded pointer panics once a promoted method reads it.
 
 `type S struct{ *Base }` promotes both value-receiver and pointer-receiver methods onto
 both `S` and `*S`, because the field is already a pointer and no address needs taking.
 Embedding by value promotes only value-receiver methods onto `S` itself; `*S` still gets
 both. The pointer form also means two `S` values can share one `Base`, which is either the
 point or a surprise depending on intent. And like an embedded interface, the zero value is
-nil, so a struct literal that forgets the field compiles and panics later — construct
-through a function.
+nil, so a struct literal that forgets the field compiles and panics later, on the first
+promoted method that reads `Base` — construct through a function.
 
 **Q: Is `any` different from `interface{}`?**
 **Short:** No — it is an alias introduced in Go 1.18, so the two names denote the identical type.
@@ -1136,7 +1136,7 @@ during a migration, both at once. Steady-state load is 180,000 samples/second on
 pod with `GOMEMLIMIT=1500MiB`. The team's first version came from a Java background and
 shows every mistake this module covers.
 
-**The first design (all four problems).**
+**The first design (all three problems).**
 
 ```go
 // package sink — the PRODUCER declaring a fat interface. Problem 1.
@@ -1290,8 +1290,8 @@ func newInstrumented(w sampleWriter, name string) (*instrumented, error) {
 }
 ```
 
-**Compile-time guards added at the same time**, each of which would have caught one of the
-three incidents before it shipped:
+**Compile-time guards added at the same time.** The `flusher` line would have caught the
+concrete `*FlushError` return before it shipped:
 
 ```go
 var (

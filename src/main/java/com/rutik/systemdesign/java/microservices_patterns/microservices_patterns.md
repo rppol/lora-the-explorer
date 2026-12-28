@@ -355,9 +355,10 @@ public class IdempotencyGuard {
                     "INSERT INTO idempotency (key, status) VALUES (?, 'IN_PROGRESS')")) {
                 ins.setString(1, key);
                 ins.executeUpdate();
-            } catch (SQLException dup) {              // key already exists
+            } catch (SQLException e) {
                 cx.rollback();
-                return fetchStoredResult(cx, key);   // replay prior result
+                if (!"23505".equals(e.getSQLState())) throw e;  // 23505 = unique violation
+                return fetchStoredResult(cx, key);   // key already exists: replay prior result
             }
             String result = op.get();                // first time: do the real work
             try (PreparedStatement upd = cx.prepareStatement(
@@ -805,7 +806,7 @@ List<SagaOrchestrator.Step> steps = List.of(
     new SagaOrchestrator.Step("createShipment",
         () -> shipping.create(orderId, address),
         () -> shipping.cancel(orderId)));
-orchestrator.execute(steps);
+orchestrator.execute(steps);   // CheckoutOrchestrator: the loop of §6.2 plus a saga-log write after each step
 ```
 
 2. **Idempotency.** Payment's `charge` is guarded by `IdempotencyGuard` keyed on
@@ -843,8 +844,8 @@ try (Connection cx = ds.getConnection()) {
   `orderId`).
 - Black-Friday cascade: a Payment p99 spike of 8s no longer affected Inventory —
   Inventory latency stayed flat because the bulkheads isolated the pools; Payment
-  calls were rejected fast and retried via the saga rather than blocking shared
-  threads.
+  calls were rejected fast, and the saga released the reserved stock, rather than
+  blocking shared threads.
 - Debuggability: the persisted saga log gave on-call a single timeline per order,
   cutting mean-time-to-diagnose for stuck checkouts from ~30 min to a few minutes.
 

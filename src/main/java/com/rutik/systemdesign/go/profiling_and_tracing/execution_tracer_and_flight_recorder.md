@@ -55,7 +55,8 @@ answers it exhaustively.
                     + runnable-but-not-run   <- only the tracer sees this
                     + blocked on sync        <- block/mutex profile sees a sampled version
                     + blocked in syscall     <- only the tracer, or eBPF below the runtime
-                    + GC assist and pause     <- only the tracer, attributed to your goroutine
+                    + GC assist and pause     <- per goroutine only in the tracer; pprof counts
+                                                 the CPU part of an assist, never the wait
 ```
 
 **Key insight:** the tracer's cost is proportional to how many events your program generates,
@@ -198,9 +199,8 @@ active at a time, and `WriteTo` is safe to call concurrently with recording.
   wall clock ->  0ms                                                        43ms
                  |---------------------------------------------------------|
 
-  pprof sample   .        .        .        .        .        .        .   <- 100 Hz
-  coverage       ^        ^                                            ^
-                 only 3 samples land here, all inside the 2.4 ms of real work
+  pprof tick     .             .             .             .             .   <- 100 Hz
+  coverage       one tick every 10 ms, so at most one can land in the 2.4 ms of real work
 
   trace timeline
     RUNNABLE     [########## 24.0 ms ##########]                              <- P starvation
@@ -209,11 +209,11 @@ active at a time, and `WriteTo` is safe to call concurrently with recording.
     GC ASSIST                                                          [## 4.1]
     BLOCKED                                                                [#] 1.4 ms
 
-    on-CPU    2.4 ms   ( 5.6% of latency )   <- the only term pprof can see
-    off-CPU  40.7 ms   (94.4% of latency )   <- the answer, invisible to pprof
+    handler code   2.4 ms   ( 5.6% of latency )   <- what pprof shows for the handler
+    the rest      40.7 ms   (94.4% of latency )   <- the answer: queue, disk, lock, GC
 
   A CPU profile of this service reports "buildResponse is 41% of CPU" and is
-  perfectly correct. It is also useless: 94% of the latency was never on a CPU.
+  perfectly correct. It is also useless: 94% of the latency was not handler code running.
 ```
 
 ### 5.2 A goroutine's state machine, which is what the trace records
@@ -383,7 +383,8 @@ Goroutines:
 
 That single row is the whole answer to the diagram in §5.1: 24 ms of **scheduler wait** means
 the goroutine was runnable and could not get a processor, and 11.2 ms of **blocking syscall**
-means a file or DNS call. Execution — the only column a CPU profile can see — is 2.4 ms of 43.
+means a file or DNS call. Execution — the handler's own code, which a CPU profile shows — is
+2.4 ms of 43.
 
 The columns map directly to the state machine in §5.2, and each one implies a different fix:
 
@@ -792,15 +793,15 @@ thread, so a goroutine that is parked contributes nothing to it. The tracer inst
 runtime itself and emits an ordered record for goroutine create, block, unblock, start and
 stop, syscall entry and exit, processor start and stop, and every GC phase transition. That
 means it captures the terms of the latency sum a profiler is structurally blind to: time
-spent runnable but unscheduled, time blocked on a channel, time inside a syscall, time paying
-a GC mark assist. It also attributes all of it **per goroutine** rather than aggregating by
+spent runnable but unscheduled, time blocked on a channel, time stuck in a syscall, time
+waiting in a GC mark assist. It also attributes all of it **per goroutine** rather than aggregating by
 function, which is why it can answer "why was this specific request slow" and a profile can
 only answer "what is this service generally busy doing".
 
 **Q: A request took 43 ms but the CPU profile shows the handler using 2 ms. Where do you look?**
 **Short:** Take a trace and read the goroutine analysis table, which splits that 43 ms into execution, scheduler wait, sync block, syscall and GC columns.
 
-The gap means 41 of the 43 ms were spent off-CPU, and each possible reason has its own column
+The gap means 41 of the 43 ms were not the handler's own code running, and each possible reason has its own column
 in one table. Scheduler wait means the goroutine was runnable and no processor was free —
 suspect `GOMAXPROCS`, a container CPU limit, or simply more runnable goroutines than
 processors. Blocking syscall means file I/O, DNS through the C resolver, or a cgo call.
@@ -1114,10 +1115,10 @@ with completely unbounded concurrency.
 
 ```go
 // BROKEN: one goroutine per request, each doing a blocking file read from an
-// NFS mount. Every blocking syscall detaches its P and forces the runtime to
-// create a fresh OS thread, so 340 concurrent requests meant 340 threads and
-// 340 simultaneous reads against a mount that served roughly 40 in parallel
-// before its queue latency went superlinear. The reads did not fail, they just
+// NFS mount. A blocked read holds its OS thread, and the runtime moves the P to
+// another thread, a new one when none is idle, so 340 concurrent requests meant
+// 340 stuck threads and 340 simultaneous reads against a mount that served roughly
+// 40 in parallel before its queue latency went superlinear. The reads did not fail, they just
 // each took 600 ms instead of 15 ms -- which is invisible to every tool except
 // a trace, because nothing was on CPU and nothing errored.
 func thumbHandler() http.Handler {

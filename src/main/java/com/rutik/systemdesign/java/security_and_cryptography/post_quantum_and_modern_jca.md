@@ -35,9 +35,9 @@ This is also a useful way to explain in one sentence *why* the public and privat
 ## 3. Core Principles
 
 - **Crypto-agility is the actual deliverable, not the algorithm.** Nobody in 2026 can be certain ML-KEM will be the last word on PQ key exchange — NIST is still running an on-ramp for alternate signature schemes, and history (MD5, SHA-1, RC4, 3DES) says every "final" primitive eventually gets a successor. What you are building is not "an ML-KEM integration," it's *the ability to swap the negotiated algorithm without touching call sites, storage schemas, or deploy pipelines*.
-- **Never hardcode an algorithm string in a place only a deploy can reach.** `Cipher.getInstance("ECDH")` buried three layers deep in business logic is a hardcode with a redeploy tax; the same string read from config or negotiated by TLS is agile. This module's broken→fix pair in §6 is built around exactly this distinction.
+- **Never hardcode an algorithm string in a place only a deploy can reach.** `KeyAgreement.getInstance("ECDH")` buried three layers deep in business logic is a hardcode with a redeploy tax; the same string read from config or negotiated by TLS is agile. This module's broken→fix pair in §6 is built around exactly this distinction.
 - **Negotiate, don't dictate.** TLS 1.3's named-group negotiation is the model: client offers a preference-ordered list, server picks the strongest mutual choice, and the application code above the handshake never sees an algorithm name at all. JEP 527 rides this mechanism for free — that is precisely why it needs zero application-code changes.
-- **Prefer hybrid over pure-PQ while PQ implementations are young.** A hybrid key exchange (e.g., X25519 + ML-KEM-768) is only broken if *both* the classical and the post-quantum component are broken. That protects you from an implementation bug in a four-year-old NIST standard the same way it protects you from a future quantum computer — belt and suspenders, at the modest cost of extra bytes.
+- **Prefer hybrid over pure-PQ while PQ implementations are young.** A hybrid key exchange (e.g., X25519 + ML-KEM-768) is only broken if *both* the classical and the post-quantum component are broken. That protects you from an implementation bug or a flaw in a young NIST standard (August 2024) the same way it protects you from a future quantum computer — belt and suspenders, at the modest cost of extra bytes.
 - **Size assumptions are a hidden hardcode.** A `byte[32]` shared-secret buffer, a `VARCHAR(256)` certificate column, or an assumption that a `ClientHello` fits one TCP segment are all just as brittle as a hardcoded algorithm string — they simply fail later and more confusingly, when a size-appropriate value doesn't fit.
 - **Signature migration and key-exchange migration are different projects with different clocks**, per §1's asymmetry. Don't let a KEM rollout schedule dictate a code-signing rollout schedule, or vice versa.
 - **Track what's shipped vs targeted with the same discipline you'd track a library's actual installed version** — JEP status is not settled by "I read about it," it's settled by which JDK is on the classpath. §4 is this discipline applied to the whole PQ surface.
@@ -174,7 +174,7 @@ flowchart LR
     frozen1(["Hardcoded<br/>'ECDH' string"]):::frozen -.skipped by.-> pick
 ```
 
-The frozen purple node is the anti-pattern: a hardcoded algorithm string sitting outside the request path entirely, unreachable by configuration or negotiation. Every other node in the diagram takes its algorithm identity from the teal "Config / negotiation" box — swap what that box returns, and ML-KEM-768 becomes ML-KEM-1024, or ECDH becomes ML-KEM, with no other node changing shape.
+The frozen purple node is the anti-pattern: a hardcoded algorithm string sitting outside the request path entirely, unreachable by configuration or negotiation. Every other node in the diagram takes its algorithm identity from the teal "Config / negotiation" box — swap what that box returns, and ML-KEM-768 becomes ML-KEM-1024, or DHKEM becomes ML-KEM, with no other node changing shape.
 
 ### 5.4 Prioritizing what migrates first, by data lifetime and exposure
 
@@ -195,7 +195,7 @@ quadrantChart
     "Code-signing root key": [0.98, 0.15]
 ```
 
-This is §1's data-lifetime argument and §9's when-to-use guidance plotted directly: the long-retention customer records from §14's case study land in the top-right "migrate first" quadrant, while the ephemeral session traffic from §9's ECDHE guidance sits safely in the bottom-left. The code-signing root is placed far right (its signatures must remain unforgeable for decades) but low on current exposure (§1's signature-vs-key-exchange asymmetry — a signature isn't compromised by being recorded today), which is why it earns "plan, not urgent" rather than "migrate first" despite its long lifetime.
+This is §1's data-lifetime argument and §9's when-to-use guidance plotted directly: the long-retention customer records from §14's case study land in the top-right "migrate first" quadrant, while the ephemeral session traffic from §9's ECDHE guidance sits safely in the bottom-left. The code-signing root is placed far right (its signatures must remain unforgeable for decades) but low on current exposure (§1's signature-vs-key-exchange asymmetry — a signature isn't compromised by being recorded today), which is why it lands in "migrate soon" rather than "migrate first" despite its long lifetime.
 
 ---
 
@@ -326,17 +326,17 @@ public class SessionKeyExchange {
 // FIXED: algorithm is negotiated/configured, KEM used through its uniform API, and
 // storage sized (and typed) for whatever the negotiated algorithm actually produces.
 public class SessionKeyExchange {
-    private final String kemAlgorithm; // e.g. injected from config: "ML-KEM-768" or "ECDH-hybrid-equivalent"
+    private final String kemAlgorithm; // e.g. injected from config: "ML-KEM-768" or "DHKEM" (classical)
 
     public SessionKeyExchange(String kemAlgorithm) {
         this.kemAlgorithm = kemAlgorithm;
     }
 
-    public byte[] encapsulateSharedSecret(PublicKey peerPublicKey) throws Exception {
+    // key() is the shared secret for the KDF (§6.3); encapsulation() goes to the peer and has
+    // no fixed length, so store it length-prefixed or as VARBINARY(MAX).
+    public KEM.Encapsulated encapsulateSharedSecret(PublicKey peerPublicKey) throws Exception {
         KEM kem = KEM.getInstance(kemAlgorithm);
-        KEM.Encapsulator enc = kem.newEncapsulator(peerPublicKey);
-        KEM.Encapsulated result = enc.encapsulate();
-        return result.encapsulation();  // variable-length; caller stores length-prefixed or VARBINARY(MAX)
+        return kem.newEncapsulator(peerPublicKey).encapsulate();
     }
 }
 // -- schema --
@@ -345,7 +345,7 @@ public class SessionKeyExchange {
 //                                      ciphertext, or a future algorithm's sizes, both just fit
 ```
 
-The fix is not "use ML-KEM" — it's removing every place a byte count or an algorithm name was assumed fixed. A team that ships the fixed version today and swaps `"ECDH"` for `"ML-KEM-768"` next year discovers the `BINARY(32)` and `VARBINARY(256)` columns on a Friday afternoon.
+The fix is not "use ML-KEM" — it's removing every place a byte count or an algorithm name was assumed fixed. A team that ships the broken version today and swaps `"ECDH"` for `"ML-KEM-768"` next year discovers the `BINARY(32)` and `VARBINARY(256)` columns on a Friday afternoon.
 
 ### 6.6 Feature-detecting a JEP that may not be on this JDK yet
 
@@ -364,14 +364,14 @@ public final class KemAvailability {
         }
     }
 
-    /** Fall back to classical ECDH when the PQ algorithm isn't available on this runtime. */
+    /** Fall back to a classical KEM ("DHKEM") when the PQ algorithm isn't available on this runtime. */
     public static String selectKexAlgorithm(String preferred, String classicalFallback) {
         return supportsMlKem(preferred) ? preferred : classicalFallback;
     }
 }
 ```
 
-This is the same crypto-agility principle from §3 applied at the JDK-version boundary instead of the algorithm-choice boundary: a service that probes for `ML-KEM-768` and falls back to `ECDH` runs correctly on JDK 21 through JDK 25+ without a build-time branch, and picks up the stronger option automatically the day its runtime is upgraded — no redeploy of application logic required, only the base image.
+This is the same crypto-agility principle from §3 applied at the JDK-version boundary instead of the algorithm-choice boundary: a service that probes for `ML-KEM-768` and falls back to `DHKEM` runs correctly on JDK 21 through JDK 25+ without a build-time branch, and picks up the stronger option automatically the day its runtime is upgraded — no redeploy of application logic required, only the base image.
 
 ### 6.7 Building a client `SSLContext` that prefers hybrid groups without hardcoding a JDK assumption
 
@@ -386,13 +386,10 @@ import java.util.List;
 
 public final class PqAwareTlsClient {
 
-    /** Builds the named-group preference list, including PQ groups only where the JDK supports them. */
+    /** The named-group preference list, PQ groups first. A JDK that lacks a group ignores its name. */
     private static String[] preferredNamedGroups() {
         List<String> groups = new ArrayList<>();
-        // These group names resolve only on JDK 27+ (JEP 527). Listing
-        // them on an older JDK is the §6.6 feature-detection habit applied here too,
-        // verify against this specific JDK/provider's documented handling of an
-        // unrecognized named-group name before relying on it in a hot path.
+        // SunJSSE skips unknown names while at least one known group is in the list.
         groups.add("X25519MLKEM768");
         groups.add("SecP256r1MLKEM768");
         groups.add("x25519");
@@ -467,7 +464,7 @@ For classical envelope encryption this replaces the hand-wired `KeyAgreement` + 
 | **CPU cost** | Fast | **Often faster than ECDH/ECDSA** for the core operation | PQ's cost is bytes, not cycles — a common misconception is that PQ is slow; it mostly isn't |
 | **Handshake bytes** | ClientHello fits comfortably in one TCP segment | Hybrid key share can push a `ClientHello` past a single segment | Extra round-trip risk on some paths; see MTU note below |
 | **Middlebox compatibility** | Universally accepted | Some older TLS-inspecting middleboxes drop or mishandle an oversized/fragmented `ClientHello` | Real-world rollouts have hit silent connection failures behind corporate proxies |
-| **Certificate chain size** | Small | Each ML-DSA-signed cert adds ~2-4 KB versus ECDSA | Affects handshake latency on high-latency/low-bandwidth links (mobile, satellite) |
+| **Certificate chain size** | Small | Each ML-DSA-65 cert adds ~5 KB versus ECDSA | Affects handshake latency on high-latency/low-bandwidth links (mobile, satellite) |
 | **Standardization maturity** | Decades of cryptanalysis | Standardized 2024 (FIPS 203/204/205); comparatively young | Motivates hybrid-not-pure-PQ per §3 until the newer math has more scrutiny |
 | **Quantum resistance** | None — broken by Shor's algorithm on a sufficiently large quantum computer | Believed resistant — no known quantum shortcut for general lattice problems | The entire reason this module exists |
 | **Migration cost, if crypto-agility was already in place** | — | Config change + JDK/library version bump | This is the payoff §3 is arguing for — the entire point of the agility refactor in §6.5 and §14 is to make this row true |
@@ -495,7 +492,7 @@ Between those two ends sits the largest population of real services: session-sco
 
 **Do the agility refactor even where no PQ deployment is planned yet.** The refactor in §6.5 — no hardcoded algorithm strings, no fixed-size storage — is worth doing on its own merits even for a service with no near-term PQ plan, because the same discipline also pays off for any future *classical* algorithm change (an EC curve deprecation, a hash function rotation) and costs nothing extra to do now versus later, other than the redeploy it's specifically designed to avoid needing twice.
 
-**Weigh certificate chain growth before defaulting every leaf and intermediate to ML-DSA.** §8's ~2-4 KB-per-certificate estimate compounds across a chain — a 3-certificate chain signed end-to-end with ML-DSA-65 can add well over 10 KB versus an all-ECDSA chain, which matters more on constrained or high-latency links (mobile, IoT, satellite) than on a typical data-center-to-data-center hop; a mixed chain (ML-DSA at the root, classical at the leaf, or vice versa) is a legitimate interim design while the cost is being evaluated, not a compromise to be embarrassed about.
+**Weigh certificate chain growth before defaulting every leaf and intermediate to ML-DSA.** §8's ~5 KB-per-certificate estimate compounds across a chain — a 3-certificate chain signed end-to-end with ML-DSA-65 adds about 15 KB versus an all-ECDSA chain, which matters more on constrained or high-latency links (mobile, IoT, satellite) than on a typical data-center-to-data-center hop; a mixed chain (ML-DSA at the root, classical at the leaf, or vice versa) is a legitimate interim design while the cost is being evaluated, not a compromise to be embarrassed about.
 
 **Distinguish "no JDK support exists" from "not urgent yet."** SLH-DSA's missing JEP (§4.1, §12) is a tooling gap, not a signal about priority — a team with a genuine SLH-DSA requirement (e.g. a specific compliance mandate for hash-based signatures) should reach for BouncyCastle today rather than waiting on a JDK feature that isn't on the roadmap, while a team with no such mandate has no reason to chase it at all.
 
@@ -600,7 +597,7 @@ A common misconception is that "post-quantum" implies "computationally expensive
 
 **Q: Why is hybrid key exchange (classical + PQ) preferred over pure-PQ today?**
 **Short:** Hybrid mode is only broken if both the classical and the post-quantum component are broken.
-A hybrid handshake combines a classical secret (X25519) and a PQ secret (ML-KEM) into one input to the key schedule, so an attacker needs to break *both* to recover anything — a future quantum break of X25519 alone, or an as-yet-undiscovered flaw in the four-year-old ML-KEM standard alone, is insufficient on its own. Pure-PQ removes that safety net in exchange for saving a modest number of bytes, which is the wrong trade while PQ implementations are still accumulating real-world scrutiny. Hybrid is the practical default until the newer math has the decades of cryptanalysis classical algorithms have.
+A hybrid handshake combines a classical secret (X25519) and a PQ secret (ML-KEM) into one input to the key schedule, so an attacker needs to break *both* to recover anything — a future quantum break of X25519 alone, or an as-yet-undiscovered flaw in the young ML-KEM standard (August 2024) alone, is insufficient on its own. Pure-PQ removes that safety net in exchange for saving a modest number of bytes, which is the wrong trade while PQ implementations are still accumulating real-world scrutiny. Hybrid is the practical default until the newer math has the decades of cryptanalysis classical algorithms have.
 
 **Q: Does SLH-DSA (FIPS 205) have JDK support?**
 **Short:** No — there is no JDK JEP for SLH-DSA, and none is currently planned.
@@ -702,7 +699,7 @@ Laying the phases out this way for leadership makes the actual dependency on JEP
 
 **Phase 1 — inventory (2 weeks).** Grep the entire codebase for hardcoded algorithm strings (`"ECDH"`, `"RSA"`, `"ECDSA"`, explicit cipher-suite lists) across all 40 services; the audit turns up 11 services with a hardcoded `KeyAgreement.getInstance("ECDH")` and 4 with a fixed 32-byte shared-secret buffer identical to the broken example in §6.5. Separately, catalog every data store holding customer records under the 7-year retention mandate — this identifies the systems where §1's confidentiality-lifetime argument applies most urgently, and where migration priority should land first regardless of overall rollout order. The same pass greps `pom.xml`/`build.gradle` files across all 40 services for a pinned JDK toolchain version, since Phase 3's upgrade needs to know which services are already close to JDK 25 and which are still several majors behind.
 
-A secondary finding from this inventory: 6 of the 40 services still target JDK 11 or JDK 17 explicitly in their build files, meaning the JDK-upgrade phase for those 6 is really two upgrades (to an LTS with the PQ JEPs, then eventually to the first LTS that carries JEP 527) rather than one; this gets folded into Phase 3's timeline rather than surfacing as a surprise mid-migration.
+A secondary finding from this inventory: 6 of the 40 services run on JDK 17 but still pin Java 11 as the language level in their build files, meaning the JDK-upgrade phase for those 6 is really two steps (move the code to 17, then to an LTS with the PQ JEPs) rather than one; this gets folded into Phase 3's timeline rather than surfacing as a surprise mid-migration.
 
 **Phase 2 — crypto-agility refactor (6 weeks), no PQ yet.** Before touching any PQ code, the 11 hardcoded-algorithm services are refactored to read the KEX algorithm from configuration and the 4 fixed-buffer services move to length-prefixed or dynamically-sized storage, exactly per §6.5's fix. Each of the 11 gets the §6.6 feature-detection helper wired in as well, so the eventual PQ cutover in Phase 4/5 is a configuration flip rather than a code change. This phase alone, done with zero PQ dependency, is what makes every later phase a config change instead of a rewrite — and it is the single highest-leverage phase in the whole plan, since it's the one that turns every future NIST or JDK change into a non-event.
 

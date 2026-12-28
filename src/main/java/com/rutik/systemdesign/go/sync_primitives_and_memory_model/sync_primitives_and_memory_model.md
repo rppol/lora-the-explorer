@@ -632,9 +632,9 @@ func (r *Registry) Inc(name string) {
 }
 ```
 
-`go vet` reports `Inc passes lock by value: Registry contains sync.Mutex`. It runs by
-default under `go test`, which means this bug is caught by *any* test in the package — the
-team had none for that file. **Impact: 0.3% of every counter, for eight months.**
+`go vet` reports `Inc passes lock by value: Registry contains sync.Mutex`. The small vet
+subset inside `go test` does not include `copylocks`, so the tests stayed green, and the
+team ran no `go vet` step in CI. **Impact: 0.3% of every counter, for eight months.**
 
 ### 10.2 The `RWMutex` that made a service slower
 
@@ -714,7 +714,7 @@ reschedule it. **A loud failure that restarts is better than a quiet one that se
 | Tool | What it is for |
 |------|---------------|
 | `go build -race` / `go test -race` | ThreadSanitizer-based dynamic race detection. Run the full test suite under it in CI, not just on a developer laptop |
-| `go vet` (`copylocks`) | Catches a `sync` type copied by assignment, by value receiver, or into a closure. Runs by default under `go test` |
+| `go vet` (`copylocks`) | Catches a `sync` type copied by assignment, by value receiver, or into a closure. Runs under `go vet ./...`, not in the subset that `go test` runs |
 | `go vet` (`atomictypes`) `[1.27]` | Flags loose `sync/atomic` function calls; `go fix` rewrites them to typed values |
 | `go vet` (`loopclosure`, `lostcancel`) | The two adjacent concurrency analysers you want on in the same CI step |
 | `golangci-lint` | Aggregates the above plus `govet`, `staticcheck` SA-series concurrency checks, and `errcheck` |
@@ -751,8 +751,8 @@ The copy duplicates the `state` word, so two goroutines can hold "the" lock simu
 each holding its own. Nothing panics and nothing logs; you just lose updates. The three
 ways it happens are a value receiver on a method, passing the struct to a function by value,
 and capturing it by value in a closure or a range variable. `go vet`'s `copylocks` analyser
-catches all three by looking for the `noCopy` marker every `sync` type embeds, and it runs
-by default as part of `go test`. The rule that follows is mechanical: any type containing a
+catches all three by looking for a `Lock` and `Unlock` method on the copied type or one of its
+fields. `go test` leaves `copylocks` out of its vet subset, so run `go vet ./...` in CI. The rule that follows is mechanical: any type containing a
 `sync` field gets pointer receivers on every method, without exception, so the question
 never has to be asked per method.
 
@@ -1078,14 +1078,14 @@ Three faults, in order of impact:
 
 ```go
 // FIX 1: shard the lock. 256 shards over 12,000 tenants means a
-// tenant contends with roughly 47 others rather than all of them.
+// tenant contends with roughly 46 others rather than all of them.
 const shards = 256
 
 type Limiter struct {
     shard [shards]struct {
         mu      sync.Mutex
         buckets map[string]*bucket
-        _       [40]byte // pad the struct out past a 64-byte cache line
+        _       [48]byte // 8 + 8 + 48: one shard fills one 64-byte cache line
     }
 }
 
@@ -1112,8 +1112,8 @@ func (l *Limiter) Allow(tenant string) bool {
                   // function is called 40,000 times a second on every core
 
     if !allowed {
-        throttled.Add(1) // FIX 3: an atomic.Uint64, aggregated by a background
-                         // goroutine into the labelled Prometheus counter
+        b.throttled.Add(1) // FIX 3: an atomic.Uint64 in the tenant's own bucket, which a
+                           // background goroutine adds to the labelled Prometheus counter
     }
     return allowed
 }
@@ -1125,12 +1125,12 @@ func (l *Limiter) Allow(tenant string) bool {
   ~960 ns to ~55 ns. That alone dropped the observed wait below the 1 ms starvation
   threshold, so the lock stopped flipping modes — and that mode change is where most of the
   tail lived.
-- Sharding cut contention by a further factor of about 47. The 40-byte pad matters: without
-  it, two shards' mutexes share a 64-byte cache line and the cores contending on shard 3
+- Sharding put about 47 tenants behind each lock instead of 12,000. The 48-byte pad matters:
+  without it, two shards' mutexes share a 64-byte cache line and the cores contending on shard 3
   invalidate shard 4's line for free. The padding was worth 11% throughput on its own.
-- Replacing the labelled counter with an `atomic.Uint64` per shard, drained every second by
-  one background goroutine, kept per-tenant throttle metrics without paying for the label
-  lookup on the hot path.
+- Replacing the labelled counter with an `atomic.Uint64` in each tenant's bucket, drained every
+  second by one background goroutine, kept per-tenant throttle metrics without paying for the
+  label lookup on the hot path.
 
 **Result:** p50 fell from 1.2 ms to 180 µs, p99.9 from 41 ms to 300 µs, and CPU dropped from
 45% to 31% because the scheduler stopped parking and waking goroutines tens of thousands of

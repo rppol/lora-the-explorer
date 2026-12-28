@@ -126,7 +126,7 @@ flowchart TD
     NET --> SINK3
 ```
 
-SLF4J is a single, fixed API — only the binding-resolution step (§6) determines which concrete engine actually runs, and that engine's appenders determine the final sink. Nodes are intentionally left uncolored: the reader auto-tints an uncolored flowchart, but mixing in even one authored color renders the whole diagram flat gray.
+SLF4J is a single, fixed API — only the binding-resolution step (§6) determines which concrete engine actually runs, and that engine's appenders determine the final sink.
 
 ### Facade vs. Implementation — Classpath Binding
 
@@ -568,8 +568,9 @@ logger.error("Rejected request from: {}", userAgent);
 **Mitigation and fixes** (fastest to most complete):
 
 ```
-Immediate, no redeploy:  -Dlog4j2.formatMsgNoLookups=true          (only works on >= 2.10.0)
-Immediate, no redeploy:  remove org/apache/logging/log4j/core/lookup/JndiLookup.class from the jar
+Immediate, no redeploy:  -Dlog4j2.formatMsgNoLookups=true          (>= 2.10.0, partial: Logger.printf and
+                         Thread Context lookups in the layout still reach JNDI)
+Immediate, no redeploy:  remove org/apache/logging/log4j/core/lookup/JndiLookup.class from the jar (closes them)
 Proper fix:              upgrade to the current 2.x release (the cluster was closed in 2.17.1)
 ```
 
@@ -685,7 +686,7 @@ Constructing any `Throwable` invokes `fillInStackTrace()`, which walks and captu
 
 ### War Story: Log4Shell Incident Response
 
-A mid-size SaaS company's security team received the public Log4Shell disclosure on a Friday afternoon (December 10, 2021). Their first scan found `log4j-core` on the classpath of 40+ services — some direct, most **transitive**, pulled in by frameworks and internal libraries nobody remembered added them. The immediate action, applied within hours across the fleet, was the zero-redeploy mitigation: setting `-Dlog4j2.formatMsgNoLookups=true` as a JVM flag via the deployment platform's environment-variable override, buying time without waiting for a build pipeline. Over the following week, every service was rebuilt against a Log4j2 release past the whole CVE cluster, and — critically — the team added a permanent CI gate (an OWASP Dependency-Check / Snyk scan failing the build on any known-CVE dependency, direct or transitive) so the NEXT ecosystem-wide CVE would be caught by automation, not by a Friday-afternoon fire drill. **Fix, generalized**: patch to the fixed version, not just the mitigation flag (2.15.0's fix was later found incomplete — CVE-2021-45046); treat "what's in my transitive dependency tree" as a continuously monitored question, not a one-time audit.
+A mid-size SaaS company's security team received the public Log4Shell disclosure on a Friday afternoon (December 10, 2021). Their first scan found `log4j-core` on the classpath of 40+ services — some direct, most **transitive**, pulled in by frameworks and internal libraries nobody remembered added them. The immediate action, applied within hours across the fleet, was the zero-redeploy mitigation: setting `-Dlog4j2.formatMsgNoLookups=true` as a JVM flag via the deployment platform's environment-variable override, which closes only a part of the attack paths but needs no build pipeline. Over the following week, every service was rebuilt against a Log4j2 release past the whole CVE cluster, and — critically — the team added a permanent CI gate (an OWASP Dependency-Check / Snyk scan failing the build on any known-CVE dependency, direct or transitive) so the NEXT ecosystem-wide CVE would be caught by automation, not by a Friday-afternoon fire drill. **Fix, generalized**: patch to the fixed version, not just the mitigation flag (it leaves `Logger.printf` and Thread Context lookups open, and 2.15.0's fix was later found incomplete — CVE-2021-45046); treat "what's in my transitive dependency tree" as a continuously monitored question, not a one-time audit.
 
 ### Other Pitfalls
 
@@ -886,7 +887,7 @@ Choose the direct OTLP appender (`opentelemetry-logback-appender-1.0` / `opentel
 
 ### Designing the Logging Pipeline for a Payments Reconciliation Service
 
-**Scenario.** PayFlow, a fictional mid-size payments company, runs a customer-facing Payment API (Spring Boot, ~500 RPS peak) and a nightly batch **Reconciliation Service** that re-verifies 2M transactions against a card-network settlement file using a fixed 16-thread pool. Every log line must carry a `requestId` (API) or `reconciliationBatchId` (batch) so Kibana can reconstruct one transaction's full story across services. Constraints: async logging must add well under 1ms overhead to the request thread; retention is 30 days hot in Elasticsearch, 1 year cold in object storage; and — a hard PCI-DSS requirement — no full card number or CVV may ever reach a log line.
+**Scenario.** PayFlow, a fictional mid-size payments company, runs a customer-facing Payment API (Spring Boot, ~500 RPS peak) and a nightly batch **Reconciliation Service** that re-verifies 2M transactions against a card-network settlement file using a fixed 16-thread pool. Every log line must carry a `requestId` (API) or `reconciliationBatchId` (batch) so Kibana can reconstruct one transaction's full story across services. Constraints: async logging must add well under 1ms overhead to the request thread as long as the queue has room (with `neverBlock=false` from §6, a full queue blocks that thread); retention is 30 days hot in Elasticsearch, 1 year cold in object storage; and — a hard PCI-DSS requirement — no full card number or CVV may ever reach a log line.
 
 ```mermaid
 flowchart LR

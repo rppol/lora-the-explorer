@@ -113,7 +113,7 @@ quantifier still backtracks (forward instead of backward). Only possessive and
 atomic actually cut the exponential search tree.
 
 ```java
-// Greedy: <.+>  on "<a><b>"  -> matches the whole "<a><b>" then backtracks to "<a>"
+// Greedy: <.+>  on "<a><b>"  -> ".+" runs to the end, gives back one char, matches "<a><b>"
 // Lazy:   <.+?> on "<a><b>"  -> matches "<a>" directly (minimal), still can backtrack
 // Possessive: <.++> on "<a><b>" -> grabs "<a><b>", cannot give back the ">", FAILS
 ```
@@ -170,7 +170,7 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    S(["try each split of aaaa\ninput aaaaX, regex ^(a+)+$"]) --> W1["(aaaa)"]
+    S(["try each split of aaaa, 5 of 8 shown\ninput aaaaX, regex ^(a+)+$"]) --> W1["(aaaa)"]
     S --> W2["(aaa)(a)"]
     S --> W3["(aa)(aa)"]
     S --> W4["(aa)(a)(a)"]
@@ -575,9 +575,10 @@ moves the safe cap by only three or four characters, because you are trading a
 linear factor against an exponent. The commonly written `> 256` cap reduces the
 worst case by a factor no human cares about: it is still `2^255` attempts.
 
-So the cap is a genuine fix only for **polynomial** blowups — a quadratic
-`(\w+\s?)*`-style pattern at n = 256 is 256^2 = 65,536 steps, which really is
-free. Against a truly exponential shape a length cap buys nothing, and the term
+So the cap is a genuine fix only for **polynomial** blowups. A top-level
+`^(\w+\s?)*$`, which HotSpot's memo keeps quadratic, needs about 256^2 = 65,536
+steps at n = 256, which really is free. The same loop inside a quantified group
+loses the memo and is exponential. Against a truly exponential shape a length cap buys nothing, and the term
 that has to change is the *pattern*: make the inner quantifier possessive or
 de-nest it, which is items 2 and 3 in this list rather than item 1.
 2. **Prefer possessive/atomic** wherever the sub-expression should match greedily
@@ -624,7 +625,7 @@ matcher = pattern.matcher(new InterruptibleCharSequence(userInput));
 | Lookahead / lookbehind | Supported | **Not** supported |
 | Possessive / atomic groups | Supported | N/A (no backtracking to prevent) |
 | ReDoS exposure | Yes — the whole point of this file | None |
-| Capture-group semantics | Leftmost-greedy, familiar | Leftmost-longest (RE2 semantics differ) |
+| Capture-group semantics | Leftmost-first, as in Perl | Leftmost-first too; leftmost-longest only with the `LONGEST_MATCH` flag |
 | Memory | Small compiled graph | Can build a large DFA for big alternations |
 | Use when | Trusted patterns needing rich features | Untrusted patterns / DoS-sensitive paths |
 

@@ -275,7 +275,8 @@ String query(MemorySegment sql) throws Exception {
 
 **Diagnosis:** the `jdk.VirtualThreadPinned` JFR event is enabled by default with a 20 ms
 threshold, and carries the blocking operation, the pinning reason, and the carrier thread —
-see §6.8. The old `-Djdk.tracePinnedThreads` system property was removed in Java 24; setting
+see §6.8. It does not see the time that a call spends blocked in C, as in the example above;
+the scheduler MXBean of §6.8 shows that case. The old `-Djdk.tracePinnedThreads` system property was removed in Java 24; setting
 it on the command line has no effect.
 
 **What this actually says.** "A pinned virtual thread stops being lightweight and becomes a platform thread again — so your concurrency ceiling silently drops from 'as many as memory allows' to 'exactly the number of carrier threads,' which is your core count."
@@ -316,8 +317,9 @@ as an error.
 throughput pinned to `carriers / blocking_time` regardless of load. The measured 76 req/s
 lands within 5% of that prediction, and the 8.0x gap against the unpinned run is exactly the
 carrier count — the number the ceiling collapsed to. Raising
-`-Djdk.virtualThreadScheduler.maxPoolSize` treats the symptom: 50 carriers would give
-500 req/s, but each of those 50 carriers is again a real 1 MB OS thread.
+`-Djdk.virtualThreadScheduler.parallelism` treats the symptom: 50 carriers would give
+500 req/s, but each of those 50 carriers is again a real 1 MB OS thread. A higher
+`maxPoolSize` alone adds no carrier for a call that blocks in C.
 
 ### 6.3 StructuredTaskScope — Fan-out with Automatic Cancellation
 
@@ -378,11 +380,10 @@ String fetchWithRace(String path) throws InterruptedException, ExecutionExceptio
 ### 6.5 ScopedValue — Safe Context Propagation
 
 ```java
-// BROKEN with ThreadLocal in virtual-thread environments:
-// pooled thread carries stale transaction context from previous request
+// BROKEN: a ThreadLocal belongs to one thread and does not follow the work
 static final ThreadLocal<Transaction> TX_CONTEXT = new ThreadLocal<>();
 TX_CONTEXT.set(tx);                     // set in request thread
-executor.submit(() -> dao.save(obj));   // virtual thread from pool — may carry old TX
+executor.submit(() -> dao.save(obj));   // new virtual thread: TX_CONTEXT.get() is null
 
 // FIX: ScopedValue — immutable, scope-bound, auto-inherited
 static final ScopedValue<Transaction> TX = ScopedValue.newInstance();
@@ -686,7 +687,7 @@ A virtual thread is a JVM-managed thread stored as a heap object (continuation) 
 
 **Q2: What is carrier thread pinning, how do you detect it, and how do you fix it?**
 **Short:** Carrier thread pinning happens when a virtual thread cannot unmount because a blocking native frame sits on its stack.
-Pinning occurs when a virtual thread cannot unmount from its carrier platform thread because a native frame is on its stack. The cause today is native code: a JNI method, or a Foreign Function & Memory downcall or upcall, that blocks — plus the narrow cases of blocking during class loading or class initialization. When all carriers are pinned, no other virtual thread can run and throughput collapses to `carriers / blocking_time`. Detect it with the `jdk.VirtualThreadPinned` JFR event, enabled by default at a 20 ms threshold, which reports the blocking operation, the pinning reason, and the carrier thread; corroborate with `VirtualThreadSchedulerMXBean.getQueuedVirtualThreadCount()`. Fix it by moving the native blocking call onto a small, explicitly sized platform-thread executor and having the virtual thread park on the resulting `Future`. Note what is no longer a cause: `synchronized` and `Object.wait()` stopped pinning in Java 24 under JEP 491.
+Pinning occurs when a virtual thread cannot unmount from its carrier platform thread because a native frame is on its stack. The cause today is native code: a JNI method, or a Foreign Function & Memory downcall or upcall, that blocks — plus the narrow cases of blocking during class loading or class initialization. When all carriers are pinned, no other virtual thread can run and throughput collapses to `carriers / blocking_time`. Detect it with the `jdk.VirtualThreadPinned` JFR event, enabled by default at a 20 ms threshold, which reports the blocking operation, the pinning reason, and the carrier thread. A call that blocks in C and never re-enters Java gives no event, so also watch `VirtualThreadSchedulerMXBean.getQueuedVirtualThreadCount()`. Fix it by moving the native blocking call onto a small, explicitly sized platform-thread executor and having the virtual thread park on the resulting `Future`. Note what is no longer a cause: `synchronized` and `Object.wait()` stopped pinning in Java 24 under JEP 491.
 
 **Q3: Should you pool virtual threads? Why or why not?**
 **Short:** Virtual threads should never be pooled since they are cheap to create and pooling just reintroduces an artificial concurrency ceiling.
@@ -730,7 +731,7 @@ Virtual thread stacks live in the garbage-collected heap as stack chunk objects 
 
 **Q13: Describe a production incident caused by virtual thread pinning and how to resolve it.**
 **Short:** A JNI vendor client pinned every carrier thread, flatlining throughput until the native calls moved to a dedicated executor.
-The recognisable shape is a service whose throughput flatlines at exactly `carriers / call_duration` after switching to virtual threads. In this illustrative composite, a service moves to virtual-thread-per-request and latency climbs from 50 ms to 4 seconds under 100 concurrent requests on an 8-vCPU box. The culprit is a vendor client whose transport is a JNI shim: every call blocks in native code, so all 8 carriers are pinned, roughly 12.5 waves of requests queue behind them, and throughput sits near 80 requests per second regardless of load. Detection: a JFR recording shows `jdk.VirtualThreadPinned` events with `pinnedReason` naming a native frame, and `VirtualThreadSchedulerMXBean` reports `mountedVirtualThreadCount` pegged at `parallelism` with a growing queue. Resolution: route the native calls through a dedicated, explicitly sized platform-thread executor so the virtual threads park on a `Future` instead of holding carriers. Raising `-Djdk.virtualThreadScheduler.maxPoolSize` restores throughput arithmetically but only by turning carriers back into ordinary 1 MB OS threads, so treat it as a stopgap. Lesson: before migrating, audit every I/O-touching dependency for native transports — that, not `synchronized`, is what still pins on a modern JDK.
+The recognisable shape is a service whose throughput flatlines at exactly `carriers / call_duration` after switching to virtual threads. In this illustrative composite, a service moves to virtual-thread-per-request and latency climbs from 100 ms to about 1.25 seconds under 100 concurrent requests on an 8-vCPU box. The culprit is a vendor client whose transport is a JNI shim: every call blocks for 100 ms in native code, so all 8 carriers are pinned, roughly 12.5 waves of requests queue behind them, and throughput sits near 80 requests per second regardless of load. Detection: `VirtualThreadSchedulerMXBean` reports `mountedVirtualThreadCount` pegged at `parallelism` with a growing queue, while the JFR recording has no `jdk.VirtualThreadPinned` event, because the calls block in C and never re-enter Java (§6.8). A thread dump shows the carriers inside the native method. Resolution: route the native calls through a dedicated, explicitly sized platform-thread executor so the virtual threads park on a `Future` instead of holding carriers. Raising `-Djdk.virtualThreadScheduler.parallelism` restores throughput arithmetically but only by turning carriers back into ordinary 1 MB OS threads, so treat it as a stopgap. Lesson: before migrating, audit every I/O-touching dependency for native transports — that, not `synchronized`, is what still pins on a modern JDK.
 
 **Q14: What is `Thread.ofVirtual().unstarted()` used for?**
 **Short:** Thread.ofVirtual().unstarted() creates a virtual thread without starting it, for pre-configuring it before passing it to a Thread-typed API.
@@ -775,7 +776,7 @@ Use a `Semaphore` sized to the limit, and keep one virtual thread per task. Rest
 3. **Use `StructuredTaskScope` for fan-out** rather than `CompletableFuture.allOf()` — structured cancellation and leak-prevention are free.
 4. **Prefer `ScopedValue` over `ThreadLocal`** for request-scoped context in services running on virtual threads.
 5. **Do not pool virtual threads** — `newVirtualThreadPerTaskExecutor()` creates exactly one per task; pooling is an anti-pattern.
-6. **Audit dependencies before migrating**: run the service under load with a default JFR recording, check `jdk.VirtualThreadPinned`, and confirm the JDBC driver, Redis client, and HTTP client are pure Java rather than JNI-backed.
+6. **Audit dependencies before migrating**: run the service under load with a default JFR recording, check `jdk.VirtualThreadPinned` and the scheduler MXBean (§6.8), and confirm the JDBC driver, Redis client, and HTTP client are pure Java rather than JNI-backed.
 7. **Bound concurrency with a `Semaphore`**, never with a fixed thread pool. A connection pool needs one in front of it only when a burst outlasts `connectionTimeout`.
 8. **Keep carrier pool size at default** (= CPU count); increase only if profiling confirms carrier thread starvation, not pinning.
 9. **Name virtual threads** for production observability: `Thread.ofVirtual().name("req-handler-", 0).start(task)` — thread names appear in stack traces and APM tools.
@@ -890,7 +891,7 @@ The 60 waves are the whole story of the platform-pool failure: 4.2 s of p99 is q
 network time. On the reactive-vs-virtual comparison, the 30 ms gap is 6.25% of the 480 ms
 baseline — dwarfed by the 97.3% cut in code, which is the trade the team actually made.
 
-**Lesson:** Virtual threads close the performance gap with reactive for I/O-bound workloads while recovering readable, debuggable code. The 30 ms latency difference (6.25%) was acceptable; the 97% reduction in code complexity was not.
+**Lesson:** Virtual threads close the performance gap with reactive for I/O-bound workloads while recovering readable, debuggable code. The 30 ms latency difference (6.25%) was an acceptable price for 97% less code.
 
 **See also:**
 - [Concurrency](../concurrency/concurrency.md) — `ReentrantLock`, `CompletableFuture`, thread pool fundamentals

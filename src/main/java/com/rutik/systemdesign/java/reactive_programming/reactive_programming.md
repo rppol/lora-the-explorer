@@ -123,6 +123,12 @@ sequenceDiagram
     Note over Sub,Source: Assembly time (lazy) — nothing runs yet
 
     Sub->>Filter: subscribe()
+    Filter->>Map: subscribe()
+    Map->>Source: subscribe()
+    Source->>Map: onSubscribe(s)
+    Map->>Filter: onSubscribe(s)
+    Filter->>Sub: onSubscribe(s)
+    Sub->>Filter: request(n)
     Filter->>Map: request(n)
     Map->>Source: request(n)
     Note right of Source: demand flows UP
@@ -133,8 +139,8 @@ sequenceDiagram
     Note left of Sub: data flows DOWN
 ```
 
-Nothing executes until `subscribe()` injects demand: `request(n)` propagates UP
-through filter -> map -> source, while elements propagate DOWN through
+Nothing executes until `subscribe()` walks up to the source and `onSubscribe` comes back.
+Then `request(n)` propagates UP through filter -> map -> source, while elements propagate DOWN through
 map -> filter -> subscriber.
 
 ### subscribeOn vs publishOn — where the thread switch happens
@@ -250,7 +256,7 @@ Mono<String> err       = Mono.error(new IllegalStateException());
 // Flux — 0..N elements
 Flux<Integer> range    = Flux.range(1, 5);
 Flux<String>  iterable = Flux.fromIterable(List.of("a", "b"));
-Flux<Long>    interval = Flux.interval(Duration.ofSeconds(1)); // hot-ish, infinite
+Flux<Long>    interval = Flux.interval(Duration.ofSeconds(1)); // cold: each subscriber gets its own timer from 0
 
 // COMMON BUG: Mono.just() captures the value EAGERLY at assembly time
 Mono<Long> bug = Mono.just(System.currentTimeMillis());  // time fixed when line runs
@@ -267,8 +273,8 @@ cold.subscribe(a -> {});   // prints compute 1,2,3
 cold.subscribe(b -> {});   // prints compute 1,2,3 AGAIN — work repeated
 
 // HOT: share() turns a cold Flux into one that multicasts a single execution
-Flux<Integer> hot = cold.share();        // ConnectableFlux auto-connecting on first subscriber
-// Late subscribers miss already-emitted items.
+Flux<Integer> hot = cold.share();        // a Flux, same as cold.publish().refCount()
+// A subscriber that joins while it runs misses the items already emitted.
 
 // HOT with replay: cache(n) replays the last n items to late subscribers
 Flux<Integer> cached = cold.cache(2);    // new subscribers get last 2 emitted values
@@ -341,10 +347,7 @@ handler
 ### 6.7 Backpressure In Action
 
 ```java
-Flux.range(1, 1_000_000)
-    .onBackpressureBuffer(1024,                           // bounded queue
-        dropped -> log.warn("dropped {}", dropped),       // overflow callback
-        BufferOverflowStrategy.DROP_LATEST)
+Flux.range(1, 1_000_000)                                  // obeys request(n), needs no buffer
     .publishOn(Schedulers.parallel(), 64)                 // prefetch = 64 (request batch size)
     .subscribe(new BaseSubscriber<>() {
         @Override protected void hookOnSubscribe(Subscription s) { request(64); }
@@ -353,6 +356,15 @@ Flux.range(1, 1_000_000)
             request(1);                                    // pull-style: ask for one more
         }
     });
+
+// A source that ignores demand (market feed, sensor) needs an overflow policy first.
+// onBackpressureBuffer asks its source for everything and passes on only what is requested.
+priceFeed
+    .onBackpressureBuffer(1024,                           // bounded queue
+        dropped -> log.warn("dropped {}", dropped),       // overflow callback
+        BufferOverflowStrategy.DROP_LATEST)
+    .publishOn(Schedulers.parallel(), 64)
+    .subscribe(this::slowProcess);
 ```
 
 **What the formula is telling you.** "Outstanding demand is a running balance: every `request(n)` credits it, every `onNext` debits it by one, and the producer is legally frozen the instant that balance hits zero."
@@ -367,7 +379,7 @@ up so the producer never stalls waiting for a top-up mid-flight.
 | Replenish threshold | 75% of prefetch; consuming that many triggers the next `request` |
 | Outstanding demand | Credited minus delivered; the producer's hard emit ceiling |
 | `request(1)` in `hookOnNext` | Pure pull mode — one credit issued per element processed |
-| `onBackpressureBuffer(1024, ...)` | The overflow queue that catches what demand could not gate |
+| `onBackpressureBuffer(1024, ...)` | The overflow queue for a source that ignores demand, such as `priceFeed` |
 
 **Walk one example.** The `publishOn(Schedulers.parallel(), 64)` prefetch, then the pull-mode subscriber.
 
@@ -391,14 +403,14 @@ up so the producer never stalls waiting for a top-up mid-flight.
     balance stays pinned at                              = 64
     -> a strict 64-element sliding window, tightest possible backpressure
 
-  the safety net behind all of it
+  the safety net for a source that ignores demand (second chain)
     onBackpressureBuffer(1024) at ~100 B/element        = 102,400 B = 100 KB max
     beyond 1024 queued: DROP_LATEST fires, callback logs the discarded element
 ```
 
 The tradeoff is entirely visible in those two round-trip counts: prefetch 64 costs 20,833
 demand signals but caps in-flight memory at 64 elements; prefetch 256 costs 5,208 signals
-and holds 4x the memory. Bounding the buffer at 1024 with an explicit `DROP_LATEST` is what
+and holds 4x the memory. For the feed, bounding the buffer at 1024 with an explicit `DROP_LATEST` is what
 converts an unbounded-growth OOM into a logged, measurable data-loss event you can alert on.
 
 ---
@@ -632,26 +644,25 @@ latest-value-wins buffer per client; reactive gives it as one operator.
 
 **Broken first attempt:**
 ```java
-// BROKEN: unbounded buffer + flatMap fan-out -> memory blows up under slow clients
+// BROKEN: no overflow policy, and the exchange client queues ticks without a bound
 Flux<PriceTick> feed = exchangeFeed.share();           // hot source, ~50k ticks/sec
 public Flux<PriceTick> stream(String instrument) {
     return feed.filter(t -> t.instrument().equals(instrument));
-    // Slow mobile client can't keep up -> Netty buffers ticks per connection
-    // -> heap grows -> OutOfMemoryError under market volatility spikes.
+    // share() asks the source only for what the slowest client can take -> ticks pile up
+    // in the exchange client's queue -> heap grows -> OutOfMemoryError in volatility spikes.
 }
 ```
 
 **Fixed design:**
 ```java
 Flux<PriceTick> feed = exchangeFeed
-    .publish().refCount(1)                              // hot, single upstream subscription
-    .onBackpressureLatest();                            // global: keep only newest if congested
+    .publish().refCount(1);                             // hot, single upstream subscription
 
 public Flux<PriceTick> stream(String instrument) {
     return feed
         .filter(t -> t.instrument().equals(instrument))
-        .onBackpressureLatest()                         // per-client: slow client sees latest only
-        .sample(Duration.ofMillis(250));                // coalesce: at most 4 updates/sec/client
+        .sample(Duration.ofMillis(250))                 // coalesce: at most 4 updates/sec/client
+        .onBackpressureLatest();                        // last, per client: a slow client sees latest only
 }
 
 // Netty event loop = 2 x CPU threads serves all 80,000 SSE connections; no thread blocks.
@@ -665,9 +676,9 @@ private Mono<EnrichedTick> enrich(PriceTick t) {
 
 **Measured outcomes (80,000 SSE clients, 50,000 ticks/sec source, 16-core node):**
 - Naive unbounded buffer: OOM-killed within 4 minutes during a volatility spike.
-- `onBackpressureLatest` + `sample(250ms)`: stable at ~6 GB heap, p99 client update lag 280 ms.
+- `sample(250ms)` + `onBackpressureLatest`: stable at ~6 GB heap, p99 client update lag 280 ms.
 - Threads: 32 Netty event-loop threads + a bounded-elastic pool for enrichment — vs ~80,000 platform threads (~80 GB) for a naive thread-per-client design.
-- CPU: 55% at peak; sampling cut outbound message volume by 92% versus forwarding every tick.
+- CPU: 55% at peak; sampling cut outbound message volume by 60% versus forwarding every tick.
 
 **Put simply.** "The thread-per-client model does not fail because threads are slow — it fails because each one reserves about a megabyte of stack whether it is working or parked, so 80,000 idle clients cost 80 GB of RAM to do nothing."
 
@@ -698,7 +709,7 @@ problem here, which is what a slow client's backlog costs.
 
   per-client memory actually observed
     6 GB heap / 80,000 clients                = ~79 KB per client
-    -> three orders of magnitude below a 1 MB stack
+    -> about 13x below a 1 MB stack
 
   sampling, from the stated source rates
     ticks per instrument  50,000 / 5,000      = 10 ticks/second
@@ -708,10 +719,8 @@ problem here, which is what a slow client's backlog costs.
 
 The thread arithmetic is the load-bearing part: 32 MB against 80 GB is why the design is
 possible at all, and ~79 KB of heap per client is what actually holds the connection state.
-On the sampling line, the stated rates (50,000 ticks/s over 5,000 instruments) work out to a
-60% cut rather than the 92% quoted above; 92% would require roughly 50 ticks/s per
-instrument, so the two figures are measuring different tick distributions — hot instruments
-carry far more than the flat average, and it is those that `sample` clips hardest.
+On the sampling line, 50,000 ticks/s over 5,000 instruments is 10 ticks/s each, so 4 updates/s
+is a 60% cut; a hot instrument with more ticks is cut more.
 
 **Lesson:** Reactive earned its place here precisely because the problem is push +
 per-subscriber backpressure. The two operators that mattered — `onBackpressureLatest`

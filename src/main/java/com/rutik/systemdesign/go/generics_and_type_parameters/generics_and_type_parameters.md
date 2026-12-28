@@ -19,7 +19,7 @@ engineer has used:
    parameter appears in the return type — never infers, and you must write `Zero[int]()`.
 3. **The compiler neither erases nor fully monomorphizes.** It emits one copy per **GC
    shape** and passes a hidden **dictionary** for everything the shape cannot answer.
-   That is why a `[T any]` call over pointer types can be *slower* than the interface
+   That is why a method call on a type parameter can be *slower* than the interface
    call it replaced — a fact that decides whether generics belong in your hot path.
 
 The payoff is the `slices`, `maps`, `cmp` and `iter` packages: `sort.Slice`'s
@@ -262,20 +262,23 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     subgraph SRC["One source function"]
-        f(["func Max<br/>[T cmp.Ordered]"])
+        f(["func Total<br/>[T Scorer]"])
     end
     subgraph SHAPES["GC shapes emitted"]
-        s1(["shape int64<br/>8 bytes, no pointers"])
-        s2(["shape float64<br/>8 bytes, no pointers"])
-        s3(["shape ptr<br/>8 bytes, 1 pointer"])
+        s1(["shape int64<br/>MyID, AccountID"])
+        s2(["shape float64<br/>Celsius, Fahrenheit"])
+        s3(["shape *uint8<br/>every pointer type"])
     end
     f --> s1
     f --> s2
     f --> s3
-    s3 --> d(["Hidden dictionary<br/>type descriptors,<br/>itabs, sub-dicts"])
+    s1 --> d(["Hidden dictionary<br/>method pointers, types,<br/>itabs, sub-dicts"])
+    s2 --> d
+    s3 --> d
     d --> ind(["Indirect method call<br/>inliner cannot see<br/>through it"])
-    s1 --> fast(["Direct machine compare<br/>inlinable"])
+    s1 --> fast(["Copy, index, operators<br/>native code"])
     s2 --> fast
+    s3 --> fast
 
     class f io
     class s1,s2 train
@@ -285,33 +288,33 @@ flowchart LR
     class fast base
 ```
 
-*Every pointer-shaped type argument — `*User`, `map[string]int`, `chan int`, `[]byte`'s
-header pointer, any single-pointer struct — collapses into the same `ptr` stencil and
-therefore pays the dictionary. Non-pointer scalars get their own stencil and pay
-nothing.*
+*Every pointer type — `*User`, `*Order` — collapses into the same `*uint8` stencil when the
+constraint lists only methods. Every other underlying type gets its own stencil. A method call
+on `T` goes through the dictionary in all of them, and an operator on a scalar pays nothing.*
 
 ### GC-shape grouping, side by side
 
 ```
-  Type argument        GC shape         Stencil     Method call on T
+  Type argument        GC shape         Stencil     <, +, copy, index
   -----------------    -------------    --------    --------------------------
-  int                  int (8B)         own         direct, inlinable
-  int64                int64 (8B)       own         direct, inlinable
-  float64              float64 (8B)     own         direct, inlinable
-  struct{a, b int}     16B, no ptr      own         direct, inlinable
+  int                  int              own         native code
+  int64                int64            own         native code
+  float64, Celsius     float64          SHARED      native code
+  struct{a, b int}     that struct      own         native copy
+  map[string]int       that map         own         runtime map call
+  chan int             that chan        own         runtime chan call
   -----------------    -------------    --------    --------------------------
-  *User            \                                indirect via dictionary
-  *Order            |                               indirect via dictionary
-  map[string]int    >  ptr (8B, 1 ptr)  SHARED      indirect via dictionary
-  chan int          |                               indirect via dictionary
-  func()           /                                indirect via dictionary
+  *User            \
+  *Order            >  *uint8           SHARED      native copy
+  *[]byte          /
 
-  Five distinct type arguments, ONE compiled body. The dictionary is the
-  only thing that tells that body which *User it is looking at.
+  Three distinct pointer types, ONE compiled body. The dictionary is the
+  only thing that tells that body which pointer type it is looking at.
+  A method call on T is indirect via the dictionary in every row.
 ```
 
-*This grouping is the reason a generic function over structs benchmarks like
-hand-written code, while the same function over pointers benchmarks like an interface.*
+*This split is the reason a generic function built on operators benchmarks like
+hand-written code, while one built on method calls benchmarks like an interface.*
 
 ---
 
@@ -381,8 +384,8 @@ The distinction the spec draws is *implements* versus *satisfies*. `any` does no
 **implement** `comparable` — it is not strictly comparable. It does **satisfy** it,
 which is enough to instantiate. The compiler's job was to allow `map[any]bool`-shaped
 generic code; the price is that the failure surfaces as a runtime panic in `==` instead
-of a compile error. `[]int` still fails outright, because slices support no comparison
-at all.
+of a compile error. `[]int` still fails outright, because `==` on a slice is legal only
+against `nil`.
 
 ### Type inference, step by step
 
@@ -393,7 +396,7 @@ then propagates through the constraints themselves.
 ```go
 type Slice[E any] interface{ ~[]E }
 
-func Scale[S Slice[E], E cmp.Ordered](s S, factor E) S {
+func Scale[S Slice[E], E ~int | ~float64](s S, factor E) S { // `*` rules out strings
     out := make(S, len(s))
     for i, v := range s {
         out[i] = v * factor
@@ -559,7 +562,7 @@ the syntax that makes it iterable. Generics are what made a single `iter.Seq` us
 |---|---|---|---|
 | Type safety at call site | full, `T` is the real type | erased to the interface | full |
 | Return type | can return `T` | returns the interface | concrete |
-| Method call cost | indirect via dictionary (pointer shapes) | indirect via itab | direct, inlinable |
+| Method call cost | indirect via dictionary | indirect via itab | direct, inlinable |
 | Operators (`<`, `+`) | yes, with a type-set constraint | no | yes |
 | Binary size | one copy per GC shape | one copy | one copy per function |
 | Compile time | slower — instantiation and dictionary construction | fastest | fast |
@@ -569,9 +572,9 @@ the syntax that makes it iterable. Generics are what made a single `iter.Seq` us
 
 | | Java (erasure) | Go (gcshape + dictionary) | C++ (templates) |
 |---|---|---|---|
-| Copies emitted | exactly 1 | 1 per GC shape (all pointers share one) | 1 per concrete type |
+| Copies emitted | exactly 1 | 1 per GC shape (pointer types share one) | 1 per concrete type |
 | Primitives | boxed — `List<Integer>` allocates a 16-byte `Integer` per element | `int` gets its own stencil, stays in a register | native, zero cost |
-| Runtime type info | none; `List<String>` is `List` — needs a `TypeToken` to recover | full, in the dictionary — `var z T` knows what to zero | full, at compile time |
+| Runtime type info | none; `List<String>` is `List` — needs a `TypeToken` to recover | full, in the dictionary — `new(T)` and `any(v)` read it | full, at compile time |
 | Indirect calls | virtual dispatch, but the JIT devirtualizes after profiling | dictionary indirection the inliner cannot see through | none |
 | Binary/code bloat | none | modest — bounded by the number of shapes | worst; the classic template bloat |
 | Compile time | fast | moderate | worst; the classic slow C++ build |
@@ -579,7 +582,7 @@ the syntax that makes it iterable. Generics are what made a single `iter.Seq` us
 
 The honest summary: Java pays at **runtime** (boxing, dispatch) and recovers some of it
 with a profiling JIT. C++ pays at **build time** (bloat, compile seconds) and pays
-nothing at runtime. Go split the difference and, for pointer-shaped type arguments,
+nothing at runtime. Go split the difference and, for method calls on a type parameter,
 landed closer to Java's cost than to C++'s — with none of Java's JIT to claw it back,
 since Go compiles ahead of time. Profile-guided optimization `[1.21]` can devirtualize
 some dictionary calls, but it is not a general escape.
@@ -652,7 +655,7 @@ comment.
 A metrics aggregator replaced `func Reduce(vals []Metric, f Reducer)` (an interface with
 one method) with `func Reduce[T Reducer](vals []Metric, f T)`, expecting inlining. All
 production `Reducer` implementations were pointer types, so all of them landed in the
-single `ptr` GC shape. The method call inside the loop went from an itab call to a
+single `*uint8` GC shape, whose body cannot know which method to call. The method call inside the loop went from an itab call to a
 dictionary load plus an indirect call, the inliner stopped seeing through it, and p99
 aggregation latency rose from 8 ms to 11 ms — a 37% regression on a change that added
 no logic at all. Reverting the signature restored 8 ms.
@@ -755,7 +758,7 @@ not *implement* it. The spec draws that distinction precisely so generic code ca
 instantiated with `any` and so `map[any]V` keeps working. The price is that the check
 moved: `Index[any](vals, []int{1,2})` compiles and then panics at runtime with
 "comparing uncomparable type []int" when `==` executes. `[]int` itself still fails at
-compile time, because slices support no comparison at all. Practical guidance: constrain
+compile time, because `==` on a slice is legal only against `nil`. Practical guidance: constrain
 by the narrowest thing that works — `~string` over `comparable`, and `comparable` over
 `any`.
 
@@ -773,17 +776,17 @@ generic function used as a **value** that infers from its target function type �
 assignment, an argument, or, new in 1.27, a conversion to a named function type.
 
 **Q: Can a generic function be slower than the interface-based version it replaced?**
-**Short:** Yes — every pointer-shaped type argument shares one stencil and reaches its methods through a dictionary the inliner cannot see through.
+**Short:** Yes — a method call on a type parameter goes through a dictionary that the inliner cannot see through, and it costs an extra load over an itab call.
 
-Yes, and it is a common regression. The compiler emits one body per GC shape, and every
-pointer type — `*User`, `map[k]v`, `chan T`, `func()` — collapses into a single `ptr`
-shape. Method calls on `T` inside that body go through the hidden dictionary: a load,
+Yes, and it is a common regression. The compiler emits one body per GC shape: one per
+underlying type, with all pointer types in a single shape. Types that share a body can have
+different methods, so method calls on `T` inside that body go through the hidden dictionary: a load,
 then an indirect call the inliner cannot penetrate. An interface call goes through an
 itab, which is one indirection and no dictionary load. So replacing a one-method
 interface parameter with `[T Reducer]` typically costs a little rather than saving
-anything. Generics win when they remove boxing or a type assertion — over `int`,
-`float64` or a plain struct, each of which gets its own stencil and compiles to direct
-machine instructions.
+anything. Generics win when they remove boxing or a type assertion and the body uses
+operators, copies or indexing — `<` on an `int` or `float64` compiles to one machine
+instruction.
 
 **Q: When should you deliberately not use generics in Go?**
 **Short:** Skip them when one concrete type exists today, when an interface expresses the requirement more clearly, or when the body branches on the type anyway.
@@ -795,7 +798,7 @@ and lets the caller pass a heterogeneous slice. Third, when the implementation g
 differs per type — a `switch any(v).(type)` inside a generic body means you wanted two
 functions. Fourth, in a measured hot path where the dictionary indirection shows up in a
 profile. The cost is never zero: longer signatures, worse error messages, slower
-compiles, and a real dispatch penalty on pointer shapes.
+compiles, and a real dispatch penalty on each method call.
 
 **Q: What is the difference between a method constraint and a type-set constraint?**
 **Short:** A method constraint lists behaviour the type argument must have; a type-set constraint enumerates which underlying types are allowed so the body may use operators.
@@ -846,27 +849,27 @@ type, which forced one instance per value type — a `Cache[T]` where only `Get`
 interface methods still cannot declare type parameters.
 
 **Q: How does Go's gcshape stenciling differ from Java's erasure and C++ templates?**
-**Short:** Java emits one erased copy and boxes primitives, C++ emits one copy per concrete type, and Go emits one copy per memory layout plus a runtime dictionary.
+**Short:** Java emits one erased copy and boxes primitives, C++ emits one copy per concrete type, and Go emits one copy per underlying type, shared by all pointers, plus a runtime dictionary.
 
 Java erases type parameters to their bound and emits exactly one bytecode body, so
 `List<Integer>` boxes every `int` into a 16-byte heap object and no generic type
 information survives to run time. C++ fully monomorphizes: one machine-code body per
 concrete type, zero indirection at run time, at the cost of the famous template bloat
-and slow builds. Go sits between them — one body per GC shape, where every pointer-sized
-pointer-containing type shares a single shape, plus a hidden dictionary argument
+and slow builds. Go sits between them — one body per GC shape, where every pointer
+type shares a single shape, plus a hidden dictionary argument
 carrying the type descriptors and method tables that shape cannot supply. So `int` is
-never boxed in Go, but a method call on a pointer-typed `T` is an indirect call Go's
+never boxed in Go, but a method call on `T` is an indirect call Go's
 ahead-of-time compiler cannot devirtualize the way a profiling JIT can.
 
 **Q: What is inside the hidden dictionary a generic function receives?**
-**Short:** It holds the runtime type descriptors, method tables and sub-dictionaries the shared stencil needs to act on the actual type argument.
+**Short:** It holds the method pointers, runtime type descriptors, itabs and sub-dictionaries the shared stencil needs to act on the actual type argument.
 
 The dictionary is a static, read-only data structure the compiler builds per
-instantiation and passes as a hidden first argument. It carries the `runtime._type`
-descriptors for each type argument (so `var z T` can zero the right number of bytes and
-the GC can scan correctly), the itabs needed to call methods on `T`, and
+instantiation and passes as a hidden first argument. It carries a code pointer for each
+method the body calls on `T`, the `runtime._type` descriptors that `new(T)`, `make([]T, n)`
+and a map of `T` need, the itabs for converting `T` to an interface, and
 sub-dictionaries for any generic function this one calls with derived type arguments. It
-exists because one stencil serves many concrete types: the code knows the *layout* from
+exists because one stencil serves many concrete types: the code knows the *underlying type* from
 its shape but not the *identity*. That is also the cost — the dictionary load plus the
 indirect call is exactly what the inliner cannot follow.
 
@@ -995,7 +998,7 @@ no common supertype — there is no `Stack[any]` that holds both.
 - **Prefer an interface when the body only calls methods.** It is shorter, no slower,
   and lets callers hold a heterogeneous slice.
 - **Benchmark before you generify a hot path.** Compare with `benchstat` over `b.Loop()`
-  `[1.24]` runs; a pointer-shaped type argument routes method calls through a dictionary.
+  `[1.24]` runs; every method call on a type parameter goes through a dictionary.
 - **Never name a type parameter `T` when a domain word fits.** `[E any]` for elements,
   `[K comparable, V any]` for maps, `[S ~[]E]` for slices — the standard library's own
   vocabulary.
@@ -1103,8 +1106,9 @@ the type errors, and nothing else.
 
 **Measured result.** The typed cache eliminated the assertion class of bug entirely. The
 performance change was neutral to slightly positive — `MerchantID` is a string, which
-gets its own GC shape rather than the shared pointer shape, so `Get` compiled to a
-direct map access with no dictionary involvement. Had the keys been pointers, the same
+gets its own GC shape, and `Get` calls no method on the key or the value, so its body has no
+indirect method call. The map access only loads the map's type descriptor from the dictionary.
+Had `Get` called a method on the key, the same
 change would have been performance-neutral at best; the team benchmarked both before
 committing, which is the habit that makes generics safe to adopt in a hot path.
 
