@@ -219,14 +219,19 @@ Put hover styles inside `@media (hover: hover) and (pointer: fine)`. A user must
 These rules are fixed in all modes:
 
 - The ground is opaque `#000000` (`--rd-bg`). The prose is `#ffffff` (`--rd-text`). Nothing tints them.
-- The prose uses the system font at 14.5px and 1.65. The user can set 12px to 19px, and a serif font.
-- The text column fills the pane by default. The user can set it to 620, 760 or 960px. In full screen the default is 860px.
+- The prose uses the system font at 14.5px and 1.65. The user can set 12px to 19px, and a serif font. Headings, code and tables are in em, so they follow that size.
+- The text column is 42em, about 75 characters, in the middle of the pane. The user can set 36em or 58em.
+- Text, code, tables and diagrams start at one left edge. A wide block grows into the right gutter. Only a diagram that needs more room also uses the left gutter. On a phone, code and tables use the full width.
+- Space is small inside an idea and large before a section. A section heading has no line above or below it.
+- An interview question is a row with a line above it. A tap on the row opens the answer.
+- A "Before you go on" card stands between sections, about every 700 words, with one question of the page. The user can turn the cards off.
+- Full screen shows one quiet line at the bottom: the section and the minutes left in it.
 - Code, tables and diagrams keep their dark colours in light mode.
 - Labels and buttons in the text use the UI font in sentence case. They have no border and no fill.
 - A table has row lines only. A code name in a cell does not split.
 - A code block or table that scrolls sideways shows a light edge until the end.
 - The back-to-top button hides on scroll down, with the bars.
-- A diagram has no box. It starts at the left edge of the text, in the UI font, on the reader ground.
+- A diagram has no box. It is in the UI font, on the reader ground.
 - A node of a flowchart is a picture with a white name under it or at its right side. It has no box. The picture is a scene from `scripts/diagrams/scenes.js`, a Phosphor duotone icon or a product logo, in the colour of the node.
 - The hues are blue `#5fb2f5`, green `#58c987`, orange `#ff9550`, gold `#ffc94d`, purple `#a18cff`, red `#ff6f91` and teal `#54cfc4`. A node without a colour uses `#a9b8d6`.
 - A node without a picture is a small dot. A decision without a picture is a small diamond. A short value, such as `7`, stands inside a circle.

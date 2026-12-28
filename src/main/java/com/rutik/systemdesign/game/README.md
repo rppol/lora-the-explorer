@@ -172,13 +172,18 @@ and `scripts/prerender_diagrams.sh`, then publishes the whole repo root to Pages
   (`SECTION_IDENTITY`, applied as `--sec-accent` on the panel); every page opens with a
   designed masthead (badge, title, ornament rule, "~N min read · M sections") and the
   hue tints the progress bar, TOC, drop-cap, `§ n` heading ornaments, and selection.
-- **Think-first recall** — §12 interview answers collapse behind "Show answer" buttons
+- **Think-first recall** — each §12 interview question is a row that opens its answer
   (active recall while reading); "Reveal all" on the heading, an `Answers` toggle in the
   Aa popover (`sd_reader_recall`), and in-page find auto-reveals answers containing a match.
+- **Before you go on** — about every 700 words, a card between two sections asks the
+  interview question of the page that fits the section best, with its `**Short:**` answer
+  (`addSectionChecks()`, option `sd_reader_checks`). Pages without a §12 have none.
+- **Place** — full screen shows the section and the minutes left in it. A finished page
+  opens at its top, any other page where the reader stopped.
 - **Page end** — module pages end with plain links: the next topic, related topics, the
   last page read, and the previous topic.
 - **Bars** — the top bar has the topic list, the title (opens the contents), find, `Aa` and
-  close. `Aa` holds text size, font, width, answers, summaries, diagram direction and full
+  close. `Aa` holds text size, font, width, answers, questions between sections, summaries, diagram direction and full
   screen. A closed contents list shows as a rail with one tick per section. A pane below
   35rem gets a bottom bar, and both lists open as sheets that save nothing.
 - **Links and keys** — drag to resize, cross-links with Back, copy a heading link, a

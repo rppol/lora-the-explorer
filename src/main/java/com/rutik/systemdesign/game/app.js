@@ -3756,7 +3756,7 @@ const BACKUP_KEYS = [
   "sd_reader_w", "sd_modules_w", "sd_toc_w", "sd_reader_fs", "sd_reader_full",
   "sd_reader_toc", "sd_reader_modules", "sd_reader_scroll", "sd_last_read",
   "sd_reader_font", "sd_reader_measure", "sd_reader_dropcap", "sd_reader_recall",
-  "sd_reader_short",
+  "sd_reader_short", "sd_reader_checks",
   "sd_diagram_dir",
   "sd_last_mastery", "sd_last_export",
   "sd_cm_first_question", "sd_cm_first_combo", "sd_cm_first_results", "sd_cm_first_cards",
@@ -5448,11 +5448,13 @@ function mmWidth({ views, pick, avail, extra, drag, fit }) {
   return fit ? room : Math.max(Math.min(w, Math.ceil(w * MM_FLOOR / t)), drag || room);
 }
 
-// Past the column a diagram first spills into the side gutters, then its box scrolls.
+// Past the column a diagram spills into the right gutter, then the left one, then its box scrolls.
 function mmLayout(n) {
   const s = _mm.get(n), w = mmWidth(s), spill = Math.min(Math.max(0, w - s.avail), s.extra);
   n.firstElementChild.style.cssText = `width: ${w}px; max-width: none; height: auto;`;
-  n.style.marginLeft = n.style.marginRight = spill > 8 ? `${-spill / 2}px` : "";
+  const right = Math.min(spill, s.extra / 2);
+  n.style.marginRight = spill > 8 ? `${-right}px` : "";
+  n.style.marginLeft = spill > 8 ? `${right - spill}px` : "";
   n.classList.toggle("h-scroll", w > s.avail + s.extra);
   n.classList.toggle("fitted", !!s.fit);
   n.querySelector(":scope > .mm-fit").textContent = s.fit ? "Full size" : "Fit to width";
@@ -5721,6 +5723,8 @@ function mdQuote(text) {
   return parts.length > 1 ? parts.map((p) => `<p>${p}</p>`).join("") : parts.join("");
 }
 
+const isTableStart = (lines, i) => /^\s*\|.*\|\s*$/.test(lines[i]) && i + 1 < lines.length &&
+  /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-");
 function mdRender(src) {
   const lines = src.replace(/\r\n/g, "\n").split("\n");
   const out = [];
@@ -5761,8 +5765,7 @@ function mdRender(src) {
       out.push(`<pre><code${cls}>${inner}</code></pre>`);
       qaPending = false; continue;
     }
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length &&
-        /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes("-")) {
+    if (isTableStart(lines, i)) {
       const rows = [line]; i += 2;                 // header + separator consumed
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(lines[i]); i++; }
       // Split on cell separators only: `\|` is the CommonMark escape for a literal pipe
@@ -5813,7 +5816,7 @@ function mdRender(src) {
     const clip = line.match(/^<!-- clip ([\w-]+)( instead)? -->\s*$/);
     if (clip) { out.push(clipFigure(clip[1], clip[2])); i++; continue; }   // an answer can start below it
     const para = [];
-    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,6})\s/.test(lines[i]) &&
+    while (i < lines.length && !(para.length && isTableStart(lines, i)) && !/^\s*$/.test(lines[i]) && !/^(#{1,6})\s/.test(lines[i]) &&
            !/^\s*```/.test(lines[i]) && !/^>\s?/.test(lines[i]) &&
            !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]) && !/^(---+|\*\*\*+)\s*$/.test(lines[i]) &&
            // [SH] A "**Short:**" line is a paragraph of exactly one line (extract.py's
@@ -5956,13 +5959,14 @@ function applyReaderFont(delta = 0) {
   fs = Math.min(19, Math.max(12, fs));
   safeSet("sd_reader_fs", fs);
   document.documentElement.style.setProperty("--rd-fs", fs + "px");
+  return fs;
 }
 
 // Reader typography prefs (serif / measure / drop-cap). Applied to <html> — which
 // survives reader navigations — so they persist without re-applying per page.
 // Colour is never touched (prose stays pure-white, hard invariant); only the
 // typeface, line measure, and a drop-cap on the lead paragraph change.
-const READER_MEASURE = { narrow: "620px", cozy: "760px", wide: "960px" };
+const READER_MEASURE = { narrow: "36em", wide: "58em" };   // medium is the default in ui.css
 function applyReaderTypography() {
   const de = document.documentElement;
   de.classList.toggle("rd-serif", localStorage.getItem("sd_reader_font") === "serif");
@@ -5974,12 +5978,14 @@ function applyReaderTypography() {
 function toggleReaderOptions() {
   const pref = (key, or) => localStorage.getItem(key) || or;
   const hidden = [["1", "Hidden"], ["0", "Shown"]];
+  const width = pref("sd_reader_measure", "cozy");
   const node = togglePanel("readerTypePop", el("#readerType"), "Reading options", `
-    <div class="set-row"><span>Text size</span><div class="set-opts"><button data-fs="-1">Smaller</button><button data-fs="1">Larger</button></div></div>
+    <div class="set-row"><span>Text size <output id="rtpSize">${applyReaderFont()}</output></span><div class="set-opts"><button data-fs="-1">Smaller</button><button data-fs="1">Larger</button></div></div>
     ${settingHTML("sd_reader_font", "Font", [["sans", "Sans"], ["serif", "Serif"]], pref("sd_reader_font", "sans"))}
-    ${settingHTML("sd_reader_measure", "Width", [["narrow", "Narrow"], ["cozy", "Medium"], ["wide", "Wide"], ["default", "Auto"]], pref("sd_reader_measure", "default"))}
+    ${settingHTML("sd_reader_measure", "Width", [["narrow", "Narrow"], ["cozy", "Medium"], ["wide", "Wide"]], width in READER_MEASURE ? width : "cozy")}
     ${settingHTML("sd_reader_dropcap", "Large first letter", [["1", "On"], ["0", "Off"]], pref("sd_reader_dropcap", "1"))}
     ${settingHTML("sd_reader_recall", "Answers", hidden, pref("sd_reader_recall", "1"))}
+    ${settingHTML("sd_reader_checks", "Questions between sections", [["1", "On"], ["0", "Off"]], pref("sd_reader_checks", "1"))}
     ${settingHTML("sd_reader_short", "Summaries", [["0", "Hidden"], ["1", "Shown"]], pref("sd_reader_short", "0"))}
     ${settingHTML("sd_diagram_dir", "Diagrams", [["auto", "Auto"], ["lr", "Across"], ["td", "Down"]], diagramDir())}
     <button class="set-act" id="readerFull">${reader.full ? "Leave full screen" : "Full screen"}</button>
@@ -5989,10 +5995,11 @@ function toggleReaderOptions() {
     safeSet(key, v);
     if (key === "sd_reader_recall") applyRecallPref();
     else if (key === "sd_reader_short") applyShortPref();
+    else if (key === "sd_reader_checks") applyChecksPref();
     else if (key === "sd_diagram_dir") applyDiagramDir();
     else applyReaderTypography();
   });
-  node.querySelectorAll("[data-fs]").forEach((b) => b.addEventListener("click", () => applyReaderFont(+b.dataset.fs)));
+  node.querySelectorAll("[data-fs]").forEach((b) => b.addEventListener("click", () => { node.querySelector("#rtpSize").textContent = applyReaderFont(+b.dataset.fs); }));
   node.querySelector("#readerFull").addEventListener("click", () => { node._close(); setReaderFull(!reader.full); });
   node.querySelector("#rtpReset").addEventListener("click", () => {
     node._close();
@@ -6044,10 +6051,17 @@ function buildToc(tocEl, main) {
   return heads.length;
 }
 
+const wordCount = (s) => (s.match(/\S+/g) || []).length;
+function sectionText(h2) {
+  let text = "";
+  for (let n = h2.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) text += " " + n.textContent;
+  return text;
+}
+
 // The head of a page: subject, title, reading time at 200 words a minute. The h1 is
 // moved in, not cloned, so find and the contents list keep the live node.
 function buildMasthead(main, path) {
-  const words = (main.textContent.trim().match(/\S+/g) || []).length;
+  const words = wordCount(main.textContent);
   const mins = Math.max(1, Math.round(words / 200));
   const secs = main.querySelectorAll("h2[id]").length;
   const label = SECTION_LABELS[(path || "").split("/")[0]];
@@ -6078,7 +6092,10 @@ function wireScrollSpy(main, scrollBox) {
   const posEl = toc ? toc.querySelector(".toc-pos") : null;
   const ticks = toc ? toc.querySelectorAll(".toc-rail i") : [];
   if (!heads.length) { reader._spy = null; return; }
-  let activeId = null, lastPos = "";
+  // The place line of full screen: the section, and the minutes left in it.
+  const [nameEl, leftEl] = el(".reader-place").children;
+  const parts = heads.flatMap((h, i) => h.tagName === "H2" ? [{ i, words: wordCount(sectionText(h)), name: h.firstChild.textContent }] : []);
+  let activeId = null, lastPos = "", lastPlace = "";
   // Heading offsets are cached and refreshed only when the document height
   // changes (Mermaid/images finishing layout, font-size change): reading
   // offsetTop for every heading on every scroll frame forces a full reflow
@@ -6100,6 +6117,13 @@ function wireScrollSpy(main, scrollBox) {
       const a = links.get(cur.id);
       if (a) { a.classList.add("toc-active"); a.scrollIntoView({ block: "nearest" }); }
       activeId = cur.id;
+    }
+    const part = parts[Math.max(1, h2idx) - 1];
+    if (part) {
+      const from = offs[part.i], to = offs[parts[h2idx]?.i] ?? sh;
+      const gone = Math.min(1, Math.max(0, (top - from) / (to - from)));
+      const left = Math.ceil(part.words * (1 - gone) / 200), place = part.name + left;
+      if (place !== lastPlace) { lastPlace = place; nameEl.textContent = part.name; leftEl.textContent = left ? `${left} min left in section` : ""; }
     }
     if (posEl && h2count) {
       const at = Math.max(1, h2idx), pos = `${at} of ${h2count}`;
@@ -6157,7 +6181,7 @@ function readerFindRun(q) {
           const tag = (p.tagName || "").toLowerCase();
           if (tag === "script" || tag === "style" || tag === "svg") return NodeFilter.FILTER_REJECT;
           // skip injected chrome: mermaid SVG, recall/reveal buttons, heading anchors
-          if (p.classList && (p.classList.contains("mermaid") || p.classList.contains("clip") || p.classList.contains("recall-btn") ||
+          if (p.classList && (p.classList.contains("mermaid") || p.classList.contains("clip") || p.classList.contains("rd-check") ||
               p.classList.contains("recall-all") || p.classList.contains("h-anchor"))) return NodeFilter.FILTER_REJECT;
         }
         return node.nodeValue.toLowerCase().includes(needle) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
@@ -6482,10 +6506,9 @@ function wireReaderBody(body) {
 // paragraph), so multi-paragraph answers, lists, and code fences collapse whole.
 function openRecall(r, open = true) {
   r.classList.toggle("open", open);
-  const b = r.querySelector(".recall-btn");
-  if (!b) return;
-  b.setAttribute("aria-expanded", open ? "true" : "false");
-  b.textContent = open ? "Hide answer" : "Show answer";
+  const b = r.previousElementSibling.querySelector(".recall-btn");
+  b.setAttribute("aria-expanded", open);
+  b.title = open ? "Hide answer" : "Show answer";
 }
 function wireRecallPrompts(main) {
   const off = localStorage.getItem("sd_reader_recall") === "0";
@@ -6520,14 +6543,16 @@ function wireRecallPrompts(main) {
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "recall-btn";
     btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-controls", id);
-    btn.textContent = "Show answer";
+    btn.title = btn.ariaLabel = "Show answer";
     const bodyEl = document.createElement("div");
     bodyEl.className = "recall-body"; bodyEl.id = id;
     group.forEach((g) => bodyEl.appendChild(g));
-    wrap.appendChild(btn); wrap.appendChild(bodyEl);
+    wrap.appendChild(bodyEl);
+    q.classList.add("recall-q"); q.appendChild(btn);
     q.after(wrap);
     if (off) openRecall(wrap, true);
-    btn.addEventListener("click", () => openRecall(wrap, !wrap.classList.contains("open")));
+    // The whole row opens it. A drag that selects the question does not.
+    q.addEventListener("click", () => { if (!el("#reader").classList.contains("recall-off") && getSelection().isCollapsed) openRecall(wrap, !wrap.classList.contains("open")); });
   }
   if (!n) return;
   // "Reveal all" pill on the §12 heading. Safe to append here: buildToc has
@@ -6544,9 +6569,46 @@ function wireRecallPrompts(main) {
     const open = !rs.every((r) => r.classList.contains("open"));
     rs.forEach((r) => openRecall(r, open)); sync();
   });
-  main.addEventListener("click", (e) => { if (e.target.closest(".recall-btn")) sync(); });
+  main.addEventListener("click", (e) => { if (e.target.closest(".recall-q")) sync(); });
   h2.appendChild(all);
 }
+// "Before you go on": after about 700 words of sections, the interview question of this page
+// that shares the most rare words with the last section, with its one-line answer.
+const CHECK_WORDS = 700, CHECK_MATCH = 0.8;
+const longWords = (s) => new Set(s.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g));
+function addSectionChecks(main) {
+  const heads = [...main.querySelectorAll(":scope > h2")], end = heads.findIndex((h) => /interview\s+q/i.test(h.textContent));
+  const pool = [...main.querySelectorAll(".recall")].map((r) => ({ q: r.previousElementSibling, a: r.querySelector(".qa-short") })).filter((x) => x.a);
+  const secs = heads.slice(0, Math.max(0, end)).map((h) => {
+    const text = sectionText(h);
+    return { count: wordCount(text), words: longWords(text) };
+  });
+  const seen = {};
+  for (const s of secs) for (const w of s.words) seen[w] = (seen[w] || 0) + 1;
+  let run = 0;
+  secs.forEach((s, i) => {
+    run += s.count;
+    if (run < CHECK_WORDS) return;
+    let best = null, top = CHECK_MATCH;
+    for (const x of pool) {
+      let score = 0;
+      for (const w of longWords(x.q.textContent)) if (s.words.has(w)) score += 1 / seen[w];
+      if (score > top) { top = score; best = x; }
+    }
+    if (!best) return;
+    run = 0;
+    pool.splice(pool.indexOf(best), 1);
+    const card = document.createElement("aside"), q = best.q.cloneNode(true), a = best.a.cloneNode(true);
+    q.querySelector(".recall-btn").remove();
+    a.querySelector("strong")?.remove();              // the "Short:" label
+    card.className = "rd-check";
+    card.innerHTML = `<small>Before you go on</small><p class="rd-check-q">${q.innerHTML.replace("Q: ", "")}</p><button type="button">Show answer</button><p hidden>${a.innerHTML}</p>`;
+    card.querySelector("button").addEventListener("click", (e) => { e.target.nextElementSibling.hidden = false; e.target.remove(); });
+    heads[i + 1].before(card);
+  });
+}
+const applyChecksPref = () => el("#reader").classList.toggle("checks-off", localStorage.getItem("sd_reader_checks") === "0");
+
 // Applies the Aa-popover "Answers" pref live: Shown opens every answer and hides
 // the buttons via #reader.recall-off (no unwrap needed); Hidden re-collapses.
 function applyRecallPref() {
@@ -6802,6 +6864,7 @@ async function openReaderPath(path, title, navCtx, frag) {
       ${nav ? `<button id="readerNextB" ${edge(1)}>${icon("lucide:arrow-right")}Next</button>` : ""}
       <button id="readerFindB">${icon("lucide:text-search")}Find</button>
     </div>
+    <div class="reader-place" aria-hidden="true"><span></span><span></span></div>
     <button class="reader-top" id="readerTop" title="Back to top" aria-label="Back to top">${icon("lucide:arrow-up")}</button>`;
   document.body.classList.add("reader-open");
   _find.matches = []; _find.idx = -1;
@@ -6869,6 +6932,7 @@ async function openReaderPath(path, title, navCtx, frag) {
     buildMasthead(main, path);                     // badge + title + rule + "~N min read"
     wireReaderBody(main);
     wireRecallPrompts(main);                       // think-first: collapse §12 answers
+    addSectionChecks(main); applyChecksPref();
     applyShortPref(path);                          // [SH] hide authored MCQ summaries unless opted in
     wireDiagramsAndCopy(main);                     // copy buttons + ASCII-diagram zoom
     wireTables(main);                              // wrap wide tables in a horizontal-scroll box
@@ -6882,7 +6946,11 @@ async function openReaderPath(path, title, navCtx, frag) {
     reader._closed = false;                        // reset per-page end-of-read latch
     // Restore scroll: an explicit #frag wins; else resume the saved offset; else top.
     if (frag) { b.scrollTop = 0; const t = main.querySelector("#" + CSS.escape(frag)); if (t) t.scrollIntoView({ block: "start" }); }
-    else { b.scrollTop = savedScrollFor(path); if (reader._spy) reader._spy(); }
+    else {
+      const at = savedScrollFor(path);              // a finished page opens at its top
+      b.scrollTop = at > 0.97 * (b.scrollHeight - b.clientHeight) ? 0 : at;
+      if (reader._spy) reader._spy();
+    }
     // Pages that fit without scrolling still count as read after a short dwell.
     setTimeout(() => {
       if (reader.path !== path) return;

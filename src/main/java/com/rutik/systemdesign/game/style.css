@@ -219,9 +219,11 @@ button:active { transform: scale(0.98); }
    in both modes so the One Dark tokenizer palette is always correct. */
 
 .md-body { color: var(--od-text); font-size: var(--rd-fs, 14.5px); line-height: 1.65; }
-.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { line-height: 1.3; margin: 18px 0 8px; letter-spacing: -0.01em; }
-.md-body h1 { font-size: 1.5rem; color: var(--md-h1); }
-.md-body h2 { font-size: 1.25rem; color: var(--md-h2); border-bottom: 1px solid color-mix(in srgb, var(--sec-accent, var(--accent)) 30%, transparent); padding-bottom: 5px; }
+/* Sizes are in em, so the reader's text size setting scales all of them. */
+.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { line-height: 1.3; margin: 1.8em 0 0.6em; overflow-wrap: anywhere; letter-spacing: -0.01em; }
+.md-body h1 { font-size: 1.655em; color: var(--md-h1); }
+.md-body h2 { font-size: 1.38em; color: var(--md-h2); margin: 3.2em 0 0.9em; text-wrap: balance; }
+.md-body > hr:has(+ h2, + .rd-check) { display: none; }
 /* hover-to-copy section deep links (wired by wireHeadingAnchors) */
 .md-body h2 .h-anchor, .md-body h3 .h-anchor {
   margin-left: 8px; padding: 0 6px; vertical-align: middle; cursor: pointer;
@@ -234,19 +236,21 @@ button:active { transform: scale(0.98); }
 .md-body .h-anchor:hover { border-color: color-mix(in srgb, var(--sec-accent, var(--accent)) 45%, transparent); }
 .md-body .h-anchor.ok { color: var(--good); opacity: 1; }
 @media (hover: none) { .md-body .h-anchor { opacity: 0.45; } }
-.md-body h3 { font-size: 1.0625rem; color: var(--md-h3); }
-.md-body h4 { font-size: 0.9375rem; color: var(--md-h4); }
-.md-body h5, .md-body h6 { font-size: 0.875rem; color: var(--od-muted); }
-.md-body p { margin: 8px 0; }
+.md-body h3 { font-size: 1.172em; color: var(--md-h3); margin: 2.2em 0 0.7em; text-wrap: balance; }
+.md-body h4 { font-size: 1.035em; color: var(--md-h4); }
+.md-body h5, .md-body h6 { font-size: 0.966em; color: var(--od-muted); }
+.md-body p { margin: 0 0 1em; }
+/* A bold label stays close to its paragraph. */
+.md-body p.md-q:not(.recall-q) { margin-bottom: 0.25em; }
 .md-body strong { color: var(--md-strong); }
 .md-body em { color: var(--od-text); }
-.md-body p.md-q { color: var(--md-q); font-weight: 700; margin-top: 14px; }
+.md-body p.md-q { color: var(--md-q); font-weight: 700; margin-top: 1.4em; }
 .md-body p.md-q strong { color: inherit; }
 .md-body p.md-a { color: var(--od-text); margin-top: 2px; }
 .md-body p.md-qa { color: var(--od-text); margin-top: 14px; }
 .md-body p.md-qa > strong:first-child { color: var(--md-q); font-weight: 700; display: block; margin-bottom: 2px; }
-.md-body ul, .md-body ol { margin: 8px 0; padding-left: 22px; }
-.md-body li { margin: 3px 0; }
+.md-body ul, .md-body ol { margin: 0 0 1.2em; padding-left: 1.5em; }
+.md-body li { margin: 0.4em 0; }
 .md-body li::marker { color: var(--od-muted); }
 .md-body a {
   color: var(--md-link); text-decoration: none;
@@ -290,20 +294,33 @@ button:active { transform: scale(0.98); }
 .md-body .rd-masthead h1 { margin: 0.25rem 0 0.5rem; }
 .md-body .rd-mast-meta { font-size: 0.875rem; color: var(--od-muted); }
 
-/* think-first recall: §12 interview answers collapse behind a reveal button
-   (wired by wireRecallPrompts). #reader.recall-off = "Shown" pref. */
-.md-body .recall { margin: 2px 0 12px; }
-.md-body .recall-btn, .md-body h2 .recall-all {
+/* think-first recall: §12 interview answers collapse, and each question is a
+   row that opens its answer (wired by wireRecallPrompts). #reader.recall-off = "Shown" pref. */
+.md-body .recall-q.recall-q { position: relative; margin: 0; padding: 0.95em 2.75rem 0.95em 0; border-top: 1px solid var(--od-line); cursor: pointer; }
+.md-body .recall.open { padding-bottom: 0.6em; }
+.md-body .recall-btn { position: absolute; right: -0.625rem; top: 50%; width: 2.75rem; height: 2.75rem; margin-top: -1.375rem; padding: 0; background: none; border: 0; color: var(--od-muted); }
+.md-body .recall-btn::before, .md-body .recall-btn::after { content: ""; position: absolute; inset: calc(50% - 1px) calc(50% - 6px); background: currentColor; }
+.md-body .recall-btn::after { transform: rotate(90deg); transition: transform var(--dur-fast) var(--ease-out); }
+.md-body .recall-btn[aria-expanded="true"]::after { transform: none; }
+.md-body h2 .recall-all {
   padding: 0.375rem 0; cursor: pointer; background: none; border: 0;
   font: 500 0.875rem/1.3 var(--font-ui); letter-spacing: 0; color: var(--od-muted);
 }
-.md-body .recall-btn { display: block; }
-@media (hover: hover) and (pointer: fine) { .md-body :is(.recall-btn, .recall-all):hover { color: var(--od-text); } }
+@media (hover: hover) and (pointer: fine) { .md-body :is(.recall-q:hover .recall-btn, .recall-all:hover) { color: var(--od-text); } }
 .md-body .recall-body { display: none; }
 .md-body .recall.open .recall-body { display: block; animation: recall-in 0.25s var(--ease-out); }
 @keyframes recall-in { from { opacity: 0; transform: translateY(-3px); } }
 .md-body h2 .recall-all { float: right; }
-#reader.recall-off .recall-btn, #reader.recall-off .recall-all { display: none; }
+#reader.recall-off :is(.recall-btn, .recall-all) { display: none; }
+#reader.recall-off .md-body .recall-q { cursor: auto; }
+
+/* "Before you go on": a question between two sections (addSectionChecks). */
+.md-body .rd-check { margin: 3em 0 0; padding: 1.3em 1.4em; background: #0d1117; border-radius: 14px; }
+#reader.checks-off .rd-check { display: none; }
+.rd-check small { display: block; margin-bottom: 0.4em; font: 500 0.8125rem/1.4 var(--font-ui); color: var(--od-muted); }
+.md-body .rd-check p { margin: 0; }
+.md-body .rd-check .rd-check-q { margin-bottom: 0.75em; color: var(--md-q); font-weight: 700; }
+.rd-check button { min-height: 2.75rem; padding: 0 1.1rem; border: 0; border-radius: 99px; background: #1b2029; color: #fff; font: 550 0.875rem/1.2 var(--font-ui); }
 
 /* [SH] Authored "**Short:**" summaries are the MCQ option, not prose. Hidden by
    default; the Summaries row in the typography popover sets #reader.short-on.
@@ -327,19 +344,19 @@ button:active { transform: scale(0.98); }
 
 .md-body code {
   background: var(--md-code-bg); border: 1px solid var(--md-code-brd); border-radius: 4px;
-  padding: 1px 5px; font-size: var(--fs-sm); font-family: var(--mono); color: var(--md-code-fg);
+  padding: 1px 5px; font-size: 0.862em; font-family: var(--mono); color: var(--md-code-fg);
   overflow-wrap: anywhere;   /* long inline tokens break instead of forcing page h-scroll on phones */
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
 }
 /* `anywhere` lets a table column shrink to one letter, which splits short names. */
-.md-body :is(th, td) code { overflow-wrap: break-word; }
+.md-body :is(th, td) code { overflow-wrap: break-word; font-size: 0.96em; }
 /* overflow-y:hidden is explicit for the same spec reason as .md-tablewrap:
    overflow-x:auto alone would compute overflow-y to `auto`, making pre a vertical
    scroll container that can trap the page scroll. overflow-x:auto stays for the
    one block type that keeps horizontal scroll — ASCII diagrams. */
 .md-body pre {
   --surface: #0a0d13; border-radius: 10px;
-  padding: 14px; overflow-x: auto; overflow-y: hidden; margin: 12px 0; position: relative;
+  padding: 1em 1.15em; overflow-x: auto; overflow-y: hidden; margin: 1.4em 0 1.6em; position: relative;
   /* Far more blocks scroll horizontally now that every untagged fence is `plain`, so
      contain the x-chain: without this a swipe that runs off the end of a wide block
      continues into the browser/WebView back gesture. Same reasoning as .md-tablewrap. */
@@ -353,7 +370,7 @@ button:active { transform: scale(0.98); }
     var(--surface);
 }
 .md-body pre code {
-  background: none; border: none; padding: 0; font-size: var(--fs-sm); line-height: 1.5;
+  background: none; border: none; padding: 0; font-size: 0.862em; line-height: 1.6;
   white-space: pre; color: #e6e6e6;
 }
 /* Wrap long code lines on BOTH web and app rather than trapping them behind a
@@ -368,7 +385,7 @@ button:active { transform: scale(0.98); }
   overflow-wrap: anywhere;
 }
 .md-body hr { border: none; border-top: 1px solid var(--od-line); margin: 16px 0; }
-.md-body blockquote { border-left: 3px solid var(--md-quote); margin: 10px 0; padding: 4px 14px; color: var(--od-muted); }
+.md-body blockquote { border-left: 3px solid var(--md-quote); margin: 1.6em 0; padding: 0.15em 0 0.15em 1.1em; color: var(--od-muted); }
 .md-body :is(blockquote, .callout-body) p { margin: 0 0 8px; }
 .md-body :is(blockquote, .callout-body) p:last-child { margin-bottom: 0; }
 /* Tables wrap their cell text to fit the reader column (best effort) so the
@@ -379,8 +396,8 @@ button:active { transform: scale(0.98); }
    the page). Pinning overflow-y:hidden + overscroll-x:contain leaves overflow-x
    only as a safety net for a table too wide to wrap, and lets vertical gestures
    chain up to the reader body. */
-.md-tablewrap { --surface: var(--rd-bg); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; margin: 12px 0; }
-.md-body table { border-collapse: collapse; margin: 0; font-size: 0.8125rem; display: table; }
+.md-tablewrap { --surface: var(--rd-bg); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; margin: 1.4em 0 1.7em; }
+.md-body table { border-collapse: collapse; margin: 0; min-width: 100%; font-size: 0.897em; display: table; }
 /* Long unbreakable tokens (URLs, code, snake_case) must still break so a cell wraps
    instead of forcing the table wider than its column — but `anywhere` is NOT a
    cosmetic variant of `break-word`. Per CSS Text 3, `anywhere` feeds intrinsic
@@ -392,7 +409,7 @@ button:active { transform: scale(0.98); }
    floor so a genuinely wide table overflows into the scroller as intended.
    Control case: .tr-table on the Technologies tab uses the same wrapper WITHOUT
    `anywhere` and has never shown the bug. */
-.md-body th, .md-body td { border-bottom: 1px solid var(--od-line); padding: 8px 16px 8px 0; text-align: left; vertical-align: top; overflow-wrap: break-word; min-width: 8ch; }
+.md-body th, .md-body td { border-bottom: 1px solid var(--od-line); padding: 0.7em 1.4em 0.7em 0; text-align: left; vertical-align: top; overflow-wrap: break-word; min-width: 8ch; }
 .md-body th { color: var(--od-muted); font-weight: 600; }
 
 /* copy button on code fences (injected by the reader) */
@@ -404,7 +421,12 @@ button:active { transform: scale(0.98); }
 .md-body pre:hover .codecopy { opacity: 1; }
 .codecopy:hover { color: #fff; }
 .codecopy.ok { color: #98c379; opacity: 1; }
-@media (hover: none) { .md-body pre .codecopy { opacity: 1; } }
+/* On touch the button always shows, so it stands under the code, and aligned text has none. */
+@media (hover: none) {
+  .md-body pre .codecopy { opacity: 1; top: auto; bottom: 8px; }
+  .md-body pre:has(> code:is(.plain, .diagram)) .codecopy { display: none; }
+  .md-body pre:not(:has(> code:is(.plain, .diagram))) { padding-bottom: 2.75rem; }
+}
 
 /* clickable ASCII diagrams */
 .md-body pre:has(code.diagram) { cursor: zoom-in; }
