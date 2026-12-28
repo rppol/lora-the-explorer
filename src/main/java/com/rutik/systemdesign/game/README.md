@@ -175,10 +175,10 @@ and `scripts/prerender_diagrams.sh`, then publishes the whole repo root to Pages
 - **Think-first recall** — each §12 interview question is a row that opens its answer
   (active recall while reading); "Reveal all" on the heading, an `Answers` toggle in the
   Aa popover (`sd_reader_recall`), and in-page find auto-reveals answers containing a match.
-- **Before you go on** — about every 700 words, a card between two sections asks the
+- **Before you go on**: about every 700 words, a card between two sections asks the
   interview question of the page that fits the section best, with its `**Short:**` answer
   (`addSectionChecks()`, option `sd_reader_checks`). Pages without a §12 have none.
-- **Place** — full screen shows the section and the minutes left in it. A finished page
+- **Place**: full screen shows the section and the minutes left in it. A finished page
   opens at its top, any other page where the reader stopped.
 - **Page end** — module pages end with plain links: the next topic, related topics, the
   last page read, and the previous topic.
