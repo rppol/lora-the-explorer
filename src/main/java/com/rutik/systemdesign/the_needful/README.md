@@ -41,11 +41,14 @@ The routine, the prompts, the word cues, and the scoring are on one page: [Speak
 | 5 | [building_sentences_aloud](building_sentences_aloud/building_sentences_aloud.md) | finish the sentence that you began, with the grammar that listeners notice |
 | 6 | [explaining_ideas_and_opinions](explaining_ideas_and_opinions/explaining_ideas_and_opinions.md) | explain one idea at three depths, and hold an opinion with a reason |
 | 7 | [exact_words_for_clear_thought](exact_words_for_clear_thought/exact_words_for_clear_thought.md) | replace good, issue, do, and very with the word that you mean |
-| 8 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | know which Indian office phrases travel, and what to say abroad |
-| 9 | [corporate_phrases_and_tone](corporate_phrases_and_tone/corporate_phrases_and_tone.md) | ask, refuse, apologise, and praise in the right tone |
-| 10 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | talk about code, incidents, designs, and estimates with the right verbs |
-| 11 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | handle calls, errands, travel, and small talk |
-| 12 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | join in, ask for a repeat, and answer a question that you did not expect |
+| 8 | [words_for_people_and_feelings](words_for_people_and_feelings/words_for_people_and_feelings.md) | describe a person, a mood, or a quarrel with more than nice, angry, and sad |
+| 9 | [words_for_reasoning_and_judgement](words_for_reasoning_and_judgement/words_for_reasoning_and_judgement.md) | say what somebody claims, how sure you are, and why you judge it so |
+| 10 | [words_you_read_but_rarely_say](words_you_read_but_rarely_say/words_you_read_but_rarely_say.md) | use words that you know from news and books, and leave the ones that sound written |
+| 11 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | know which Indian office phrases travel, and what to say abroad |
+| 12 | [corporate_phrases_and_tone](corporate_phrases_and_tone/corporate_phrases_and_tone.md) | ask, refuse, apologise, and praise in the right tone |
+| 13 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | talk about code, incidents, designs, and estimates with the right verbs |
+| 14 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | handle calls, errands, travel, and small talk |
+| 15 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | join in, ask for a repeat, and answer a question that you did not expect |
 
 ---
 
@@ -70,10 +73,11 @@ The routine, the prompts, the word cues, and the scoring are on one page: [Speak
 | 0 | Module 1 | Record the baseline |
 | 1 to 2 | Modules 2 and 3 | Daily routine, one phrase a day used at work |
 | 3 to 4 | Modules 4 and 5, case study: the stand-up | Point first in each stand-up. Test in weeks 2 and 4 |
-| 5 to 7 | Modules 7, 8, and 10 | Ten entries a week, aloud |
-| 8 | Module 12, case study: the question after the demo | Speak once in each meeting. Test in week 8 |
-| 9 to 11 | Modules 6, 9, and 11, the other case studies | One topic explained to somebody outside your team each week |
+| 5 to 7 | Modules 7, 11, and 13 | Ten entries a week, aloud |
+| 8 | Module 15, case study: the question after the demo | Speak once in each meeting. Test in week 8 |
+| 9 to 11 | Modules 6, 12, and 14, the other case studies | One topic explained to somebody outside your team each week |
 | 12 | Weak spots | Repeat the first test talk. Listen to week 0 and week 12 one after the other |
+| After 12 | Modules 8, 9, and 10 | Ten words a week, and the word cues at the end of each page |
 
 ---
 
@@ -98,6 +102,12 @@ explaining_ideas_and_opinions
 @words  Words and phrases
 exact_words_for_clear_thought
   exact_words_for_clear_thought.md  senior, principal
+words_for_people_and_feelings
+  words_for_people_and_feelings.md  senior, principal
+words_for_reasoning_and_judgement
+  words_for_reasoning_and_judgement.md  senior, principal
+words_you_read_but_rarely_say
+  words_you_read_but_rarely_say.md  principal
 office_english_in_india
   office_english_in_india.md  senior, principal
 corporate_phrases_and_tone
@@ -119,10 +129,10 @@ case_studies
 
 ## Learning Paths
 
-**Senior** has the ten modules that change how you sound in your own team. **Principal** adds the two that you need with other teams, customers, and leaders: explaining ideas and opinions, and corporate phrases and tone.
+**Senior** has the twelve modules that change how you sound in your own team and in daily life. **Principal** adds three: explaining ideas and opinions, corporate phrases and tone, and the words that you read but rarely say.
 
 <!-- study-path-table senior -->
-### Senior Path (10 modules)
+### Senior Path (12 modules)
 
 | # | Module | Files |
 |---|--------|-------|
@@ -132,16 +142,18 @@ case_studies
 | 4 | [thinking_before_and_while_speaking](thinking_before_and_while_speaking/thinking_before_and_while_speaking.md) | module page only |
 | 5 | [building_sentences_aloud](building_sentences_aloud/building_sentences_aloud.md) | module page only |
 | 7 | [exact_words_for_clear_thought](exact_words_for_clear_thought/exact_words_for_clear_thought.md) | module page only |
-| 8 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | module page only |
-| 10 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | module page only |
-| 11 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | module page only |
-| 12 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | module page only |
+| 8 | [words_for_people_and_feelings](words_for_people_and_feelings/words_for_people_and_feelings.md) | module page only |
+| 9 | [words_for_reasoning_and_judgement](words_for_reasoning_and_judgement/words_for_reasoning_and_judgement.md) | module page only |
+| 11 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | module page only |
+| 13 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | module page only |
+| 14 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | module page only |
+| 15 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | module page only |
 
-**Not in this path** (2 of 12): `explaining_ideas_and_opinions`, `corporate_phrases_and_tone`
+**Not in this path** (3 of 15): `explaining_ideas_and_opinions`, `words_you_read_but_rarely_say`, `corporate_phrases_and_tone`
 <!-- /study-path-table -->
 
 <!-- study-path-table principal -->
-### Principal Path (12 modules)
+### Principal Path (15 modules)
 
 | # | Module | Files |
 |---|--------|-------|
@@ -152,11 +164,14 @@ case_studies
 | 5 | [building_sentences_aloud](building_sentences_aloud/building_sentences_aloud.md) | module page only |
 | 6 | [explaining_ideas_and_opinions](explaining_ideas_and_opinions/explaining_ideas_and_opinions.md) | module page only |
 | 7 | [exact_words_for_clear_thought](exact_words_for_clear_thought/exact_words_for_clear_thought.md) | module page only |
-| 8 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | module page only |
-| 9 | [corporate_phrases_and_tone](corporate_phrases_and_tone/corporate_phrases_and_tone.md) | module page only |
-| 10 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | module page only |
-| 11 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | module page only |
-| 12 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | module page only |
+| 8 | [words_for_people_and_feelings](words_for_people_and_feelings/words_for_people_and_feelings.md) | module page only |
+| 9 | [words_for_reasoning_and_judgement](words_for_reasoning_and_judgement/words_for_reasoning_and_judgement.md) | module page only |
+| 10 | [words_you_read_but_rarely_say](words_you_read_but_rarely_say/words_you_read_but_rarely_say.md) | module page only |
+| 11 | [office_english_in_india](office_english_in_india/office_english_in_india.md) | module page only |
+| 12 | [corporate_phrases_and_tone](corporate_phrases_and_tone/corporate_phrases_and_tone.md) | module page only |
+| 13 | [tech_talk_verbs_and_phrases](tech_talk_verbs_and_phrases/tech_talk_verbs_and_phrases.md) | module page only |
+| 14 | [everyday_english_and_small_talk](everyday_english_and_small_talk/everyday_english_and_small_talk.md) | module page only |
+| 15 | [meetings_calls_and_quick_replies](meetings_calls_and_quick_replies/meetings_calls_and_quick_replies.md) | module page only |
 <!-- /study-path-table -->
 
 ---

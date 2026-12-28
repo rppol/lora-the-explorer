@@ -6,7 +6,7 @@
 
 This page is about the next step. You ask yourself one short question, and the answer brings the exact word with it. The words are ordinary ones that you can already read: *delay*, *gap*, *despite*, *roughly*. The work is to have them ready when you speak.
 
-You find here:
+Here you'll find:
 
 - the question that turns "good", "issue", "thing" and "very" into an exact word
 - words for four relations: cause, contrast, degree, and change over time

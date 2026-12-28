@@ -524,7 +524,8 @@ const STUDY_ORDER = {
   the_needful: [
     "the_needful/speaking_baseline_and_daily_practice","the_needful/clear_speech_and_word_stress","the_needful/fluency_pauses_and_confidence",
     "the_needful/thinking_before_and_while_speaking","the_needful/building_sentences_aloud","the_needful/explaining_ideas_and_opinions",
-    "the_needful/exact_words_for_clear_thought","the_needful/office_english_in_india","the_needful/corporate_phrases_and_tone","the_needful/tech_talk_verbs_and_phrases","the_needful/everyday_english_and_small_talk",
+    "the_needful/exact_words_for_clear_thought","the_needful/words_for_people_and_feelings","the_needful/words_for_reasoning_and_judgement","the_needful/words_you_read_but_rarely_say",
+    "the_needful/office_english_in_india","the_needful/corporate_phrases_and_tone","the_needful/tech_talk_verbs_and_phrases","the_needful/everyday_english_and_small_talk",
     "the_needful/meetings_calls_and_quick_replies",
   ],
   career: [

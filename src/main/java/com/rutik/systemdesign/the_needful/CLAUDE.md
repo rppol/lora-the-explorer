@@ -21,11 +21,14 @@ Section root: `src/main/java/com/rutik/systemdesign/the_needful/`. Global rules:
 | 5 | `building_sentences_aloud` | thought | senior, principal | finished sentences, short clauses, tenses, articles, prepositions, questions |
 | 6 | `explaining_ideas_and_opinions` | thought | principal | one idea at three depths, analogies, a diagram without a screen, an opinion with a reason, a 60-second story |
 | 7 | `exact_words_for_clear_thought` | words | senior, principal | replacements for good, issue, do, very, thing; cause, contrast, degree; how a known word becomes a used word |
-| 8 | `office_english_in_india` | words | senior, principal | Indian office phrases, forms of address, hierarchy, leave, escalation, appraisal, Hindi and English mixed in one talk |
-| 9 | `corporate_phrases_and_tone` | words | principal | global business phrases, UK and US differences, soft and direct requests, refusals, apologies, praise, phrases that say nothing |
-| 10 | `tech_talk_verbs_and_phrases` | words | senior, principal | verbs and word partners for code, incidents, design, estimates, reviews; symbols and numbers said aloud |
-| 11 | `everyday_english_and_small_talk` | words | senior, principal | phone calls, bank, doctor, landlord, travel, food, weekend talk, invitations, thanks, condolences |
-| 12 | `meetings_calls_and_quick_replies` | live | senior, principal | joining in, interrupting, asking for a repeat, fast accents, bad lines, unexpected questions, listening |
+| 8 | `words_for_people_and_feelings` | words | senior, principal | describing a person, a mood, and what goes on between people |
+| 9 | `words_for_reasoning_and_judgement` | words | senior, principal | claims, support, doubt, comparing, judging |
+| 10 | `words_you_read_but_rarely_say` | words | principal | words from news, books and podcasts, and which of them suit speech |
+| 11 | `office_english_in_india` | words | senior, principal | Indian office phrases, forms of address, hierarchy, leave, escalation, appraisal, Hindi and English mixed in one talk |
+| 12 | `corporate_phrases_and_tone` | words | principal | global business phrases, UK and US differences, soft and direct requests, refusals, apologies, praise, phrases that say nothing |
+| 13 | `tech_talk_verbs_and_phrases` | words | senior, principal | verbs and word partners for code, incidents, design, estimates, reviews; symbols and numbers said aloud |
+| 14 | `everyday_english_and_small_talk` | words | senior, principal | phone calls, bank, doctor, landlord, travel, food, weekend talk, invitations, thanks, condolences |
+| 15 | `meetings_calls_and_quick_replies` | live | senior, principal | joining in, interrupting, asking for a repeat, fast accents, bad lines, unexpected questions, listening |
 
 ## Page headings
 
@@ -56,7 +59,7 @@ Exactly these, in this order, with `---` between them:
 - **Section 7** shows real, sourced talk or published usage, or a scene marked "example". No invented quote of a real person, and no invented company that looks real.
 - **Section 10** shows the mistake as a short transcript, then what the listener understood and what it cost.
 - **Section 14** is one scene from first take to second take, with a short exercise for the reader.
-- Length follows the content. Most pages need 500 to 800 lines, the word pages (7 to 11) up to 1,000.
+- Length follows the content. Most pages need 500 to 800 lines, the word pages (area `words`) up to 1,000.
 
 ## Entry
 
@@ -72,11 +75,11 @@ Exactly these, in this order, with `---` between them:
 - `Travels` starts with one of: `everywhere`, `India`, `UK`, `US`, `careful`. An India entry also gives the phrase to use abroad.
 - `Say it` is a sentence that a person would say on a call: contractions, one idea, a real detail.
 - No table and no `####` for entries. A phone cannot show four columns, and the headings flood the contents list.
-- Pages 7 to 11 have 30 to 40 entries, the others 12 to 20. One phrase has one entry in the whole section.
+- Word pages have 30 to 40 entries, the others 12 to 20. One phrase has one entry in the whole section.
 
 ## Questions
 
-Pages 7 to 11 have 24 or more, the others 18 or more.
+Word pages have 24 or more, the others 18 or more.
 
 The quiz takes the wrong options from the other answers of the same page, and prefers answers that share words with the question. So a good sentence for one question can also be right for another, or stand out because it names another scene. To prevent both:
 

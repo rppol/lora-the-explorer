@@ -4,7 +4,7 @@
 
 This page is about the flow of your speech: where you pause, how you get past a gap, how you repair a sentence, and how fast you go. Its second half is for the reader who knows the words, reads and writes them all day, and still says nothing in the call.
 
-You find here:
+Here you'll find:
 
 - what listeners hear as fluent, with the sources and their limits
 - how to speak in groups of words and pause at the joints

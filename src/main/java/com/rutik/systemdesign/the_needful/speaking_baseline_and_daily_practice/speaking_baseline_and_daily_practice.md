@@ -2,7 +2,7 @@
 
 ## 1. Concept Overview
 
-This page holds the routine and the measurements for the whole section. The other pages teach words, sounds, and sentences. Here you find:
+This page holds the routine and the measurements for the whole section. The other pages teach words, sounds, and sentences. Here you'll find:
 
 - a 10-minute day, a 4-minute day, and a long talk once a week
 - a test for weeks 0, 2, 4, 8, and 12, with prompts that you haven't seen
