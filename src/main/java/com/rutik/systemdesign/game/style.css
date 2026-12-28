@@ -369,6 +369,8 @@ button:active { transform: scale(0.98); }
 }
 .md-body hr { border: none; border-top: 1px solid var(--od-line); margin: 16px 0; }
 .md-body blockquote { border-left: 3px solid var(--md-quote); margin: 10px 0; padding: 4px 14px; color: var(--od-muted); }
+.md-body :is(blockquote, .callout-body) p { margin: 0 0 8px; }
+.md-body :is(blockquote, .callout-body) p:last-child { margin-bottom: 0; }
 /* Tables wrap their cell text to fit the reader column (best effort) so the
    PAGE is what scrolls, not an inner box. overflow-y MUST be explicit: with only
    overflow-x:auto, the spec computes overflow-y from `visible` to `auto`, making

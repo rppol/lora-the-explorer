@@ -5699,12 +5699,18 @@ const CALLOUT_TYPES = {
 function calloutOf(bodyLines) {
   if (!bodyLines.length) return null;
   const first = bodyLines[0].trim();
-  const finish = (spec, rest, tail) => ({ ...spec, text: (rest ? [rest] : []).concat(tail).join(" ").trim() });
+  const finish = (spec, rest, tail) => ({ ...spec, text: (rest ? [rest] : []).concat(tail).join("\n").trim() });
   let m = first.match(/^\[!(\w+)\]\s*(.*)$/);                 // GFM alert: [!NOTE] ...
   if (m) { const s = CALLOUT_TYPES[m[1].toLowerCase()]; return s ? finish(s, m[2], bodyLines.slice(1)) : null; }
   m = first.match(/^\*\*([^*]+?):\*\*\s*(.*)$/);             // bold label: **Warning:** ...
   if (m) { const s = CALLOUT_TYPES[m[1].trim().toLowerCase()]; if (s) return finish(s, m[2], bodyLines.slice(1)); }
   return null;
+}
+
+// The text of a blockquote: a blank line or a list marker starts a paragraph.
+function mdQuote(text) {
+  const parts = text.split(/\n\s*\n|\n(?=(?:[-*]|\d+\.)\s)/).map((p) => mdInline(p.replace(/\n/g, " ").trim())).filter(Boolean);
+  return parts.length > 1 ? parts.map((p) => `<p>${p}</p>`).join("") : parts.join("");
 }
 
 function mdRender(src) {
@@ -5771,9 +5777,9 @@ function mdRender(src) {
       while (i < lines.length && /^>\s?/.test(lines[i])) { body.push(lines[i].replace(/^>\s?/, "")); i++; }
       const co = calloutOf(body);
       if (co) {
-        out.push(`<div class="callout callout-${co.type}"><p class="callout-label"><span class="callout-icon">${co.icon}</span>${esc(co.label)}</p><div class="callout-body">${mdInline(co.text)}</div></div>`);
+        out.push(`<div class="callout callout-${co.type}"><p class="callout-label"><span class="callout-icon">${co.icon}</span>${esc(co.label)}</p><div class="callout-body">${mdQuote(co.text)}</div></div>`);
       } else {
-        out.push(`<blockquote>${mdInline(body.join(" "))}</blockquote>`);
+        out.push(`<blockquote>${mdQuote(body.join("\n"))}</blockquote>`);
       }
       qaPending = false; continue;
     }
