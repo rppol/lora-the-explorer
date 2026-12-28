@@ -61,4 +61,4 @@ then the WHOLE of `scripts/build_banks.sh`.
 
 ## LAST GREEN STATE (before wave 3 began)
 Commit `537704c6`, pushed, Pages + APK both green. 13,999 questions, 16 sections.
-Live: https://rppol.github.io/system-design/src/main/java/com/rutik/systemdesign/game/index.html
+Live: https://rppol.github.io/lora-the-explorer/src/main/java/com/rutik/systemdesign/game/index.html

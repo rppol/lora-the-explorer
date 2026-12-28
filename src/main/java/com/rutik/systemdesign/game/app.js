@@ -1,4 +1,4 @@
-/* System Design Daily - 5-minute blitz. Vanilla JS, no build step.
+/* LORA - 5-minute blitz. Vanilla JS, no build step.
    Pages-only as of 2026-07-03: no server, no /api. localStorage sd_progress is
    the single source of truth for all progress. */
 

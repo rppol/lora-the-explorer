@@ -1,4 +1,4 @@
-/* System Design Daily - service worker (Pages-only PWA).
+/* LORA - service worker (Pages-only PWA).
    The cache name embeds a per-deploy build stamp: pages.yml rewrites the BUILD
    placeholder below on every deploy so a new deploy always busts the app-shell
    cache. Bump the "vN" prefix (v2 -> v3, ...) when you change the caching STRATEGY;

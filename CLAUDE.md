@@ -1,8 +1,8 @@
-# CLAUDE.md — System Design Repository
+# CLAUDE.md: LORA the Explorer
 
 ## What This Repo Is
 
-A comprehensive system design study repository. All content is Markdown — no runnable application.
+A study repository for software engineers, with the LORA app that teaches it. All content is Markdown — no runnable application.
 
 | Section | Coverage | Sub-CLAUDE |
 |---------|---------|-----------|

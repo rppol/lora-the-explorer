@@ -7,7 +7,7 @@ with the diagram drawings, then Gradle builds a signed release.
 
 ## Get the APK
 
-[![Download the Android APK](https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/rppol/system-design/releases/latest/download/systemdesign-daily.apk) [![Latest build](https://img.shields.io/github/v/release/rppol/system-design?style=for-the-badge&label=Latest&color=1f6feb)](https://github.com/rppol/system-design/releases/latest)
+[![Download the Android APK](https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/rppol/lora-the-explorer/releases/latest/download/systemdesign-daily.apk) [![Latest build](https://img.shields.io/github/v/release/rppol/lora-the-explorer?style=for-the-badge&label=Latest&color=1f6feb)](https://github.com/rppol/lora-the-explorer/releases/latest)
 
 Every push to `main` triggers a build, and the newest push wins: builds are
 cancel-in-progress, so a burst of commits publishes one release for the last of
@@ -15,7 +15,7 @@ them rather than one per commit (which is why release numbers skip). The button
 above always downloads the newest build; the stable URL behind it is:
 
 ```
-https://github.com/rppol/system-design/releases/latest/download/systemdesign-daily.apk
+https://github.com/rppol/lora-the-explorer/releases/latest/download/systemdesign-daily.apk
 ```
 
 To trigger/download manually instead:
@@ -64,7 +64,7 @@ progress: every build is signed with the same release keystore, so Android
 treats it as an in-place update (localStorage survives). `versionCode` is the
 git commit count and `versionName` is `YYYY.MM.DD-<shortsha>`, so newer builds
 always sort ahead. For tap-to-update, point **Obtainium** at
-`https://github.com/rppol/system-design` — it watches Releases and installs new
+`https://github.com/rppol/lora-the-explorer` — it watches Releases and installs new
 APKs for you.
 
 ## One-time Chrome -> APK progress migration
