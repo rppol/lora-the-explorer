@@ -56,10 +56,10 @@ Embedding storage:
   Per chunk: 1,536 dims x 4 bytes = 6KB embedding + 512 bytes metadata
   Total: 40B x 6.5KB = 260TB embedding storage
 
-Structured content (database rows):
-  Total databases: 500M
+Structured content (database rows, already in the 8B pages):
+  Total databases: 50M
   Average rows per database: 50
-  Total database rows: 25B
+  Total database rows: 2.5B
   Each row: serialized as text chunk (property_name: value pairs)
 ```
 
@@ -336,13 +336,15 @@ reach the LLM context window. Not after. Not "check and drop." Before.
 Two implementation strategies:
 
 Strategy A: Pre-filter at query time (chosen)
-  1. Resolve user's accessible page set: Set<page_id> (from Redis cache)
+  1. Resolve user's accessible page set: Set<page_id> (exact set from
+     PostgreSQL; the Bloom filter in 4.1 only tests membership and cannot list pages)
   2. Convert to Qdrant filter:
      qdrant.search(
-       collection_name="workspace_{ws_id}",
+       collection_name=collection_for(ws_id),   // see 4.6
        query_vector=embed(user_query),
        query_filter=Filter(
          must=[
+           FieldCondition(key="workspace_id", match=MatchValue(value=ws_id)),
            FieldCondition(
              key="page_id",
              match=MatchAny(any=user_accessible_page_ids)
@@ -362,7 +364,7 @@ Strategy A: Pre-filter at query time (chosen)
     - When permissions differ within a group, filter by authorized page IDs.
     - Typical filter size after optimization: 10-50 group IDs (not 50,000 page IDs)
 
-Strategy B: Separate collections per workspace + row-level security (rejected)
+Strategy B: Workspace isolation alone, no page or group filter (rejected)
   Pro: simpler filter, strong isolation
   Con: cannot handle per-page permissions within a workspace; overly coarse
 
@@ -444,13 +446,13 @@ Permission change propagation:
     1. Identify all chunks belonging to that page and its sub-pages
     2. Update permission_groups field on all affected chunks in Qdrant
     3. Invalidate Redis permission cache for all affected users
-    4. Timeline: must complete within 60 seconds (security-critical SLA)
+    4. Timeline: access must be cut within 60 seconds (security-critical SLA)
 
   For team space permission changes:
     - Could affect thousands of pages and millions of chunks
     - Batch update: process in 1,000-chunk batches
     - During propagation: use stricter filtering (deny-by-default for affected chunks)
-    - Full propagation: 5-15 minutes for large team spaces (acceptable with deny-default)
+    - Full payload rewrite: 5-15 minutes for large team spaces (deny-default holds meanwhile)
 ```
 
 ### 4.5 AI Writing Assistance
@@ -534,20 +536,21 @@ Disconnect without cancellation risks tokens appended to the wrong block on reco
 ### 4.6 Multi-Tenant Data Isolation
 
 ```
-Isolation model: physical separation at the collection level
+Isolation model: own collection for the largest workspaces, tenant-partitioned pools for the rest
 
-Qdrant deployment:
-  Each workspace gets its own Qdrant collection: "ws_{workspace_id}"
-  Why not one giant collection with workspace_id filter?
-    - 40B chunks total across 4M workspaces, or about 10,000 per workspace
-    - HNSW index rebuild time for a single 40B-vector collection: hours
-    - Tenant deletion (GDPR "right to erasure"): drop collection vs. delete-by-filter
+Qdrant deployment (one 40-node cluster):
+  Why not one collection per workspace?
+    - Qdrant Cloud limits a cluster to 1,000 collections by default
+    - 4M collections would need about 4,000 clusters
 
-Collection sizing tiers:
-  Small workspace (< 1,000 pages): shared Qdrant cluster, individual collections
-    Collections per node: up to 500 small workspaces
-  Medium workspace (1,000-50,000 pages): dedicated Qdrant shard
-  Enterprise workspace (50,000+ pages): dedicated Qdrant node(s)
+  Large workspaces (50,000+ pages, up to the largest 900): own collection "ws_{workspace_id}"
+  Every other workspace: one of 100 pooled collections, chosen by a hash of workspace_id
+    - workspace_id has a tenant index (is_tenant=true), so each workspace's points sit together
+    - HNSW with m=0 and payload_m=16: one graph per workspace, no graph over the whole pool
+    - Every query carries a workspace_id filter taken from the authenticated session
+
+  Storage per node: 260TB x 2 replicas / 40 nodes = 13TB of NVMe
+  Tenant deletion (GDPR "right to erasure"): drop the collection, or delete by workspace_id in a pool
 
 Elasticsearch:
   Index-per-workspace for enterprise tier
@@ -564,7 +567,7 @@ Embedding model:
   Input: chunk text only (no workspace-identifying information in embedding input)
 
 Cross-workspace isolation guarantees:
-  1. No shared vector index between workspaces
+  1. No shared HNSW graph between workspaces; own collection for the largest ones
   2. No shared Elasticsearch index for enterprise tier
   3. Application-layer workspace_id validation on every request
   4. Network-level isolation: enterprise workspaces on dedicated VPC endpoints
@@ -574,29 +577,30 @@ Cross-workspace isolation guarantees:
 
 ### 4.7 Per-Workspace ACL Pushdown: WorkspaceRetriever
 
-Enforce the permission model at the vector DB routing layer, not as a post-retrieval metadata filter. `WorkspaceRetriever` routes every query to the correct per-workspace Qdrant collection — making cross-workspace contamination architecturally impossible.
+Enforce the permission model at the vector DB routing layer, not as a post-retrieval metadata filter. `WorkspaceRetriever` picks the collection and sets the `workspace_id` filter itself, so no caller, prompt or query rewriter can leave the filter out.
 
-Storage math, consistent with Section 2 (4M workspaces, 40B chunks, 260TB): 40B / 4M = ~10,000 chunks per workspace x 6.5KB = ~65MB average collection; 4M x 65MB = 260TB. Qdrant collections are lightweight per-collection, but 4M of them is a real operational load — see the sizing tiers in 4.6, where only small workspaces get their own collection on a shared node.
+Storage math, consistent with Section 2 (4M workspaces, 40B chunks, 260TB): 40B / 4M = ~10,000 chunks per workspace x 6.5KB = ~65MB average collection; 4M x 65MB = 260TB. Section 4.6 pools these small workspaces and gives only the largest their own collection.
 
-BROKEN pattern (single shared collection with metadata filter):
+BROKEN pattern (shared collection, tenant filter left to the caller):
 ```python
 # BROKEN: a prompt-injection attack that influences query-rewriting bypasses the filter.
 qdrant_client.search(collection_name="all_workspaces",
                      query_vector=embed(query), limit=50)   # wrong
 # BUG 1: filter bypass -> any workspace content returned.
-# BUG 2: HNSW scan over 40B vectors across all tenants on every query.
+# BUG 2: one HNSW graph over 40B vectors of all tenants.
 ```
 
-FIX — `WorkspaceRetriever` with per-workspace collection routing:
+FIX — `WorkspaceRetriever` with collection routing and a built-in tenant filter:
 
 ```python
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple
 import logging
+import zlib
 
 from qdrant_client import QdrantClient
-from qdrant_client.http.models import Filter, FieldCondition, MatchAny
+from qdrant_client.http.models import Filter, FieldCondition, MatchAny, MatchValue
 
 
 @dataclass(frozen=True)
@@ -616,12 +620,15 @@ class Block(NamedTuple):
 
 
 class WorkspaceRetriever:
-    def __init__(self, qdrant: QdrantClient, embed_fn) -> None:
+    def __init__(self, qdrant: QdrantClient, embed_fn, dedicated: frozenset[str]) -> None:
         self._qdrant = qdrant
         self._embed = embed_fn
+        self._dedicated = dedicated  # workspaces with their own collection
 
     def _get_collection(self, workspace_id: str) -> str:
-        return f"ws_{workspace_id}"  # wrong collection simply does not exist
+        if workspace_id in self._dedicated:
+            return f"ws_{workspace_id}"
+        return f"pool_{zlib.crc32(workspace_id.encode()) % 100}"
 
     def _apply_permission_filter(
         self, results: list, user_permissions: UserPermissions
@@ -634,7 +641,7 @@ class WorkspaceRetriever:
             payload = hit.payload
             chunk_ws = payload["workspace_id"]
             if chunk_ws != user_permissions.workspace_id:
-                # Should never happen — collection routing guarantees isolation.
+                # Should never happen — the workspace_id filter excludes other tenants.
                 logging.critical(
                     "CROSS_WORKSPACE_LEAK: chunk %s from ws %s in query for ws %s",
                     payload["chunk_id"], chunk_ws, user_permissions.workspace_id,
@@ -642,7 +649,8 @@ class WorkspaceRetriever:
                 continue
 
             permission_groups: set[str] = set(payload.get("permission_groups", []))
-            user_grants = user_permissions.allowed_page_ids | user_permissions.allowed_group_ids
+            user_grants = (user_permissions.allowed_page_ids | user_permissions.allowed_group_ids
+                           | {user_permissions.user_id})
             if permission_groups.isdisjoint(user_grants):
                 continue  # stale permission bitmap — drop silently
 
@@ -662,19 +670,22 @@ class WorkspaceRetriever:
         user_permissions: UserPermissions,
         top_k: int = 50,
     ) -> list[Block]:
-        """Route query to the workspace-dedicated collection and apply ACL."""
+        """Query the workspace's collection with the tenant filter and the ACL."""
         collection = self._get_collection(workspace_id)
-        results = self._qdrant.search(
+        results = self._qdrant.query_points(
             collection_name=collection,
-            query_vector=self._embed(query),
+            query=self._embed(query),
             query_filter=Filter(must=[
+                FieldCondition(key="workspace_id", match=MatchValue(value=workspace_id)),
                 FieldCondition(
                     key="permission_groups",
-                    match=MatchAny(any=list(user_permissions.allowed_group_ids)),
+                    # permission_groups holds group IDs and directly shared user IDs
+                    match=MatchAny(any=[*user_permissions.allowed_group_ids,
+                                        user_permissions.user_id]),
                 )
             ]),
             limit=top_k,
-        )
+        ).points
         return self._apply_permission_filter(results, user_permissions)
 ```
 
@@ -787,7 +798,7 @@ Query rewriting for workspace context:
 | Decision | Chosen | Alternative | Reason |
 |----------|--------|-------------|--------|
 | Permission enforcement | Pre-filter at vector DB query | Post-filter after retrieval | Security: post-filter leaks information through timing and result counts |
-| Tenant isolation | Collection-per-workspace in Qdrant | Single collection with workspace_id filter | Operational isolation; GDPR deletion; index performance |
+| Tenant isolation | Own collection for the largest workspaces, pooled collections with a workspace_id tenant index for the rest | Collection per workspace for all 4M | Qdrant Cloud limits a cluster to 1,000 collections by default; per-workspace HNSW graphs keep index performance |
 | Chunk size | 384 tokens | 512 tokens | Workspace content is terse; smaller chunks improve precision for short notes |
 | Embedding model | text-embedding-3-small (1,536 dim) | text-embedding-3-large (3,072 dim) | Half the storage (260TB vs 520TB); quality difference < 2% on workspace content |
 | Permission caching | Redis bloom filter + exact PG check | Recompute on every query | 2-5ms vs 50-200ms; acceptable staleness with 5-min TTL + event-driven invalidation |
@@ -841,7 +852,7 @@ Each phase builds on the previous one's security foundation: the permission mode
 |-------|--------|-----|-------------|
 | Source of truth | Sharded Postgres (block tree) | Strong consistency for edits and permissions | Document store |
 | Change capture | Debezium CDC -> Kafka (content and permission topics) | Ordered, replayable events for the 2-5 minute indexing SLA | Dual writes (lose events on crash) |
-| Vector store | Qdrant, collection per workspace, int8 quantization | Hard tenant boundary, per-workspace deletion for GDPR | turbopuffer, pgvector, single shared collection |
+| Vector store | Qdrant, own collection for the largest workspaces, tenant-indexed pools for the rest | One graph per workspace, per-workspace deletion for GDPR | turbopuffer, pgvector, single shared collection |
 | Keyword search | Elasticsearch / OpenSearch | Exact titles, IDs, acronyms that embeddings miss | Postgres full-text |
 | Embeddings | text-embedding-3-small (1,536 dim) or self-hosted e5 | Half the storage of 3,072-dim with < 2% quality loss on workspace content | text-embedding-3-large |
 | Reranker | Self-hosted bge-reranker-large | 50 -> 8 passages, ~100M inferences/day per A100 | Cohere Rerank API |
@@ -900,8 +911,8 @@ Cross-reference: See [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_
 
 | # | Name | Severity | Symptom | Diagnosis | Mitigation |
 |---|------|----------|---------|-----------|-----------|
-| 1 | Cross-workspace retrieval | P0 | Audit log: chunk from workspace A in workspace B's context; `_alert_cross_workspace_leak` fires | (a) Confirm chunk `workspace_id` != session `workspace_id`. (b) Determine if leak bypassed Qdrant filter or ACL post-check. (c) Find indexing worker that wrote chunk to wrong collection. | Terminate affected sessions; place AI features in maintenance mode; delete misrouted chunk. Add ingestion-time assertion `chunk.workspace_id == collection_workspace_id`. Post-mortem mandatory regardless of whether data was read. |
-| 2 | Indexing lag (freshness > 5 min) | P2 | `kafka_consumer_lag_seconds > 300`; users report stale search results | (a) Worker pod health (`kubectl get pods -n indexing`): OOMKilled / CrashLoopBackOff? (b) Embedding API error rate > 5% (throttling)? (c) `qdrant_ingest_queue_depth > 100K` (upsert bottleneck)? | Worker crash: scale replicas 200 -> 400. Embedding throttle: failover to local e5-small-v2 GPU cluster. Qdrant bottleneck: increase write threads, reduce replication factor 2 -> 1 for catch-up. Run reconciliation job after lag clears. |
+| 1 | Cross-workspace retrieval | P0 | Audit log: chunk from workspace A in workspace B's context; `_alert_cross_workspace_leak` fires | (a) Confirm chunk `workspace_id` != session `workspace_id`. (b) Determine if leak bypassed Qdrant filter or ACL post-check. (c) Find indexing worker that wrote chunk to wrong collection. | Terminate affected sessions; place AI features in maintenance mode; delete misrouted chunk. Add ingestion-time assertion `chunk.workspace_id == event.workspace_id`. Post-mortem mandatory regardless of whether data was read. |
+| 2 | Indexing lag (freshness > 5 min) | P2 | `kafka_consumer_lag_seconds > 300`; users report stale search results | (a) Worker pod health (`kubectl get pods -n indexing`): OOMKilled / CrashLoopBackOff? (b) Embedding API error rate > 5% (throttling)? (c) `qdrant_ingest_queue_depth > 100K` (upsert bottleneck)? | Worker crash: scale replicas 200 -> 400. Embedding throttle: keep events in Kafka and retry with backoff (another model's vectors do not fit this index). Qdrant bottleneck: increase write threads, reduce replication factor 2 -> 1 for catch-up. Run reconciliation job after lag clears. |
 | 3 | Writing assist TTFT > 2s | P2 | `streaming_ttft_ms p95 > 2000ms`; user acceptance rate drops | (a) Provider TTFT elevated (>1.5s)? Upstream issue, no Notion action. (b) `retrieval_duration_ms p95 > 200ms`? Hot Qdrant shard. (c) Inference cluster GPU util > 90%? Self-hosted cluster saturated. | Provider issue: activate LLM gateway failover (Anthropic <-> OpenAI). Hot shard: migrate top-10 largest collections to dedicated nodes. GPU saturated: add 4 x A100 nodes (~15 min); route writing assist to provider API in the interim. |
 
 ---
@@ -939,9 +950,9 @@ Two scenarios show what these failures cost at this scale. During a 15-minute pe
 
 4. Cross-workspace data leak (severity: critical)
    Symptom: content from Workspace A appears in Workspace B query.
-   Cause: bug in collection routing; wrong workspace_id ingested with chunk.
-   Prevention: collection-per-workspace (workspace_id embedded in collection name, not
-               just metadata filter); hardcode collection name from authenticated session.
+   Cause: missing workspace_id filter; wrong workspace_id ingested with chunk.
+   Prevention: WorkspaceRetriever sets collection name and workspace_id filter from the
+               authenticated session; largest workspaces have their own collection.
    Detection: canary workspaces with known content; automated cross-workspace retrieval tests.
 
 5. Indexing pipeline data loss
@@ -974,7 +985,8 @@ Embedding costs (indexing):
 
 Reranking (self-hosted bge-reranker-large on GPU):
   15M queries x 50 passages = 750M cross-encoder inferences/day
-  8 x A100 GPUs (each handles ~100M inferences/day) = ~$800/day
+  Peak: 520 queries/s x 50 = 26,000 pairs/s; one A100 does ~1,160/s (~100M/day)
+  24 x A100 GPUs = ~$2,400/day
 
 LLM generation costs:
   AI search + Q&A (10M queries, GPT-6.2 Sol at $2/1M in, $10/1M out):
@@ -1002,7 +1014,7 @@ Infrastructure:
   Application servers: $2,000/day
   Total infra: $17,500/day
 
-TOTAL: $133,000 + $17,500 + $15 + $1,920 + $800 = ~$153,000/day = ~$4.6M/month
+TOTAL: $133,000 + $17,500 + $15 + $1,920 + $2,400 = ~$155,000/day = ~$4.65M/month
 
 Revenue estimation (illustrative attribution, not Notion's actual reporting):
   Notion AI is no longer a separate $10/user/month add-on — it is bundled into
@@ -1012,7 +1024,7 @@ Revenue estimation (illustrative attribution, not Notion's actual reporting):
   paid-seat revenue to AI.
   Assume 30M MAU and 15% on AI-carrying paid seats: 4.5M seats
   Attributed revenue: 4.5M x $10 = $45M/month
-  Margin: ($45M - $4.6M) / $45M = ~90%
+  Margin: ($45M - $4.65M) / $45M = ~90%
   (MAU and the 15% attach rate are assumptions for this exercise, not published
    Notion figures — the margin is only as good as those two inputs.)
 
@@ -1023,8 +1035,8 @@ Cost optimization levers:
       per query Terra = 3,500 x $1e-6 + 300 x $5e-6 = $0.0050
       4M queries x $0.0050 = save $20,000/day
   - Quantize Qdrant float32 -> int8 (4x reduction) -> 40 nodes -> 12, save $5,600/day
-  - Local embedding model (e5-small-v2 on GPU) -> eliminate embedding API costs
-  Optimized total: ~$99,000/day = ~$3.0M/month
+  - Local embedding model (e5-small-v2 on GPU) -> eliminate embedding API costs (needs a full re-embed, 384-dim)
+  Optimized total: ~$101,000/day = ~$3.0M/month
 ```
 
 ---
@@ -1056,10 +1068,10 @@ Real-time indexing with permission consistency is the hardest engineering proble
 
 Structured database queries cannot be solved with embeddings alone. When a user asks "show me P0 bugs assigned to Alice due this week," semantic search over serialized rows may return P1 bugs or bugs assigned to Bob that mention Alice in comments. The system needs a structured query path that translates natural language into typed property filters against the database schema. The hybrid approach (semantic + structured, merged) handles both fuzzy conceptual queries and precise filtered queries.
 
-**Q: Why use a vector collection per workspace instead of one shared collection?**
-**Short:** It gives a hard tenant boundary, simple per-workspace deletion for GDPR and isolated index performance, at the cost of managing many collections.
+**Q: Why not give every workspace its own vector collection?**
+**Short:** Qdrant Cloud limits a cluster to 1,000 collections by default, so 4M workspaces share pooled collections with a tenant index and only the largest get their own.
 
-Collection-per-workspace in the vector DB is a multi-tenancy decision with major operational implications. A single collection for all workspaces would simplify operations but make tenant deletion (GDPR Article 17) extremely expensive (scan and delete vs. drop collection). It would also mean a single HNSW index for 40 billion vectors, which is impractical. Collection-per-workspace enables independent scaling, fast deletion, and workspace-level performance isolation -- at the cost of managing millions of small collections.
+A collection gives the hardest tenant boundary and the simplest GDPR deletion (drop it), but each one carries its own overhead, and at the default cap 4M collections would need about 4,000 clusters. A single graph over 40 billion vectors is no answer either. The design pools small workspaces: `workspace_id` is a tenant index, and HNSW with `m=0` and `payload_m=16` builds one graph per workspace, so a query searches only its own tenant. The cost is that isolation in a pool rests on the `workspace_id` filter, so the retriever sets it from the authenticated session and a second check runs on every hit. Deletion in a pool is a delete by filter. Give a collection of its own only to the largest workspaces.
 
 **Q: What is the most impactful latency optimization for workspace AI?**
 **Short:** Scope detection: a current-page question like "summarize this" skips workspace-wide vector search and answers in under a second.

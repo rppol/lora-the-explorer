@@ -1,10 +1,10 @@
-# Case Study: Design an AI Coding Assistant (Cursor/Devin-Style)
+# Case Study: Design an AI Coding Assistant (Grok Build/Devin-Style)
 
 ## Intuition
 
-> **Design intuition**: An AI coding assistant (Cursor/Devin-style) has three distinct interaction modes with fundamentally different latency requirements: inline completions (300ms), chat (2-5s), and autonomous agents (minutes). Each mode requires different models, different context assembly, and different serving infrastructure.
+> **Design intuition**: An AI coding assistant (Grok Build (formerly Cursor)/Devin-style) has three distinct interaction modes with fundamentally different latency requirements: inline completions (300ms), chat (2-5s), and autonomous agents (minutes). Each mode requires different models, different context assembly, and different serving infrastructure.
 
-**Key insight for this design**: The repository context problem is central — an LLM seeing only the current file gives poor completions; seeing the entire 500K-token codebase is expensive. The solution is a retrieval layer (embedding-based file selection + dependency graph analysis) that assembles the most relevant 20-50K token context for each request.
+**Key insight for this design**: The repository context problem is central — an LLM seeing only the current file gives poor completions; seeing the entire 500K-token codebase is expensive. The solution is a retrieval layer (embedding-based file selection + dependency graph analysis) that assembles the most relevant context for each request, about 1,500-4,000 tokens of code.
 
 See also: [Agent Harness Engineering](../agent_harness_engineering/agent_harness_engineering.md) for the instructions, feedback and mechanical rules around the model, and [Design an Agent-First Software Factory](design_agent_first_software_factory.md) for an organization where agents write all the code.
 
@@ -190,7 +190,7 @@ Model selection for completions:
     A small local code model (1-3B, quantized): ~30ms but lower quality
     A general chat model without native FIM: worse for mid-file completions,
       because it must reconstruct the suffix rather than condition on it
-  Commercial assistants (Cursor, Copilot) serve completions from
+  Commercial assistants (Grok Build, Copilot) serve completions from
   proprietary in-house models they do not document; treat any specific
   claim about which model backs which product as unverifiable.
 
@@ -450,8 +450,8 @@ def extract_semantic_chunks(
         node_text = source[node.start_byte:node.end_byte].decode("utf-8")
         token_count = count_tokens(node_text)
 
-        if node.type in ("function_definition", "class_definition",
-                          "function_declaration", "method_definition"):
+        if node.type in ("function_definition", "class_definition", "decorated_definition",
+                          "function_declaration", "class_declaration", "method_definition"):
             if token_count <= max_chunk_tokens:
                 chunks.append({
                     "content": node_text,
@@ -714,7 +714,7 @@ Code handling policy:
 | Product | Shape | Technical detail worth citing |
 |---------|-------|-------------------------------|
 | GitHub Copilot | IDE completions, chat and agent mode | GitHub's 2023 engineering write-up: the fast completion model saw ~6,000 characters of prompt; "neighboring tabs" (matching snippets from open files) raised acceptance by 5% relative; fill-in-the-middle raised it by 10% relative, both measured by A/B test |
-| Cursor (Anysphere) | AI-native editor forked from VS Code | Instant Grep builds and queries its search index on the developer's machine and does not upload paths or code or store embeddings for search; an Explore subagent runs broad searches in its own context window with a faster model and returns only findings; Privacy Mode means no training on your data; SOC 2 Type II plus ISO 27001 and ISO 42001 |
+| Grok Build | AI-native editor forked from VS Code | Instant Grep builds and queries its search index on the developer's machine and does not upload paths or code or store embeddings for search; an Explore subagent runs broad searches in its own context window with a faster model and returns only findings; Privacy Mode means no training on your data; SOC 2 Type II plus ISO 27001 and ISO 42001 |
 | Claude Code (Anthropic) | Terminal and IDE coding agent | Generally available May 2025; navigates the repo with agentic search (grep, glob, file reads) instead of a prebuilt vector index; every file edit and shell command is gated by a permission mode, which is the "show diff, require approval" loop of 4.4 |
 | Devin (Cognition) | Autonomous agent in a cloud sandbox | At launch in March 2024 Cognition reported 13.86% of SWE-bench issues resolved end to end, against a 1.96% prior best; it represents the "full autonomy" end of the spectrum discussed in Section 11 |
 
@@ -875,6 +875,7 @@ Prices are November 2026 list rates.
 Request rate estimation:
   4,000 engineers × avg 8 active coding hours/day
   Completion requests: 1 per 3 seconds = 20/min × 480 min = 9,600/day/engineer
+    (an upper bound, 40x the 30 an hour of §2, which would need a much smaller fleet)
   Total daily completions: 4,000 × 9,600 = 38.4M completions/day
   Chat requests (Copilot Chat-style): 4,000 × 40 chats/day = 160,000/day
   Agent tasks (multi-step): 4,000 × 2 tasks/day = 8,000 long-running tasks/day
@@ -899,20 +900,20 @@ Completion serving (self-hosted FIM model)
   7.4 PFLOPS from a single card — more than any single accelerator shipped.
 
 Chat serving (hosted API model, gpt-6.1-terra at $1/M in, $5/M out):
-  Output: 160,000 × 2,000 tok = 320M tok/day × $5/M = $1,600/day
+  Output: 160,000 × 500 tok   = 80M tok/day × $5/M  = $400/day
   Input:  160,000 × 3,000 tok = 480M tok/day × $1/M  = $480/day
-  Chat total: $2,080/day = $759K/year
+  Chat total: $880/day = $321K/year
 
-Agent serving (Claude Sonnet 5.5 at $2/M in, $10/M out; 15k tokens/task
-  split ~12k input / 3k output):
-  Input:  8,000 × 12,000 = 96M tok/day × $2/M  = $192/day
-  Output: 8,000 ×  3,000 = 24M tok/day × $10/M = $240/day
-  Agent total: $432/day = $158K/year
+Agent serving (Claude Sonnet 5.5 at $2/M in, $10/M out; 120,000 tokens/task
+  split 100k input / 20k output, as in §2):
+  Input:  8,000 × 100,000 = 800M tok/day × $2/M  = $1,600/day
+  Output: 8,000 ×  20,000 = 160M tok/day × $10/M = $1,600/day
+  Agent total: $3,200/day = $1,168K/year
 
-Total AI infrastructure cost: $1,226K + $759K + $158K = about $2.14M/year
-Cost per engineer: about $536/year ($45/month) vs a $19/month Copilot Business seat.
+Total AI infrastructure cost: $1,226K + $321K + $1,168K = about $2.72M/year
+Cost per engineer: about $679/year ($57/month) vs a $19/month Copilot Business seat.
 Self-hosted completions keep the completion prompt inside the VPC and account
-for about 57% of the modeled cost.
+for about 45% of the modeled cost.
 
 Semantic cache for completions (identical context within 60-second window):
   Hit rate: 12% (coders repeat similar patterns within a session)
@@ -929,7 +930,7 @@ Semantic cache for completions (identical context within 60-second window):
 **Q: Why does a local index beat a remote vector database for inline completions?**
 **Short:** At a 300ms budget a 50ms+ remote hop burns 17% before inference; a local index answers in under 5ms and keeps code on the machine.
 
-At < 300ms total budget, a round-trip to a remote vector DB (50ms+ latency) would consume 17% of the budget before inference. Local FAISS queries in < 5ms, and Cursor's Instant Grep shows the same choice for exact matches: the index is built and queried on the developer's machine. The downside: the index must be maintained on the developer's machine and kept in sync. For code that changes frequently, incremental updates on file save keep the index fresh.
+At < 300ms total budget, a round-trip to a remote vector DB (50ms+ latency) would consume 17% of the budget before inference. Local FAISS queries in < 5ms, and Grok Build's Instant Grep shows the same choice for exact matches: the index is built and queried on the developer's machine. The downside: the index must be maintained on the developer's machine and kept in sync. For code that changes frequently, incremental updates on file save keep the index fresh.
 
 **Q: What makes a coding agent unreliable, and how do you contain it?**
 **Short:** It makes wrong assumptions, breaks working code or loops; run tests after each change, checkpoint in git, show every diff, and cap steps and file edits.
@@ -964,7 +965,7 @@ Character-based chunking cuts at arbitrary positions: in the middle of a functio
 **Q: How should you quote benchmark numbers when comparing autonomous and assisted coding agents?**
 **Short:** Quote the benchmark you ran, with its date; SWE-bench Verified is contaminated and OpenAI stopped reporting it in February 2026 in favour of SWE-bench Pro.
 
-Full-autonomy agents can complete multi-step engineering tasks without human checkpoints, but they still introduce subtle bugs that only surface at runtime, and headline benchmark numbers overstate real-world reliability. OpenAI stopped reporting SWE-bench Verified on 2026-02-23: frontier models can reproduce many gold patches from training data, and at least 59.4% of the hard tasks it audited had tests that reject correct fixes. It recommends SWE-bench Pro instead. Assisted generation (Copilot Chat, Cursor) shows the diff before applying changes and requires approval, so the change the human asked for is validated by the human. In production codebases, full autonomy fits low-risk tasks (writing tests for existing functions, boilerplate, documentation); assisted generation is required for changes to business logic, database schemas, or security-sensitive code.
+Full-autonomy agents can complete multi-step engineering tasks without human checkpoints, but they still introduce subtle bugs that only surface at runtime, and headline benchmark numbers overstate real-world reliability. OpenAI stopped reporting SWE-bench Verified on 2026-02-23: frontier models can reproduce many gold patches from training data, and at least 59.4% of the hard tasks it audited had tests that reject correct fixes. It recommends SWE-bench Pro instead. Assisted generation (Copilot Chat, Grok Build) shows the diff before applying changes and requires approval, so the change the human asked for is validated by the human. In production codebases, full autonomy fits low-risk tasks (writing tests for existing functions, boilerplate, documentation); assisted generation is required for changes to business logic, database schemas, or security-sensitive code.
 
 **Q: How do you implement "explain this code" across multiple files?**
 **Short:** Parse the function with tree-sitter, resolve each external symbol via LSP go-to-definition, and add dependency signatures, not bodies, to the context.

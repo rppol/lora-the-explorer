@@ -632,9 +632,9 @@ few thousand query clusters cover most volume. The layered pattern is an exact-m
 normalized queries first, then a semantic cache above it — the second layer is where most of the
 incremental hit rate comes from, because users paraphrase.
 
-**Coding assistants** (Cursor, Claude Code and similar) lean on *provider prompt caching* rather
+**Coding assistants** (Grok Build (formerly Cursor), Claude Code and similar) lean on *provider prompt caching* rather
 than response caching: the repository index and system prompt sit in a cached prefix block that is
-byte-identical across a session, while the user turn changes every request. Cursor's pricing docs
+byte-identical across a session, while the user turn changes every request. Grok Build's pricing docs
 publish separate cache-write and cache-read token rates for the Claude models it offers (a
 Sonnet 5 bills $2.50/1M written against $0.20/1M read), which is direct evidence that
 provider prompt caching is in play on those requests; no hit rate is published, so do not quote one.
@@ -938,7 +938,7 @@ version on two counts: each duplicate is a full inference (dollars and GPU-secon
 and at temperature > 0 the duplicates produce *different* answers that race to write the same key,
 so the entry the cache keeps is whichever call finished last. Size it as `lambda_key x T_gen` — a
 key taking 20 requests/second with 2.5s generation produces roughly 50 calls where one was needed,
-about $1.25 of waste per expiry on a 6,000-token prompt. Fix it with single-flight (the first miss
+about $0.83 of waste per expiry on a 6,000-token prompt. Fix it with single-flight (the first miss
 takes a short-TTL Redis lock, everyone else waits on a completion signal with a timeout) plus
 probabilistic early expiry on the hottest keys, so the refresh is absorbed by one request rather
 than all of them. Provider prompt caching needs neither, since a prefix miss costs full input price
@@ -1027,6 +1027,9 @@ Cost model (per 1,000 requests, Claude Sonnet 5 $2/$10 per 1M):
     110 writes  on the 4,000-tok prefix: 110 * 4,000 * $2.50/1M = $1.10
     dynamic remainder, all 550 requests:  550 * 2,000 * $2.00/1M = $2.20
 
+  The 80% L3 hit rate is a cautious assumption: at about 3 requests a second one shared
+  prefix stays warm, so real writes are near zero and the real cost is lower.
+
   Total with cache: 0.35 + 1.10 + 2.20 + 0.01 = $3.66  vs  $12.00 without
   Savings: 69%
 
@@ -1055,6 +1058,6 @@ complexity.
   $400/month. ROI: day 1.
 - Three false-positive incidents in the first month prompted raising the threshold from 0.90 to
   0.92 for product-pricing queries, dropping hit rate by 3pp but eliminating false positives.
-- The cache hit rate drops predictably every Monday morning when users ask about weekend policy
-  changes before the TTL refreshes — this is acceptable; the team adds a webhook from the policy
+- After a policy change, cached answers can stay stale for up to the 6 hour TTL. To close that
+  window, the team adds a webhook from the policy
   CMS to invalidate the semantic cache on policy update events.

@@ -6,7 +6,7 @@
 
 **Key insight**: The hardest part isn't the data model — it's **debt simplification**, the greedy heuristic that collapses a tangle of pairwise debts (A owes B $10, B owes C $10, C owes A $5) into far fewer settling transactions (e.g., A pays C $5 directly). It is implemented with a max-heap of net creditors and a max-heap of net debtors, repeatedly matching the largest creditor against the largest debtor. **Say the word "heuristic", not "minimum"**: greedy matching guarantees only an upper bound of N-1 transactions for N users, not the true optimum. Computing the actual minimum — the debts-clearing / "optimal account balancing" problem (LeetCode 465) — is NP-hard **in the strong sense**: it is equivalent to carving the balances into as many disjoint zero-sum subsets as possible, a zero-sum set-packing problem that 3-Partition reduces to. Interviewers love this problem because it combines OOP modeling with a greedy-algorithm component, and naming that greedy-vs-optimal gap is what separates a good answer from a great one.
 
-**Full runnable implementation:** [`Splitwise.java`](Splitwise.java) — 611 lines, one file, `main()` at the bottom. It demonstrates three `SplitStrategy` implementations behind `SplitStrategyFactory`, `BalanceSheet` netting pairwise debts, and `DebtSimplifier`'s max-heap greedy loop — with `BigDecimal` money throughout, which is the point.
+**Full runnable implementation:** [`Splitwise.java`](Splitwise.java) — 610 lines, one file, `main()` at the bottom. It demonstrates three `SplitStrategy` implementations behind `SplitStrategyFactory`, `BalanceSheet` netting pairwise debts, and `DebtSimplifier`'s max-heap greedy loop — with `BigDecimal` money throughout, which is the point.
 
 ---
 
@@ -134,7 +134,7 @@ classDiagram
 | Implementation            | Algorithm                                                                 |
 |----------------------------|----------------------------------------------------------------------------|
 | `EqualSplitStrategy`        | `totalAmount / N`, rounded down to cents; leftover cents distributed one-each to the first *k* participants so the sum equals `totalAmount` exactly |
-| `ExactSplitStrategy`        | Uses caller-provided per-user amounts from `extraData`; validates they sum to `totalAmount` (throws if they differ by more than 1 cent, and `addExpense` then rejects any difference that is left) |
+| `ExactSplitStrategy`        | Uses caller-provided per-user amounts from `extraData`; validates that they sum exactly to `totalAmount` and throws if they do not |
 | `PercentageSplitStrategy`   | Uses caller-provided percentages from `extraData`; validates they sum to 100; computes `totalAmount * pct / 100` per user, then fixes the rounding remainder against the largest share |
 
 ---

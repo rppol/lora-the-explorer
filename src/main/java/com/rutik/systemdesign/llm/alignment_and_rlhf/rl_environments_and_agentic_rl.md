@@ -209,7 +209,7 @@ class CodeRepairTask(vf.Task[CodeRepairData, vf.State, CodeRepairTaskConfig]):
     async def did_not_edit_tests(self, runtime: vf.Runtime) -> float:
         files = [t.split("::")[0] for t in self.data.failing_tests]
         result = await runtime.run(["git", "diff", "--quiet", "HEAD", "--", *files], {})
-        return float(result.exit_code == 0)
+        return float(result.exit_code == 0) - 1.0   # rewards add: an edit cancels a pass
 
 
 class CodeRepairConfig(vf.TasksetConfig):
@@ -476,6 +476,8 @@ class RefundTask(vf.Task[RefundData]):
     @vf.reward
     async def correct_and_conformant(self, trace: vf.Trace) -> float:
         calls = [c.name for c in trace.tool_calls]
+        if calls.count("issue_refund") > 1:
+            return 0.0                                        # last_refund() cannot see earlier ones
         if "issue_refund" in calls:
             if "check_policy" not in calls:
                 return 0.0                                    # no shortcut past the policy check

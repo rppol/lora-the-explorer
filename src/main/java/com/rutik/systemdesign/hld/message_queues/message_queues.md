@@ -405,7 +405,7 @@ flowchart LR
     pC(["Producer C<br/>key: region"])
 
     subgraph cluster["Kafka Cluster — topic: orders"]
-        b1["Broker 1<br/>Part 0 (L) · Part 1 (R)"]
+        b1["Broker 1<br/>Part 0 (L) · Part 2 (R)"]
         b2["Broker 2<br/>Part 1 (L) · Part 0 (R)"]
         b3["Broker 3<br/>Part 2 (L) · Part 1 (R)"]
     end
@@ -420,9 +420,9 @@ flowchart LR
         cy2(["Consumer Y<br/>reads Part 2"])
     end
 
-    pA --> b1
-    pB --> b2
-    pC --> b3
+    pA --> cluster
+    pB --> cluster
+    pC --> cluster
     b1 --> c1
     b2 --> c2
     b3 --> c3
@@ -709,7 +709,7 @@ Putting a 5 MB payload in a message multiplies broker storage by the replication
 | **Dead letter**           | Via config (DLT)                  | Built-in DLX                     | Built-in DLQ                     |
 | **Protocol**              | Custom binary (TCP)               | AMQP 1.0 and 0-9-1 (core); MQTT, STOMP (plugins) | HTTPS/REST + SQS API             |
 | **Ops overhead**          | High (KRaft controllers, brokers) | Medium                           | None (fully managed)             |
-| **Exactly-once**          | Yes (Kafka transactions)          | No                               | No (at-least-once)               |
+| **Exactly-once**          | Yes (Kafka transactions)          | No                               | FIFO only (5-min dedup)          |
 | **Best for**              | High-throughput event streaming   | Complex routing, RPC, tasks      | Simple decoupling on AWS         |
 
 The table above resolves into a single tradeoff: operational burden bought for throughput ceiling.
@@ -836,7 +836,7 @@ With `acks=1` the producer gets an acknowledgment as soon as the partition leade
 **Q: How do you choose the partition count for a new Kafka topic, and why does over-provisioning hurt?**
 **Short:** Size for maximum expected consumer parallelism with headroom, since partitions can be added but never removed.
 
-Size partitions for your maximum expected consumer parallelism with growth headroom, since consumers in a group can never exceed the partition count and partitions can only ever be added, never removed. The Uber case study picked 96 partitions for a largest consumer group of 16 — roughly 4x headroom — and at 4x peak that still leaves each partition carrying only ~208 events/sec, about 83 KB/s at 400 bytes an event, orders of magnitude under the ~10 MB/s per-partition guideline. Over-provisioning has real costs the module calls out: each partition consumes file handles and controller metadata, and rebalances take longer with more partitions to reassign, so tens of thousands of partitions on a topic actively degrades the cluster. Start with roughly `expected_consumers * 2` to `* 4` and add partitions later if needed — the reverse operation doesn't exist.
+Size partitions for your maximum expected consumer parallelism with growth headroom, since consumers in a group can never exceed the partition count and partitions can only ever be added, never removed. The Uber case study picked 96 partitions for a largest consumer group of 16 — 6x headroom — and at 4x peak that still leaves each partition carrying only ~208 events/sec, about 83 KB/s at 400 bytes an event, orders of magnitude under the ~10 MB/s per-partition guideline. Over-provisioning has real costs the module calls out: each partition consumes file handles and controller metadata, and rebalances take longer with more partitions to reassign, so tens of thousands of partitions on a topic actively degrades the cluster. Start with roughly `expected_consumers * 2` to `* 4` and add partitions later if needed — the reverse operation doesn't exist.
 
 **Q: Why do the Uber pipeline's events carry small deltas instead of the full ride object?**
 **Short:** Thin delta events cut network and storage cost dramatically versus embedding the full object on every event.
@@ -1035,7 +1035,7 @@ flowchart LR
 1. **Partition by `driver_id`**: keeps the pings of each driver in order and spreads the load evenly. A city key would put all pings of a large city on one partition. A key does not choose a region: for low cross-region latency, run a cluster in each region.
 2. **At-least-once with idempotent dispatch**: if dispatch processes the same ride request twice, the second attempt is a no-op (ride already matched).
 3. **Separate consumer groups**: dispatch, ETA, and surge pricing each consume independently — a slow analytics job does not block real-time dispatch.
-4. **DLQ for failed matches**: if dispatch cannot find a driver (no availability), the event goes to a DLQ for rider notification ("no cars nearby").
+4. **No driver is a normal result**: if dispatch finds no driver, it publishes a `no_driver` event to `ride-events`, and the notification service tells the rider ("no cars nearby"). The DLQ is only for messages that could not be processed.
 5. **Short retention (1 hour)**: location pings older than 1 hour are irrelevant, keeping Kafka storage manageable.
 
 ---
@@ -1105,7 +1105,7 @@ flowchart LR
 
     cluster --> pricing["pricing group<br/>8 consumers"]
     cluster --> notify["notify group<br/>16 consumers"]
-    cluster --> fraud["fraud group<br/>8 consumers"]
+    cluster --> fraud["fraud group<br/>16 consumers"]
     cluster --> payments["payments group<br/>4 consumers"]
 
     pricing --> pd(["pricing.dlq"])
@@ -1152,7 +1152,7 @@ Partition count is a ceiling on concurrency and a floor on ordering granularity 
     -------    ---------   ---------------   ------------
     notify        16          96/16 = 6         6.0x
     pricing        8          96/8  = 12       12.0x
-    fraud          8          96/8  = 12       12.0x
+    fraud         16          96/16 = 6         6.0x
     payments       4          96/4  = 24       24.0x
 ```
 
@@ -1341,10 +1341,10 @@ ride_id provides the right granularity: per-ride ordering is preserved (state ma
 Not with Kafka's transactional API alone: a Kafka transaction covers Kafka writes and offset commits, and a Postgres write is outside it. The payment consumer writes the charge and the event id (into a `processed_event_ids` table with a unique key) or the consumed offset in one Postgres transaction. A redelivered event then hits the unique key and does nothing, and a consumer that stores offsets in Postgres resumes from there on restart. Any call to an external payment provider also carries an idempotency key.
 
 **Q3: What happens when a consumer is too slow?**
-Lag grows. Kafka exposes `consumer-lag` metric per partition. Alert when lag exceeds N or when wall-clock lag exceeds T seconds. Mitigations: scale consumer instances up to partition count, increase consumer compute, batch processing, or shed non-critical work. If lag exceeds retention (7 days), oldest messages are lost — the consumer skips ahead to the earliest available offset.
+Lag grows. Kafka exposes `consumer-lag` metric per partition. Alert when lag exceeds N or when wall-clock lag exceeds T seconds. Mitigations: scale consumer instances up to partition count, increase consumer compute, batch processing, or shed non-critical work. If lag exceeds retention (7 days), oldest messages are lost — the consumer position is then out of range, so it follows `auto.offset.reset`: the end of the log with the default `latest`, or the oldest remaining message with `earliest`.
 
 **Q4: Why 96 partitions specifically?**
-Enough headroom for 4x growth in consumer count (currently 16 max in the largest group). Throughput is not the binding constraint: even at 4x peak each partition carries ~208 events/sec, about 83 KB/s at 400 bytes an event, against a ~10 MB/s per-partition guideline. More partitions = more file handles, more metadata in the KRaft controller quorum, longer rebalance times — so don't over-provision (avoid 10,000 partitions unless needed).
+Enough headroom for 6x growth in consumer count (currently 16 max in the largest group). Throughput is not the binding constraint: even at 4x peak each partition carries ~208 events/sec, about 83 KB/s at 400 bytes an event, against a ~10 MB/s per-partition guideline. More partitions = more file handles, more metadata in the KRaft controller quorum, longer rebalance times — so don't over-provision (avoid 10,000 partitions unless needed).
 
 **Q5: How does Kafka guarantee at-least-once delivery?**
 The producer retries on errors (with idempotence to avoid duplicates). The consumer commits the offset only after successful processing. If the consumer crashes between processing and committing, on restart it re-reads from the last committed offset — replaying the message it processed before the crash. This is at-least-once. Exactly-once requires transactions or idempotent processing on the consumer side.

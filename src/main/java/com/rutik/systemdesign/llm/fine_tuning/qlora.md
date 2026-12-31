@@ -151,12 +151,12 @@ No BF16 weight copy is stored permanently — 4-bit storage, BF16 compute, best 
 
   Whole-model decode, weight-fetch bound, 7B on 2039 GB/s:
     BF16 : 14.0 GB / 2039 GB/s  =  6.87 ms/token  ->  146 tok/s
-    NF4  :  3.5 GB / 2039 GB/s  =  1.72 ms/token  ->  583 tok/s     4x faster
+    NF4  :  3.5 GB / 2039 GB/s  =  1.72 ms/token  ->  583 tok/s     4x less weight time
 ```
 
 **Why this is a bandwidth win and not a FLOPs win.** The FLOPs column above never changes — quantization does not remove a single multiply-add, and it *adds* the dequantization work on top. NF4 wins because at intensity `1.00 FLOP/byte` the A100 is running its math units at roughly `1/153` of peak, waiting on HBM. Cutting weight traffic 4× cuts the wait 4×, and the extra dequant FLOPs are absorbed for free in compute the GPU was going to spend idling anyway. Storing weights in 4 bits does not make the GPU compute faster; it makes the GPU wait less.
 
-Which is exactly why the sign of the effect flips during training. Training runs large batches, so the same weight tile is reused across many tokens: weight traffic is amortized, intensity climbs toward the ridge, and the kernel becomes compute-bound. In that regime there is no idle time left to hide the dequantization in, so it shows up directly as wall-clock — the training slowdown Pitfall 1 warns about. Same technique, same hardware, opposite verdict: **NF4 is a speedup for memory-bound single-stream decode and a tax for compute-bound batched training.** You accept the tax because you are not buying speed, you are buying the ability to run at all.
+Which is exactly why the sign of the effect flips during training. Training runs large batches, so the same weight tile is reused across many tokens: weight traffic is amortized, intensity climbs toward the ridge, and the kernel becomes compute-bound. In that regime there is no idle time left to hide the dequantization in, so it shows up directly as wall-clock — the training slowdown Pitfall 1 warns about. This model counts weight traffic only. A measured bitsandbytes 4-bit forward pass is slower than fp16, because dequantization is not free (Hugging Face, A100, Llama-2-13B, 512-token prompt, batch 1: 52 against 37 ms per token). **NF4 lowers the memory-bound floor for single-stream decode and is a tax for compute-bound batched training.** You accept the tax because you are not buying speed, you are buying the ability to run at all.
 
 ---
 
@@ -182,7 +182,7 @@ NF4 (NormalFloat4):
   Fewer levels at extremes (rare weight values)
 
 Why NF4 works:
-  LLM pre-trained weights approximately follow N(0, 1) after per-block normalization
+  LLM pre-trained weights are roughly normal, and absmax scaling puts each block in [-1, 1]
   NF4 places more code levels near the center of the weight distribution
     for normally distributed weights
 
@@ -230,7 +230,7 @@ That last block is the whole reason QLoRA exists as a named technique rather tha
 ```
 Why NF4 beats INT4: put the 16 quantization levels where the weights actually are.
 
-LLM weights ≈ N(0,1) — most mass piled near zero, thin tails:
+LLM weights are roughly normal — most mass piled near zero, thin tails:
             ▁▂▃▅▇█████▇▅▃▂▁
        -1.0        0.0        +1.0
 
@@ -704,7 +704,7 @@ A: Unsloth (built by Daniel Han, Michael Han and the Unsloth team) advertises up
 
 **Q: What is the difference between NF4 and INT4 quantization for LLM weights, and why does it matter?**
 **Short:** bitsandbytes never actually exposes an INT4 option, only fp4 and nf4, so leaving the quant_type at its fp4 default is the real common mistake.
-A: NF4 (NormalFloat4) is information-theoretically optimal for normally distributed data, while INT4 uses uniform level spacing regardless of the data distribution. INT4 divides the weight value range into 16 evenly spaced levels (15 intervals). LLM pre-trained weights cluster near zero following approximately N(0, 1) after per-block normalization, meaning uniform INT4 wastes most of its 16 levels on the extremes where very few weights exist, while allocating only a few levels to the dense zero-region. NF4 derives its levels from normal quantiles and includes zero. The rounding cells have different mass. The practical impact, from the QLoRA paper's Table 2: mean Pile Common Crawl perplexity of 34.34 for Int4 versus 27.41 for NF4 with double quantization. One nuance to state correctly in an interview: bitsandbytes never exposed an `"int4"` option — `bnb_4bit_quant_type` accepts only `"fp4"` and `"nf4"`, and it defaults to `"fp4"` (31.07 mean PPL), so the real mistake is leaving the default rather than picking INT4.
+A: NF4 (NormalFloat4) is information-theoretically optimal for normally distributed data, while INT4 uses uniform level spacing regardless of the data distribution. INT4 divides the weight value range into 16 evenly spaced levels (15 intervals). LLM pre-trained weights are roughly normal and cluster near zero (absmax scaling puts each block in [-1, 1]), meaning uniform INT4 wastes most of its 16 levels on the extremes where very few weights exist, while allocating only a few levels to the dense zero-region. NF4 derives its levels from normal quantiles and includes zero. The rounding cells have different mass. The practical impact, from the QLoRA paper's Table 2: mean Pile Common Crawl perplexity of 34.34 for Int4 versus 27.41 for NF4 with double quantization. One nuance to state correctly in an interview: bitsandbytes never exposed an `"int4"` option — `bnb_4bit_quant_type` accepts only `"fp4"` and `"nf4"`, and it defaults to `"fp4"` (31.07 mean PPL), so the real mistake is leaving the default rather than picking INT4.
 
 **Q: How does double quantization work and what is its memory overhead?**
 **Short:** Enabling double quantization saves roughly 326MB on a 7B model and 3.26GB on a 70B model versus single-level NF4 quantization.
@@ -720,7 +720,7 @@ A: On the benchmarks the QLoRA paper actually measured, there is essentially no 
 
 **Q: How do you diagnose and fix 4-bit training instability in QLoRA?**
 **Short:** QLoRA loss spikes are fixed by enabling double quantization, cutting the learning rate 2-3x, and lowering the gradient clipping threshold from 1.0 to 0.3.
-A: Training instability in QLoRA manifests as loss spikes (sudden jumps of 0.5-2.0 in training loss followed by partial or no recovery) or divergence (loss trend consistently increasing after the first few hundred steps). Diagnosis: enable per-layer gradient norm logging and identify which layers produce abnormally large gradients immediately before loss spikes — these are typically the layers where NF4 quantization error is highest relative to the weight magnitude. The most reliable fixes: (1) enable double quantization (`bnb_4bit_use_double_quant=True`) — double quantization reduces the quantization constants' error, which is the most common source of instability; (2) reduce the learning rate by 2-3× (from 2e-4 to 7e-5) — lower LR gives the adapter more time to compensate for quantization noise in the base model; (3) use `bf16=True` with `tf32=False` to ensure full BF16 precision in adapter computations; (4) lower the gradient clipping threshold from 1.0 to 0.3, which prevents single large gradient steps from destabilizing the adapter. If instability persists after these changes, the model has quantization sensitivity in critical layers — switch to 8-bit quantization (`load_in_8bit=True`) or standard BF16 LoRA if the hardware permits.
+A: Training instability in QLoRA manifests as loss spikes (sudden jumps of 0.5-2.0 in training loss followed by partial or no recovery) or divergence (loss trend consistently increasing after the first few hundred steps). Diagnosis: enable per-layer gradient norm logging and identify which layers produce abnormally large gradients immediately before loss spikes — these are typically the layers where NF4 quantization error is highest relative to the weight magnitude. The most reliable fixes: (1) set `bnb_4bit_quant_type="nf4"` explicitly, because the default `"fp4"` has a higher quantization error (double quantization saves memory and does not lower that error); (2) reduce the learning rate by 2-3× (from 2e-4 to 7e-5) — lower LR gives the adapter more time to compensate for quantization noise in the base model; (3) use `bf16=True` with `tf32=False` to ensure full BF16 precision in adapter computations; (4) lower the gradient clipping threshold from 1.0 to 0.3, which prevents single large gradient steps from destabilizing the adapter. If instability persists after these changes, the model has quantization sensitivity in critical layers — switch to 8-bit quantization (`load_in_8bit=True`) or standard BF16 LoRA if the hardware permits.
 
 **Q: How do you run QLoRA across multiple GPUs, and why does adding FSDP naively fail?**
 **Short:** FSDP-QLoRA requires setting bnb_4bit_quant_storage to bfloat16 so the packed 4-bit weights use a floating dtype FSDP can shard across GPUs.
@@ -775,7 +775,7 @@ Post-training Export:
 1. NF4 4-bit with double quantization reduces 70B model from 140GB (BF16) to ~35GB — the only configuration that fits on a single A100 80GB with room for gradients and activations.
 2. Gradient checkpointing reduces the modeled activation budget. At 1,024 tokens without checkpointing, the listed terms total about 55 to 61 GB before unlisted runtime overhead.
 3. Rank r=16 targeting all attention projections (q_proj, k_proj, v_proj, o_proj) only — not FFN — because the 47-category classification task is a behavior change (output structure) rather than new knowledge injection; keeping FFN frozen also reduces adapter memory.
-4. Effective batch size of 32 via gradient accumulation (batch_size=2, accumulation_steps=16) — physical batch size limited to 2 by activation memory at sequence length 512.
+4. Effective batch size of 32 via gradient accumulation (batch_size=2, accumulation_steps=16) — physical batch size 2 at sequence length 512, which leaves about half of the 80 GB card free.
 5. Merge-then-GPTQ export strategy: merge adapter to BF16 on a CPU instance with 256GB RAM, then re-quantize to GPTQ 4-bit for production inference on a single A100; avoids runtime dependency on BitsAndBytes at inference.
 
 **Implementation**:

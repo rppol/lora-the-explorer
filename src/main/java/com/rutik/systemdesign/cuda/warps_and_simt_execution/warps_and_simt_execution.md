@@ -953,7 +953,7 @@ __global__ void spmvCsrVector(const int* rowPtr, const int* colIdx,
 }
 ```
 
-**Metrics — before vs. after:**
+**Metrics — before vs. after (illustrative figures):**
 
 | Metric | Naive (one thread/row) | CSR-vector (one warp/row) |
 |--------|--------------------------|------------------------------|

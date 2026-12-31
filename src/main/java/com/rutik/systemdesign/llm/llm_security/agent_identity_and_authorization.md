@@ -309,6 +309,8 @@ specialist agent. Field names below — `grant_type`, `subject_token`, `subject_
 `actor_token`, `audience`, `issued_token_type` — are taken directly from RFC 8693 §2.1.
 
 ```python
+import ssl
+
 import httpx
 
 TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -321,15 +323,17 @@ async def exchange_token(
     actor_token: str,
     target_audience: str,
     client_id: str,
-    client_secret: str,
+    client_secret: str | None = None,
+    tls: ssl.SSLContext | None = None,  # client certificate when there is no secret
 ) -> dict:
     """RFC 8693 token exchange: trade a subject token for one scoped to the
     next hop, recording the caller as the actor.
     """
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(verify=tls or True) as client:
         response = await client.post(
             token_endpoint,
             data={
+                "client_id": client_id,
                 "grant_type": TOKEN_EXCHANGE_GRANT,
                 "subject_token": subject_token,
                 "subject_token_type": JWT_TOKEN_TYPE,
@@ -337,7 +341,7 @@ async def exchange_token(
                 "actor_token_type": JWT_TOKEN_TYPE,
                 "audience": target_audience,
             },
-            auth=(client_id, client_secret),
+            auth=(client_id, client_secret) if client_secret else None,
         )
         response.raise_for_status()
         return response.json()
@@ -409,7 +413,7 @@ def verify(token: str, secret: bytes, expected_audience: str, require_actor_chai
 
     claims = json.loads(_b64url_decode(payload_b64))
     if claims.get("exp", 0) < int(time.time()):
-        raise TokenRejected(f"expired at {claims.get('exp')}")
+        raise TokenRejected(f"expired at {claims.get('exp')}, now {int(time.time())}")
     if claims.get("aud") != expected_audience:
         # This is the check that catches a forwarded token: it was minted for
         # a different hop, so its aud never matches the one presenting it here.
@@ -611,7 +615,7 @@ async def call_downstream(payload: dict, spire_client: "WorkloadApiClient") -> d
         actor_token=svid.as_jwt_assertion(),
         target_audience="downstream-service",
         client_id=svid.spiffe_id,           # e.g. spiffe://acme.com/agents/report-generator/17
-        client_secret=None,                  # mTLS via the SVID replaces the shared secret
+        tls=svid.ssl_context(),              # mTLS via the SVID replaces the shared secret
     )
     return httpx.post(
         DOWNSTREAM_URL, json=payload,

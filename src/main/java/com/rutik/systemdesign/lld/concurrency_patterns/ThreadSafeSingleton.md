@@ -557,7 +557,7 @@ A regular `Serializable` singleton, deserialized via `ObjectInputStream.readObje
 **Q: When should you NOT use Enum Singleton?**
 **Short:** When the class must extend another class, needs runtime constructor arguments, or must be mocked or replaced in tests.
 
-Enum is unsuitable when the singleton needs constructor arguments known only at runtime, since the JVM creates enum constants with fixed arguments, or when tests must mock or replace it, since mocking frameworks cannot subclass an enum. Laziness alone is not a reason: an enum constant is created when the enum class is initialized, which happens on first use, not at JVM start. It's also unsuitable when the class needs to extend another class, because Java enums implicitly extend `java.lang.Enum` and cannot extend anything else. A third case is when the singleton needs to implement several interfaces and the enum syntax would obscure that intent — the Holder idiom is the more readable choice there.
+Enum is unsuitable when the singleton needs constructor arguments known only at runtime, since the JVM creates enum constants with fixed arguments, or when tests must mock or replace it, since mocking frameworks cannot subclass an enum. Laziness alone is not a reason: an enum constant is created when the enum class is initialized, which happens on first use, not at JVM start. It's also unsuitable when the class needs to extend another class, because Java enums implicitly extend `java.lang.Enum` and cannot extend anything else. Implementing several interfaces is not a reason to avoid it, since an enum can implement any number of interfaces.
 
 ---
 

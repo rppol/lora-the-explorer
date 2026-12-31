@@ -279,7 +279,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     T([BEGIN TRANSACTION<br/>2 UPDATEs + COMMIT]) --> W(WAL persisted to disk<br/>before commit ack)
-    W --> B(Data pages updated<br/>in buffer pool)
+    W --> B(Data pages written<br/>to disk later)
     B --> C([Committed<br/>durable, atomic])
 
     class T req
@@ -420,7 +420,7 @@ sequenceDiagram
 
 ### Multi-Primary (Multi-Master)
 - Multiple nodes accept writes. Conflict resolution required.
-- Examples: MySQL Group Replication, CockroachDB, Cassandra (leaderless).
+- Examples: MySQL Group Replication (multi-primary mode), CouchDB.
 
 ### Leaderless Replication (Dynamo-style)
 - Any node accepts writes. Uses quorum writes/reads (W + R > N for consistency).
@@ -646,7 +646,7 @@ A: A composite B-tree index is physically sorted by the first column, then the s
 **Q: Why would you vertically split a table into "hot" and "cold" columns instead of keeping everything in one row?**
 **Short:** Splitting hot and cold columns keeps frequently-accessed data small enough to stay resident in the buffer pool.
 
-A: Splitting keeps frequently-accessed columns small enough to stay resident in the buffer pool while large, rarely-read columns don't compete for that memory. The Vitess case study's Key Design Decision #4 does exactly this: `listings_hot` holds price, availability, title, and photo_url (queried on every search result), while `listings_cold` holds the full description, amenities JSON, and house rules (loaded only on the listing detail page) — keeping the hot table around 5GB, small enough to fit entirely in InnoDB's buffer pool so search queries hit memory instead of disk. This is a column-store technique retrofitted onto a row-oriented database: instead of fetching an entire wide row for a query that only needs four fields, you fetch only the table that has those four fields. Split along access-frequency lines, not along logical/entity lines — the goal is keeping the frequently-scanned working set small, not achieving a "clean" schema.
+A: Splitting keeps frequently-accessed columns small enough to stay resident in the buffer pool while large, rarely-read columns don't compete for that memory. The Vitess case study's Key Design Decision #4 does exactly this: `listings_hot` holds price, availability, title, and photo_url (queried on every search result), while `listings_cold` holds the full description, amenities JSON, and house rules (loaded only on the listing detail page) — keeping the hot table around 5GB per shard, small enough to fit entirely in InnoDB's buffer pool so search queries hit memory instead of disk. This is a column-store technique retrofitted onto a row-oriented database: instead of fetching an entire wide row for a query that only needs four fields, you fetch only the table that has those four fields. Split along access-frequency lines, not along logical/entity lines — the goal is keeping the frequently-scanned working set small, not achieving a "clean" schema.
 
 **Q: Why do monotonically increasing shard keys (like an auto-increment ID) create hot partitions?**
 **Short:** Monotonically increasing shard keys create hot partitions because every new row lands on the same shard.
@@ -832,6 +832,7 @@ CREATE TABLE listings_hot (
   user_id    BIGINT NOT NULL,
   title      VARCHAR(120),
   price_usd  DECIMAL(10,2),
+  photo_url  VARCHAR(255),
   available  BOOLEAN,
   updated_at TIMESTAMP,
   KEY idx_user (user_id)
@@ -969,7 +970,7 @@ VTGate parses the query, consults VSchema, and chooses a strategy: (a) if a look
 Vitess's VReplication continuously copied source data to sharded tablets, transforming rows according to the shard key. Once lag was < 1 second, a 30-second cutover atomically (a) stopped writes on the source, (b) drained in-flight replication, (c) flipped VTGate routing to the sharded keyspace. Application services pointed at VTGate throughout — they saw a brief pause but no errors.
 
 **Q4: Why split listings into hot and cold tables?**
-The hot table (price, availability, title) is queried on every search result; the cold table (full description, JSON amenities) is only loaded on detail page view. Keeping hot at ~5 GB lets it fit fully in the InnoDB buffer pool; queries hit memory, not disk. This is a column-store technique applied within row-oriented MySQL.
+The hot table (price, availability, title) is queried on every search result; the cold table (full description, JSON amenities) is only loaded on detail page view. Keeping hot at ~5 GB per shard lets it fit fully in the InnoDB buffer pool; queries hit memory, not disk. This is a column-store technique applied within row-oriented MySQL.
 
 **Q5: How would you detect a hotspot shard early?**
 Monitor per-shard: storage size, write QPS, replication lag, CPU. Alert when any shard exceeds 1.5x the cluster median on any of these. Also instrument the application to track top-N user_ids by row count and request rate — a 100x outlier is a future hotspot. Stripe and Slack publish similar runbooks.

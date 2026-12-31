@@ -210,7 +210,8 @@ dominates.
 
   ON-DEMAND FAULTING, 2 MB pages
     pages       = 1 GB / 2 MB                        =     512 pages
-    at ~20 us each                                   =    10 ms
+    at ~20 us each                                   =    10 ms of fault handling
+    plus 1 GB of transfer at 25 GB/s                 =    40 ms, so about 50 ms
 
   PREFETCH, one bulk copy
     bytes       =                                       1 GB
@@ -223,10 +224,9 @@ can cost seconds if the kernel walks it page by page. In practice the driver bat
 neighbouring faults and prefetches speculatively, so real on-demand performance lands
 between these rows rather than at the 5.2-second worst case — but the shape of the risk is
 real, and it is entirely invisible in the source, which looks like an ordinary pointer
-dereference. Note too that the 2 MB row *beats* the bulk copy on paper; that is the trap
-in reverse, because it assumes perfectly sequential access with no fault serialization.
-`cudaMemPrefetchAsync` wins because its cost is predictable and schedulable, not because
-it is always the smaller number.
+dereference. The fault rows count fault handling, and the bytes still have to cross the
+link, so the 2 MB case is about 50 ms against 40 ms. `cudaMemPrefetchAsync` wins because
+it skips the fault handling and its cost is predictable and schedulable.
 
 ### 4.5 PCIe-Attached vs. Coherent (NVLink-C2C) Unified Memory
 
@@ -354,7 +354,7 @@ flowchart TD
     class DEV gpu
 ```
 
-The pageable path inserts a full-speed CPU `memcpy` and a second DMA hop
+The pageable path inserts a full-speed CPU `memcpy` ahead of the DMA hop,
 before a single byte crosses PCIe, roughly halving realized bandwidth and
 making the call synchronous; the pinned path lets the DMA engine read the
 host buffer directly, reaching the link's full rated bandwidth and letting
@@ -445,13 +445,13 @@ timeline is genuinely overlappable, which is why 28 ms becomes 19 ms and not 10 
                                                   ^ overlaps K0
     finish time                                        = 19 ms
 
-  breakdown  fill 5 + kernel 4 + drain 5 + tail 5      = 19 ms
+  breakdown  uploads 10 + last kernel 4 + last D2H 5   = 19 ms
   speedup    28 / 19                                   = 1.47x
   saved      (28 - 19) / 28                            = 32%
 ```
 
-Notice what the 19 ms is made of: 14 of those milliseconds are pipeline fill and drain,
-and only 5 came free. Chunk into 4 instead of 2 and the per-chunk stages shrink further, so
+Notice what the 19 ms is made of: 10 ms of uploads, then 4 ms for the last kernel chunk and
+5 ms for the last download. Only 9 of the 28 ms came free. Chunk into 4 instead of 2 and the per-chunk stages shrink further, so
 fill and drain shrink too — the asymptote as chunk count grows is *the busiest single
 engine*, and which engine that is depends on the hardware. A GPU with one DMA engine runs
 H2D and D2H through the same queue, so its floor is 10 + 10 = 20 ms and the speedup tops out
@@ -1261,13 +1261,11 @@ struct FramePipeline {
 };
 ```
 
-### FIX: pinned double-buffering with async copies
+### FIX: pinned buffers with async copies
 
 ```cpp
-// FIX: pinned buffers + async copies on a dedicated stream let frame N+1's
-// upload begin while frame N's kernel is still running, and the pipeline's
-// steady-state latency drops to roughly the max(upload, kernel, download)
-// stage instead of their sum.
+// FIX: pinned buffers remove the staging bounce from both copies. The three
+// stages still run one after another, so latency is upload + kernel + download.
 struct FramePipelineFixed {
     float* h_in;   // cudaHostAlloc -- pinned
     float* h_out;  // cudaHostAlloc -- pinned
@@ -1308,18 +1306,16 @@ struct FramePipelineFixed {
 
 ### Metrics: before vs. after
 
-| Metric | Pageable, synchronous | Pinned, async + double-buffered |
+| Metric | Pageable, synchronous | Pinned, async |
 |--------|------------------------|----------------------------------|
 | H2D copy | ~4 ms | ~2 ms |
 | D2H copy | ~4 ms | ~2 ms |
 | Kernel | ~3 ms | ~3 ms |
-| Steady-state per-frame latency | ~11 ms (over budget) | ~4-5 ms (overlap of stages, under budget) |
-| Real-time margin at 10ms budget | -1 ms (falling behind) | +5-6 ms headroom |
+| Steady-state per-frame latency | ~11 ms (over budget) | ~7 ms (under budget) |
+| Real-time margin at 10ms budget | -1 ms (falling behind) | +3 ms headroom |
 
-**Stated plainly.** "Two independent fixes stack: pinning cut each copy in half, and
-overlap turned the remaining sum into a maximum — and only the two together get under the
-budget." Either change alone leaves the pipeline failing, which is exactly why the team
-could not find the win by tuning one thing at a time.
+**Stated plainly.** "Pinning cut each copy in half, and that alone gets the pipeline under
+the budget." The kernel was already fast, so the win had to come from the copies.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1329,39 +1325,24 @@ could not find the win by tuning one thing at a time.
 | ~3 ms kernel | Denoise time, unchanged by any of this — the part that was already fast |
 | Sum vs max | Serialized stages add; overlapped stages converge on the slowest single stage |
 
-**Walk one example.** Apply the two fixes one at a time and check each against the budget:
+**Walk one example.** Check the pipeline before and after against the budget:
 
 ```
   BROKEN     pageable, synchronous
     4 + 3 + 4                                   = 11 ms   vs 10 ms budget  -> FAIL by 1 ms
 
-  FIX 1 only pinned, still synchronous
-    2 + 3 + 2                                   =  7 ms   vs 10 ms budget  -> passes,
-                                                            but only 3 ms of margin
-
-  FIX 2 only pageable, but overlapped
-    max(4, 3, 4)                                =  4 ms steady state
-    ... except pageable copies cannot overlap at all, so this fix is UNAVAILABLE
-        without fix 1 -- async requires pinned memory
-
-  BOTH       pinned + async + double-buffered
-    steady state ~ max(2, 3, 2) + overhead      = ~4-5 ms
-    margin      = 10 - 4.5                      = ~5.5 ms headroom
-    improvement = 11 / 4.5                      = 2.4x
+  FIXED      pinned, async, one stream
+    2 + 3 + 2                                   =  7 ms   vs 10 ms budget  -> PASS
+    margin      = 10 - 7                        =  3 ms
+    improvement = 11 / 7                        =  1.6x
 ```
 
-The third row is the interesting one and it is not arithmetic at all — it is a dependency.
-Pinning is not merely the larger of two independent wins; it is the *precondition* for the
-other one, because `cudaMemcpyAsync` silently degrades to a blocking copy on a pageable
-buffer (the same trap as PyTorch's `non_blocking=True` in §10). A team that tried overlap
-first would have measured no change, concluded overlap does not help this workload, and
-moved on.
-
-Pinning alone roughly doubled the copy bandwidth (removing the staging
-bounce); moving to `cudaMemcpyAsync` on a dedicated stream then let the next
-frame's upload begin while the current frame's kernel and download were still
-in flight, converting the pipeline from copy-plus-kernel-plus-copy addition
-into roughly the maximum of the three stages once steady state is reached.
+Pinning roughly doubled the copy bandwidth by removing the staging bounce.
+`processFrame` still synchronizes after every frame, so no two frames overlap.
+Overlap would need two sets of buffers and more than one stream, with the host
+starting frame N+1 before frame N ends. It would shorten the time between frames
+toward the slowest stage, not the 7 ms latency of one frame. It also needs pinned
+memory, because `cudaMemcpyAsync` blocks on a pageable buffer.
 
 ### Discussion Questions
 
@@ -1369,7 +1350,7 @@ into roughly the maximum of the three stages once steady state is reached.
   copy time, before any overlap was introduced?
 - What would happen to this pipeline's latency if the frames were large
   enough that pinning them exhausted a meaningful fraction of system RAM?
-- How would you verify the claimed overlap actually happened, rather than
+- How would you verify that the copies now run at the pinned rate, rather than
   trusting the wall-clock numbers — see
   [profiling_and_performance_analysis](../profiling_and_performance_analysis/profiling_and_performance_analysis.md)
   for the Nsight Systems timeline view that shows copy-engine and

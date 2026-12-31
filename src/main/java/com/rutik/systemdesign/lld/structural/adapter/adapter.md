@@ -242,7 +242,7 @@ The client is decoupled from the adaptee. Neither needs to know about the other.
 
 *Worked scenario, not a report on a named company. Every figure below (call-site counts, latencies, the 1.2µs adapter overhead) is an illustrative number for this one hypothetical setup, chosen so the tradeoffs are concrete — not a published benchmark.*
 
-A mid-size SaaS platform has 40 call sites scattered across 12 microservices invoking an in-house `LdapAuthService` running against an aging Active Directory cluster. Scale: ~500 auth requests/sec at peak, p99 latency 80ms, 99.95% availability requirement. Leadership decides to migrate to Okta OAuth2 over 6 months, but a flag-day cutover is impossible — different services have different release trains. Solution: introduce a new `AuthProvider` interface; build `OAuth2AuthProvider` (new) and `LdapAuthProviderAdapter` (wraps the legacy service). Callers depend only on `AuthProvider`; a feature flag routes between the two. Net result: zero changes to the 40 call sites during migration; a config change can switch back while both providers are deployed.
+A mid-size SaaS platform has 40 call sites scattered across 12 microservices invoking an in-house `LdapAuthService` running against an aging Active Directory cluster. Scale: ~500 auth requests/sec at peak, p99 latency 80ms, 99.95% availability requirement. Leadership decides to migrate to Okta OAuth2 over 6 months, but a flag-day cutover is impossible — different services have different release trains. Solution: introduce a new `AuthProvider` interface; build `OAuth2AuthProvider` (new) and `LdapAuthProviderAdapter` (wraps the legacy service). Callers depend only on `AuthProvider`; a feature flag routes between the two. Net result: after a one-time move to `AuthProvider`, the 40 call sites do not change when the provider changes; a config change can switch back while both providers are deployed.
 
 ```mermaid
 classDiagram
@@ -407,7 +407,7 @@ public AuthResult authenticate(String u, String p) throws AuthException {
 ### Performance and Correctness Numbers
 
 - Adapter call overhead in the LDAP scenario: 1.2µs added per call (one virtual dispatch + exception mapping table lookup) — negligible vs. the 80ms LDAP bind latency.
-- The 40 call sites required zero edits during migration; the cutover PR changed only `application.yml` (`auth.provider: oauth2`).
+- After their one-time move to `AuthProvider`, the 40 call sites needed no edits at cutover; the cutover PR changed only `application.yml` (`auth.provider: oauth2`).
 - Post-migration, removing the adapter and the legacy service was a 1-day cleanup with no behavior risk because the new provider had been exercised in production for 8 weeks behind the flag.
 
 ### Migration Story

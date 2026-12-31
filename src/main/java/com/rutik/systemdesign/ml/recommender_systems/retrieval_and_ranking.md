@@ -928,7 +928,7 @@ RETRIEVAL (multiple sources):
   Source 1: Two-Tower ANN
     User tower: [user_id, skills, job_history, location] -> 256-dim
     Item tower: [job_id, title_embedding (SBERT), company, location, salary] -> 256-dim
-    FAISS IVFFlat: n_lists=512, nprobe=64, recall@100 ~95%
+    FAISS IVFFlat: n_lists=2048, nprobe=256, recall@100 ~95%
     Returns: 400 candidates
 
   Source 2: Skills-Keyword Match (BM25)
@@ -984,7 +984,7 @@ cands = [j for j in I[0] if j != -1 and job_location[j] == user_loc]
 ```python
 # FIX: restrict the search itself to allowed ids, so all 400 results satisfy the filter
 allowed = np.flatnonzero(job_location == user_loc).astype("int64")
-params = faiss.SearchParametersIVF(sel=faiss.IDSelectorBatch(allowed), nprobe=64)
+params = faiss.SearchParametersIVF(sel=faiss.IDSelectorBatch(allowed), nprobe=256)
 D, I = index.search(user_vec, 400, params=params)
 cands = [j for j in I[0] if j != -1]
 if len(cands) < 400:   # very selective filter: score the allowed listings exactly instead
@@ -994,6 +994,6 @@ if len(cands) < 400:   # very selective filter: score the allowed listings exact
 
 The post-filter's yield is the filter's selectivity times k, so it fails exactly for small markets, which
 are also the users with the fewest alternatives. The selector moves the filter inside the IVF scan; with
-`nprobe=64` of 512 lists a very selective filter can still return fewer than 400 hits (FAISS pads with
+`nprobe=256` of 2048 lists a very selective filter can still return fewer than 400 hits (FAISS pads with
 `-1`), and for an allowed set of a few tens of thousands of listings an exact dot product over just those
 vectors is both faster and complete.

@@ -133,10 +133,10 @@ sequenceDiagram
     Note over G: no ACK for 45s — half-open confirmed
     G->>G: engine.abort(request_id)<br/>release GPU slot<br/>close asyncio generator
     C->>G: reconnect from new IP with Last-Event-ID: 42
-    G->>C: resume from token 43 (replay window: Redis, 60s TTL)
+    G->>C: replay from token 43 (Redis, 60s TTL)
 ```
 
-The heartbeat ACK loop is the only signal that survives a lost TCP RST: three missed pings (45 to 60s) bound the zombie stream's GPU cost, and the Redis replay window turns the client's eventual reconnect into a seamless resume instead of a double-billed regeneration.
+The heartbeat ACK loop is the only signal that survives a lost TCP RST: three missed pings (45 to 60s) bound the zombie stream's GPU cost, and the Redis replay window lets an early reconnect replay tokens instead of paying for them again. The replay holds only the tokens made before the abort. A gateway that must finish the answer runs generation in its own task and waits a grace period before it calls `abort()`.
 
 ---
 
@@ -154,6 +154,7 @@ The heartbeat ACK loop is the only signal that survives a lost TCP RST: three mi
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from vllm import AsyncLLMEngine, SamplingParams
+from vllm.sampling_params import RequestOutputKind
 
 app = FastAPI()
 engine = AsyncLLMEngine.from_engine_args(...)
@@ -164,7 +165,9 @@ async def generate_broken(request: Request):
     prompt = body["prompt"]
 
     async def token_stream():
-        sampling_params = SamplingParams(max_tokens=2000, temperature=0.7)
+        # DELTA: the default returns the whole text so far in each output
+        sampling_params = SamplingParams(max_tokens=2000, temperature=0.7,
+                                         output_kind=RequestOutputKind.DELTA)
         async for output in engine.generate(prompt, sampling_params, request_id="req-1"):
             token = output.outputs[0].text
             yield f"data: {token}\n\n"
@@ -185,6 +188,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, Request
 from fastapi.responses import StreamingResponse
 from vllm import AsyncLLMEngine, SamplingParams   # AsyncLLMEngine is an alias of vllm.v1.engine.async_llm.AsyncLLM
+from vllm.sampling_params import RequestOutputKind
 
 app = FastAPI()
 engine = AsyncLLMEngine.from_engine_args(...)  # initialized at startup
@@ -202,7 +206,9 @@ async def generate(request: Request):
     request_id: str = str(uuid.uuid4())
 
     async def token_stream() -> AsyncIterator[str]:
-        sampling_params = SamplingParams(max_tokens=max_tokens, temperature=0.7)
+        # DELTA: the default returns the whole text so far in each output
+        sampling_params = SamplingParams(max_tokens=max_tokens, temperature=0.7,
+                                         output_kind=RequestOutputKind.DELTA)
         token_count: int = 0
 
         try:
@@ -213,6 +219,8 @@ async def generate(request: Request):
 
                 # Yield the token as an SSE event with sequence ID for reconnect replay
                 seq_id: int = output.outputs[0].token_ids[-1] if output.outputs[0].token_ids else token_count
+                # Store before sending, so a reconnect can replay it
+                await ReconnectableStreamStore(redis_client).append_token(request_id, token_count, token)
                 yield f"id: {token_count}\ndata: {token}\n\n"
                 token_count += 1
 
@@ -244,6 +252,7 @@ async def generate(request: Request):
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",   # tells Nginx not to buffer this response
             "Connection": "keep-alive",
+            "X-Request-ID": request_id,  # the client needs it to resume or ACK
         },
     )
 ```
@@ -543,7 +552,7 @@ Fix: send an SSE heartbeat ping every 15 seconds. That alone keeps a silence tim
 
 **Pitfall 2: Half-open connection epidemic after network switch**
 
-A consumer AI app observed GPU utilization climbing to 95% during peak hours despite dashboard-reported concurrent user counts being only 60% of the theoretical GPU capacity. Investigation showed that mobile users switching between WiFi and LTE left behind TCP connections in a half-open state — the client's TCP stack sent a RST when the network interface changed, but the RST packet was lost in transit (common on congested mobile networks). The server still had a "live" socket. Work the concurrency out rather than guessing at it: 8M daily active users at an average 5-minute session gives 8M × (5 min / 1440 min) ≈ 28,000 concurrent streams, and a 0.3% half-open rate leaves roughly 80 of them zombied at any instant — small in absolute terms, but each one holds a decode slot for the full `max_tokens` budget, so they accumulate against exactly the capacity a peak hour has none of.
+A consumer AI app saw GPU utilization at peak run higher than its dashboard-reported concurrent users explained. Investigation showed that mobile users switching between WiFi and LTE left behind TCP connections in a half-open state — the client's TCP stack sent a RST when the network interface changed, but the RST packet was lost in transit (common on congested mobile networks). The server still had a "live" socket. Work the concurrency out rather than guessing at it: 8M daily active users at an average 5-minute session gives 8M × (5 min / 1440 min) ≈ 28,000 concurrent streams, and a 0.3% half-open rate leaves roughly 80 of them zombied at any instant. That is only 0.3% of the load, but each one holds a decode slot for the full `max_tokens` budget at the hour with no spare capacity. A large utilization gap needs a much higher rate, so measure it.
 
 Fix: implement the heartbeat pattern. Send `data: [PING]\n\n` every 15 seconds. Require clients to POST to `/heartbeat/<request_id>` within 30 seconds of each ping. If no ACK arrives within 45 seconds, call `engine.abort(request_id)`. This bounds each zombie's lifetime at 45 to 60 seconds instead of the full generation timeout — a 5x to 7x reduction in wasted slot-time for a 5-minute worst case.
 
@@ -633,7 +642,7 @@ Three settings are critical. First, the timeout, and you must know what it count
 Tab close triggers a browser `beforeunload` event. Modern browsers send a TCP RST when the tab closes if the underlying OS network stack is not already closed. The server-side `request.is_disconnected()` will return `True` within 1-2 seconds of the RST arriving. The disconnect check runs every 10 tokens (at 50 tokens/sec, that is every 200ms). The sequence is: RST arrives → socket marked closed at OS level → next `is_disconnected()` poll returns True → `engine.abort(request_id)` called → vLLM cancels the generation and releases the GPU slot. Total latency from tab close to GPU slot release: under 3 seconds in most cases. The failure mode is when the RST is lost (half-open connection) — in that case, the heartbeat mechanism (45-second timeout) is the backstop.
 
 **Q: When should you buffer at the edge versus stream directly from the GPU cluster?**
-Buffer at the edge when: (1) your GPU cluster is in one or two regions and your users are globally distributed — edge buffering cuts TTFT by 50-150ms for non-US users by serving the first cached tokens from a nearby PoP; (2) mobile client network jitter exceeds 100ms P95 — the edge buffer absorbs bursts without stalling the GPU; (3) you can tolerate the added architectural complexity and OOM risk if backpressure is not properly implemented. Do not buffer at the edge when: (1) the content is privacy-sensitive and intermediate nodes are a compliance risk; (2) you need exact per-token delivery confirmation for billing; (3) your GPU cluster is co-located with or geographically close to your users (same PoP or same region). The edge-buffering pattern adds 20-80ms latency for the first hop but reduces latency for all subsequent tokens from distant regions.
+Buffer at the edge when: (1) your GPU cluster is in one or two regions and your users are globally distributed — a nearby PoP holds the client connection and absorbs its slow or lossy last mile for non-US users, though the first token still comes from the cluster; (2) mobile client network jitter exceeds 100ms P95 — the edge buffer absorbs bursts without stalling the GPU; (3) you can tolerate the added architectural complexity and OOM risk if backpressure is not properly implemented. Do not buffer at the edge when: (1) the content is privacy-sensitive and intermediate nodes are a compliance risk; (2) you need exact per-token delivery confirmation for billing; (3) your GPU cluster is co-located with or geographically close to your users (same PoP or same region). The edge-buffering pattern adds 20-80ms latency for the first hop but reduces latency for all subsequent tokens from distant regions.
 
 **Q: How do HTTP/2 and gRPC compare to SSE for LLM streaming in service-to-service communication?**
 For service-to-service streaming (e.g., API gateway to inference backend), gRPC server streaming over HTTP/2 is superior to SSE. gRPC has a 9-byte frame header versus SSE's ~50-byte text overhead, supports multiplexed streams over a single TCP connection (reducing connection setup overhead for high-throughput services), and has native flow control at the HTTP/2 layer. The HTTP/2 WINDOW_UPDATE mechanism provides built-in backpressure without application-level implementation. However, gRPC requires HTTP/2 end-to-end — any HTTP/1.1 proxy in the path breaks streaming. For client-facing endpoints, SSE is better because browsers do not support gRPC directly (grpc-web is an adapter with its own overhead). The practical split: use gRPC streaming between internal services (gateway to inference cluster); use SSE for browser-facing endpoints.
@@ -648,7 +657,7 @@ SSE keepalive is application-level, not connection-level. HTTP keepalive (the `C
 All three metrics require client-side instrumentation because the server sees only the generation rate, not the client's perception. TTFT: record a timestamp when the HTTP request is sent; record a timestamp when the first `data:` event arrives; the difference is TTFT. Token-to-token latency (inter-token latency): record a timestamp for each received `data:` event; the P95 inter-token gap identifies buffering or network jitter problems. End-to-end latency: time from first token to `data: [DONE]` event. Server-side metrics to correlate: queue wait time (time from request received to first GPU scheduling), prompt processing time (KV cache miss vs hit), and generation rate (tokens/sec). Emit these as OpenTelemetry spans (see [LLM Observability and Monitoring](../../llm_observability_and_monitoring/llm_observability_and_monitoring.md)) with `request_id` as the trace correlation key. The gap between server-side generation latency and client-side TTFT reveals network and proxy buffering issues that are invisible from server logs alone.
 
 **Q: What happens if vLLM is in continuous batching mode and a client disconnects mid-generation?**
-Continuous batching in vLLM (PagedAttention) batches multiple requests' prefill and decode steps together. When you call `engine.abort(request_id)`, vLLM marks the request as cancelled in the scheduler. The KV cache pages allocated to that request are returned to the free page pool. On the next scheduling step, the pages are available for new requests. The abort takes effect within one decode step — typically under 50ms at 50 tokens/sec. The cancelled request does not block other requests in the same batch; they continue generating. The cost of not calling abort: the cancelled request continues consuming KV cache pages (typically 1-4MB for a 1000-token sequence in a 7B model) and a decode slot in every subsequent batch until the generation reaches `max_tokens`. At 50 tokens/sec and `max_tokens=2000`, an unaborted 1000-token-in zombie stream wastes 1000 decode steps across approximately 20 seconds of real time.
+Continuous batching in vLLM (PagedAttention) batches multiple requests' prefill and decode steps together. When you call `engine.abort(request_id)`, vLLM marks the request as cancelled in the scheduler. The KV cache pages allocated to that request are returned to the free page pool. On the next scheduling step, the pages are available for new requests. The abort takes effect within one decode step — typically under 50ms at 50 tokens/sec. The cancelled request does not block other requests in the same batch; they continue generating. The cost of not calling abort: the cancelled request continues consuming KV cache pages (about 128 MB for a 1000-token sequence in Mistral 7B at FP16, 128 KB a token) and a decode slot in every subsequent batch until the generation reaches `max_tokens`. At 50 tokens/sec and `max_tokens=2000`, an unaborted 1000-token-in zombie stream wastes 1000 decode steps across approximately 20 seconds of real time.
 
 **Q: How do you test streaming infrastructure for correctness and performance?**
 Three categories of tests are required. Correctness tests: (1) disconnect test — establish an SSE connection, receive 10 tokens, force-close the client socket, verify that `engine.abort()` is called within 3 seconds (check via a mock engine that records abort calls); (2) reconnect test — receive 50 tokens, cut the connection, reconnect with `Last-Event-ID: 49`, verify that tokens 50 onward are delivered without re-invoking generation; (3) heartbeat test — establish an SSE connection, do not send any ACKs to the heartbeat endpoint, verify that the connection is terminated at the first ping check at or after 45 seconds and verify that abort is called. Performance tests: use `wrk` or `locust` with SSE support to simulate 10,000 concurrent SSE connections, measure memory per connection, and verify that the backpressure mechanism prevents memory growth beyond 1000 tokens per slow client. Chaos tests: introduce packet loss (via `tc netem`) between the gateway and the client; verify that the reconnect-and-replay path works without token loss or duplication under 5% packet loss.
@@ -683,7 +692,7 @@ Three categories of tests are required. Correctness tests: (1) disconnect test �
 
 ### [design_chatgpt.md](../design_chatgpt.md) — SSE at 10 Million Concurrent Users
 
-ChatGPT represents the canonical LLM streaming challenge: millions of simultaneous connections, diverse client conditions (broadband, LTE, enterprise proxy, VPN), and a GPU cluster where every wasted slot has measurable cost. The architecture uses SSE with the `data: {"choices":[{"delta":{"content":"token"}}]}` envelope format. The public API sends no `id:` line, so a system of this shape has to add its own sequence IDs at the gateway to make reconnect replay possible. Extended-thinking traces can run several minutes, so the pings must keep silence timeouts from firing, and a whole-response timeout must be longer than the longest trace. The timeouts OpenAI runs are not published. Heartbeat pings run every 15 seconds; connections without ACKs for 45 seconds are aborted. The half-open connection epidemic was the most significant operational challenge post-launch: early versions without heartbeats saw GPU utilization climbing to 95% from zombie streams during peak hours. After implementing the 45-second heartbeat timeout, GPU utilization tracked actual user count linearly. At 10M concurrent users, even the 0.1% rate of network-switch-induced half-open connections produces 10,000 zombie streams; the heartbeat system reclaims those slots within about a minute.
+ChatGPT represents the canonical LLM streaming challenge: millions of simultaneous connections, diverse client conditions (broadband, LTE, enterprise proxy, VPN), and a GPU cluster where every wasted slot has measurable cost. The architecture uses SSE with the `data: {"choices":[{"delta":{"content":"token"}}]}` envelope format. The public API sends no `id:` line, so a system of this shape has to add its own sequence IDs at the gateway to make reconnect replay possible. Extended-thinking traces can run several minutes, so the pings must keep silence timeouts from firing, and a whole-response timeout must be longer than the longest trace. The timeouts OpenAI runs are not published. Heartbeat pings run every 15 seconds; connections without ACKs for 45 seconds are aborted. Half-open connections are an operational risk at this size: without heartbeats, zombie streams hold GPU slots that no user is reading. The 45-second timeout bounds that waste. At 10M concurrent users, even the 0.1% rate of network-switch-induced half-open connections produces 10,000 zombie streams; the heartbeat system reclaims those slots within about a minute.
 
 ### [design_copilot.md](../design_copilot.md) — Streaming Within IDE Debounce Windows
 

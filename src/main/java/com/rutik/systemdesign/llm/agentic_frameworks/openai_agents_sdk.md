@@ -385,13 +385,13 @@ analysis: OrderAnalysis = result.final_output_as(OrderAnalysis)
 
 ```python
 # BROKEN: TriageAgent hands off to BillingAgent, which hands back to triage,
-# which hands off again — infinite loop
+# which hands off again, until the default max_turns (10) is reached
 result = await Runner.run(triage_agent, user_input, context=ctx)
-# Eventually crashes from API rate limits or token exhaustion
+# MaxTurnsExceeded is not caught, so the request fails
 ```
 
 ```python
-# FIXED: Always set max_turns. Catch MaxTurnsExceeded for graceful degradation.
+# FIXED: Set max_turns for your system. Catch MaxTurnsExceeded for graceful degradation.
 from agents.exceptions import MaxTurnsExceeded
 
 try:
@@ -429,9 +429,9 @@ agent = Agent[CustomerContext](
 # Recursion → stack overflow
 @output_guardrail
 async def check_quality(ctx, agent, output):
-    quality_checker = Agent(...)  # No guardrails set, but uses gpt-6.2-sol
+    quality_checker = Agent(..., output_guardrails=[check_quality])
     result = await Runner.run(quality_checker, str(output))
-    # If quality_checker had output_guardrails=[check_quality], infinite recursion
+    # The checker's output runs check_quality again, without end
 ```
 
 ```python
@@ -502,8 +502,8 @@ Yes — via the `agents.extensions.models` adapters. There's a LiteLLM adapter t
 `Runner.run_streamed()` returns a `RunResultStreaming` immediately (it is not awaited), and you iterate its `.stream_events()` async generator with `async for`. Events include: `raw_response_event` (raw LLM tokens), `run_item_stream_event` (tool calls, tool outputs, final messages), `agent_updated_stream_event` (when handoff switches active agent). Use raw_response_event for token-by-token display; use run_item events for higher-level state changes.
 
 **Q: What does `output_type` do and how is it enforced?**
-**Short:** It forces the model into a Pydantic schema via structured outputs, validated after the call and retried up to three times on failure.
-`output_type=MyPydanticModel` forces the model to return JSON matching the Pydantic schema, validated before the runner returns. The SDK injects schema description into the system prompt and uses the OpenAI structured output feature. After the LLM call, the output is validated against the schema — if invalid, the SDK retries up to 3 times with feedback. Access typed output via `result.final_output_as(MyPydanticModel)`.
+**Short:** It forces the model into a Pydantic schema via structured outputs, validated after the call, which raises `ModelBehaviorError` if it does not match.
+`output_type=MyPydanticModel` forces the model to return JSON matching the Pydantic schema, validated before the runner returns. The SDK injects schema description into the system prompt and uses the OpenAI structured output feature. After the LLM call, the output is validated against the schema — if it is invalid, the SDK does not retry: the run raises `ModelBehaviorError`, unless an `invalid_final_output` error handler returns an output. Access typed output via `result.final_output_as(MyPydanticModel)`.
 
 **Q: How are tools defined in the Agents SDK?**
 **Short:** The `@function_tool` decorator turns an async function's signature into the tool's JSON schema and its docstring into the description.
@@ -514,8 +514,8 @@ Use the `@function_tool` decorator on an async function. The function's signatur
 Zero cost difference at the API level — the SDK calls the same Responses API. The "cost" is the dependency on the SDK and its opinions. The benefit is significantly reduced code volume (typically 60-70% less code vs custom orchestration) and built-in features (tracing, guardrails, retries) that you'd otherwise build yourself.
 
 **Q: How do you test agents built with the Agents SDK?**
-**Short:** Mock the model with `FakeModel` returning canned responses, assert on tool calls and final output, then test cheaply against real models.
-Use the `agents.testing` module which provides `FakeModel` (returns canned responses) and `FakeTracingProcessor`. Mock the model with `Agent(model=FakeModel([response_1, response_2]))`. Run with `Runner.run()` and assert on tool calls, handoffs, and final output. For end-to-end tests, use the real models with cheap variants (gpt-4o-mini) and limited inputs.
+**Short:** Mock the model with `ScriptedModel` returning canned responses, assert on tool calls and final output, then test cheaply against real models.
+Use the `agents.testing` module, which provides `ScriptedModel` (returns scripted responses in order). Mock the model with `Agent(model=ScriptedModel([[response_1], [response_2]]))`, where each inner list holds the output items of one model call. Run with `Runner.run()` and assert on tool calls, handoffs, and final output. For end-to-end tests, use the real models with cheap variants (gpt-6-luna) and limited inputs.
 
 **Q: What is the role of the OpenAI Tracing Dashboard?**
 **Short:** Every run auto-emits a full execution tree of agent invocations, model and tool calls, handoffs, and timings for debugging.
@@ -546,7 +546,7 @@ The underlying OpenAI Python SDK auto-retries on 429 with exponential backoff (d
 7. Stream events to your UI for any agent that takes >2 seconds — silent waits are bad UX.
 8. Always view traces during development — the dashboard reveals decision paths you wouldn't predict from logs.
 9. For multi-step business processes (compliance, ordering), prefer LangGraph's explicit state machine over loosely-coupled handoffs.
-10. Test with `FakeModel` for unit tests; reserve real model calls for integration tests with cost budgets.
+10. Test with `ScriptedModel` for unit tests; reserve real model calls for integration tests with cost budgets.
 
 ---
 
@@ -569,12 +569,12 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     USER(["User submits ticket\n(web form / Slack)"]) --> TRIAGE["TriageAgent (gpt-6-luna)\n+ input_guardrail (block PII)"]
-    TRIAGE --> PW["Password Agent\n(mini)"]
-    TRIAGE --> SW["Software Install Agent\n(4o)"]
-    TRIAGE --> HW["Hardware Request Agent\n(4o)"]
-    TRIAGE --> NET["Network Issue Agent\n(4o)"]
-    TRIAGE --> SEC["Security Incident Agent\n(o1)"]
-    TRIAGE --> ACC["Access Request Agent\n(mini)"]
+    TRIAGE --> PW["Password Agent\n(gpt-6-luna)"]
+    TRIAGE --> SW["Software Install Agent\n(gpt-6.2-sol)"]
+    TRIAGE --> HW["Hardware Request Agent\n(gpt-6.2-sol)"]
+    TRIAGE --> NET["Network Issue Agent\n(gpt-6.2-sol)"]
+    TRIAGE --> SEC["Security Incident Agent\n(gpt-6.2-sol)"]
+    TRIAGE --> ACC["Access Request Agent\n(gpt-6-luna)"]
 
     class USER io
     class TRIAGE req
@@ -594,7 +594,7 @@ Tools per agent vary:
 **Implementation highlights**:
 - Typed `HelpdeskContext` carries employee_id, department, manager_email
 - The output guardrail checks the final response after the specialist handoff.
-- Security Incident agent uses `o1` for deep reasoning but ALWAYS escalates (no auto-resolution allowed)
+- Security Incident agent uses `gpt-6.2-sol` for deep reasoning but ALWAYS escalates (no auto-resolution allowed)
 - All runs traced; weekly review of low-confidence routes used to refine handoff descriptions
 - max_turns=8 with explicit fallback to human for any timeout
 
@@ -641,8 +641,9 @@ At 1,000 tickets per day, the reported routing rates differ by 180 misroutes and
 
 **Why the two rates multiply rather than add.** A ticket must clear both gates: routed
 correctly *and* resolvable by the specialist. Improving auto-resolution from 47% to 60%
-while leaving `m` at 0.22 yields `0.78 x 0.60 = 46.8%` — slightly above the case's 45.1% rate. Whenever stages compose in series, the weakest multiplier caps the whole
-chain, and routing was the weak one here.
+while leaving `m` at 0.22 yields `0.78 x 0.60 = 46.8%`, slightly above the 45.1% that the
+routing fix gave. Auto-resolution is now the smaller multiplier, so the next gain comes from it.
+The routing fix also cuts rework, which this product does not count.
 
 **Lessons learned**:
 1. Check the route before handoff if a wrong specialist must never receive the ticket.

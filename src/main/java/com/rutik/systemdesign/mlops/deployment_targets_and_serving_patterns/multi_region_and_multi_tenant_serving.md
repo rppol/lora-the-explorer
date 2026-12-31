@@ -1,10 +1,10 @@
 # Multi-Region and Multi-Tenant Serving
 
-> **Version anchor (2026-11-25).** **vLLM v0.34.0** (2026-11-16) serves the per-tenant LoRA
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** **vLLM v0.34.0** (2026-11-16) serves the per-tenant LoRA
 > examples. **llm-d v1.0.0** (2026-10-20) and **Gateway API Inference Extension v1.6.2**
 > (2026-09-17; EPP, BBR, InferenceObjective and InferenceModelRewrite moved to llm-d in v1.6.0)
 > route requests inside a region. **KServe v0.21.0** (2026-09-25), **Kueue v0.20.7**
-> (2026-11-19) and **Kubernetes 1.37** host dedicated tenant deployments and their quotas.
+> (2026-11-19) and **Kubernetes 1.38** host dedicated tenant deployments and their quotas.
 > **Agent Router v1.3.0** (`theagentrouter/agent-router`, 2026-11-18) and **LiteLLM v1.111.0**
 > (2026-11-25) are the gateway options in the examples. Provider facts read from primary docs on
 > 2026-11-25: Amazon Bedrock cross-Region inference (geographic profiles route within a geography
@@ -783,7 +783,7 @@ fallback:
   on_empty: queue                 # counted in residency_blocked
 ```
 
-The EU capacity plan: EU interactive load needed 60 GPUs at the 85% ceiling, of which 40% was
+The EU capacity plan: EU load needed 60 GPUs at the 85% ceiling, of which 40% was
 free tier and batch. With free tier and batch shed on failover, one surviving region had to carry
 only the paid load, 36 GPUs at the ceiling, so each EU region got 40 GPUs (80 total) instead of
 the 120 that full active-active headroom would require at two regions. Batch scoring ran on the spare capacity in steady state and

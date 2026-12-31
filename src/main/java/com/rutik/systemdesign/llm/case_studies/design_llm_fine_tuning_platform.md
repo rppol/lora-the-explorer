@@ -273,11 +273,12 @@ Job submission flow:
   Return estimate to user before charging
      |
      v
-  [Job Queue] (Redis sorted set, priority = submission_time + tier_boost)
-  Priority tiers:
-    Enterprise tier: +0 (highest priority, submitted time is effective priority)
-    Pro tier: +300 seconds penalty
-    Free tier: +1800 seconds penalty (30-minute delay)
+  [Job Queue] (Redis: one FIFO list per tenant + sorted set of tenants, score = virtual clock)
+  Virtual clock = GPU-hours consumed / tier weight (Section 4.6)
+  Tier weights (equal to the concurrent GPU quotas):
+    Enterprise tier: 64
+    Pro tier: 8
+    Free tier: 1
   Fair scheduling:
     Max concurrent jobs per tenant: 20 (enterprise), 5 (pro), 1 (free)
     If tenant at limit: job waits regardless of priority
@@ -285,9 +286,9 @@ Job submission flow:
      v
   [GPU Allocator] (runs every 10 seconds)
   Scheduling algorithm: bin-packing with affinity
-    1. Sort pending jobs by priority (highest first)
+    1. Order tenants by virtual clock (lowest first), take each tenant's oldest job
     2. For each job, find nodes with enough free GPUs
-    3. Prefer nodes where base model weights are already cached (saves 5-15 min load time)
+    3. Prefer nodes where base model weights are already cached (saves about 2 min load time)
     4. Prefer co-locating multi-GPU jobs on same node (NVLink > network)
     5. If no capacity: job stays queued, tenant notified with ETA
 
@@ -363,7 +364,7 @@ class FineTuningTrainer:
                 loss = model(**batch).loss
             # BROKEN: loss.backward() without normalization makes the effective LR scale with
             # gradient_accumulation_steps (8x larger gradient than a single-step update).
-            # FIX: divide loss before .backward() so accumulated gradient == single-step gradient.
+            # FIX: divide loss before .backward(). Exact only when micro-batches have equal token counts.
             loss = loss / config.gradient_accumulation_steps   # FIX
             loss.backward()
             raw_loss = loss.item() * config.gradient_accumulation_steps
@@ -383,8 +384,10 @@ class FineTuningTrainer:
         """Atomic write: temp -> rename. FSDP consolidates shards on rank 0 only."""
         tmp, final = f"{out}/.tmp_{tag}_{step}", f"{out}/{tag}_{step}"
         with FSDP.state_dict_type(model, torch.distributed.fsdp.StateDictType.FULL_STATE_DICT):
+            # Both calls are collective: every rank must make them.
+            state, optim = model.state_dict(), FSDP.optim_state_dict(model, optimizer)
             if dist.get_rank() == 0:
-                torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "step": step}, tmp)
+                torch.save({"model": state, "optimizer": optim, "step": step}, tmp)
                 import shutil; shutil.move(tmp, final)
         return final
 
@@ -588,7 +591,14 @@ class EvalGate:
         m = AutoModelForCausalLM.from_pretrained(checkpoint, torch_dtype=torch.bfloat16).cuda().eval()
         tok = AutoTokenizer.from_pretrained(checkpoint)
         with torch.no_grad():
-            losses = [m((ids := tok(e["input"], return_tensors="pt").input_ids.cuda()), labels=ids).loss.item() for e in examples[:500]]
+            losses = []
+            for e in examples[:500]:
+                prompt = tok(e["input"], return_tensors="pt").input_ids
+                answer = tok(e["expected"], add_special_tokens=False, return_tensors="pt").input_ids
+                ids = torch.cat([prompt, answer], dim=1).cuda()
+                labels = ids.clone()
+                labels[:, :prompt.shape[1]] = -100  # score the answer only
+                losses.append(m(ids, labels=labels).loss.item())
         return math.exp(sum(losses) / len(losses))
 
     def _golden_score(self, checkpoint: str, dataset: EvalDataset) -> float:
@@ -696,7 +706,7 @@ Retention by lifecycle stage:
 
 **LoRA adapter serving with LRU hot-swap:**
 
-Memory budget per H100 node: ~70GB base weights + 4GB adapter cache (20 x 200MB rank-16 LoRA) = 74GB reserved; 1,000 adapters served from one replica via LRU eviction.
+Memory budget per replica of two H100 80GB: ~140GB base weights (bf16) + 4GB adapter cache (20 x 200MB rank-16 LoRA) = 144GB reserved; 1,000 adapters served from one replica via LRU eviction.
 
 ```python
 from __future__ import annotations
@@ -778,7 +788,8 @@ GPU quota management:
 Fair scheduling across tenants:
   Problem: one tenant submitting 100 jobs should not starve others
   Solution: weighted fair queuing
-    Each tenant gets a "virtual clock" that advances proportional to GPU-hours consumed
+    Each tenant gets a "virtual clock" that advances by GPU-hours consumed / tier weight
+    A tenant that was idle restarts at the lowest clock among active tenants
     Scheduler picks the job from the tenant with the lowest virtual clock
     Effect: heavy users get throttled, light users get priority
     Starvation prevention: no tenant waits more than 30 minutes if GPUs are available
@@ -813,7 +824,7 @@ Cost components per training job:
      Example: 500MB LoRA adapter for 6 months = $0.07
 
   5. Platform fee:
-     Fixed per-job fee: $2 (LoRA), $10 (QLoRA), $50 (full fine-tune)
+     Fixed per-job fee: $2 (7B LoRA), $10 (70B LoRA or QLoRA), $100 (full fine-tune)
      Covers: scheduling, monitoring, API overhead
 
 Cost estimation API (called before job submission):
@@ -826,8 +837,8 @@ Cost estimation API (called before job submission):
       "data_processing": "$0.30",
       "evaluation": "$5.12",
       "storage_monthly": "$0.012",
-      "platform_fee": "$2.00",
-      "total_one_time": "$60.75",
+      "platform_fee": "$10.00",
+      "total_one_time": "$68.75",
       "confidence_interval": "$55-$80"
     },
     "estimated_duration": "5h 20m",
@@ -877,7 +888,7 @@ Base URL `https://api.finetune.example.com/v1`, Bearer API key per tenant. Every
 | Multi-tenancy | Shared infra + data isolation | Dedicated clusters per tenant | Cost-effective at 2,000 tenants; dedicated clusters only for top-tier enterprise (custom pricing) |
 | Hyperparameters | Preset-based with overrides | Full manual configuration | Most users are not ML engineers; presets encode best practices; power users can still override |
 | Cost model | Per-GPU-second + platform fee | Flat per-job pricing | Fair billing proportional to resource usage; platform fee covers fixed overhead |
-| Base model caching | NVMe SSD on each GPU node | Download from S3 every time | 70B model = 140GB; downloading every job wastes 2-5 min; NVMe cache serves in seconds |
+| Base model caching | NVMe SSD on each GPU node | Download from S3 every time | 70B model = 140GB; downloading every job wastes about 2 min; NVMe cache serves in seconds |
 
 ---
 
@@ -913,7 +924,7 @@ Every fine-tuning job must pass the eval gate before promotion. Gate runs automa
 1. Perplexity + token accuracy from validation loss: <5 minutes.
 2. Golden-set eval on 500 examples: 15-30 minutes on 1x A100.
 3. Task-specific metric (BLEU / pass@1 / accuracy / ROUGE-L).
-4. Decision: PASS auto-promotes; FAIL surfaces regression diff in dashboard; REVIEW routes to human queue.
+4. Decision: PASS is marked ready for manual promotion; FAIL surfaces regression diff in dashboard; REVIEW routes to human queue.
 
 See [LLM Evaluation and Benchmarks](../evaluation_and_benchmarks/evaluation_and_benchmarks.md) for the full eval harness.
 
@@ -1026,7 +1037,7 @@ Key cost levers:
   Spot instance mix: 60% of the fleet on spot at a 60% discount
     = 0.60 x 0.60 x $2.88M = ~$1.04M/month saved
   Training efficiency: better hyperparameter defaults reduce average job time 15%
-  Cache base model weights: saves 5 min/job x 20,000 jobs = 1,667 GPU-hours = $4,167/month
+  Cache base model weights: saves 2 min x 4 GPUs/job x 20,000 jobs = 2,667 GPU-hours = $6,667/month
 ```
 
 ---

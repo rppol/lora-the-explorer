@@ -1448,9 +1448,9 @@ experiment's artifact root was a direct `s3://` path, so `log_param` went over H
 server and `log_artifact` went straight to S3, which rejected the role. Six weeks of nightly runs
 had no models. **Fix:** move the experiment to proxied artifacts (`--serve-artifacts` plus
 `--artifacts-destination`) so only the server holds bucket credentials, or grant the CI role
-`s3:PutObject` on the prefix. **Detect it** by asserting on the artifact list at the end of
-every training job — `assert client.list_artifacts(run_id)` is one line and would have caught
-it on night one.
+`s3:PutObject` on the prefix. **Detect it** by loading the logged model back at the end of
+every training job — `mlflow.artifacts.download_artifacts(model_info.model_uri)`, with the
+`model_info` that `log_model()` returns, is one line and would have caught it on night one.
 
 **Pitfall 2 — An unsigned model scored silently wrong for 11 days.** A fraud model was logged
 without a signature. A downstream service was refactored and started building its request

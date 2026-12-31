@@ -6,9 +6,9 @@
 
 > **Design intuition**: a notification service is one method — `submit(Notification)` — behind which sits a fan-out problem dressed as a class-design problem. The interview isn't "can you call the Twilio SDK," it's "can you decompose channel selection, per-user preference, priority, throttling, and retry into objects that don't know about each other's internals, and can you do it without one slow provider stalling every other channel."
 
-**Key insight**: the two requirements that fight each other are "retry on failure" and "never send twice." A naive retry loop treats every exception the same way — network blip or provider-actually-accepted-it-and-the-ack-was-lost — and a blind retry after the second kind is a duplicate OTP, a duplicate charge-confirmation email, a duplicate "your order shipped" push. The fix isn't a smarter retry loop; it's moving the decision earlier — check an idempotency key *before* dispatching, so a retry after a lost acknowledgement becomes a no-op instead of a second send. That single design decision, not the channel abstraction, is what separates a working notification service from one that quietly spams users under load.
+**Key insight**: the two requirements that fight each other are "retry on failure" and "never send twice." A naive retry loop treats every exception the same way — network blip or provider-actually-accepted-it-and-the-ack-was-lost — and a blind retry after the second kind is a duplicate OTP, a duplicate charge-confirmation email, a duplicate "your order shipped" push. The fix isn't a smarter retry loop; it's moving the decision earlier — check an idempotency key *before* dispatching, so a second submission of the same event becomes a no-op instead of a second send. A retry inside the send loop after a lost acknowledgement also needs a provider that honors the same key. That single design decision, not the channel abstraction, is what separates a working notification service from one that quietly spams users under load.
 
-**Full runnable implementation:** [`NotificationService.java`](NotificationService.java) — 412 lines, one file, `main()` at the bottom. It demonstrates the `Notification` Builder deriving an idempotency key from the logical event, four `Channel` strategies behind `ChannelFactory`, the preference/quiet-hours filter chain, a per-user token-bucket throttle that `TRANSACTIONAL` bypasses, `RetryingChannel` as the Decorator whose claim-the-key-first fix makes a retry after a lost acknowledgement a no-op, and one fixed thread pool per channel type as a bulkhead — driven by a `main()` that sends a transactional OTP, a five-notification marketing burst against a bucket of 3, and one opted-out send. The same listing is reproduced in [Implementation](#implementation) below.
+**Full runnable implementation:** [`NotificationService.java`](NotificationService.java) — 415 lines, one file, `main()` at the bottom. It demonstrates the `Notification` Builder deriving an idempotency key from the logical event, four `Channel` strategies behind `ChannelFactory`, the preference/quiet-hours filter chain, a per-user token-bucket throttle that `TRANSACTIONAL` bypasses, `RetryingChannel` as the Decorator whose claim-the-key-first fix makes a second submission of the same event a no-op, and one fixed thread pool per channel type as a bulkhead — driven by a `main()` that sends a transactional OTP, a five-notification marketing burst against a bucket of 3, and one opted-out send. The same listing is reproduced in [Implementation](#implementation) below.
 
 ---
 
@@ -49,8 +49,8 @@ Requirements given in the prompt are typically:
 1. Thread-safe under concurrent `submit()` calls from many producer threads at once
 2. To add a channel, implement the strategy, add a `ChannelType` value, and register an instance in `ChannelFactory`.
 3. A slow or degraded provider on one channel must never delay or block delivery on another channel (bulkhead)
-4. Bounded memory — one throttle bucket per *active* user, not one per notification, not one per all-time user
-5. No duplicate sends on retry, even when the provider's acknowledgement is lost after the message was actually accepted
+4. Small memory — one throttle bucket per user, not one per notification; evicting idle buckets and old sent keys is cut from this design
+5. No duplicate send for a repeated submission; a retry after a lost acknowledgement needs a provider that honors the same key
 
 ---
 
@@ -113,6 +113,7 @@ classDiagram
         FAILED
         RETRYING
         DEAD_LETTER
+        DUPLICATE
     }
 
     class NotificationFilter {
@@ -205,14 +206,14 @@ classDiagram
 
 | Decision | Chosen | Why | Rejected alternative |
 |---|---|---|---|
-| Throttle scope | Per-user token bucket; `TRANSACTIONAL` bypasses it entirely | Protects each user's own quota from every *other* user's marketing blast, at O(active users) memory | A single global bucket caps total output but does nothing to stop one user's traffic from starving everyone else's — the bucket has no notion of whose request it is |
+| Throttle scope | Per-user token bucket; `TRANSACTIONAL` bypasses it entirely | Protects each user's own quota from every *other* user's marketing blast, at O(users seen) memory | A single global bucket caps total output but does nothing to stop one user's traffic from starving everyone else's — the bucket has no notion of whose request it is |
 | Dispatch | Async — `submit()` filters and throttles synchronously, then hands off to a per-channel `ExecutorService` and returns | A caller gets an immediate accept/reject; the actual provider I/O never runs on the caller's thread | Fully synchronous dispatch would make `submit()`'s latency equal to the slowest provider's, defeating the "fast producer, slow provider" split entirely |
 | Worker pools | One fixed pool **per channel type** | A backlog of slow Twilio calls exhausts only the SMS pool's threads — email keeps sending on its own, untouched pool (the bulkhead) | One shared pool sized for the whole system reintroduces the coupling the bulkhead exists to remove: a burst of slow SMS sends can consume every thread, leaving zero for a perfectly healthy email provider |
 | Idempotency | A `Set<String>` of already-sent idempotency keys, owned by `RetryingChannel`, claimed once before the retry loop | Suppresses repeated submissions to this dispatcher. An internal retry can still duplicate an accepted send | Relying only on the provider's own idempotency support fails for SendGrid outright, and even where a provider supports it, that only dedupes one literal retried HTTP request, not two logically-identical `submit()` calls with different notification ids |
 | Quiet hours vs. transactional | `QuietHoursFilter` checks `priority == TRANSACTIONAL` **first**, before it ever reads the clock | A fraud alert is not a courtesy notification — it must never wait for morning | Checking the clock first and priority second would suppress a genuinely urgent alert during a user's quiet window, which is the one outcome the requirement explicitly forbids |
 | Full-queue drop policy | Not implemented — fixed pools with the default unbounded queue | Named as a cut under the 90-minute clock (see below), not silently skipped | A production `ThreadPoolExecutor` needs an explicit bounded queue and a rejection policy that differs by priority: drop `MARKETING`, escalate or page on-call before dropping `TRANSACTIONAL` |
 
-**The sharp one is throttle scope.** A global limiter answers one question — "are we, in aggregate, within what our providers can absorb" — and answers it well. It cannot answer a second question that matters just as much: "is any single user's traffic crowding out everyone else's." Those are different failure modes with different fixes, and a per-user bucket is the one that actually protects other users, at the cost of state that is bounded only because `computeIfAbsent` creates a bucket lazily, per active user, not per all-time user — a real deployment still needs a TTL eviction for buckets belonging to users who stopped sending, which this 90-minute design does not implement.
+**The sharp one is throttle scope.** A global limiter answers one question — "are we, in aggregate, within what our providers can absorb" — and answers it well. It cannot answer a second question that matters just as much: "is any single user's traffic crowding out everyone else's." Those are different failure modes with different fixes, and a per-user bucket is the one that actually protects other users, at the cost of one bucket for each user ever seen. `computeIfAbsent` creates it lazily, and a real deployment still needs a TTL eviction for buckets belonging to users who stopped sending, which this 90-minute design does not implement.
 
 ---
 
@@ -232,6 +233,8 @@ stateDiagram-v2
     FAILED --> RETRYING : attempts less than max
     FAILED --> DEAD_LETTER : attempts exhausted
     RETRYING --> SENDING : backoff elapsed
+    QUEUED --> DUPLICATE : key already claimed
+    DUPLICATE --> [*]
     SENT --> [*]
     DEAD_LETTER --> [*]
 ```
@@ -279,7 +282,7 @@ public enum Priority { TRANSACTIONAL, MARKETING }
 public enum ChannelType { EMAIL, SMS, PUSH, IN_APP, WEBHOOK }
 
 public enum DeliveryStatus {
-    CREATED, FILTERED, QUEUED, SENDING, SENT, FAILED, RETRYING, DEAD_LETTER
+    CREATED, FILTERED, QUEUED, SENDING, SENT, FAILED, RETRYING, DEAD_LETTER, DUPLICATE
 }
 
 public final class Notification {
@@ -598,10 +601,12 @@ public final class RetryingChannel implements Channel {
     public void send(Notification n) {
         if (!sentKeys.add(n.idempotencyKey())) {
             System.out.println("[DEDUP] skipped duplicate for " + n.idempotencyKey());
+            n.setStatus(DeliveryStatus.DUPLICATE);
             return;
         }
         n.setStatus(DeliveryStatus.SENDING);
-        for (int attempt = n.nextAttempt(); attempt <= policy.maxAttempts(); attempt = n.nextAttempt()) {
+        for (int attempt = 1; attempt <= policy.maxAttempts(); attempt++) {
+            n.nextAttempt();
             try {
                 delegate.send(n);
                 n.setStatus(DeliveryStatus.SENT);
@@ -611,6 +616,7 @@ public final class RetryingChannel implements Channel {
                 if (attempt == policy.maxAttempts()) {
                     n.setStatus(DeliveryStatus.DEAD_LETTER);
                     deadLetterQueue.add(n);
+                    sentKeys.remove(n.idempotencyKey()); // never sent: let a resubmit through
                     return;
                 }
                 n.setStatus(DeliveryStatus.RETRYING);
@@ -749,7 +755,7 @@ public final class NotificationServiceDemo {
 [STATUS] d2c1e3a9 user-7 -> SENT
 ```
 
-Three `FILTERED` lines come first, all printed on the caller's thread inside `submit()` before any worker has finished: marketing notifications 4 and 5 for `user-88` are throttled (the bucket of 3 was already spent), and `user-42`'s SMS never touches the throttle or a worker pool at all, since `PreferenceFilter` rejects it first. **There is no `QUEUED` line** — `submit()` sets `DeliveryStatus.QUEUED` and hands the notification straight to the pool without calling `notifyListeners()`, so a listener only ever observes a terminal status (`FILTERED`, `SENT`, `DEAD_LETTER`). Adding a `notifyListeners(n)` call after the `QUEUED` transition is a one-line change and a fair "now make delivery observable end to end" live extension. The `[SMS]` OTP finishes last despite being submitted first, because `SmsChannel` deliberately sleeps 300ms against `EmailChannel`'s 50ms — that ordering is the bulkhead working, not a priority inversion. Exact interleaving of the `[EMAIL]`/`[SMS]` provider lines against the `[STATUS]` lines varies between runs (two worker threads per channel, ~10-20% simulated provider failures triggering retries) — the sequence above is one real run, representative and not byte-exact, exactly as the caveat on [RateLimiter's sample output](RateLimiter.md#sample-output) notes for its own timing-dependent numbers.
+Three `FILTERED` lines come first, all printed on the caller's thread inside `submit()` before any worker has finished: marketing notifications 4 and 5 for `user-88` are throttled (the bucket of 3 was already spent), and `user-42`'s SMS never touches the throttle or a worker pool at all, since `PreferenceFilter` rejects it first. **There is no `QUEUED` line** — `submit()` sets `DeliveryStatus.QUEUED` and hands the notification straight to the pool without calling `notifyListeners()`, so a listener observes a terminal status (`FILTERED`, `SENT`, `DEAD_LETTER`, `DUPLICATE`). Adding a `notifyListeners(n)` call after the `QUEUED` transition is a one-line change and a fair "now make delivery observable end to end" live extension. The `[SMS]` OTP finishes last despite being submitted first, because `SmsChannel` deliberately sleeps 300ms against `EmailChannel`'s 50ms — that ordering is the bulkhead working, not a priority inversion. Exact interleaving of the `[EMAIL]`/`[SMS]` provider lines against the `[STATUS]` lines varies between runs (two worker threads per channel, ~10-20% simulated provider failures triggering retries) — the sequence above is one real run, representative and not byte-exact, exactly as the caveat on [RateLimiter's sample output](RateLimiter.md#sample-output) notes for its own timing-dependent numbers.
 
 ---
 
@@ -819,7 +825,7 @@ For one submission, the caller sets `FILTERED` or `QUEUED`. If it queues the not
 **Q: What happens to a notification whose provider send fails on every retry attempt?**
 **Short:** It lands in `RetryingChannel`'s dead-letter queue with status `DEAD_LETTER`, for a human or an ops process to inspect, not for automatic resubmission.
 
-Inside the retry loop, when `attempt == policy.maxAttempts()`, the notification's status is set to `DEAD_LETTER` and the object itself is added to `deadLetterQueue`, then the method returns — no further automatic attempt is made. This is a deliberate terminal state distinct from a transient `FAILED`: `FAILED` means "this one attempt didn't work, try again," while `DEAD_LETTER` means "this notification's retry budget is spent," and conflating the two would either retry forever (never actually give up) or discard the notification with no trace once it stops retrying. In this LLD, `deadLetterQueue()` exposes the queue directly for a caller to drain; in a real deployment that queue is durable storage an ops dashboard or a reprocessing job reads from.
+Inside the retry loop, when `attempt == policy.maxAttempts()`, the notification's status is set to `DEAD_LETTER` and the object itself is added to `deadLetterQueue`, then the method returns — no further automatic attempt is made. The method also removes the key from `sentKeys`, so a resubmit of the same event is sent and not skipped as a duplicate. This is a deliberate terminal state distinct from a transient `FAILED`: `FAILED` means "this one attempt didn't work, try again," while `DEAD_LETTER` means "this notification's retry budget is spent," and conflating the two would either retry forever (never actually give up) or discard the notification with no trace once it stops retrying. In this LLD, `deadLetterQueue()` exposes the queue directly for a caller to drain; in a real deployment that queue is durable storage an ops dashboard or a reprocessing job reads from.
 
 **Q: Why is `ChannelFactory` a Simple Factory rather than GoF Factory Method or Abstract Factory?**
 **Short:** ChannelFactory.create() returns the existing channel for the requested enum value.

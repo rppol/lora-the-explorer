@@ -499,7 +499,7 @@ that revision.
 
 **Internal enterprise MCP gateway**: HTTP-based with auth proxy; multiple stdio servers behind it.
 
-**Cursor MCP**: stdio for local servers; HTTP for cloud-hosted (e.g., browser automation services).
+**Grok Build (formerly Cursor) MCP**: stdio for local servers; HTTP for cloud-hosted (e.g., browser automation services).
 
 ---
 

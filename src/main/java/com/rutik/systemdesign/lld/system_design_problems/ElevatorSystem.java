@@ -76,6 +76,7 @@ interface ElevatorStateHandler {
     void closeDoor(ElevatorCar elevator);
     void emergencyStop(ElevatorCar elevator);
     String stateName();
+    default boolean inService() { return true; }
 }
 
 /** State: elevator is moving between floors. */
@@ -141,6 +142,9 @@ class StoppedState implements ElevatorStateHandler {
 
 /** State: elevator is under maintenance and cannot serve requests. */
 class MaintenanceState implements ElevatorStateHandler {
+    @Override
+    public boolean inService() { return false; }
+
     @Override
     public void requestFloor(ElevatorCar elevator, int floor) {
         System.out.printf("  [Elevator %d | MAINTENANCE] Cannot accept requests.%n", elevator.getId());
@@ -208,7 +212,7 @@ class ElevatorCar {
 
     /** Moves one step towards the next destination in the queue. */
     public void step() {
-        if (state instanceof MaintenanceState) {
+        if (!state.inService()) {
             System.out.printf("  [Elevator %d | MAINTENANCE] Out of service — queue frozen at %s%n",
                     id, destinations);
             return;
@@ -256,7 +260,7 @@ class ElevatorCar {
     public int                   getCurrentFloor()  { return currentFloor; }
     public Direction             getDirection()     { return direction; }
     public ElevatorStateHandler  getState()         { return state; }
-    public boolean               isAvailable()      { return !(state instanceof MaintenanceState); }
+    public boolean               isAvailable()      { return state.inService(); }
     public int                   pendingStops()     { return destinations.size(); }
 
     @Override

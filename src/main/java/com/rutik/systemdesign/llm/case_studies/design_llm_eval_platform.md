@@ -21,7 +21,7 @@
 
 ### Non-Functional Requirements
 - Trace ingestion latency impact: <5ms added to any LLM call (async, fire-and-forget; never blocks LLM response)
-- Eval pipeline throughput: 100,000 eval runs per day with burst to 500,000 during CI/CD waves
+- Eval pipeline throughput: 200M online evals per day, plus 1,000 CI eval runs per day (5M eval calls) with bursts to 5x that rate during CI/CD waves
 - Dataset versioning: full lineage from trace filter → dataset → eval run → experiment; immutable once created
 - Human annotation SLA: tasks assigned within 15 minutes; completed within 24 hours; escalation after 48 hours
 - Alert latency: <5 minutes from quality regression manifesting in sampled traffic to PagerDuty notification
@@ -59,8 +59,8 @@ Human annotation escalation:  1% of LLM-judge evals
   At $0.05/annotation:        $10,000/day
 
 Offline eval (CI/CD gate):    500 customers x avg 2 deploys/day = 1,000 eval runs/day
-  Each run: 500-example dataset x 5 eval functions = 2,500 eval calls/run
-  Daily CI eval calls:        1,000 x 2,500 = 2,500,000/day (small vs online)
+  Each run: 500-example dataset x 5 eval functions x 2 versions = 5,000 eval calls/run
+  Daily CI eval calls:        1,000 x 5,000 = 5,000,000/day (small vs online)
 ```
 
 ### Storage Estimates
@@ -90,6 +90,10 @@ Online eval workers (eval_rate / avg_eval_time):
   90% heuristic at 10ms = 0.01s; 10% LLM judge at 2,000ms = 2s
   Weighted avg: 0.9 x 0.01 + 0.1 x 2.0 = 0.209s/eval
   Concurrent workers needed: 2,315 x 0.209 = 484 workers
+
+CI eval workers (3 heuristic + 2 judge functions = 0.806s/eval on average):
+  5M calls/day / 86,400s = 58 calls/sec; 5x burst = 289 calls/sec
+  Workers at burst: 289 x 0.806 = 233 workers
 
 Kafka throughput:
   Trace ingestion: 10B/day / 86,400s = 115,740 traces/sec
@@ -551,7 +555,8 @@ class DatasetManager:
     def create_from_traces(
         self, filter: TraceFilter, name: str, clickhouse_client: Any
     ) -> Dataset:
-        """Pull traces matching filter from ClickHouse, create immutable S3 snapshot."""
+        """Pull traces matching filter from ClickHouse, create immutable S3 snapshot.
+        Needs opt-in full-text storage: by default traces hold only hashes."""
         rows = clickhouse_client.execute(
             """
             SELECT trace_id, input, output, metadata
@@ -645,7 +650,7 @@ class RegressionResult:
 
 class RegressionDetector:
     """
-    Continuous scores: Welch's t-test + Cohen's d. Binary: Wilson score CI on proportion diff.
+    Continuous scores: Welch's t-test + Cohen's d. Binary: normal-approximation (Wald) CI on proportion diff.
     MIN_SAMPLE_SIZE=50 is a floor for the test to be meaningful at all, NOT the sample
     that gives 80% power at d=0.1 — that needs ~1,600 per arm (n = 16/d^2). At n=50 you
     have 80% power only for a large effect, d~0.57. Below 50: "insufficient data",
@@ -712,7 +717,7 @@ class RegressionDetector:
     def _check_binary(
         self, current: list[float], baseline: list[float]
     ) -> RegressionResult:
-        # Wilson score CI on pass rate difference
+        # Normal-approximation (Wald) CI on pass rate difference
         n_c, k_c = len(current), sum(1 for x in current if x >= 0.5)
         n_b, k_b = len(baseline), sum(1 for x in baseline if x >= 0.5)
         p_c, p_b = k_c / n_c, k_b / n_b
@@ -784,15 +789,18 @@ class EvalGate:
             for ex in examples:
                 candidate_output = run_inference_fn(ex.input, version=candidate_version)
                 baseline_output = run_inference_fn(ex.input, version=baseline_version)
-                candidate_scores.append(
-                    ef.score(EvalExample(ex.example_id, ex.input, candidate_output, ex.expected)).value or 0.0
-                )
-                baseline_scores.append(
-                    ef.score(EvalExample(ex.example_id, ex.input, baseline_output, ex.expected)).value or 0.0
-                )
+                cand = ef.score(EvalExample(ex.example_id, ex.input, candidate_output, ex.expected)).value
+                base = ef.score(EvalExample(ex.example_id, ex.input, baseline_output, ex.expected)).value
+                if cand is None or base is None:  # a judge failure is not a 0.0 score
+                    continue
+                candidate_scores.append(cand)
+                baseline_scores.append(base)
 
             result = self._detector.check(candidate_scores, baseline_scores)
-            if result.is_regression:
+            if result.insufficient_data:  # too few scores must not pass the gate
+                regressions.append({"eval_function": ef.name, "eval_version": ef.version,
+                                    "regression": result, "delta": None})
+            elif result.is_regression:
                 regressions.append({
                     "eval_function": ef.name,
                     "eval_version": ef.version,
@@ -809,7 +817,7 @@ class EvalGate:
             f"PASS: {candidate_version} shows no regression vs {baseline_version} on {len(examples)} examples."
             if passed
             else (
-                f"FAIL: {len(regressions)} eval function(s) regressed. "
+                f"FAIL: {len(regressions)} eval function(s) regressed or lack data. "
                 + "; ".join(r["eval_function"] + ": " + r["regression"].recommended_action for r in regressions)
             )
         )
@@ -837,9 +845,9 @@ GitHub Actions integration: `ev gate --dataset golden-v3 --candidate $SHA --base
 | Online vs offline eval | Both: online 2% real-time + offline 100% on golden set per deploy | Online only (miss model regressions); offline only (miss distribution shift) | Online catches production drift (prompt injection spike, user behavior change); offline catches model/prompt regressions on fixed distribution; neither alone is sufficient |
 | Sampling strategy | Stratified sampling (oversample edge cases, low-confidence, user-reported) | Pure random 2% sample | Stratified sampling detects regressions 3x faster on edge-case-sensitive tasks by ensuring rare failure modes are represented; random sampling may miss low-frequency but high-severity failure categories |
 | Judge model version | Pinned to an exact dated snapshot, never an undated alias | Always latest | Changing judge model version shifts scores materially on the same data; pinned version means historical eval series are comparable; treat judge upgrade as a new eval function version requiring re-baselining |
-| Multi-judge vs single | Single judge (primary); multi-judge (3-judge majority vote) for annotation escalation | Multi-judge for all evals | Single judge: $0.001/eval; multi-judge: $0.003/eval (3x cost); 40% variance reduction from majority voting; reserved for high-stakes disagreement resolution, not routine scoring |
-| Regression test type | Welch's t-test (unequal variance) for continuous; Wilson score CI for binary | Student's t-test (equal variance assumed) | Welch's t-test does not assume equal variances between candidate and baseline — correct because prompt changes often shift score variance not just mean; Student's t-test gives 30% higher false-negative rate under unequal variances |
-| Trace storage | Hash-only metadata in ClickHouse; full text opt-in to S3 | Store all full text always | Full text for 10B/day traces = 50TB/day uncompressed; hash-only metadata = 20TB/day; customers opt-in to full-text storage per project (adds 10x cost); 80% of eval use cases need only metadata |
+| Multi-judge vs single | Single judge (primary); multi-judge (3-judge majority vote) for annotation escalation | Multi-judge for all evals | Single judge: $0.0015/eval; multi-judge: $0.0045/eval (3x cost); 40% variance reduction from majority voting; reserved for high-stakes disagreement resolution, not routine scoring |
+| Regression test type | Welch's t-test (unequal variance) for continuous; normal-approximation (Wald) CI for binary | Student's t-test (equal variance assumed) | Welch's t-test does not assume equal variances between candidate and baseline — correct because prompt changes often shift score variance not just mean; Student's t-test gives 30% higher false-negative rate under unequal variances |
+| Trace storage | Hash-only metadata in ClickHouse; full text opt-in to S3 | Store all full text always | Full text for 10B/day traces = 50TB/day uncompressed; hash-only metadata = 20TB/day; customers opt-in to full-text storage per project (2.5x the bytes); 80% of eval use cases need only metadata |
 
 ---
 
@@ -1020,17 +1028,18 @@ Where:
 Trace ingestion:   10B/day / 86,400s = 115,741 traces/sec
 Online eval:       2% → 2,315 evals/sec; 90% heuristic at 0.01s + 10% judge at 2.0s
                    Weighted avg: 0.209s/eval
-Concurrent workers: 2,315 * 0.209 = 484 workers → 1,936 vCPUs
-                   121 × c6i.4xlarge ($0.68/hr): $59,265/month compute
+Concurrent workers: 2,315 * 0.209 = 484 online + 233 CI burst = 717 → 2,868 vCPUs
+                   180 × c6i.4xlarge ($0.68/hr): $88,128/month compute
 Judge API cost:    2,315 * 10% * $0.0015/call = $0.347/sec = $29,980/day = $899K/month
+CI judge cost:     5M calls/day * 40% * $0.0015/call = $3,000/day = $90K/month
 Kafka:             115,741 * 2KB = 231MB/sec → 32 partitions; MSK ~$15K/month
 ClickHouse:        3-node r6i.4xlarge ($1.00/hr): $2,160/month; 40GB/day results
 Human annotation:  200,000/day at $0.05 = $10K/day = $300K/month
                    (enterprise only, contract-gated — recharged, so excluded below)
-Platform COGS:     $59,265 + $899K + $15K + $2,160 = ~$975,000/month
+Platform COGS:     $88,128 + $899K + $90K + $15K + $2,160 = ~$1,094,000/month
                    (+$300K/month annotation if absorbed rather than recharged)
 Revenue model:     $0.0001/trace × 10B/day × 30 days = $30M/month gross
-Gross margin:      ($30M - $975K) / $30M = 96.8%; 95.8% if annotation is absorbed
+Gross margin:      ($30M - $1,094K) / $30M = 96.4%; 95.4% if annotation is absorbed
 ```
 
 ---
@@ -1047,7 +1056,7 @@ Compute embedding centroids for both the golden dataset and a recent sample of p
 
 **Q: What statistical test should you use for regression detection, and why Welch's t-test over Student's t-test?**
 
-Welch's t-test is correct because it does not assume equal variance between baseline and candidate distributions. A prompt change that improves quality often also reduces variance — Student's t-test pools variance across both groups, yielding a 30% higher false-negative rate under unequal variances. Always pair the test with a minimum effect size requirement: Cohen's d >= 0.05 in addition to p < 0.05, because at large sample sizes (>10,000 examples) trivially tiny differences become statistically significant. For binary pass/fail scores, use a proportions z-test with Wilson score confidence intervals.
+Welch's t-test is correct because it does not assume equal variance between baseline and candidate distributions. A prompt change that improves quality often also reduces variance — Student's t-test pools variance across both groups, yielding a 30% higher false-negative rate under unequal variances. Always pair the test with a minimum effect size requirement: Cohen's d >= 0.05 in addition to p < 0.05, because at large sample sizes (>10,000 examples) trivially tiny differences become statistically significant. For binary pass/fail scores, use a proportions z-test with a normal-approximation (Wald) confidence interval.
 
 **Q: Why is 2-5% online sampling sufficient to catch production regressions?**
 

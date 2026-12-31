@@ -146,10 +146,10 @@ sequenceDiagram
     participant Inv as Inventory Svc
     participant Pay as Payment Svc
 
-    Client->>GW: traceparent 00-trace_id-span_gw-01
-    GW->>Order: traceparent 00-trace_id-span_order-01
-    Order->>Inv: traceparent ... (span 4800ms)
-    Order->>Pay: traceparent ... (span 40ms)
+    Client->>GW: request without traceparent
+    GW->>Order: traceparent 00-trace_id-span_gw-01
+    Order->>Inv: traceparent 00-trace_id-span_order-01 (4800ms)
+    Order->>Pay: traceparent 00-trace_id-span_order-01 (40ms)
     Inv-->>Order: response (BOTTLENECK)
     Pay-->>Order: response
     Order-->>GW: response
@@ -161,9 +161,9 @@ The waterfall that backend assembles makes the bottleneck impossible to miss —
 
 ```mermaid
 xychart-beta
-    title "Span Duration by Service (ms), trace_id=abc123"
+    title "Own time by service (ms), child spans excluded, trace_id=abc123"
     x-axis ["gw", "order-service", "inventory-svc", "payment-svc"]
-    y-axis "Duration (ms)" 0 --> 5000
+    y-axis "Own time (ms)" 0 --> 5000
     bar [5, 12, 4800, 40]
 ```
 
@@ -698,7 +698,7 @@ A: It gets you traces and RED metrics out of services you cannot or will not re-
 
 **7. Make dashboards link directly to traces (exemplars) and logs (by trace ID)** — the goal is zero manual correlation steps between "the metric looks bad" and "here's the specific request/log line that explains why."
 
-**Cross-references:** [Observability: Metrics with Prometheus](../../devops/observability_metrics_prometheus/observability_metrics_prometheus.md) (PromQL, recording rules, Prometheus federation), [Observability: Logging](../../devops/observability_logging/observability_logging.md) (Loki/ELK architecture, log pipeline design), [Observability: Tracing & OTel](../../devops/observability_tracing_and_otel/observability_tracing_and_otel.md) (OpenTelemetry Collector configuration, exporter pipelines), [Spring Observability & Tracing](../../spring/observability_and_tracing/observability_and_tracing.md) (Micrometer Observation API, Spring Boot Actuator integration), [Backend Observability & Monitoring](../../backend/observability_and_monitoring/observability_and_monitoring.md) (MDC, structured logging in Java, SLO implementation), [Microservices](../microservices/microservices.md) (§6.3 Distributed Tracing — where this module's tracing concepts are applied across service boundaries). Related HLD pages: [Design a Distributed Cache](../case_studies/design_distributed_cache.md) (per-shard metrics and hit-ratio SLOs), [Design an Online Judge](../case_studies/design_online_judge.md) (queue-wait and determinism alerting), [Design Video Conferencing](../case_studies/design_video_conferencing.md) (client-reported call-quality metrics).
+**Cross-references:** [Observability: Metrics with Prometheus](../../devops/observability_metrics_prometheus/observability_metrics_prometheus.md) (PromQL, recording rules, Prometheus federation), [Observability: Logging](../../devops/observability_logging/observability_logging.md) (Loki/ELK architecture, log pipeline design), [Observability: Tracing & OTel](../../devops/observability_tracing_and_otel/observability_tracing_and_otel.md) (OpenTelemetry Collector configuration, exporter pipelines), [Spring Observability & Tracing](../../spring/observability_and_tracing/observability_and_tracing.md) (Micrometer Observation API, Spring Boot Actuator integration), [Backend Observability & Monitoring](../../backend/observability_and_monitoring/observability_and_monitoring.md) (MDC, structured logging in Java, SLO implementation), [Microservices](../microservices/microservices.md) (§6.9 Distributed Tracing — where this module's tracing concepts are applied across service boundaries). Related HLD pages: [Design a Distributed Cache](../case_studies/design_distributed_cache.md) (per-shard metrics and hit-ratio SLOs), [Design an Online Judge](../case_studies/design_online_judge.md) (queue-wait and determinism alerting), [Design Video Conferencing](../case_studies/design_video_conferencing.md) (client-reported call-quality metrics).
 
 ---
 

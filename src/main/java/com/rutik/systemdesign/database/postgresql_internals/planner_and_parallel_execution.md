@@ -307,10 +307,10 @@ xychart-beta
     title "Row estimate vs. actual, before and after CREATE STATISTICS"
     x-axis ["est. before", "actual before", "est. after", "actual after"]
     y-axis "Rows" 0 --> 55000
-    bar [48, 50000, 49823, 50000]
+    bar [24, 50000, 49823, 50000]
 ```
 *The independence assumption behind single-column statistics puts the "before" estimate about
-1,000 times below reality; the joint MCV entry extended statistics builds closes the
+2,000 times below reality; the joint MCV entry extended statistics builds closes the
 gap to 0.35%. §6 derives both numbers.*
 
 ---
@@ -349,13 +349,14 @@ SELECT count(*) FROM customers WHERE city = 'San Francisco' AND state = 'CA';
 ```
 
 `city` has `n_distinct = 25,000` and, with only `default_statistics_target = 100` MCV slots
-available across 25,000 distinct cities, `'San Francisco'` does not make the cut — its
-selectivity falls back to the same formula above, roughly `1 / 25,000 = 0.00004`. `state`
+available across 25,000 distinct cities, `'San Francisco'` does not make the cut: the 100 listed
+cities are each larger and hold `0.502` of the rows together. Its selectivity falls back to the
+formula above, `(1 - 0.502) / (25,000 - 100) = 0.00002`. `state`
 does have `'CA'` as an MCV at `0.12`. **Without extended statistics**, the planner treats the
 two predicates as independent and multiplies:
 
 ```
-estimated rows = 10,000,000 x 0.12 x 0.00004 = 48
+estimated rows = 10,000,000 x 0.12 x 0.00002 = 24
 ```
 
 But `city` and `state` are not independent — every customer whose `city` is `'San Francisco'`
@@ -369,18 +370,18 @@ actual rows = 50,000
 **Before the fix**, `EXPLAIN` shows the damage directly:
 
 ```
-Nested Loop  (cost=0.43..912.10 rows=48 width=64)
+Nested Loop  (cost=0.43..912.10 rows=24 width=64)
              (actual time=0.089..8341.552 rows=50000 loops=1)
-  ->  Index Scan on customers  (cost=0.43..410.22 rows=48 width=40)
+  ->  Index Scan on customers  (cost=0.43..410.22 rows=24 width=40)
                                 (actual time=0.041..6890.311 rows=50000 loops=1)
         Index Cond: ((city = 'San Francisco'::text) AND (state = 'CA'::bpchar))
   ->  Index Scan on orders using orders_customer_id_idx
         (cost=0.43..10.40 rows=1 width=24) (actual time=0.041..0.083 rows=12 loops=50000)
 ```
 
-The planner priced a nested loop assuming 48 outer rows and paid for 50,000 index probes
-into `orders` instead — a plan built for a 48-row join running a 50,000-row join, at roughly
-1,042x the planned iteration count.
+The planner priced a nested loop assuming 24 outer rows and paid for 50,000 index probes
+into `orders` instead — a plan built for a 24-row join running a 50,000-row join, at roughly
+2,083x the planned iteration count.
 
 **The fix**:
 
@@ -402,7 +403,7 @@ Hash Join  (cost=1250.00..48912.30 rows=49823 width=64)
               Index Cond: ((city = 'San Francisco'::text) AND (state = 'CA'::bpchar))
 ```
 
-`rows=49823` against an actual `50000` is a 0.35% miss instead of a 1,042x one, and the
+`rows=49823` against an actual `50000` is a 0.35% miss instead of a 2,083x one, and the
 planner now correctly picks a hash join over a nested loop for a join this large.
 
 ### Worker Count: The Tripling Formula
@@ -677,7 +678,7 @@ multiplying each column's single-column selectivity, which is only correct if th
 are statistically independent. `city` and `state` are not — a specific city implies its
 state almost deterministically — so the product of two individually-plausible selectivities
 (a common state times a rare city) produces an estimate far below the truth. §6 works this
-to a concrete number: 48 estimated rows against 50,000 actual, a roughly 1,000x miss that
+to a concrete number: 24 estimated rows against 50,000 actual, a roughly 2,000x miss that
 flips the join algorithm the planner should have picked.
 
 **Q: Why can a NOT IN subquery get a different plan after upgrading to PostgreSQL 19?**
@@ -889,12 +890,12 @@ column and backfilled it for every historical row.
    and disabled it only for the separate, latency-sensitive OLTP role sharing the cluster.
 
 **Result.** 40+ seconds to roughly 1.1 seconds, from three independent, individually small
-levers — extended statistics fixing a 1,000x-scale row misestimate, a parallel-worker cap
+levers — extended statistics fixing a 34,000x row misestimate, a parallel-worker cap
 that was quietly binding well below what the table's size justified, and confirming (rather
 than assuming) that JIT was helping, not hurting, this particular query shape. The order
 mattered: fixing the row estimate first is what let the planner even consider the better
 join algorithm and the parallel plan in the next two steps — tuning parallelism or JIT
-against a plan built on a 1,000x-wrong cardinality estimate would have optimized the wrong
+against a plan built on a 34,000x-wrong cardinality estimate would have optimized the wrong
 plan.
 
 **See also**: [SQL Query Optimization](../sql_query_optimization/sql_query_optimization.md)

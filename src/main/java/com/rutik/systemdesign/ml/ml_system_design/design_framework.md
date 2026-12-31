@@ -134,10 +134,10 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    s1["Step 1 — Requirements\n100M DAU, 10K QPS, 10M videos\nP99 under 100ms\nNDCG@10 over 0.65 (baseline 0.52)"] --> s2["Step 2 — Problem formulation\ntwo-stage ranking\nlabel: watch time over 30s = positive\ncorrect position bias with IPW"]
+    s1["Step 1 — Requirements\n100M DAU, 10K QPS, 10M videos\nP99 under 100ms\nNDCG@10 over 0.65 (baseline 0.48)"] --> s2["Step 2 — Problem formulation\ntwo-stage ranking\nlabel: watch time over 30s = positive\ncorrect position bias with IPW"]
     s2 --> s3["Step 3 — Data & features\nuser + video embeddings (512d)\ncontext computed live\nsession views via Flink (~30s)\nRedis online, S3 offline"]
-    s3 --> s4["Step 4 — Model\nretrieval: two-tower + FAISS IVF\nrecall@500 over 0.85\nranking: LightGBM, 500 trees"]
-    s4 --> s5["Step 5 — Serving\nFAISS ~10ms, Redis ~5ms\nranking ~15ms, post-proc ~3ms\ntotal ~70ms P99 (budget 100ms)"]
+    s3 --> s4["Step 4 — Model\nretrieval: two-tower + FAISS IVF\nrecall@500 over 0.90\nranking: LightGBM, 500 trees"]
+    s4 --> s5["Step 5 — Serving\nFAISS ~12ms, Redis ~8ms\nranking ~18ms, post-proc ~4ms\ntotal ~80ms P99 (budget 100ms)"]
     s5 --> s6["Step 6 — Monitoring\nPSI hourly on top-20 features\nscore-distribution drift daily\nwatch time real-time\ndaily + drift-triggered retrain"]
     s6 -.->|"drift / new signal"| s3
 
@@ -833,7 +833,7 @@ Plan for graceful degradation at every layer: if the feature store is slow (circ
 **Step 1 — Requirements**:
 - Business metric: total weekly watch time (primary), subscriber retention (guardrail)
 - Scale: 100M DAU, 10K QPS, 10M videos, 2B interaction events/day
-- Latency: P99 < 100ms total, P50 < 35ms
+- Latency: P99 < 100ms total, P50 < 50ms
 - Accuracy: NDCG@10 > 0.65 (current heuristic baseline: 0.48)
 - Data: click logs (available immediately), watch time (available after video ends, median 4 minutes delay)
 - Infrastructure: Kubernetes on GCP, $40K/month GPU budget

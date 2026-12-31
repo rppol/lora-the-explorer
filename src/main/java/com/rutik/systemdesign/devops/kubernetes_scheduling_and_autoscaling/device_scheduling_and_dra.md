@@ -1,6 +1,6 @@
 # Device Scheduling and Dynamic Resource Allocation
 
-> **Version anchor (2026-09-04).** **Kubernetes 1.37 "Garhwal"** (2026-08-26) is the current release; **1.36 "Haru"** (2026-04-22) is the prior minor. **DRA graduated to GA in 1.34** with the stable **`resource.k8s.io/v1`** API on by default, and the `DynamicResourceAllocation` gate was **locked to enabled in 1.35** (`LockToDefault: true`) — it can no longer be turned off. Sub-feature stability as of 1.37, read from `pkg/features/kube_features.go` on the `release-1.37` branch rather than from release prose: **`DRAAdminAccess` GA and locked since 1.36** (removal scheduled for 1.39), **`DRAPrioritizedList` GA since 1.36, locked in 1.37**, **`DRADeviceTaints` GA in 1.37**, **`DRADeviceTaintRules` GA and ON by default in 1.37** (it was Beta but off by default in 1.36), **`DRAExtendedResource` GA and locked in 1.37**, **`DRAResourceClaimDeviceStatus` GA and locked in 1.37**, while **`DRAPartitionableDevices`, `DRAConsumableCapacity` and `DRADeviceBindingConditions` are still Beta, on by default**. The **device plugin API is not deprecated** — `nvidia.com/gpu: 1` still works in 1.37 and nothing has announced its removal.
+> **Version anchor (2026-12-31).** **Kubernetes 1.38** (2026-12-16) is the current release; **1.37 "Garhwal"** (2026-08-26) is the prior minor. **DRA graduated to GA in 1.34** with the stable **`resource.k8s.io/v1`** API on by default, and the `DynamicResourceAllocation` gate was **locked to enabled in 1.35** (`LockToDefault: true`) and removed in 1.38: DRA is always on. Sub-feature stability as of 1.38, read from `pkg/features/kube_features.go` on the `release-1.38` branch rather than from release prose: **`DRAAdminAccess` GA and locked since 1.36** (removal scheduled for 1.39), **`DRAPrioritizedList` GA since 1.36, locked in 1.37**, **`DRADeviceTaints` GA in 1.37, locked in 1.38**, **`DRADeviceTaintRules` GA and on by default in 1.37, locked in 1.38** (it was Beta but off by default in 1.36), **`DRAExtendedResource` GA and locked in 1.37**, **`DRAResourceClaimDeviceStatus` GA and locked in 1.37**, and **`DRAPartitionableDevices`, `DRAConsumableCapacity` and `DRADeviceBindingConditions` GA in 1.38** (consumable capacity is not locked yet). The **device plugin API is not deprecated** — `nvidia.com/gpu: 1` still works in 1.38 and nothing has announced its removal.
 
 This page sits under [kubernetes_scheduling_and_autoscaling](kubernetes_scheduling_and_autoscaling.md). The parent owns *scheduling in general* — requests and limits, affinity, the three autoscalers, gang scheduling, PodDisruptionBudgets — and introduces DRA in one section because you cannot discuss GPU placement without it. This page owns the *device-allocation mechanism*: the four object kinds and who writes each, the exact API shapes that a summarised doc page will get wrong, the allocation-versus-binding split inside the scheduler, the sub-features that decide whether DRA is worth adopting at all, and the migration off integer counting. What the devices cost and how the fleet is operated belongs to [ml_platform_and_gpu_infrastructure](../ml_platform_and_gpu_infrastructure/ml_platform_and_gpu_infrastructure.md); node bring-up and GPU health belong to [gpu_node_lifecycle](../case_studies/cross_cutting/gpu_node_lifecycle.md).
 
@@ -86,19 +86,19 @@ A claim's `spec.devices.requests[]` entry sets **exactly one** of two fields —
 
 ### Sharing and partitioning
 
-| Strategy | Gate (1.37) | What it does |
+| Strategy | Gate (1.38) | What it does |
 |---|---|---|
-| **Partitionable devices** | `DRAPartitionableDevices` — Beta, on | The driver publishes overlapping devices (a full card *and* its MIG slices) plus the counter sets that make them mutually exclusive. The scheduler picks a valid non-overlapping combination, so partitioning becomes a scheduling decision instead of a node-drain-and-reconfigure ritual. |
-| **Consumable capacity** | `DRAConsumableCapacity` — Beta, on | A device advertises divisible capacity (memory, compute fraction) that several claims draw down concurrently. This is what makes genuine multi-tenant sharing of one card a first-class allocation rather than a lie told by time-slicing. |
+| **Partitionable devices** | `DRAPartitionableDevices` — GA in 1.38 | The driver publishes overlapping devices (a full card *and* its MIG slices) plus the counter sets that make them mutually exclusive. The scheduler picks a valid non-overlapping combination, so partitioning becomes a scheduling decision instead of a node-drain-and-reconfigure ritual. |
+| **Consumable capacity** | `DRAConsumableCapacity` — GA in 1.38 | A device advertises divisible capacity (memory, compute fraction) that several claims draw down concurrently. This is what makes genuine multi-tenant sharing of one card a first-class allocation rather than a lie told by time-slicing. |
 | **Admin access** | `DRAAdminAccess` — **GA and locked**, removal in 1.39 | `adminAccess: true` on a request grants read-only inspection of a device already allocated to someone else, for monitoring and debugging. Restricted to namespaces labelled `resource.kubernetes.io/admin-access: "true"`. |
 
 ### Fencing and lifecycle
 
-| Strategy | Gate (1.37) | What it does |
+| Strategy | Gate (1.38) | What it does |
 |---|---|---|
 | **Device taints and tolerations** | `DRADeviceTaints` — GA in 1.37 | Taint an individual *device*, not the node. A card throwing ECC errors is fenced while its seven healthy siblings keep scheduling. `NoExecute` evicts Pods already holding it. |
 | **DeviceTaintRule** | `DRADeviceTaintRules` — GA and **on by default in 1.37** | Lets an admin or an external health controller taint devices declaratively, without the driver republishing slices. On a 1.36 cluster it is Beta and off by default, so it must be enabled explicitly there. |
-| **Binding conditions** | `DRADeviceBindingConditions` — Beta, on | Delays committing the Pod to the node until an external resource (a fabric-attached device, a composable-infrastructure allocation) reports ready, instead of binding and then failing to start. |
+| **Binding conditions** | `DRADeviceBindingConditions` — GA in 1.38 | Delays committing the Pod to the node until an external resource (a fabric-attached device, a composable-infrastructure allocation) reports ready, instead of binding and then failing to start. |
 | **Extended resource bridge** | `DRAExtendedResource` — GA in 1.37 | A legacy `nvidia.com/gpu: 2` request is satisfied from DRA devices when the DeviceClass opts in. The migration lever. |
 
 ---
@@ -182,7 +182,7 @@ Sub-feature maturity, because "DRA is GA" and "the feature you need is GA" are d
 
 ```mermaid
 timeline
-    title DRA feature-gate stages, read from release-1.37 source
+    title DRA feature-gate stages, read from release-1.38 source
     1.26 : DynamicResourceAllocation alpha
     1.32 : DynamicResourceAllocation beta : DRAAdminAccess alpha
     1.33 : PartitionableDevices alpha : DeviceTaints alpha : PrioritizedList alpha
@@ -190,9 +190,10 @@ timeline
     1.35 : Core gate locked on : DeviceTaintRules alpha
     1.36 : AdminAccess GA locked : PrioritizedList GA : Partitionable, Consumable, Taints, Binding, ExtendedResource all beta on
     1.37 : DeviceTaints GA : DeviceTaintRules GA on : ExtendedResource GA locked : PrioritizedList locked : Partitionable, Consumable, Binding still beta on
+    1.38 : PartitionableDevices GA locked : ConsumableCapacity GA : BindingConditions GA locked : DeviceTaints locked
 ```
 
-*Read this before promising a capability. The core has been GA since 1.34, but consumable capacity — the feature most people actually mean when they say "share a GPU" — only reached on-by-default Beta in 1.36.*
+*Read this before promising a capability. The core has been GA since 1.34, but consumable capacity — the feature most people actually mean when they say "share a GPU" — reached on-by-default Beta in 1.36 and GA only in 1.38.*
 
 ---
 
@@ -361,7 +362,7 @@ Then the kubelet calls the driver's `NodePrepareResources` gRPC hook, which retu
 | Objects to reason about | 1 (a number in `allocatable`) | 4 kinds plus a driver DaemonSet |
 | Failure mode when it goes wrong | Pod Pending, obvious | A forgotten Pod silently keeps a shared claim and its device (§10) |
 | Scheduler cost | Integer subtraction | CEL evaluation over the slice index; `DRASchedulerFilterTimeout` exists because it can be slow |
-| Ecosystem maturity | Universal, a decade old | GA since 1.34; several key sub-features only reached on-by-default Beta in 1.36 |
+| Ecosystem maturity | Universal, a decade old | GA since 1.34; several key sub-features reached GA only in 1.37 and 1.38 |
 | Vendor coupling | Vendor-specific resource names | Vendor-neutral scheduler, vendor-specific driver |
 
 | Sharing mechanism | Memory isolation | Fault isolation | Reshape without drain |
@@ -465,7 +466,7 @@ kubectl get resourceclaims -A -o json | jq -r '
 
 **2. Writing `deviceClassName` directly under the request.** The `resource.k8s.io/v1` `DeviceRequest` has exactly three fields: `name`, `exactly`, `firstAvailable`. A flat `deviceClassName` was valid in `v1beta1` and is rejected by `v1`. Every stale tutorial and most doc summarisers still emit the flat form, so this fails in the most demoralising way — copied from something that looks official.
 
-**3. Assuming "DRA is GA" means your feature is GA.** The core has been GA since 1.34, but even in 1.37 partitionable devices, consumable capacity and binding conditions are still *Beta* (device taints, `DRADeviceTaintRules` and the extended-resource bridge only reached GA in 1.37, and on 1.36 the taint rule is Beta and **off by default**). A platform team that promised dynamic MIG on a 1.34 cluster promised an alpha feature.
+**3. Assuming "DRA is GA" means your feature is GA.** The core has been GA since 1.34, but partitionable devices, consumable capacity and binding conditions are GA only from 1.38 (device taints, `DRADeviceTaintRules` and the extended-resource bridge only reached GA in 1.37, and on 1.36 the taint rule is Beta and **off by default**). A platform team that promised dynamic MIG on a 1.34 cluster promised an alpha feature.
 
 **4. Kueue's topology-aware scheduling does not account for DRA devices.** Kueue's own documentation is explicit that DRA resources are not counted in TAS capacity calculations and that combining the two can produce incorrect topology assignments. Teams enable both because both sound like "topology" and get placements that violate the constraint they thought they had bought. Pick one per workload class until this converges.
 
@@ -505,7 +506,7 @@ The device plugin API advertises a count in `node.status.allocatable`, so the on
 Only a claim generated from a `ResourceClaimTemplate` carries an `ownerReference` back to the Pod, so only that claim is garbage-collected when the Pod dies. A hand-written `ResourceClaim` referenced through `resourceClaimName` is an independent object: deleting one Pod removes its entry from `status.reservedFor`, and the claim controller clears `status.allocation` only when the list is empty. So one forgotten Pod keeps the device. Nothing surfaces this: the forgotten Pod is `Running` and looks healthy, so the symptom is a slow, unexplained loss of capacity that gets blamed on the cloud provider. The standing detection is an allocated claim whose reserving Pods show no GPU use; the standing fix is to default to `ResourceClaimTemplate` and give each shared claim a named owner.
 
 **Q: Is the device plugin API deprecated now that DRA is GA?**
-**Short:** No. `nvidia.com/gpu: 1` still works in 1.37 and no removal has been announced; DRA is an additional model, not a replacement deadline.
+**Short:** No. `nvidia.com/gpu: 1` still works in 1.38 and no removal has been announced; DRA is an additional model, not a replacement deadline.
 
 DRA reached GA in 1.34 and its feature gate locked on in 1.35, but neither event deprecated the device plugin API, which continues to function normally. The `DRAExtendedResource` gate (GA and locked in 1.37, Beta and on by default in 1.36) actually goes the other way: it lets the scheduler satisfy a legacy integer request out of DRA-published devices, so existing manifests keep working against a DRA driver without being rewritten. This matters because "GA" is routinely misread as "the old thing is going away," which turns an optional architectural improvement into a manufactured migration emergency. Migrate when you need heterogeneous selection, topology constraints or dynamic partitioning — not because of a deadline that does not exist.
 
@@ -532,7 +533,7 @@ Set `allocationMode: ExactCount` with `count: 4` on the request, then add `const
 **Q: DRA is GA. Can I rely on dynamic MIG partitioning in production?**
 **Short:** Only on 1.36 or later — partitionable devices reached on-by-default Beta in 1.36, several releases after the core went GA.
 
-"DRA is GA" refers to the `DynamicResourceAllocation` gate, which reached GA in 1.34 and locked on in 1.35. The sub-features shipped on their own schedules: reading the 1.37 source, `DRAAdminAccess`, `DRAPrioritizedList`, `DRADeviceTaints`, `DRADeviceTaintRules`, `DRAExtendedResource` and `DRAResourceClaimDeviceStatus` are GA, while `DRAPartitionableDevices`, `DRAConsumableCapacity` and `DRADeviceBindingConditions` are still Beta-and-on. On 1.36 that list is shorter still — device taints, the extended-resource bridge and binding conditions were all Beta, and `DRADeviceTaintRules` was Beta and **off by default** because it depends on an off-by-default beta API. Dynamic partitioning specifically — carving a card into MIG slices as a scheduling outcome instead of a node-drain — is `DRAPartitionableDevices`, which was alpha in 1.33 and only became on-by-default Beta in 1.36. Check the gate for the capability you are promising, not the headline for the feature family.
+"DRA is GA" refers to the `DynamicResourceAllocation` gate, which reached GA in 1.34 and locked on in 1.35. The sub-features shipped on their own schedules: reading the 1.38 source, `DRAAdminAccess`, `DRAPrioritizedList`, `DRADeviceTaints`, `DRADeviceTaintRules`, `DRAExtendedResource`, `DRAResourceClaimDeviceStatus`, `DRAPartitionableDevices`, `DRAConsumableCapacity` and `DRADeviceBindingConditions` are all GA. On 1.36 the list is much shorter: device taints, the extended-resource bridge, partitionable devices, consumable capacity and binding conditions were all Beta, and `DRADeviceTaintRules` was Beta and **off by default** because it depends on an off-by-default beta API. Dynamic partitioning specifically — carving a card into MIG slices as a scheduling outcome instead of a node-drain — is `DRAPartitionableDevices`, which was alpha in 1.33, became on-by-default Beta in 1.36 and is GA in 1.38. Check the gate for the capability you are promising, not the headline for the feature family.
 
 **Q: What is `status.reservedFor`, and why is it capped?**
 **Short:** It lists the consumers permitted to use an allocated claim, capped at 256 entries — a hard limit, not a soft one.
@@ -638,6 +639,7 @@ apiVersion: resource.k8s.io/v1
 kind: DeviceClass
 metadata: {name: gpu-any}
 spec:
+  extendedResourceName: nvidia.com/gpu     # Phase 3: serves the legacy requests
   selectors:
     - cel: {expression: 'device.driver == "gpu.nvidia.com"'}
 ```

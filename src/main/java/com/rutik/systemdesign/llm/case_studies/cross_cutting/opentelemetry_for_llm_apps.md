@@ -186,7 +186,7 @@ flowchart LR
     class tempo,langfuse base
 ```
 
-The application emits spans over OTLP to the Collector, which batches, tail-samples, and redacts `gen_ai.*` content before fanning out to Jaeger, Tempo, and Langfuse; the exporters list also includes a `prometheus` metrics path (omitted above for clarity, see the YAML config in Section 11).
+The application emits spans over OTLP to the Collector, which redacts `gen_ai.*` content, tail-samples, and batches before fanning out to Jaeger, Tempo, and Langfuse.
 
 ---
 
@@ -299,8 +299,12 @@ def trace_llm_call(
 
                     # Record usage — these drive cost attribution
                     if hasattr(response, "usage") and response.usage:
-                        input_tokens = response.usage.prompt_tokens or 0
-                        output_tokens = response.usage.completion_tokens or 0
+                        # Anthropic names these input/output_tokens, OpenAI Chat prompt/completion_tokens
+                        usage = response.usage
+                        input_tokens = (getattr(usage, "input_tokens", None)
+                                        or getattr(usage, "prompt_tokens", None) or 0)
+                        output_tokens = (getattr(usage, "output_tokens", None)
+                                         or getattr(usage, "completion_tokens", None) or 0)
                         span.set_attribute("gen_ai.usage.input_tokens", input_tokens)
                         span.set_attribute("gen_ai.usage.output_tokens", output_tokens)
 
@@ -582,7 +586,7 @@ def record_llm_cost(
 
 **Pitfall 1: Prompt content in span attributes triggering GDPR violations**
 
-In 2023, Samsung engineers accidentally pasted proprietary chip design schematics into ChatGPT prompts. This became the canonical enterprise example: the fear is not ChatGPT storing data (that can be opted out) — it is that the observability layer stores it permanently. A team at a European bank instrumented their LLM RAG pipeline with full prompt content in span attributes. Langfuse retained spans for 90 days. A routine audit found patient-adjacent PII (derived from HR queries) in trace data. The fix required: (1) OTel Collector attribute processor to drop the content attributes (`gen_ai.input.messages` / `gen_ai.output.messages`, and any legacy `gen_ai.content.*` keys) in production, (2) replace with a hashed prompt ID referencing an encrypted sidecar store, (3) retroactive deletion of 90 days of span data from the backend. The incident cost 3 engineering weeks and a compliance audit. Rule: never log raw prompt or completion content in span attributes in production — use a hashed prompt ID from day one.
+In 2023, Samsung engineers accidentally pasted proprietary semiconductor source code and internal meeting notes into ChatGPT prompts. This became the canonical enterprise example: the fear is not ChatGPT storing data (that can be opted out) — it is that the observability layer stores it permanently. A team at a European bank instrumented their LLM RAG pipeline with full prompt content in span attributes. Langfuse retained spans for 90 days. A routine audit found patient-adjacent PII (derived from HR queries) in trace data. The fix required: (1) OTel Collector attribute processor to drop the content attributes (`gen_ai.input.messages` / `gen_ai.output.messages`, and any legacy `gen_ai.content.*` keys) in production, (2) replace with a hashed prompt ID referencing an encrypted sidecar store, (3) retroactive deletion of 90 days of span data from the backend. The incident cost 3 engineering weeks and a compliance audit. Rule: never log raw prompt or completion content in span attributes in production — use a hashed prompt ID from day one.
 
 **Pitfall 2: Missing TTFT data due to single span without events**
 
@@ -699,7 +703,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch, attributes/redact_llm_content, tail_sampling]
+      processors: [memory_limiter, attributes/redact_llm_content, tail_sampling, batch]
       exporters: [otlp/tempo, otlp/langfuse]
 ```
 
@@ -729,10 +733,10 @@ The SDK spec defaults `AttributeValueLengthLimit` to Infinity and `AttributeCoun
 Instrument every LLM span with `tenant_id` from the request context (typically from a JWT claim or session). Use OTel Baggage to propagate `tenant_id` across service boundaries without reading from a database at each hop. Record `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, and a derived cost attribute on every LLM span. In the backend (Tempo, Jaeger, Langfuse), query for spans grouped by `tenant_id` and summed by the cost attribute. Alert when a tenant's rolling 24-hour cost exceeds a threshold. Typical numbers: a mid-tier model at 3000 input / 300 output tokens per call, priced at $2.50/1M input + $15/1M output, costs $0.012/call; 1000 calls/day = $12/day per tenant.
 
 **Q: What is the difference between OTLP and Zipkin as trace export formats?**
-Zipkin is an older trace format with a simpler JSON schema; it predates the OpenTelemetry specification. OTLP (OpenTelemetry Protocol) is the native OTel wire format, using Protocol Buffers over gRPC (port 4317) or HTTP (port 4318). OTLP supports traces, metrics, and logs in one protocol; Zipkin only supports traces. OTLP preserves all span attributes, events, and links; Zipkin has limited attribute cardinality. For LLM apps, use OTLP: the `gen_ai.*` semantic convention attributes require OTLP's arbitrary key-value attribute model, which Zipkin does not support. Most modern backends (Tempo, Jaeger 1.35+, Honeycomb) accept OTLP natively.
+Zipkin is an older trace format with a simpler JSON schema; it predates the OpenTelemetry specification. OTLP (OpenTelemetry Protocol) is the native OTel wire format, using Protocol Buffers over gRPC (port 4317) or HTTP (port 4318). OTLP supports traces, metrics, and logs in one protocol; Zipkin only supports traces. OTLP preserves typed span attributes, events, and links; Zipkin stores attributes as string tags and has no span links. For LLM apps, use OTLP: the `gen_ai.*` semantic convention attributes include integers and arrays, which Zipkin tags flatten to strings. Most modern backends (Tempo, Jaeger 1.35+, Honeycomb) accept OTLP natively.
 
-**Q: How do you configure the OTel Collector batch processor to avoid data loss under load?**
-The `BatchSpanProcessor` has three key parameters: `max_queue_size` (default 2048), `max_export_batch_size` (default 512), and `schedule_delay_millis` (default 5000ms). At 10,000 spans/second, the queue fills in 0.2 seconds if the exporter cannot keep up. Tuning: set `max_queue_size` to 20,000 for high-throughput services, reduce `schedule_delay_millis` to 1000ms, and ensure the exporter endpoint has < 200ms round-trip latency. Monitor `otelcol_processor_dropped_spans` — any nonzero value indicates back-pressure requiring horizontal Collector scaling.
+**Q: How do you configure the OTel SDK BatchSpanProcessor to avoid data loss under load?**
+The `BatchSpanProcessor` has three key parameters: `max_queue_size` (default 2048), `max_export_batch_size` (default 512), and `schedule_delay_millis` (default 5000ms). At 10,000 spans/second, the queue fills in 0.2 seconds if the exporter cannot keep up. Tuning: set `max_queue_size` to 20,000 for high-throughput services, reduce `schedule_delay_millis` to 1000ms, and ensure the exporter endpoint has < 200ms round-trip latency. Watch the application log for the SDK warning that the queue is full. On the Collector, a rising `otelcol_receiver_refused_spans` or `otelcol_exporter_send_failed_spans` shows back-pressure that needs more Collector capacity.
 
 **Q: How do you debug missing traces in a multi-service LLM application?**
 Step 1: verify the `traceparent` header is present on all inter-service HTTP calls — add a middleware that logs the `traceparent` header on every inbound request. Step 2: check the OTel Collector's `otelcol_receiver_accepted_spans` and `otelcol_exporter_sent_spans` metrics — if accepted > sent, the tail sampler is dropping traces. Step 3: check sampling configuration — if head-based at 10%, 90% of traces are dropped at the root. Step 4: check the `max_queue_size` and `otelcol_processor_dropped_spans` for back-pressure drops. Step 5: verify the service's OTel SDK is initialized before any application code runs — a common mistake is calling `setup_otel_tracing()` after the first request handler is registered.
@@ -747,7 +751,7 @@ OTel Baggage is a key-value store propagated alongside the `traceparent` header 
 GDPR Article 17 (right to erasure) requires that you can delete all personal data for a user on request. Span data in Jaeger, Tempo, or Honeycomb is typically not individually addressable — you cannot delete one user's spans without deleting all spans for that time window. If raw prompts containing user names, medical history, or financial details are stored in span attributes, you cannot honor a deletion request. The correct architecture: (1) assign each prompt a `prompt_id = sha256(prompt)[:16]`; (2) store the full prompt in an encrypted content store (S3 + KMS) keyed by `prompt_id`, with per-user deletion support; (3) store only `prompt_id` on the span; (4) configure the OTel Collector to drop `gen_ai.input.messages` and `gen_ai.output.messages` attributes before export.
 
 **Q: How do you alert on LLM quality regression using OTel telemetry?**
-Define quality as a numeric span attribute: `eval.faithfulness_score` (0.0–1.0) recorded by an inline LLM-as-judge. Export it as a metric: record it directly as an OTel histogram in the app, or derive a Collector-side series with the `sum` connector (`spanmetrics` cannot do this — it emits only call counts and duration, with span attributes as dimensions). Create a Grafana alert: `histogram_quantile(0.5, eval_faithfulness_score_bucket) < 0.75` triggers a PagerDuty alert. The advantage over threshold-based latency alerts: you are alerting on answer quality degradation, not just slowness. A model routing change or a bad prompt change that degrades quality but not latency will be caught by this alert within the next evaluation window (typically 5 minutes if running inline evals on 10% of traffic).
+Define quality as a numeric span attribute: `eval.faithfulness_score` (0.0–1.0) recorded by an inline LLM-as-judge. Export it as a metric: record it directly as an OTel histogram in the app (the `sum` connector emits a sum with no buckets, and `spanmetrics` emits only call counts and duration). Create a Grafana alert: `histogram_quantile(0.5, eval_faithfulness_score_bucket) < 0.75` triggers a PagerDuty alert. The advantage over threshold-based latency alerts: you are alerting on answer quality degradation, not just slowness. A model routing change or a bad prompt change that degrades quality but not latency will be caught by this alert within the next evaluation window (typically 5 minutes if running inline evals on 10% of traffic).
 
 **Q: What is the correct OTel span kind for an LLM call and why?**
 Use `SpanKind.CLIENT` for LLM inference calls — the application is the client making a request to an external LLM API server. `SpanKind.CLIENT` signals to the backend that this span is an outbound call, which affects how service maps are rendered (the LLM provider appears as a downstream dependency). Use `SpanKind.SERVER` for spans created at your API gateway receiving inbound user requests. Use `SpanKind.INTERNAL` for spans representing internal computation (reranking, cost calculation). Use `SpanKind.PRODUCER`/`CONSUMER` for message queue producer/consumer spans (Celery tasks, Kafka messages). Misclassifying span kinds breaks service dependency maps and can cause the backend to miscalculate error rates.
@@ -777,7 +781,7 @@ The `sum` connector is the right component: it sums a numeric attribute value fo
 
 9. **Add `tenant_id` and `feature` to OTel Baggage at the API gateway and read them from Baggage in every downstream service.** This eliminates the need to re-extract tenant context from JWTs at each service hop, and ensures that every LLM span carries the attribution metadata required for cost reporting.
 
-10. **Set up the `sum`-connector-derived alert `eval.faithfulness_score P50 < 0.75` before launching any LLM feature to production.** Quality alerts catch model changes, prompt regressions, and retrieval degradation that latency and error-rate alerts miss entirely.
+10. **Set up the alert `eval.faithfulness_score P50 < 0.75` on the app's histogram before launching any LLM feature to production.** Quality alerts catch model changes, prompt regressions, and retrieval degradation that latency and error-rate alerts miss entirely.
 
 ---
 
@@ -793,7 +797,7 @@ The `../design_chatgpt.md` case study shows how a ChatGPT-scale system measures 
 
 ### Autonomous SWE Agent — 50+ Tool Calls Across a Single Trace
 
-The `../design_ai_coding_assistant.md` case study (the closest existing study to an autonomous SWE agent) shows the observability challenge of multi-step coding agents. A single agent run may invoke 50+ tool calls over 10-15 minutes: file reads, code execution, web searches, compiler runs. Without OTel trace propagation, each tool-call service produces an orphan trace. With OTel, the orchestrator creates a root `agent.run` span, and every sub-call propagates the `traceparent` header so all tool spans attach as descendants. The resulting trace tree — visible in Jaeger or Langfuse — shows the complete execution sequence with durations. Post-incident analysis for a "agent loop" bug (the agent invoked `read_file` 47 times in a cycle) was traced back to a specific tool span where a file-not-found error was swallowed silently. The `gen_ai.cost_usd` attributes across all LLM spans in the trace summed to $1.47 for that single agent run — surfaced immediately in the cost dashboard rather than discovered in the monthly billing statement.
+The `../design_autonomous_swe_agent.md` case study shows the observability challenge of multi-step coding agents. A single agent run may invoke 50+ tool calls over 10-15 minutes: file reads, code execution, web searches, compiler runs. Without OTel trace propagation, each tool-call service produces an orphan trace. With OTel, the orchestrator creates a root `agent.run` span, and every sub-call propagates the `traceparent` header so all tool spans attach as descendants. The resulting trace tree — visible in Jaeger or Langfuse — shows the complete execution sequence with durations. Post-incident analysis for a "agent loop" bug (the agent invoked `read_file` 47 times in a cycle) was traced back to a specific tool span where a file-not-found error was swallowed silently. The `gen_ai.cost_usd` attributes across all LLM spans in the trace summed to $1.47 for that single agent run — surfaced immediately in the cost dashboard rather than discovered in the monthly billing statement.
 
 ### AI Search Engine — Retrieval-Rerank-Generate Pipeline
 

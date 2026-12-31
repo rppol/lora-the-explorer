@@ -430,10 +430,8 @@ __global__ void tiledMatMul(const float* __restrict__ A,
                              const float* __restrict__ B,
                              float* __restrict__ C,
                              int N) {
-    // Padded to 33 columns. Bs is the one that needs it: the column-wise read
-    // inside the inner product below would otherwise put all 32 lanes on the
-    // same bank (see the diagrams in Section 5). As is padded only to keep the
-    // two declarations symmetric -- its accesses are broadcast either way.
+    // Padded to 33 columns as a guard. Neither read below needs it: As reads are
+    // broadcast, and Bs reads are consecutive words of one row.
     __shared__ float As[TILE][TILE + 1];
     __shared__ float Bs[TILE][TILE + 1];
 
@@ -455,9 +453,8 @@ __global__ void tiledMatMul(const float* __restrict__ A,
             // As[threadIdx.y][k]: threadIdx.y and k are both uniform across the
             // warp, so all 32 lanes read the SAME word -- the broadcast case of
             // Section 6.5, conflict-free with or without the padding.
-            // Bs[k][threadIdx.x]: varying row k, fixed-per-thread col threadIdx.x --
-            // this is the column-access pattern from Section 5; the +1 padding on
-            // Bs keeps it conflict-free.
+            // Bs[k][threadIdx.x]: the lanes share k and differ in threadIdx.x, so
+            // they read 32 consecutive words of one row -- no conflict.
             acc += As[threadIdx.y][k] * Bs[k][threadIdx.x];
         }
 
@@ -595,60 +592,47 @@ already special-cases them.
 
 #### 6.5.1 When a conflict cancels the entire reason you used shared memory
 
-Section 1 says a bad conflict "silently degrades toward global-memory levels." That is not a
-figure of speech — it is a two-number comparison you can do in your head:
+Section 1 says a bad conflict "silently degrades toward global-memory levels." The cost shows
+up in throughput much more than in the latency of one access:
 
 ```
-cycles(shared access) = N x base_shared_latency        N = conflict degree
-                      = N x (20 to 30 cycles)
+cycles(shared access) = base_shared_latency + (N - 1)    N = conflict degree
+                      = (20 to 30) + (N - 1)
 
 cycles(global load)   = 400 to 800 cycles (uncached)
-
-break-even N = global_latency / base_shared_latency
 ```
 
-**The idea behind it.** "Each extra conflicting thread costs you one more full shared-memory access, so past a certain conflict degree the on-chip scratchpad is no longer buying you anything over just reading DRAM."
+**The idea behind it.** "Each extra conflicting thread adds one more pass through the banks, so the wait grows a little and the data rate falls a lot."
 
-This is the number that makes bank conflicts an urgent bug rather than a micro-optimization.
-Tiling is only worth its `__syncthreads()` barriers and its occupancy cost because shared
-memory is ~20x faster than global; a 32-way conflict spends that entire advantage.
+This is why bank conflicts are an urgent bug and not a micro-optimization. A warp that is
+conflict-free moves 128 bytes per pass. A warp with an `N`-way conflict moves `128 / N`.
 
 | Symbol | What it is |
 |--------|------------|
 | `N` | Conflict degree — `gcd(S, 32)` from the rule above, or just "how many threads share the worst bank" |
 | `base_shared_latency` | Cost of one conflict-free shared access, `20-30` cycles |
-| `N x base_shared_latency` | Total cost, because the hardware issues the N groups back to back |
+| `N - 1` | Extra passes, one for each further thread on the worst bank |
 | `400-800` cycles | Uncached global-memory latency — the thing tiling exists to avoid |
-| break-even `N` | The conflict degree at which shared memory stops being faster than global |
 
-**Walk one example.** Take the conservative end of each range (`25` cycles shared, `600` cycles global):
+**Walk one example.** Take `25` cycles as the conflict-free cost:
 
 ```
-  conflict     shared cycles      vs global      verdict
-  degree N     N x 25 cycles      600 cycles
-  --------     -------------      ---------      -------------------------------
-      1              25              600         24x faster -- tiling pays off
-      2              50              600         12x faster -- still clearly worth it
-      4             100              600          6x faster -- worth it
-      8             200              600          3x faster -- shrinking margin
-     16             400              600          1.5x faster -- barely worth it
-     32             800              600          SLOWER than just reading global
-
-  break-even: N = 600 / 25 = 24-way conflict
+  conflict     cycles for one     bytes per pass
+  degree N     warp access        through the banks
+  --------     ---------------    -----------------
+      1        25                 128
+      2        26                  64
+      4        28                  32
+      8        32                  16
+     16        40                   8
+     32        56                   4
 ```
 
-At `N = 24` the shared-memory path and the global path cost the same, and the block paid for
-barriers, occupancy pressure, and staging code to get nothing. Past that — and the
-`tile[32][32]` column access sits at `N = 32`, well past it — **the tiled kernel is slower
-than the naive un-tiled one it replaced.** That is the war story behind every "we added
-shared memory and it got slower" ticket.
-
-**Why the ranges do not ruin the argument.** Slide to the optimistic end (`20` cycles shared,
-`800` global) and break-even moves to `N = 40`, which the 32-bank hardware cannot even reach;
-slide to the pessimistic end (`30` shared, `400` global) and break-even drops to `N = 13.3`.
-So the conclusion holds across the whole range: small conflicts (2-4 way) are a tax worth
-paying attention to, and a 32-way conflict is somewhere between "no benefit" and "actively
-worse." Either way the fix costs 3.125% of a tile.
+Even at 32-way, one access finishes well before a 400-cycle global load. The loss is in
+throughput: the access holds the shared-memory pipe for 32 passes and delivers 1/32 of the
+data in each. A kernel that reads its tile many times can then lose much of the speedup that
+tiling was meant to give. That is the war story behind "we added shared memory and it got
+slower". The fix costs 3.125% of a tile.
 
 ### 6.6 The shared-memory / occupancy tradeoff, quantified
 
@@ -727,9 +711,8 @@ __global__ void __cluster_dims__(2, 1, 1) dsmemPairKernel(const float* __restric
     // valid to load, store, or atomicAdd through, over the SM-to-SM interconnect.
     float* peerTile = cluster.map_shared_rank(localTile, peerRank);
 
-    // A tile too large for one block's 228 KB budget: block 0 handles the first
-    // half of a combined 512-wide reduction window, block 1 the second half, and
-    // each reads the OTHER block's half directly -- no L2, no HBM round trip.
+    // Element-wise sum of the two blocks' tiles, with no L2 or HBM trip for the
+    // peer's half. Both blocks write the same 256 sums, each to its own range of out.
     out[blockIdx.x * blockDim.x + tid] = localTile[tid] + peerTile[tid];
 
     cluster.sync();   // REQUIRED again before either block may overwrite localTile for reuse --
@@ -776,8 +759,8 @@ knob:
   the filter weights through shared memory, padding the input tile's row stride to avoid
   conflicts when threads read overlapping receptive fields.
 - **Reduction and histogram kernels in Thrust/CUB** use shared-memory scratch tiles with
-  sequential-addressing patterns (Section 6.3) specifically because interleaved addressing
-  (the naive reduction) both diverges and bank-conflicts simultaneously.
+  sequential-addressing patterns (Section 6.3) specifically because the naive interleaved
+  forms either diverge (the modulo test) or bank-conflict (the strided index).
 - **Numba CUDA production kernels** (used inside RAPIDS cuDF/cuML custom ops) rely on
   `cuda.shared.array` tiling for the same reason as their C++ counterparts — reduce redundant
   global loads inside a Python-authored kernel without dropping to C++.
@@ -1063,12 +1046,12 @@ longer a multiple of 32 — but the exact padding amount must be recomputed for 
 element size rather than blindly reusing the `+1` float trick.
 
 **Q: Is padding always exactly one extra column?**
-**Short:** No — one extra element only fixes a 4-byte element with a stride that's a multiple of 32; wider types need padding recomputed to be coprime with 32.
+**Short:** No — padding depends on element width: for double one extra element reaches a 2-way conflict, the floor, since 32 doubles are 64 words on 32 banks.
 No — one extra element only removes the
-conflict when the base stride is a multiple of 32 and the element is 4 bytes wide. For a
-`double` tile (8 bytes/element, 2 banks/element) a single padding element only shifts the
-word-stride by 2, not 1, so it may still leave a smaller residual conflict; the padding amount
-must be chosen so the resulting word-stride is coprime with 32 for the actual element width.
+conflict fully when the base stride is a multiple of 32 and the element is 4 bytes wide. For a
+`double` tile, a warp that reads 32 elements touches 64 words on 32 banks, so 2-way is the
+floor. A 33-element row is 66 words and reaches that floor in a column read. The word stride
+of a `double` array is always even, so no padding can make it coprime with 32.
 
 **Q: Are memory coalescing and shared-memory bank conflicts the same concept?**
 **Short:** No — coalescing is global addresses fitting few 128-byte DRAM transactions, while bank conflicts are shared-memory addresses hitting few of 32 SRAM banks.
@@ -1255,11 +1238,10 @@ __global__ void transposePadded(const float* __restrict__ in,
 
 | Version | Shared Bank Conflicts | Achieved bandwidth | Kernel time |
 |---------|----------------------|---------------------|-------------|
-| `transposeNaive` (unpadded `[32][32]`) | 87% of peak (32-way on store) | ~370 GB/s | 1.81 ms |
-| `transposePadded` (`[32][33]`) | ~0% | ~1,480 GB/s | 0.46 ms |
+| `transposeNaive` (unpadded `[32][32]`) | 87% of peak (32-way on store) | ~300 GB/s | 1.81 ms |
+| `transposePadded` (`[32][33]`) | ~0% | ~1,170 GB/s | 0.46 ms |
 
-The padded version is ~3.9x faster and reaches within a few percent of the coalesced-bandwidth
-ceiling for this problem size — the entire gap was the single-line stride change. See
+The padded version is ~3.9x faster — the entire gap was the single-line stride change. See
 [Optimize Matrix Multiplication Kernel](../case_studies/optimize_matrix_multiplication_kernel.md)
 for the same padding technique applied inside a full tiled-GEMM kernel, combined with
 occupancy tuning and register blocking.

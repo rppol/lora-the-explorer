@@ -337,9 +337,9 @@ public class GameEntity implements EntityPrototype {
     // Intrinsic state: shared across all instances of this entity type (expensive to init)
     private final String     entityType;       // "archer", "warrior", "dragon"
     private final byte[]     spriteAtlas;      // loaded from disk once: 2–20 MB
-    private final BehaviorTree behaviorTree;   // compiled AI script — deep-copyable
 
     // Extrinsic state: unique per instance (cheap to set)
+    private final BehaviorTree behaviorTree;   // AI script and its state, copied for each clone
     private       String     instanceId;       // UUID assigned per spawn
     private       int        health;
     private       float      posX;

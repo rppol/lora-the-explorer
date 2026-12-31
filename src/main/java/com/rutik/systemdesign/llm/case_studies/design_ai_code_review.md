@@ -263,9 +263,9 @@ class ReviewContext:
     symbol_definitions: dict[str, str]; test_coverage: dict[str, str]; total_tokens: int
     diff: str
 class DiffContextBuilder:
-    # Token budget (default 4,000): hunks 40% | context 30% | LSP symbols 20% | tests 10%.
+    # Code budget (default 9,200 of the 12,000 per pass): hunks 40% | context 30% | LSP symbols 20% | tests 10%.
     SPLIT = {"hunks": 0.40, "ctx": 0.30, "sym": 0.20, "test": 0.10}
-    def build(self, diff_text: str, repo_path: Path, budget_tokens: int = 4000) -> ReviewContext:
+    def build(self, diff_text: str, repo_path: Path, budget_tokens: int = 9200) -> ReviewContext:
         b = {k: int(budget_tokens * v) for k, v in self.SPLIT.items()}
         hunks = self._parse_hunks(diff_text)
         diff = trim(diff_text, b["hunks"])
@@ -713,7 +713,7 @@ Strategy by PR size:
     Single LLM call per pass, but prioritize context
     Include: changed hunks with 50 lines surrounding context
     Trim: only include referenced imports, not all
-    Token budget: 15,000 tokens
+    Token budget: 15,000 tokens (raised from the 12,000 default)
     Latency: 15-25 seconds total
 
   Large (500-2,000 lines, 10-30 files):
@@ -787,7 +787,7 @@ value to a secret manager (Vault, AWS Secrets Manager) and rotating it, and bloc
 | Secret scanning | Regex pre-pass + LLM | LLM only | Regex: deterministic, zero cost, < 50ms; LLM catches novel patterns |
 | Context loading | Git provider API | Clone full repo | API calls: 2s; full clone: 30-60s for large repos |
 | Large PR handling | Chunk by file groups | Reject large PRs | Partial review better than no review; risk-prioritized file selection |
-| Comment cap | 25 per review | Unlimited | Developer research shows > 25 comments ignored; prioritize high-value |
+| Comment cap | 25 per review | Unlimited | Own dismissal telemetry: comments past the 25th are dismissed unread; prioritize high-value |
 | Style detection | Detect conventions from codebase | Require explicit config | Lower friction for onboarding; config file overrides detection |
 | Review verdict | Configurable blocking | Always block on critical | Enterprise teams have different risk tolerance; default: comment only |
 | Model selection | Capable model (gpt-6.2-sol class) for security and logic, gpt-6-luna for style | Single model for all | Cost: the style pass is 20x cheaper per input token on gpt-6-luna ($0.10/M) than on gpt-6.2-sol ($2/M) |

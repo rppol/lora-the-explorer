@@ -154,7 +154,7 @@ User sends: "What was the capital of France I asked about?"
   Truncation strategy:
   1. Always include system prompt (1,000 tokens)
   2. Always include last 10 messages
-  3. Fill remaining budget with oldest → newest messages
+  3. Fill remaining budget with older messages, newest → oldest
   4. If still over limit: summarize older context with LLM
          |
          v
@@ -353,8 +353,8 @@ User: "It's 18°C and partly cloudy in Paris."
 
 Security:
   - Sandboxed execution environment (container per request)
-  - Resource limits: CPU 2 cores, 512MB RAM, 5s timeout
-  - No network access for code interpreter (except whitelisted APIs)
+  - Resource limits: CPU 4 cores, 2GB RAM, 60s timeout
+  - No network access for code interpreter
   - Output sanitized before injection into context
 ```
 
@@ -400,9 +400,9 @@ flowchart TD
     users(["Users (Global)"])
     dns("Anycast DNS +<br/>CloudFlare CDN")
 
-    subgraph us["US-East-1 Region — Primary, 40% of users"]
+    subgraph us["US-East-1 Region — Primary, 60% of users"]
         usDispatch("DispatcherService")
-        usInfer("InferenceCluster<br/>~510 H100 + B200")
+        usInfer("InferenceCluster<br/>~765 H100 + B200")
         usDB@{ icon: "logos:aws-aurora", form: "square", label: "Aurora PG<br/>primary writes", pos: "b", h: 44 }
     end
 
@@ -411,8 +411,8 @@ flowchart TD
         euDB@{ icon: "logos:aws-aurora", form: "square", label: "Aurora PG<br/>EU-local replica", pos: "b", h: 44 }
     end
 
-    subgraph ap["AP-Southeast-1 — 20% of users"]
-        apInfer("InferenceCluster<br/>~255 H100 + B200")
+    subgraph ap["AP-Southeast-1 — 10% of users"]
+        apInfer("InferenceCluster<br/>~130 H100 + B200")
         apDB@{ icon: "logos:aws-aurora", form: "square", label: "Aurora PG<br/>replica", pos: "b", h: 44 }
     end
 
@@ -511,7 +511,7 @@ User: "What's the weather in Tokyo tomorrow?"
 ### Safety Architecture
 
 ```
-Two-layer safety:
+Three-layer safety:
 
 Layer 1: Input filtering (before inference)
   - Classifier: is this request harmful? (70ms classifier)
@@ -779,7 +779,7 @@ first-class SLI.
 
 ### Incident: KV Cache Thrashing Under Conversation Editing
 
-**What happened:** Users who frequently edited previous messages (branching conversations) caused KV cache hit rate to drop from 78% to 12% on the inference cluster handling their region. Each edit invalidates the KV cache from the edit point forward — the model must re-prefill from the branching point, consuming the same GPU time as processing a new conversation. During a viral feature launch where editing was prominently promoted, the edit rate increased 8×, and p99 TTFT jumped from 1.1s to 4.7s for all users in that region (not just editors) due to GPU saturation.
+**What happened:** Users who frequently edited previous messages (branching conversations) caused KV cache hit rate to drop from 78% to 12% on the inference cluster handling their region. Each edit invalidates the KV cache from the edit point forward — the model must re-prefill from the branching point, consuming GPU time for every token after that point. During a viral feature launch where editing was prominently promoted, the edit rate increased 8×, and p99 TTFT jumped from 1.1s to 4.7s for all users in that region (not just editors) due to GPU saturation.
 
 **Root cause:** The KV cache sizing assumed 78% cache hit rate based on linear conversation patterns. Branching conversations have fundamentally different cache behavior (hit rate approaches 0% for edited segments) and this was not modeled in capacity planning.
 
@@ -804,34 +804,37 @@ def route_request(conversation: Conversation, request: CompletionRequest) -> Inf
 ## 10. Capacity Planning
 
 ```
-Scenario: 10B messages/month (~100M daily users), November 2026 hardware
+Scenario: the traffic of Section 2 (100M daily users, 500M messages/day,
+80% small tier, 20% frontier tier), November 2026 hardware
 
-Message rate: 10B / (30 x 86,400 s) = 3,858 avg msg/s; peak 5x = 19,290 msg/s
-Tokens per message: 850 input (system + history + query), 420 output
+Message rate: 500M / 86,400 s = 5,787 avg msg/s; peak 3x = ~17,000 msg/s
+Tokens per message: 500 input (system + history + query), 300 output
 
-Decode (frontier-equivalent MoE, ~37B active, FP8 on B200, p99 < 50ms/token):
-  19,290 x 420 = 8.1M output tok/s at ~3,000 tok/s per B200 = ~2,700 B200s
-Prefill (60% prefix-cache hit rate):
-  19,290 x 850 x 0.40 = 6.6M tok/s at ~25,000 tok/s per B200 = ~265 B200s
-With 40% headroom: ~4,150 B200s, about 58 GB200 NVL72 racks
+Fleet at 1.5x headroom (derivation in Section 2):
+  Small tier:    (410 decode + 70 prefill) x 1.5 = ~720 H100s
+  Frontier tier: (340 decode + 30 prefill) x 1.5 = ~555 B200s, ~8 NVL72 racks
 
-Cost at a $4.50/GPU-hour planning rate:
-  4,150 x $4.50 x 8,760 h = ~$164M/year
-  Against 10M paying subscribers x $20 x 12 = $2.4B/year: ~7% of revenue
+Cost at planning rates of $2.50 (H100) and $4.50 (B200) per GPU-hour:
+  720 x $2.50 + 555 x $4.50 = ~$4,300/hour x 8,760 h = ~$38M/year
+  Against an assumed 10M paying subscribers x $20 x 12 = $2.4B/year: ~2% of
+  revenue. This is chat inference only, without training, tools or staff
 
 The same traffic on the dense-70B, A100, tensor-parallel framing used in
-2023-era estimates came to ~54,000 A100s and ~$470M/year. MoE sparsity, FP8,
-Blackwell and disaggregated serving cut the fleet by an order of magnitude;
-the routing mix (how much goes to the small tier) now moves cost more than
-the hardware does.
+2023-era estimates (~210 tok/s per A100) needs ~36,000 A100s, or ~$320M/year
+at $1 per GPU-hour. MoE sparsity, FP8, Blackwell and disaggregated serving cut
+the fleet by more than an order of magnitude; the routing mix (how much goes
+to the small tier) now moves cost more than the hardware does.
 
-KV cache (grouped-query attention: 8 KV heads x 128 dim x 80 layers, FP8):
-  2 (K+V) x 8 x 128 x 80 x 1 byte = 160 KB per token
-  One 8K-token conversation = ~1.3 GB
-  100,000 conversations live at once = ~131 TB: more than the HBM of the
-  whole fleet (~4,150 x 192 GB = ~800 TB looks ample, but most HBM holds
-  weights and activations), so idle conversations spill to CPU DRAM and
-  NVMe tiers and are re-loaded on the next turn instead of re-prefilled
+KV cache (grouped-query attention, 8 KV heads x 128 dim, FP8):
+  Frontier stand-in, 80 layers: 2 (K+V) x 8 x 128 x 80 = 160 KB per token
+  Small stand-in, 32 layers:    2 (K+V) x 8 x 128 x 32 =  64 KB per token
+  One 8K-token frontier conversation = ~1.3 GB
+  10M concurrent conversations (Section 1) at the 800-token average:
+    2M x 800 x 160 KB + 8M x 800 x 64 KB = ~0.7 PB
+  Fleet HBM: 720 x 80 GB + 555 x 180 GB = ~160 TB, part of which holds weights
+  and activations. The live conversations need over 4x that, so idle ones spill
+  to CPU DRAM and NVMe tiers and are re-loaded on the next turn instead of
+  re-prefilled
 
 Rate limits per tier (free: a capped messages-per-window quota; paid: higher
 caps) are a capacity control as much as a business one: they bound the
@@ -842,7 +845,7 @@ Scaling scenarios:
 
 | Scenario | Binding constraint | Response |
 |----------|--------------------|----------|
-| Baseline, 10B messages/month | decode tokens/s on the frontier pool | ~4,150 B200s at 40% headroom |
+| Baseline, 500M messages/day | decode tokens/s on both pools | ~720 H100s + ~555 B200s at 1.5x headroom |
 | New flagship launch, 3x paid traffic for 2 weeks | frontier decode pool and HBM for longer contexts | temporary per-window caps on the new model, borrow reserved capacity from batch and eval pools |
 | Average context doubles (long documents, memory) | KV-cache memory, not FLOPs | more DRAM/NVMe KV tiers and a lower working-context budget before buying GPUs |
 | Free tier grows 2x | small-tier decode | add H100-class capacity; it is ~20x cheaper per token than the frontier pool |
@@ -890,7 +893,7 @@ Each message node has `{id, parent_id, role, content, model_version, timestamp}`
 **Q: How do you detect abuse at 100M+ users without inspecting every message by hand?**
 **Short:** Layer it: a fast input classifier, a parallel output classifier, session-level behaviour scoring, daily account risk scoring, and per-tier rate limits.
 
-(1) An input classifier (< 10ms) on every message blocks obvious violations. (2) An output safety classifier such as Llama Guard 4 runs in parallel with streaming. (3) Session-level scoring aggregates request rate, topic mix and jailbreak attempts within a minute. (4) A daily account-level model flags high-risk accounts for review. Rate limits per tier make automated abuse expensive. Never rely on one classifier; each layer catches different failures.
+(1) An input classifier (~70ms, in parallel with prefill) on every message blocks obvious violations. (2) An output safety classifier such as Llama Guard 4 runs in parallel with streaming. (3) Session-level scoring aggregates request rate, topic mix and jailbreak attempts within a minute. (4) A daily account-level model flags high-risk accounts for review. Rate limits per tier make automated abuse expensive. Never rely on one classifier; each layer catches different failures.
 
 **Q: What consistency does conversation history need, and which store fits?**
 **Short:** Read-after-write per user, no lost messages, ordered retrieval: a regional relational database for metadata and messages, object storage for archives, users pinned to a region.
@@ -900,7 +903,7 @@ Users must see a conversation immediately after creating it, messages must never
 **Q: What happens when a GPU fails in the middle of a streaming response?**
 **Short:** The proxy detects the dropped pod within ~500ms, re-queues the request with the streamed tokens as a prefix, and another pod continues after a brief pause.
 
-The streaming proxy keeps the tokens already sent for each in-flight response. On a lost connection to the inference pod it re-submits the original prompt plus the partial completion, which the new pod prefills (often from a shared prefix cache) before continuing. Users see a 0.5-1 s pause instead of an error. Retaining recent tokens costs ~2 MB of proxy memory per stream.
+The streaming proxy keeps the tokens already sent for each in-flight response. On a lost connection to the inference pod it re-submits the original prompt plus the partial completion, which the new pod prefills (often from a shared prefix cache) before continuing. Users see a 0.5-1 s pause instead of an error. The proxy holds only text: a few KB for a short chat, about 0.5 MB for a 128K-token prompt.
 
 **Q: How do you keep safety filtering from adding latency?**
 **Short:** Run input classifiers in parallel with prefill and output classifiers in parallel with streaming, and truncate and replace a stream only when a violation is detected.

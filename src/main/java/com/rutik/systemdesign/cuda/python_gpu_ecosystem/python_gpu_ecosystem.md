@@ -412,8 +412,8 @@ import cupy as cp
 # Drop-in NumPy: every array below lives on the GPU; every op is a kernel launch
 a = cp.random.rand(10_000_000, dtype=cp.float32)
 b = cp.random.rand(10_000_000, dtype=cp.float32)
-c = a * b + 1.0          # THREE kernel launches under naive composition:
-                          # mul, add, and (if not fused) a temporary write-back
+c = a * b + 1.0          # TWO kernel launches: mul writes a temporary to HBM,
+                          # then add reads it back
 
 # ElementwiseKernel: fuse the same expression into ONE kernel launch, no
 # intermediate written to HBM between the multiply and the add
@@ -812,13 +812,13 @@ x = cp.random.rand(n, dtype=cp.float32)
 y = cp.random.rand(n, dtype=cp.float32)
 
 start = time.perf_counter()
-out = x * 2.0 + y          # ONE (or two, if not fused by CuPy's kernel fusion
-                            # pass) kernel launch(es) covering all n elements
+out = x * 2.0 + y          # TWO kernel launches (mul, then add), each covering
+                            # all n elements; CuPy fuses only under cupy.fuse
 cp.cuda.Stream.null.synchronize()
 print(f"vectorized: {time.perf_counter() - start:.4f}s")
 
-# For a hot expression re-evaluated many times, fuse explicitly to guarantee
-# ONE launch regardless of CuPy's fusion heuristics:
+# For a hot expression re-evaluated many times, fuse explicitly to get
+# ONE launch:
 fma = cp.ElementwiseKernel(
     in_params="float32 x, float32 y",
     out_params="float32 z",

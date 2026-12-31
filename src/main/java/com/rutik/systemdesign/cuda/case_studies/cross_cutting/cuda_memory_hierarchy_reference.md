@@ -24,8 +24,9 @@ Nsight Compute, but these are the figures to reason with in an interview.
 | Global memory (HBM) | ~400-800 cycles | ~3 TB/s (HBM3, H100) | device / grid | application (until `cudaFree` or context teardown) | Backed by L2 (and L1 if not bypassed) |
 | Host memory over PCIe | ~microseconds round-trip | PCIe Gen5 x16 ~64 GB/s per direction; NVLink 4 (GPU-GPU) ~450 GB/s per direction (~900 GB/s counting both) | system (host + device) | process lifetime (pinned) | Not cached by the GPU; pinned memory is DMA'd directly |
 
-**Read the table as a ladder, not a list.** Each step down is roughly one to two orders of
-magnitude higher latency and one to two orders of magnitude more capacity than the step above.
+**Read the table as a ladder, not a list.** Each step down costs more latency and, from L2
+down, holds far more data. The latency step is large from registers to shared memory and from
+shared memory to L2, and about 2x to 4x from L2 to HBM.
 A kernel that reuses data one level higher than it needs to is the single biggest lever in
 GPU performance engineering — this is precisely what tiling (registers reuse a value across
 an inner loop, shared memory reuses a tile across a thread block) buys you.
@@ -60,7 +61,7 @@ an inner loop, shared memory reuses a tile across a thread block) buys you.
                       |  PCIe Gen5 ~64, NVLink ~450 GB/s  |     system-scoped
                       +-----------------------------------+
 
-  Each descending tier: ~10-100x more capacity, ~10-100x higher latency, lower BW per byte.
+  Each descending tier: higher latency and lower BW per byte (L2 to HBM: 2x to 4x latency).
   Link figures are PER DIRECTION; NVLink 4 is ~900 GB/s only when both directions are summed.
   Performance engineering = keep the working set as high in this pyramid as it will fit.
 ```

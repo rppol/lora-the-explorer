@@ -1100,7 +1100,7 @@ A B2B SaaS platform serving 5,000 enterprise customers routes 40 million LLM req
 - Baseline cost: $180k/month running all requests on gpt-6.2-sol
 - Target: reduce to under $55k/month with no measurable quality regression (< 1% drop in user satisfaction)
 - p50 latency SLA: < 800ms; p99 < 3,000ms
-- Context window diversity: 40% of requests require > 32k tokens (internal data analysis)
+- Context window diversity: 5% of requests require > 32k tokens (internal data analysis)
 - Availability SLA: 99.95% (< 22 min/month downtime), requiring multi-provider fallback
 - Shadow evaluation budget: $2,000/month to run quality checks on routed traffic
 
@@ -1316,9 +1316,14 @@ class CircuitBreaker:
     half_open_probe_interval: float = 60.0
     _events: deque[tuple[float, bool]] = field(default_factory=deque)  # (ts, is_error)
     _opened_at: float | None = None
+    _probing: bool = False
 
     def record(self, is_error: bool) -> None:
         now = time.monotonic()
+        if self._probing:   # half-open: this result closes or re-opens the circuit
+            self._probing = False
+            self._events.clear()
+            self._opened_at = now if is_error else None
         self._events.append((now, is_error))
         # Evict events outside window
         while self._events and self._events[0][0] < now - self.window_seconds:
@@ -1329,7 +1334,8 @@ class CircuitBreaker:
         if self._opened_at is None:
             return False
         if time.monotonic() - self._opened_at >= self.half_open_probe_interval:
-            self._opened_at = None   # enter half-open: allow one probe
+            self._opened_at = time.monotonic()   # others stay blocked while the probe runs
+            self._probing = True
             return False
         return True
 
@@ -1404,9 +1410,9 @@ means the breaker's opinion is always about *right now*.
            every "complex" request skips gpt-6.2-sol entirely
            FALLBACK_CHAIN reroutes to SONNET in < 5 ms, plus SONNET's own answer time
 
-  t=75.0s  75.0 - 15.0 >= 60.0  -> _opened_at = None, half-open: one probe allowed
-           probe succeeds -> record(is_error=False) -> circuit stays closed
-           probe fails    -> record(is_error=True)  -> rate re-trips it
+  t=75.0s  75.0 - 15.0 >= 60.0  -> half-open: one probe allowed, _opened_at = 75.0
+           probe succeeds -> record(is_error=False) -> circuit closes
+           probe fails    -> record(is_error=True)  -> open for another 60s
 ```
 
 The breaker trips after 26 errors in the 220-request window. The example gives no count of
@@ -1420,7 +1426,7 @@ broken. Normalizing by window size makes the breaker behave identically at 5 RPS
 **Pitfall 1 — Heuristic classifier promotes short-but-complex requests to cheap tier.**
 
 ```python
-# BROKEN: "Solve ∫₀^∞ e^(-x²) dx" is 9 tokens, no code → classified as "simple"
+# BROKEN: math signals are words only, so "Solve ∫₀^∞ e^(-x²) dx" (9 tokens, no code) goes "simple"
 # Llama-3-70B gives numerically wrong answer (0.9 instead of sqrt(pi)/2 ≈ 0.886...)
 # Users report math errors; quality regression detected after 200 affected requests
 
@@ -1525,7 +1531,7 @@ self-hosted tier is 11x cheaper than the gpt-6.2-sol tier it replaced) that comp
   where it came from, applied in order:
     34% cache hit rate     -> 40.0M requests become 26.4M billable   (-34.0%)
     61% to self-hosted     -> 16.1M of those at $0.0009/1k out
-    remainder to API tiers ->  10.3M at Haiku $0.005 / gpt-6.2-sol $0.010 per 1k out
+    remainder to API tiers ->  10.3M at Haiku $0.005 / gpt-6.2-sol $0.010 per 1k out, or Sonnet (long context)
 
   LATENCY
   p50: (780 - 2,100) / 2,100 x 100 = -1,320 / 2,100 x 100 = -62.9%
@@ -1547,7 +1553,7 @@ explains depends on the miss tail, so measure it before you credit routing or th
 
 **Interview Q&As**
 
-**How do you validate that cheaper routed models meet quality SLAs before full rollout?** Shadow evaluation: route 1% of production traffic to both the candidate cheap model and the premium reference model simultaneously, then use a cross-family LLM judge to score both responses. Set a quality-delta threshold (for example, < 5%) and run for at least 10,000 shadow pairs before promoting the routing rule. Choose a judge from a family distinct from both answers when possible. Check judge bias against human ratings on your own data.
+**How do you validate that cheaper routed models meet quality SLAs before full rollout?** Shadow evaluation: route 1% of production traffic to both the candidate cheap model and the premium reference model simultaneously, then use a cross-family LLM judge to score both responses. Set a quality-delta threshold (the case study allows < 1%) and run for at least 10,000 shadow pairs before promoting the routing rule. Choose a judge from a family distinct from both answers when possible. Check judge bias against human ratings on your own data.
 
 **What signals does a heuristic routing classifier use and what are its failure modes?** Common signals: token count, regex for code/math markers, instruction-type prefix (classify vs. explain vs. prove), context-window requirement. Failure mode 1: short-but-complex prompts (9-token math expressions) misclassified as simple — fix by adding unicode math symbol detection. Failure mode 2: domain-specific jargon that resembles simple text — fix with an embedding-based secondary classifier when heuristics are ambiguous (confidence < 0.7).
 

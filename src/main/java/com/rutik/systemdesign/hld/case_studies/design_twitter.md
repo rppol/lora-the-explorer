@@ -519,7 +519,7 @@ flowchart LR
 ### CDN Strategy
 - Cache media at edge nodes close to users
 - Immutable content (once uploaded, media never changes) — set long TTL (1 year)
-- Use content-addressed URLs (hash of content = URL) so a given URL maps to exactly one immutable object — re-uploading produces a *new* URL rather than mutating an existing one, which is what makes the 1-year TTL safe (there is no stale-content window and no purge to coordinate across edges)
+- Use content-addressed URLs (hash of content = URL) so a given URL maps to exactly one immutable object — re-uploading produces a *new* URL rather than mutating an existing one, which is what makes the 1-year TTL safe (there is no stale-content window). A deleted or banned picture still needs a purge from the edges.
 
 ---
 
@@ -620,17 +620,17 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 
 **Replication Lag**
 - Tweet write -> global visibility: **2-5 seconds typical**, 10s p99.
-- Acceptable because Twitter UX doesn't promise read-your-writes globally (it does promise it within the user's home region via stickiness).
+- Acceptable because Twitter UX doesn't promise read-your-writes globally (it does promise it within the user's home region: stickiness, plus QUORUM reads of the user's own tweets, because a read of ONE can miss the write).
 
 **Conflict Resolution**
 - Tweet content is immutable. The edit feature (2022) does not change a stored tweet: each edit creates a new tweet ID, and the versions link through an edit-history list of IDs.
-- Retweet/like counters: eventually consistent via CRDT counter (G-counter).
+- Retweet/like counters: eventually consistent via CRDT counter (PN-counter, because a like can be taken back).
 - Username availability: globally coordinated via consensus (etcd/ZooKeeper).
 
 **Cross-Region Failover**
 - Route 53 health checks every 10s; failover DNS TTL of 60s.
 - Full us-east loss: traffic shifts to the remaining regions within 2-5 minutes.
-- Recent unreplicated tweets (~5 sec window) may be temporarily invisible until restored from snapshot.
+- Recent unreplicated tweets (~5 sec window) are missing until the lost region or its log is recovered; a snapshot is older than these writes.
 
 ### Deployment and Alerting
 
@@ -687,7 +687,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 
 ## 9. Common Pitfalls & War Stories
 
-> **How to read these**: the five war stories below are **composite, illustrative incidents** — the failure mechanisms (shard-master loss, cold-cache fan-in amplification, celebrity hot partition, cross-DC partition, clock skew in a Snowflake generator) are real and recur in every large fan-out system, but the specific percentages, latencies, TTRs, and follower counts are constructed to make the mechanism concrete. Treat them as archetypes to reason from, not as citable public post-mortems of Twitter/X or any other named company.
+> **How to read these**: the five war stories below are **composite, illustrative incidents** — the failure mechanisms (shard-master loss, cold-cache fan-in amplification, celebrity fan-out spike, cross-DC partition, clock skew in a Snowflake generator) are real and recur in every large fan-out system, but the specific percentages, latencies, TTRs, and follower counts are constructed to make the mechanism concrete. Treat them as archetypes to reason from, not as citable public post-mortems of Twitter/X or any other named company.
 
 ### Pitfall Summary
 
@@ -721,7 +721,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 
 **Behavior without mitigation**:
 - 1M users/sec attempt to load home timelines (§10's peak read rate).
-- Each triggers a Manhattan read storm: 1M × 200 = 200M reads/sec. Normal steady-state hydration load is 6M reads/sec (§10), so this is roughly **33× normal load** → Manhattan latency explodes → cascading failure. The multiplier is the whole point: a cold cache doesn't cost you the cache's own traffic, it costs you the *fan-in* the cache was built to eliminate (200 followee reads per timeline instead of 20 hydration reads).
+- Each triggers a Manhattan read storm: 1M × 200 = 200M reads/sec. Average steady-state hydration load is 6M reads/sec (§10), while the warm path does 20M at the same load (1M × 20), so this is **10× normal** → Manhattan latency explodes → cascading failure. The multiplier is the whole point: a cold cache doesn't cost you the cache's own traffic, it costs you the *fan-in* the cache was built to eliminate (200 followee reads per timeline instead of 20 hydration reads).
 
 **Mitigation**:
 - **Warm-up procedure**: Pre-rebuild timelines for top 10% most-active users *before* restoring traffic (1 hour batch job using Hadoop/Spark).
@@ -730,20 +730,20 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 
 **TTR**: 30–60 minutes to fully warm cache for active users; passive users warm on first login.
 
-### War Story 3: Manhattan KV Store Hot Partition (Celebrity Tweet)
-**Scenario**: An A-list celebrity (100M followers) tweets. The fan-out service writes the tweet ID to 100M home timeline indexes. The Manhattan shards holding those indexes get hammered.
+### War Story 3: Manhattan KV Store Fan-out Spike (Celebrity Tweet)
+**Scenario**: An A-list celebrity (100M followers) tweets. The fan-out service writes the tweet ID to 100M home timeline indexes. The indexes are spread by a hash of the follower, so every Manhattan shard takes the extra writes at once.
 
 **Behavior**:
-- Manhattan shards holding the celebrity's followers see a 100× write spike.
-- p99 latency on those shards jumps from 5ms to 200ms.
+- 100M extra writes is about 85 seconds of the fleet's whole average rate (~1.16M writes/sec).
+- p99 write latency jumps from 5ms to 200ms.
 - Fan-out backlog grows; lag visible in "tweet appears in followers' timelines" metric.
 
 **Mitigation**:
-- **Hybrid timeline**: For users with at least 10K followers, *don't* push on write. Pull on read instead.
-- For users in the range from 1K to under 10K followers: fan-out with rate limiting (max 50K writes/sec per tweet).
+- **Hybrid timeline**: For users with at least 10K followers, *don't* push on write. Pull on read instead. All readers then ask for the same tweet row, which is a hot key, so serve it from a cache.
+- For users in the range from 1K to under 10K followers: fan-out on write (at most 10K writes per tweet).
 - For sub-1K users: immediate fan-out.
 
-**TTR**: Tweets from celebrities are visible to followers within 5–30 seconds (vs. <1s for normal users). Acceptable tradeoff.
+**TTR**: A celebrity tweet has no fan-out to wait for. Followers see it at their next timeline read.
 
 ### War Story 4: Cross-DC Network Partition
 **Scenario**: WAN link between US-East and EU-West fails. Twitter serves traffic from both DCs with cross-region replication.
@@ -782,7 +782,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 - **300K home-timeline loads/sec** average; 1M/sec peak. This is deliberately *not* §2's 1.2M reads/sec — that figure is total API read QPS across every read surface (tweet detail, profiles, search, media, embeds). A home-timeline load is one specific, expensive request shape, and it is the only one that drives the fleet sizing below. Sanity check: 300K/sec × 86,400 ≈ 26B timeline loads/day, about 86 per DAU per day, which is the right order for a pull-to-refresh product.
 - Each timeline read = 1 Redis lookup (3 ms p99) + 20 Manhattan reads for tweet content (hydration).
 - Redis fleet: **memory-bound, not QPS-bound.** At 300K req/sec and ~100K req/sec/node, throughput alone would suggest 3 nodes — but 3 nodes cannot hold the data. Taking §4's packed-blob timeline representation (~1.9 TB resident) at 3 copies per shard and ~100 GB usable per node, that is **~60 nodes**, and the sorted-set representation would need an order of magnitude more (~24 TB resident). Size this fleet to hold the working set first, then confirm the resulting node count clears the QPS requirement — never the reverse.
-- Manhattan fleet: 300K × 20 = **6M reads/sec** hydration → ~200 Manhattan nodes.
+- Manhattan fleet: 300K × 20 = **6M reads/sec** hydration → ~200 Manhattan nodes at the average. The 1M/sec peak is 20M reads/sec, ~670 nodes.
 
 ### Fan-Out Cost
 - 500M tweets/day, avg 200 followers/tweet (long tail dominated by small accounts).
@@ -802,7 +802,7 @@ Twitter/X's actual production stack (from public engineering blog posts and conf
 - Annual: **~36 PB**; long-term archived to cold storage at ~$0.005/GB-month.
 
 ### Cost Envelope
-- Manhattan (~200 nodes), Redis (~60), Earlybird (~50), fan-out workers (~120), GQL/REST API tier (~500), edge cache (~100) ≈ **~1,000 nodes** at $25K/year fully loaded = **~$25M/year compute**.
+- Manhattan (~670 nodes), Redis (~60), Earlybird (~50), fan-out workers (~120), GQL/REST API tier (~500), edge cache (~100) ≈ **~1,500 nodes** at $25K/year fully loaded = **~$37M/year compute**.
 - Bandwidth egress: ~3 PB/day client traffic at $0.01/GB blended (heavy CDN offload, committed-volume pricing) = 3,000,000 GB × $0.01 = **$30K/day ≈ ~$11M/year**. Sanity-check this one against the rate you assumed: at undiscounted list CDN pricing (~$0.085/GB) the same traffic is ~$93M/year, so the blended rate is doing almost all of the work in this line item — it is the single number most worth negotiating and least worth guessing.
 - Media storage (hot + cold): ~$15M/year at the ~36 PB/year ingest above.
 
@@ -844,13 +844,13 @@ A: Without mitigation, the fan-out service would attempt ~50M Redis writes for t
 A: Store the graph as an adjacency list — `(user_id, follower_id)` and `(user_id, followee_id)` — sharded by `user_id`, so "who does X follow" and "who follows X" are each single-shard range scans. The asymmetry is the hard part: a normal user has ~200 followees but a celebrity has 100M followers, so "who follows X" for a celebrity can't live on one shard — it needs its own sub-sharding (e.g., bucketed by follower_id range) purely for accounts above the celebrity threshold. Read replicas absorb the read-heavy "who do I follow" queries that drive fan-out and timeline merges.
 
 **Q: How do you guarantee a push notification is delivered exactly once, even if the notification service crashes mid-send?**
-A: True exactly-once delivery is impossible across a network boundary, so the design targets *effectively-once*: the notification service consumes from Kafka with at-least-once semantics and generates a deterministic idempotency key (e.g., `hash(tweet_id, recipient_id, notification_type)`) before calling the push provider (APNs/FCM). A dedup table (Redis with a multi-hour TTL) records keys already sent; if the consumer crashes and reprocesses the same Kafka offset, the dedup check short-circuits the duplicate send. Push providers themselves are at-least-once too, so the client app also de-duplicates by notification ID before displaying.
+A: True exactly-once delivery is impossible across a network boundary, so the design targets *effectively-once*: the notification service consumes from Kafka with at-least-once semantics and generates a deterministic idempotency key (e.g., `hash(tweet_id, actor_id, recipient_id, notification_type)`) before calling the push provider (APNs/FCM). A dedup table (Redis with a multi-hour TTL) records keys already sent; if the consumer crashes and reprocesses the same Kafka offset, the dedup check short-circuits the duplicate send. Push providers themselves are at-least-once too, so the client app also de-duplicates by notification ID before displaying.
 
 **Q: How would you design retweets without duplicating tweet storage?**
 A: A retweet is stored as a new row with its own Snowflake `tweet_id`, but its body is just a reference: `{type: "retweet", original_tweet_id: <id>, retweeted_by: <user_id>}`. The fan-out process treats it like any other tweet — pushed/pulled into followers' timelines — but the timeline-hydration step fetches the *original* tweet's content via `original_tweet_id` and renders it with a "Retweeted by X" wrapper. This keeps tweet content single-sourced (no copy-on-retweet); a viral retweet chain is just N small reference rows, not N copies of the original payload.
 
 **Q: The basic design uses reverse-chronological timelines. How would you evolve toward a ranked ("algorithmic") feed?**
-A: Reverse-chronological is just a Redis sorted set scored by `tweet_id` (which is time-sortable) — ranking replaces that score with a relevance score from a model. The change is in the read path: instead of returning the raw sorted-set range, the timeline service sends the candidate tweet_ids (still fetched the same way) to a ranking service that scores them using engagement signals (author affinity, recency, predicted likelihood of like/reply) and re-sorts before returning. Fan-out doesn't change — the design still precomputes *candidates* via the hybrid push/pull model; ranking is a re-sort applied at read time on top of that candidate set, exactly how production feed-ranking systems are layered on top of the same fan-out infrastructure.
+A: Reverse-chronological is just a Redis sorted set scored by the tweet time in milliseconds (§4) — ranking replaces that score with a relevance score from a model. The change is in the read path: instead of returning the raw sorted-set range, the timeline service sends the candidate tweet_ids (still fetched the same way) to a ranking service that scores them using engagement signals (author affinity, recency, predicted likelihood of like/reply) and re-sorts before returning. Fan-out doesn't change — the design still precomputes *candidates* via the hybrid push/pull model; ranking is a re-sort applied at read time on top of that candidate set, exactly how production feed-ranking systems are layered on top of the same fan-out infrastructure.
 
 **Q: Where does the "10K followers" celebrity threshold come from, and what happens if it's set wrong?**
 A: It's an empirically-tuned constant balancing two costs: set it too low, and too many "almost-celebrity" accounts fall into the slower pull path, degrading their followers' timeline latency; set it too high, and a 9,999-follower account going viral still triggers a ~10K-write fan-out storm per tweet. In production this is a hand-tuned heuristic (called out as technical debt in §8) — at 10x scale, the fix is making it dynamic per-account based on observed follower growth rate and tweet frequency, computed by an offline ML job that periodically reclassifies accounts.

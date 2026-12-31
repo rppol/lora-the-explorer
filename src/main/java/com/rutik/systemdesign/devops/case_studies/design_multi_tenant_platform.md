@@ -697,7 +697,7 @@ quadrantChart
 
 ### Decision framework — the one paragraph an interviewer wants back
 
-Pick the rung by answering two questions, never by tenant headcount: **(1) Does this tenant need to install CRDs, cluster-scoped RBAC, or otherwise act as if they own the API server?** If yes, they need at least a vCluster. **(2) What is on the other side of the boundary — a coworker's misconfigured Job, or an adversary's exploit code?** If the latter, they need a kernel boundary (node-pool minimum, sandboxed runtime or dedicated cluster for genuinely untrusted code), independent of question 1's answer. A tenant that answers "no" and "coworker" stays on a namespace forever, however large the team gets.
+Pick the rung by answering two questions, never by tenant headcount: **(1) Does this tenant need to install CRDs, cluster-scoped RBAC, or otherwise act as if they own the API server?** If yes, they need at least a vCluster. **(2) What is on the other side of the boundary — a coworker's misconfigured Job, or an adversary's exploit code?** If the latter, they need a kernel boundary (a sandboxed runtime or a node pool, and a dedicated cluster when untrusted code also has a data-residency rule), independent of question 1's answer. A tenant that answers "no" and "coworker" stays on a namespace forever, however large the team gets.
 
 Walking three tenants through the framework makes the matrix concrete:
 

@@ -199,7 +199,7 @@ Fallback hierarchy:
 Robots.txt compliance:
   - Check robots.txt before crawling any domain
   - Respect Crawl-Delay headers
-  - User-Agent: "PerplexityBot (+https://perplexity.ai/bot)"
+  - User-Agent: your own bot name and info page, e.g. "ExampleSearchBot (+https://search.example.com/bot)"
 
 JavaScript-rendered content:
   - Most sites: static HTML sufficient
@@ -233,7 +233,8 @@ Source credibility adjustment:
     medium.com, blogspot.com: × 0.8
     unknown domains: × 0.7
 
-  Final score = reranker_score × credibility_multiplier
+  Final score = reranker_score (0-1) × credibility_multiplier
+    (bge-reranker raw scores are unbounded and can be negative: apply a sigmoid first)
 
 Freshness boost for news queries:
   Passage from today: × 1.4
@@ -288,11 +289,11 @@ T=200ms: STREAMING STARTS: Show search result cards to user
 T=600ms: 3-4 URLs fetched and parsed (fastest ones)
 T=800ms: Reranking complete on available passages
 T=850ms: LLM synthesis starts with available context
-T=900ms: FIRST TOKEN streamed to user
 T=1200ms: Remaining URLs arrive (slower servers)
-T=2,500ms: LLM finishes generating answer
-T=2,600ms: Source attribution processed
-T=2,700ms: Full response displayed with citations
+T=1,650ms: FIRST TOKEN streamed to user (800ms model TTFT)
+T=2,850ms: LLM finishes generating answer (2,000ms)
+T=2,950ms: Source attribution processed
+T=3,050ms: Full response displayed with citations
 
 Key insight: Don't wait for all URLs before starting LLM generation.
              Start with available content after 600ms; add late-arriving
@@ -413,13 +414,13 @@ After BM25 + dense retrieval returns 50 candidate documents, a cross-encoder rer
 
 The retrieval stage combines BM25 (keyword precision) and dense vector search (semantic recall) in parallel, merging results with Reciprocal Rank Fusion (see [Retrieval Methods](../rag_fundamentals/retrieval_methods.md) for the hybrid-retrieval fundamentals). Running them sequentially costs 200ms unnecessarily; `asyncio.gather` brings total retrieval time to 130ms.
 
-**BROKEN — sequential retrieval (400ms total):**
+**BROKEN — sequential retrieval (200ms+ total):**
 
 ```python
 # Anti-pattern: run BM25 then dense search sequentially
 bm25_results = await self._bm25_search(query)          # 80ms
 dense_results = await self._dense_search(query_emb)    # 120ms
-# Total: 80 + 120 = 200ms just for retrieval; adds up to 400ms with overhead
+# Total: 80 + 120 = 200ms+, against 130ms in parallel
 ```
 
 **FIX — parallel retrieval with asyncio.gather (130ms total):**
@@ -555,7 +556,7 @@ is what catches the claims that slip through.
 
 After generation, every [N] citation marker in the answer is verified by an NLI entailment check. Claims not supported by the cited source are flagged `[UNVERIFIED]` in the returned answer, surfaced as a warning in the sources panel, and counted toward the daily faithfulness score.
 
-**Latency cost:** NLI check adds 60ms per citation; average 3 citations per answer = 180ms overhead. This is acceptable because AI search is latency-tolerant at a 2-3 second total budget — users are already reading the streamed answer while verification runs in the background.
+**Latency cost:** NLI check adds 60ms per citation; average 3 citations per answer = 180ms overhead. This is acceptable because AI search is latency-tolerant at a 2-3 second total budget — users can read a streamed answer while the check runs. The sample `generate()` waits for the check before it returns, so it adds to the answer time there.
 
 ```python
 import re
@@ -741,7 +742,7 @@ Session continuity:
 | Retrieval | Neural reranker | BM25 only | +30% answer quality; +100ms acceptable |
 | LLM | Frontier general model, streaming (gpt-6.2-sol / Claude Sonnet 5.5 class), gpt-6-luna for simple queries | Specialized model | Quality; speed; reliability |
 | Citations | Inline [1][2] | Footnotes | Inline builds trust during reading |
-| Caching | Multi-tier (L1-L3) | No cache | 60% cost reduction; freshness preserved by TTL |
+| Caching | Multi-tier (L1-L3) | No cache | ~29% lower search and LLM spend; freshness preserved by TTL |
 | Context window | Top-8 sources × ~250 tokens | More/fewer | Empirical: 8 sources balance quality vs latency |
 
 ### Source Quality and Safety

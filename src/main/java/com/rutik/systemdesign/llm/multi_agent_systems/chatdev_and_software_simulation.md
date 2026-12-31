@@ -593,9 +593,9 @@ class MetaGPTPipeline:
         self.repo: dict[str, str] = {}
         self.total_tokens: int = 0  # tracked separately via usage callbacks
 
-    def _repo_snapshot(self) -> str:
-        parts = [f"=== {path} ===\n{content}" for path, content in self.repo.items()]
-        return "\n\n".join(parts) if parts else "(empty)"
+    def _relevant_snapshot(self, task: CodingTask) -> str:
+        parts = [f"=== {p} ===\n{self.repo[p]}" for p in task.dependencies if p in self.repo]
+        return "\n\n".join(parts) if parts else "(no dependencies)"
 
     def run(self, requirement: str) -> dict[str, str]:
         pm = ProductManagerAgent(self.client)
@@ -609,7 +609,7 @@ class MetaGPTPipeline:
         tasks = proj.run(design)
 
         for task in tasks.tasks:
-            code_file = eng.run(task, self._repo_snapshot())
+            code_file = eng.run(task, self._relevant_snapshot(task))
             self.repo[code_file.file_path] = code_file.content
 
             # QA repair loop
@@ -795,9 +795,8 @@ def _validate_imports(content: str, repo_files: list[str]) -> list[str]:
     missing = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            if node.module and not node.module.startswith(("os", "sys", "typing", "collections",
-                                                             "dataclasses", "pathlib", "json",
-                                                             "re", "datetime", "logging")):
+            if node.module and node.module.split(".")[0] not in ("os", "sys", "typing",
+                    "collections", "dataclasses", "pathlib", "json", "re", "datetime", "logging"):
                 # Local module: check if it maps to a repo file
                 module_path = node.module.replace(".", "/") + ".py"
                 if not any(module_path in f for f in repo_files):
@@ -1023,6 +1022,8 @@ Three changes are required: (1) the code repository is initialized with the exis
 
 ### Building a Task Management REST API with MetaGPT-Style Simulation
 
+> Illustrative scenario. The token counts, bill, and timings are a worked example, not a published run.
+
 **Scenario:** A team wants to generate a FastAPI-based task management service with user authentication, task CRUD, and basic priority filtering. The requirement is given as a single English sentence: "Build a REST API for a task manager where users can sign up, log in, and manage tasks with priorities."
 
 **Phase 1 — Product Manager produces PRD**
@@ -1163,7 +1164,7 @@ build saves ~8,750.
              QA + repair 28,000 / 8 = 3,500 tokens
              marginal cost of one more file = 8,750 tokens
 
-  wall clock: 8 engineer + 8 QA = 16 calls x 60-90 s = 16 to 24 min  -> "~18 minutes"
+  wall clock: 9 engineer + 9 QA = 18 calls (one repair) x 60-90 s = 18 to 27 min  -> "~18 minutes"
 ```
 
 Now price it, and watch the two numbers refuse to reconcile:
@@ -1182,17 +1183,17 @@ Now price it, and watch the two numbers refuse to reconcile:
 
 **Why the gap exists, and what breaks without accounting for it.** The phase table counts
 *logical* tokens — content produced or freshly injected once. The invoice counts *wire* tokens,
-and in a document-handoff pipeline every one of those 16 calls re-sends the accumulated PRD,
-SystemDesign, and Tasks JSON as input. At $2.50/1M, closing a $0.45 gap takes roughly 180,000
-re-sent input tokens across 16 calls — about 11,000 tokens of carried context per call, which is
-exactly what "PRD + design + task list + dependency snapshot" weighs.
+and in a document-handoff pipeline every one of those 18 calls re-sends its task,
+dependency files, or the file under review as input. At $2.50/1M, closing a $0.45 gap takes roughly 180,000
+re-sent input tokens across 18 calls — about 10,000 tokens of carried context per call, the size of
+two dependency files of 5,000 tokens each.
 
 So the working rule for any multi-agent pipeline: **budget the logical token count, then multiply
-by the number of stages that must carry the handoff documents.** A team that sizes a budget cap
+by the number of stages that must carry earlier outputs.** A team that sizes a budget cap
 off the phase table alone will trip the cap at roughly half the work done, conclude the pipeline
 is broken, and start cutting features — when the real fix is either trimming what each stage
 carries forward (inject the dependency file, not the whole repo snapshot) or paying the known 2x.
 
-**Outcome:** The pipeline produced a runnable FastAPI application in approximately 18 minutes wall-clock time (8 sequential engineer calls + 8 QA calls, each ~60–90 seconds). The generated application passed import resolution, syntax validation, and basic endpoint smoke tests (register user, login, create task, list tasks with priority filter). Two bugs found in QA were resolved in a single repair iteration. Total API cost at GPT-4o pricing: approximately $0.97. The application required minor human fixes (adding a `.env.example` file and updating the database URL for PostgreSQL) before production use, consistent with the framework's stated goal of producing a complete first draft rather than a production-ready system.
+**Outcome:** The pipeline produced a runnable FastAPI application in approximately 18 minutes wall-clock time (9 sequential engineer calls + 9 QA calls, each ~60–90 seconds). The generated application passed import resolution, syntax validation, and basic endpoint smoke tests (register user, login, create task, list tasks with priority filter). Two bugs found in QA were resolved in a single repair iteration. Total API cost at GPT-4o pricing: approximately $0.97. The application required minor human fixes (adding a `.env.example` file and updating the database URL for PostgreSQL) before production use, consistent with the framework's stated goal of producing a complete first draft rather than a production-ready system.
 
 **Lesson:** The structured document handoffs (PRD → SystemDesign → Tasks → Code → BugReport) made the pipeline's output fully auditable. When the QA agent found the `bcrypt` encoding bug, the bug report JSON included the exact file, approximate line range, and a suggested fix, allowing the repair to succeed in one iteration rather than requiring the engineer to re-read the full PRD to understand context.

@@ -7,7 +7,7 @@ A three-sided marketplace (customer, restaurant, delivery partner) built around 
 
 **Key insight**: pricing here is two patterns wearing one hat, not one. A `DeliveryFeeStrategy` (Strategy) computes a single number — the delivery fee, standard or surge — from distance. Everything after that (tax, a percentage coupon, a flat-amount coupon) is a `PriceCalculator` **Decorator** chain stacked on top of that number. Conflating the two — trying to make surge pricing itself a decorator, or trying to make a coupon a strategy — is the wrong shape and it shows up immediately as a coupon-stacking bug: stack a flat "$20 off" coupon on a $18 order and, without a floor check, the total goes negative before tax even applies. This page's Implementation section walks through exactly that, broken then fixed.
 
-**Full runnable implementation:** [`FoodDelivery.java`](FoodDelivery.java) — 784 lines, one file, `main()` at the bottom. It demonstrates a `RestaurantCatalogue` search/filter, `Cart` checkout wiring a `DeliveryFeeStrategy` (Strategy) into a `PriceCalculator` decorator chain (Decorator), the `OrderStatus` guarded transition table (State) enforcing that cancellation is illegal once `PICKED_UP`, a `DeliveryPartnerAssignmentStrategy` (Strategy) choosing between nearest-available and round-robin, and three independent `OrderObserver`s (Observer) — `CustomerNotifier`, `RestaurantNotifier`, `DeliveryPartnerNotifier` — watching one order's lifecycle from three different vantage points.
+**Full runnable implementation:** [`FoodDelivery.java`](FoodDelivery.java) — 789 lines, one file, `main()` at the bottom. It demonstrates a `RestaurantCatalogue` search/filter, `Cart` checkout wiring a `DeliveryFeeStrategy` (Strategy) into a `PriceCalculator` decorator chain (Decorator), the `OrderStatus` guarded transition table (State) enforcing that cancellation is illegal once `PICKED_UP`, a `DeliveryPartnerAssignmentStrategy` (Strategy) choosing between nearest-available and round-robin, and three independent `OrderObserver`s (Observer) — `CustomerNotifier`, `RestaurantNotifier`, `DeliveryPartnerNotifier` — watching one order's lifecycle from three different vantage points.
 
 ---
 
@@ -409,7 +409,7 @@ CHINESE, rating >= 4.5: [] (Dragon Wok is 4.2, filtered out)
   [Customer-Neha] Your food is being prepared.
   [Customer-Neha] Your order is ready and waiting for a delivery partner.
 [Match] Nearest available partner: Suresh (distance 1.00 km)
-  [Customer-Neha] Your order is ready and waiting for a delivery partner.
+  [Customer-Neha] Suresh will pick up your order.
   [Partner-Suresh] Assigned to order ORDER-5001 — pick up from Spice Route.
 
 --- Order 2: Vikram orders from Taco Fiesta (surge fee, oversized coupon) ---
@@ -422,7 +422,7 @@ CHINESE, rating >= 4.5: [] (Dragon Wok is 4.2, filtered out)
   [Customer-Vikram] Your food is being prepared.
   [Customer-Vikram] Your order is ready and waiting for a delivery partner.
 [Match] Round-robin partner: Farah (distance 11.31 km, not necessarily nearest)
-  [Customer-Vikram] Your order is ready and waiting for a delivery partner.
+  [Customer-Vikram] Farah will pick up your order.
   [Partner-Farah] Assigned to order ORDER-5002 — pick up from Taco Fiesta.
 
 --- Cancelling order 1 after PICKED_UP (expected error) ---

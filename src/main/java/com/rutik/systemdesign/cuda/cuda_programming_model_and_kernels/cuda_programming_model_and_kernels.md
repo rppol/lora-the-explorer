@@ -479,7 +479,7 @@ c = cp.zeros(n, dtype=cp.float32)
 
 threads_per_block = 256
 blocks_per_grid = (n + threads_per_block - 1) // threads_per_block
-vec_add_kernel((blocks_per_grid,), (threads_per_block,), (a, b, c, n))
+vec_add_kernel((blocks_per_grid,), (threads_per_block,), (a, b, c, cp.int32(n)))
 cp.cuda.Stream.null.synchronize()   # RawKernel launches are async too
 
 print("c[0] =", c[0], "(expect 3.0)")
@@ -752,8 +752,8 @@ only the mistake of forgetting it.
    explicit `cudaDeviceSynchronize()` reads stale or partially-written host memory
    because the GPU may not have started, let alone finished.
 2. **No error checking on the launch itself.** A bad `<<<gridDim, blockDim>>>`
-   (e.g. `blockDim.x > 1024`) fails asynchronously — `cudaGetLastError()` after the
-   launch (not just after the eventual sync) is required to catch it promptly
+   (e.g. `blockDim.x > 1024`) runs nothing and returns no value — `cudaGetLastError()`
+   right after the launch (not just after the eventual sync) is required to catch it
    rather than blaming a downstream kernel.
 3. **Choosing `blockDim` not a multiple of 32.** A block of 100 threads still
    occupies 4 full warps (128 hardware lanes) — the last 28 lanes are wasted every
@@ -801,7 +801,7 @@ A grid-stride loop has each thread process multiple elements, striding by `gridD
 
 **Q: Can a bad launch configuration (e.g. `blockDim.x` > 1024) fail silently?**
 **Short:** Yes — launch errors surface only when explicitly checked with cudaGetLastError, so a bad configuration is often blamed on a later, unrelated kernel.
-Yes — kernel launches are asynchronous, so a configuration error surfaces only when you check for it explicitly with `cudaGetLastError()` (or later, confusingly, inside `cudaDeviceSynchronize()` or a subsequent call). Skipping error checks is why a bad launch is often misattributed to an unrelated, later kernel.
+Yes — a kernel launch returns no value, so a configuration error stays silent unless you call `cudaGetLastError()`. The error is recorded at the launch itself, the kernel never runs, and the program goes on with stale data. Skipping error checks is why a bad launch is often misattributed to an unrelated, later kernel.
 
 **Q: Why does CUDA distinguish `__global__`, `__device__`, and `__host__` instead of one universal function keyword?**
 **Short:** The qualifiers encode where code runs and who may call it: __global__ is a callable device entry point, __device__ is device-only, __host__ is CPU code.
@@ -917,9 +917,10 @@ testing. The bug surfaces the moment the pipeline is reused on a **cropped
 region** — say a 1000x563 face-detection window passed to the same kernel:
 `gridDim.x = ceil(1000/16) = 63` launches `63*16 = 1008` columns (8 columns of
 out-of-bounds threads), and `gridDim.y = ceil(563/16) = 36` launches `576` rows
-(13 rows of out-of-bounds threads). Those extra threads compute `idx` values
-past the end of `gray` and `rgbIdx` values past the end of `rgb`, corrupting
-whatever device memory the allocator placed adjacent to the buffers —
+(13 rows of out-of-bounds threads). An extra column wraps onto the next row, so it
+stays inside the buffer. The extra rows, and the extra columns of the last row,
+compute `idx` values past the end of `gray` and `rgbIdx` values past the end of
+`rgb`, corrupting whatever device memory the allocator placed adjacent to the buffers —
 `compute-sanitizer --tool memcheck` reports exactly this as an
 out-of-bounds global read/write.
 

@@ -132,7 +132,7 @@ flowchart TD
 - Clustered primary key: the primary key IS the B+tree leaf node; the row data is in the leaf
 - Secondary indexes: leaf contains primary key value (not row pointer); secondary index lookup = secondary B+tree → primary key → primary B+tree (double lookup)
 - MVCC: uses undo log to store old row versions; read view at transaction start determines visibility
-- Redo log (InnoDB redo): WAL for durability; ib_logfile0 + ib_logfile1 (circular); `innodb_flush_log_at_trx_commit=1` for durability
+- Redo log (InnoDB redo): WAL for durability; 32 files in `#innodb_redo`, used in a circle, sized by `innodb_redo_log_capacity`; `innodb_flush_log_at_trx_commit=1` for durability
 - Buffer pool: `innodb_buffer_pool_size` = 70-80% of RAM; LRU with young/old sublists; adaptive hash index
 
 **PostgreSQL**:
@@ -157,7 +157,7 @@ FROM pg_statio_user_indexes;
 ```
 
 **PostgreSQL concrete limits**:
-- Max row size: 1.6GB (TOAST)
+- Max field size: 1 GB (TOAST); the part of a row kept in the table must fit one 8 KB page
 - Max database size: unlimited
 - Max columns per table: 1600
 - Max index size: 32TB
@@ -378,7 +378,7 @@ guarantee. A read in DC-B may not see a write that only reached DC-A's local quo
 SELECT * FROM orders WHERE status = 'PENDING' ALLOW FILTERING;
 
 // FIX: include status in partition key or use a materialized view
-// Design: partition key = (status, date) → direct lookup
+// Design: partition key = (status, date, bucket), so one day's PENDING orders spread out; read each bucket
 
 // BROKEN: unbounded collection (a list with millions of items per row)
 // This creates a single massive partition → hotspot
@@ -633,7 +633,7 @@ flowchart LR
 
 ## 10. Common Pitfalls
 
-**Using PostgreSQL for high-cardinality time-series**: A monitoring platform stored 50 million metrics per day in a PostgreSQL `metrics` table with columns `(metric_name, timestamp, value)`. After 6 months, the table had 9 billion rows. VACUUM could not keep up with dead tuple accumulation. Query performance for "show me the last hour of CPU usage" degraded to 30 seconds despite a `(metric_name, timestamp)` index. Fix: migrate time-series data to TimescaleDB (hypertable with 1-hour chunks) or InfluxDB. Same query: 50ms.
+**Using PostgreSQL for high-cardinality time-series**: A monitoring platform stored 50 million metrics per day in a PostgreSQL `metrics` table with columns `(metric_name, timestamp, value)`. After 6 months, the table had 9 billion rows. The `(metric_name, timestamp)` index outgrew memory, and removing old rows with `DELETE` was slow and left dead rows for VACUUM. Query performance for "show me the last hour of CPU usage" degraded to 30 seconds. Fix: migrate time-series data to TimescaleDB (hypertable with 1-hour chunks) or InfluxDB. Same query: 50ms.
 
 **Cassandra with hot partition**: A team used `user_id` as the partition key for a social media timeline. One user with 10 million followers received millions of writes per second to a single partition. This single partition overwhelmed one node. Fix: put a day and a bucket number into the partition key, `(user_id, day, bucket)` with `bucket = hash(post_id) % 100`. The bucket spreads the writes of one moment over 100 partitions, and the day keeps each partition from growing without end. A day alone does not help here, because all writes of the same day still go to one partition. The price is on the read side: a read of one day asks all 100 buckets and merges the answers.
 
@@ -676,9 +676,9 @@ A B+tree is a balanced tree where all data is in leaf nodes. Writes require rand
 MVCC (Multi-Version Concurrency Control) allows reads and writes to proceed concurrently without blocking each other. PostgreSQL stores `xmin` (transaction ID that created the row) and `xmax` (transaction ID that deleted/updated the row) in every tuple. When a transaction reads, it creates a snapshot of currently active transaction IDs. A row is visible to the transaction if `xmin` is committed and less than the snapshot's `xmax`, and `xmax` is either 0 (not deleted) or not yet committed. Updates do not modify rows in-place; they create new row versions with the old version having `xmax` set. Dead row versions (old versions no longer visible to any snapshot) are reclaimed by VACUUM.
 
 **Q: Why is Cassandra better than PostgreSQL for write-heavy time-series data?**
-**Short:** Cassandra's LSM-tree engine makes every write sequential across a node ring, avoiding the random I/O and VACUUM pressure PostgreSQL faces.
+**Short:** Cassandra's LSM-tree engine makes every write sequential across a node ring, avoiding the random I/O and slow deletes of old data that PostgreSQL faces.
 
-Cassandra's LSM-tree storage engine makes writes sequential — every write goes to the CommitLog (sequential I/O) and the MemTable (in-memory), regardless of which partition is being written. There is no read-modify-write cycle. At 100K writes/sec, Cassandra spreads load across a ring of nodes by partition key. PostgreSQL writes require B+tree page lookups (random I/O) plus WAL writes. For truly high-cardinality time-series (millions of unique metrics), PostgreSQL's VACUUM struggles to keep up with dead tuple accumulation. Cassandra's TTL-based deletion (tombstones that TWCS compaction removes entirely) is cleaner for time-bounded data.
+Cassandra's LSM-tree storage engine makes writes sequential — every write goes to the CommitLog (sequential I/O) and the MemTable (in-memory), regardless of which partition is being written. There is no read-modify-write cycle. At 100K writes/sec, Cassandra spreads load across a ring of nodes by partition key. PostgreSQL writes require B+tree page lookups (random I/O) plus WAL writes. At high volume, PostgreSQL's time-series indexes outgrow memory, and removing old data with `DELETE` is slow and leaves dead rows. Cassandra's TTL-based deletion (tombstones that TWCS compaction removes entirely) is cleaner for time-bounded data.
 
 **Q: What is the cardinality problem in Elasticsearch and how do you avoid it?**
 **Short:** High-cardinality fields in aggregations cause fielddata OOMs and bucket explosion; fix with keyword type and cardinality aggregation.
@@ -698,7 +698,7 @@ Choose MongoDB when: the data is naturally hierarchical with varying attributes 
 **Q: What is the Cassandra partition key and why is design critical?**
 **Short:** A well-designed partition key needs high cardinality, even write distribution, and single-node query isolation to avoid hot partitions.
 
-The partition key determines which node stores a row and how data is physically organized on disk. A good partition key has three properties: (1) high cardinality (many unique values to distribute data across many nodes — avoid low-cardinality keys like `status='ACTIVE'`), (2) even write distribution (avoid keys that all map to the same hash range — e.g., sequential IDs can hot-spot), (3) query isolation (the most common queries should specify the full partition key to target a single node). A bad partition key creates a "hot partition" — one node receives all writes while others are idle, defeating Cassandra's linear scalability. The worst pattern: using a timestamp as the partition key — all recent writes go to one partition.
+The partition key determines which node stores a row and how data is physically organized on disk. A good partition key has three properties: (1) high cardinality (many unique values to distribute data across many nodes — avoid low-cardinality keys like `status='ACTIVE'`), (2) even write distribution (avoid keys that all map to the same hash range — e.g., ever-growing IDs hot-spot under range sharding as in MongoDB or HBase, while Cassandra's hash spreads them), (3) query isolation (the most common queries should specify the full partition key to target a single node). A bad partition key creates a "hot partition" — one node receives all writes while others are idle, defeating Cassandra's linear scalability. The worst pattern: using a timestamp as the partition key — all recent writes go to one partition.
 
 **Q: What is Redis Cluster and what are its limitations?**
 **Short:** Redis Cluster shards data across 16384 hash slots, but multi-key operations and Lua scripts require all keys to share a slot.
@@ -728,7 +728,7 @@ Ask three questions: (1) What are the access patterns? If every query retrieves 
 **Q: What is consistent hashing in the context of Cassandra, and how do virtual nodes work?**
 **Short:** Consistent hashing places nodes on a token ring, and virtual nodes split each node's range into many small pieces for better rebalancing.
 
-Consistent hashing assigns each node a position on a circular token ring from 0 to 2^64-1. Each key is hashed to a token, and the key belongs to the first node clockwise from that token. When a node is added, it takes responsibility for a portion of an existing node's range — only those keys need to be moved. Without virtual nodes (vnodes): each node has one token position; adding a node only distributes load from one neighboring node; uneven data distribution when nodes have different capacities. With vnodes (default `num_tokens=16` since Cassandra 4.0, with `allocate_tokens_for_local_replication_factor=3` so 16 tokens still balance): each node owns many small, non-contiguous token ranges distributed around the ring; adding a node takes small pieces from many nodes; better load balance and faster rebalancing.
+Consistent hashing assigns each node a position on a circular token ring, from -2^63 to 2^63-1 with Cassandra's default Murmur3 partitioner. Each key is hashed to a token, and the key belongs to the first node clockwise from that token. When a node is added, it takes responsibility for a portion of an existing node's range — only those keys need to be moved. Without virtual nodes (vnodes): each node has one token position; adding a node only distributes load from one neighboring node; uneven data distribution when nodes have different capacities. With vnodes (default `num_tokens=16` since Cassandra 4.0, with `allocate_tokens_for_local_replication_factor=3` so 16 tokens still balance): each node owns many small, non-contiguous token ranges distributed around the ring; adding a node takes small pieces from many nodes; better load balance and faster rebalancing.
 
 **Q: What is the CAP theorem and how does it apply to database selection?**
 **Short:** CAP theorem forces a choice between consistency and availability during a network partition, since partition tolerance is not optional.
@@ -762,7 +762,7 @@ Write amplification is the ratio of actual data written to storage vs data the a
 - Product search (full-text + faceted filtering): slow ILIKE queries, complex JSONB queries
 - User feed (write to 10K followers on post): PostgreSQL writes could not keep up at 500 posts/sec
 - Session storage (1M concurrent users): 1M SELECT queries per second on sessions table caused connection pool exhaustion
-- IoT sensor data (50K readings/sec): time-series writes caused table bloat and autovacuum lag
+- IoT sensor data (50K readings/sec): time-series indexes outgrew memory and deletes of old data were slow
 
 **Polyglot persistence solution**:
 1. **User accounts, orders, payments**: kept in PostgreSQL — ACID, relational, joins needed

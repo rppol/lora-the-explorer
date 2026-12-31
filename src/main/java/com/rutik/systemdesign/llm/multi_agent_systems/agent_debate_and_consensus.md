@@ -185,7 +185,7 @@ flowchart TD
     A0["Agent A → Ans_A0"] -- share --> A1["Agent A sees B0 → Ans_A1"]
     B0["Agent B → Ans_B0"] -- share --> B1["Agent B sees A0 → Ans_B1"]
     A1 & B1 --> Transcript["Full Debate Transcript"]
-    Transcript --> Judge["Judge Agent\n(never saw round 0, isolated)"]
+    Transcript --> Judge["Judge Agent\n(did not debate, isolated)"]
     Judge --> Verdict([Final Verdict + Confidence])
 
     classDef io     fill:#282c34,stroke:#61afef,color:#abb2bf
@@ -593,7 +593,7 @@ def estimate_debate_tokens(
 
 # 3 agents, 2 rounds, 200-token question, 300-token responses
 budget = estimate_debate_tokens(200, 300, 3, 2)
-# multiplier_vs_single_call ≈ 9-10x
+# multiplier_vs_single_call = 19.8
 ```
 
 ---
@@ -932,7 +932,7 @@ Because the 2023 numbers were measured on `gpt-3.5-turbo-0301`, so they quantify
 
 ## 13. Best Practices
 
-Use exactly 3 agents for most tasks. This is the configuration Du et al. evaluated, and they chose it for cost, explicitly noting they "found further gains with both more agents and rounds of debate." So the 3-agent default is a budget decision, not a quality ceiling: a 4th or 5th agent adds roughly `(N-1)/(N-2)` more peer context per round on top of its own call, and you should only pay that when a measured evaluation on your task shows the accuracy is there.
+Use exactly 3 agents for most tasks. This is the configuration Du et al. evaluated, and they chose it for cost, explicitly noting they "found further gains with both more agents and rounds of debate." So the 3-agent default is a budget decision, not a quality ceiling: going to a 4th or 5th agent multiplies each agent's peer context per round by about `(N-1)/(N-2)` on top of the added call, and you should only pay that when a measured evaluation on your task shows the accuracy is there.
 
 Always run round 0 in parallel. All agents must call the model simultaneously with no shared context. Sequential round-0 execution eliminates diversity without any benefit and introduces unnecessary latency.
 
@@ -1010,7 +1010,7 @@ Two debate rounds. Round 1 resolves most disagreements. Round 2 handles cases wh
 
 Judge agent activation. When agents do not reach unanimous agreement after 2 rounds, a judge agent is invoked. The judge reads the full transcript and renders a verdict with LOW / MEDIUM / HIGH confidence. LOW-confidence verdicts are routed to a human compliance officer rather than automatically accepted or rejected.
 
-Token budget. Average claim: 400-token source excerpt + 80-token claim = 480 input tokens. With 3 agents and temperature diversity, a claim uses about 4,800 total tokens with one communication round after round 0 and 9,900 with two. With 71% stopping after one, the average is about 6,300 (13x multiplier). At a blended $3 per MTok (Claude Sonnet 5 at $2 input and $10 output, about 88% input), cost was $0.019 per claim versus $0.0014 for single-agent — a 13x cost increase that was accepted because the downstream cost of a published hallucinated figure was orders of magnitude higher.
+Token budget. Average claim: 400-token source excerpt + 80-token claim = 480 input tokens. With 3 agents and 300-token answers, a claim uses about 6,480 total tokens with one communication round after round 0 and 12,420 with two (§5 formula). With 71% stopping after one, the average is about 8,200 (10.5x multiplier). At Claude Sonnet 5 prices ($2 input and $10 output per MTok, about 75% input), cost was $0.033 per claim versus $0.004 for single-agent, an 8x cost increase that was accepted because the downstream cost of a published hallucinated figure was orders of magnitude higher.
 
 **Results.**
 
@@ -1018,7 +1018,7 @@ Hallucination rate dropped from 11% to 2.1% across 1,200 claims in a 3-month pro
 
 Latency: median 14 seconds, 95th percentile 28 seconds (within the 30-second SLA). Round-0 parallel execution was essential — sequential round 0 would have pushed median latency to 28 seconds.
 
-Cost: $0.019 per claim. For 500 claims per day, monthly cost was approximately $280 in LLM API spend, which was deemed acceptable relative to compliance risk.
+Cost: $0.033 per claim. For 500 claims per day, monthly cost was approximately $500 in LLM API spend, which was deemed acceptable relative to compliance risk.
 
 **Lessons.**
 

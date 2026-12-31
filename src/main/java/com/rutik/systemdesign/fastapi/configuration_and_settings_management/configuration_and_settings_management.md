@@ -45,7 +45,7 @@ Python version: 3.13/3.14. pydantic-settings: 2.16. FastAPI version: 0.140+.
 
 **One settings object, one instantiation.** A `Settings()` call reads and validates all sources. Creating multiple instances per process wastes I/O and makes test overrides fragile. The `@lru_cache` pattern enforces a single instance per worker process.
 
-**Twelve-factor config.** Store config in the environment, not in the repository. `.env` files are for local development only and must be listed in `.gitignore`. Production values flow through the deployment platform's secret store.
+**Twelve-factor config.** Store config in the environment, not in the repository. `.env` files are for local development only, and a `.env` file that holds secrets must be listed in `.gitignore`. Production values flow through the deployment platform's secret store.
 
 **Type safety over string typing.** A field declared as `int` rejects `"abc"` immediately. A field declared as `AnyUrl` rejects `"not-a-url"` at startup. Prefer specific types over bare `str` wherever semantics allow.
 
@@ -84,7 +84,7 @@ class DatabaseSettings(BaseSettings):
     password: str = ""
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_nested_delimiter="__")
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="APP_", env_nested_delimiter="__")
     db: DatabaseSettings = DatabaseSettings()
     redis_url: AnyUrl = AnyUrl("redis://localhost:6379/0")
     debug: bool = False
@@ -151,17 +151,19 @@ flowchart TD
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    A(["1. Environment variables<br/>APP_DATABASE_URL=..."]) -->|"checked first"| B(["2. .env files<br/>last file in list wins"])
-    B -->|"if unset"| C(["3. secrets_dir files<br/>/run/secrets/field_name"])
-    C -->|"if unset"| D(["4. Field defaults<br/>debug: bool = False"])
+    Z(["1. Arguments to<br/>Settings(...)"]) -->|"if not passed"| A(["2. Environment variables<br/>APP_DATABASE_URL=..."])
+    A -->|"if unset"| B(["3. .env files<br/>last file in list wins"])
+    B -->|"if unset"| C(["4. secrets_dir files<br/>/run/secrets/field_name"])
+    C -->|"if unset"| D(["5. Field defaults<br/>debug: bool = False"])
 
+    class Z io
     class A io
     class B base
     class C frozen
     class D train
 ```
 
-Each source is checked in strict priority order top-to-bottom; the first one that supplies a value wins outright, with no merging of list or dict values across layers (see Q4).
+Sources are checked top to bottom, and the first one that supplies a value wins. Nested models and dicts are the exception: they merge key by key (see Q4).
 
 ### Singleton injection flow in FastAPI
 
@@ -253,7 +255,7 @@ flowchart TD
 
     ROOT --> TEST
     ROOT --> DEV
-    ROOT -.->|"replaced entirely in prod"| PROD
+    ROOT -.->|"env vars override it"| PROD
 
     class ROOT base
     class TEST train
@@ -261,7 +263,7 @@ flowchart TD
     class PROD frozen
 ```
 
-Test and development overlay the base `.env`; production instead replaces it entirely with platform-injected environment variables, the highest-priority source in the resolution order above.
+Test and development overlay the base `.env`. In production the code still reads `.env`, and the platform-injected environment variables override each value that they also set.
 
 ---
 
@@ -288,7 +290,7 @@ class Settings(BaseSettings):
     )
 
     # Database
-    database_url: str  # Required — no default; startup fails if missing
+    database_url: str  # Required — no default; Settings() fails if missing
 
     # Redis
     redis_url: AnyUrl = AnyUrl("redis://localhost:6379/0")
@@ -317,10 +319,20 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 ```python
 # app/main.py
-from fastapi import FastAPI
-from app.config import SettingsDep
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-app = FastAPI()
+from fastapi import FastAPI
+from app.config import SettingsDep, get_settings
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    get_settings()  # validates before the first request
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 @app.get("/health")
@@ -745,8 +757,8 @@ Inline `os.getenv()` calls scatter configuration reads across the codebase with 
 Use FastAPI's `dependency_overrides` dictionary: `app.dependency_overrides[get_settings] = lambda: Settings(database_url="postgresql://localhost/test", jwt_secret="test")`. The override applies for every request served by the `TestClient` in that test function. Clear it in teardown with `app.dependency_overrides.clear()`. This is cleaner than `monkeypatch.setenv` because it does not mutate the process environment.
 
 **Q4: What is the priority order when pydantic-settings resolves a field value?**
-**Short:** pydantic-settings resolves a field from environment variables first, then the last .env file, then secrets_dir, then the default.
-From highest to lowest: (1) environment variable, (2) last `.env` file in the configured list (later files override earlier ones), (3) `secrets_dir` file, (4) field default. A value found at a higher priority layer completely replaces a lower-priority value — there is no merging of list or dict values across layers.
+**Short:** pydantic-settings takes a field from Settings() arguments first, then environment variables, the last .env file, secrets_dir and the default.
+From highest to lowest: (1) an argument passed to `Settings(...)`, (2) environment variable, (3) last `.env` file in the configured list (later files override earlier ones), (4) `secrets_dir` file, (5) field default. A list from a higher layer replaces the lower one. Nested models and dicts are merged key by key, so `APP_DB__HOST` in the environment can sit on top of `APP_DB__PORT` from a `.env` file.
 
 **Q5: Why use SecretStr instead of str for sensitive fields?**
 **Short:** SecretStr masks a sensitive value in str(), repr(), and model_dump(), exposing it only through an explicit get_secret_value() call.
@@ -765,8 +777,8 @@ Setting `env_nested_delimiter="__"` in `SettingsConfigDict` allows pydantic-sett
 Set `secrets_dir` in `SettingsConfigDict` to the mount path (e.g., `/run/secrets`). Pydantic-settings reads the content of `/run/secrets/<field_name>` as the field value, stripping trailing whitespace. This is the Kubernetes-native pattern for consuming `Secret` objects without exposing their values as environment variables (which are visible in `kubectl describe pod` output).
 
 **Q9: What happens if a required field has no value from any source?**
-**Short:** A missing required settings field raises a ValidationError at construction time, failing the process before it serves traffic.
-Pydantic raises a `ValidationError` at `Settings()` construction time listing every missing required field. Because `get_settings()` is typically called at startup (via a `lifespan` event or the first request), the process fails before serving any traffic. This is the desired fail-fast behaviour compared to a `KeyError` on the first database call minutes later.
+**Short:** A missing required settings field raises a ValidationError when Settings() runs, so calling it in lifespan stops startup.
+Pydantic raises a `ValidationError` at `Settings()` construction time listing every missing required field. When the `lifespan` hook calls `get_settings()`, the process fails before it serves any traffic. Without that call, the first request that needs settings fails instead. Failing at startup is the desired fail-fast behaviour compared to a `KeyError` on the first database call minutes later.
 
 **Q10: How do you validate that a settings field is a valid URL?**
 **Short:** Declaring a field as AnyUrl or a specific DSN type like PostgresDsn validates the URL's scheme and structure at construction time.
@@ -781,8 +793,8 @@ Implement a `PublicSettings` response model with only the non-sensitive fields (
 By default (`case_sensitive=False`), pydantic-settings matches `APP_DATABASE_URL`, `app_database_url`, and `App_Database_Url` to the `database_url` field. With `case_sensitive=True`, only the exact casing matches. Linux environment variables are case-sensitive by default, so `case_sensitive=False` (the default) is safer on Linux production deployments and avoids a common deployment gotcha where the env var is set in uppercase but the field name is lowercase.
 
 **Q13: Why should a database engine be constructed inside the `lifespan` startup hook rather than at module import time?**
-**Short:** Building the engine inside lifespan avoids baking a stale connection string read before the platform finished injecting environment variables.
-Constructing the engine at import time risks building it before the deployment platform has finished injecting environment variables. Many test runners and process managers set environment variables after the Python interpreter has already imported application modules, so a module-level `Settings()` call can read stale or missing values and bake a wrong connection string into a long-lived engine object. Deferring engine creation to `lifespan` guarantees `get_settings()` runs after the environment is fully populated, and the resulting `OperationalError` failure mode collapses into a clear `ValidationError` at startup instead. Always treat module import order as untrusted and push side-effecting construction into an explicit startup hook.
+**Short:** Building the engine inside lifespan reads the URL when the app starts, so an import needs no configuration and a test can set it first.
+A module-level engine takes the URL that exists at the moment of the import. A test that sets the variable later is too late: the import has already raised a `ValidationError` (required field with no value) or kept a value from `.env`. Deferring engine creation to `lifespan` means `get_settings()` runs when the app starts, after test setup, and a missing value fails that startup. Always treat module import order as untrusted and push side-effecting construction into an explicit startup hook.
 
 **Q14: What happens if `env_prefix` is set but the deployment platform injects an unprefixed variable name?**
 **Short:** An env_prefix mismatch silently falls back to the field's default instead of raising an error, since the unprefixed variable is never seen.
@@ -793,8 +805,8 @@ Pydantic-settings finds no matching prefixed variable and silently falls back to
 Choose `dynaconf` when configuration must live in layered TOML or YAML files with native environment sections (`[production]` blocks), or when you need a built-in HashiCorp Vault loader. File formats and cloud secret stores alone are not a reason: pydantic-settings ships TOML, YAML, JSON and `pyproject.toml` sources plus `AWSSecretsManagerSettingsSource`, `AzureKeyVaultSettingsSource`, `GoogleSecretManagerSettingsSource`, and (since 2.16.0) `AWSSystemsManagerSettingsSource`, wired in through `settings_customise_sources`. `dynaconf` costs roughly 5-10ms of startup overhead versus `pydantic-settings`' ~2ms, and its FastAPI dependency-injection integration needs a manual adapter rather than the native `Depends()` support pydantic-settings ships with. Default to `pydantic-settings` for a Pydantic-v2-native FastAPI service, and switch only when the config format itself demands file-based hierarchical merging.
 
 **Q16: Why should a derived setting like `database_url` be computed with a `@model_validator(mode="after")` instead of a `@property`?**
-**Short:** A model_validator writes a derived setting back onto the instance so it appears in model_dump() and startup logs, unlike a property.
-A `model_validator` writes the computed value back onto the model instance, so it appears in `model_dump()` and shows up in the startup log line that prints the loaded settings. A `@property` computes the value on each access but never becomes part of the model's serialized state, so a diagnostic log of `settings.model_dump()` would omit it entirely, hiding exactly the value an engineer debugging a wrong connection string needs to see. Prefer `model_validator` for any field whose value is assembled from other fields and needs to be auditable at startup.
+**Short:** A model_validator writes a derived setting onto the instance at startup, so it appears in model_dump(), unlike a property.
+A `model_validator` writes the computed value back onto the model instance, so it appears in `model_dump()` with the other loaded settings. A `@property` computes the value on each access but never becomes part of the model's serialized state, so a diagnostic log of `settings.model_dump()` would omit it entirely, hiding exactly the value an engineer debugging a wrong connection string needs to see. Mask the password before you log a URL. Prefer `model_validator` for any field whose value is assembled from other fields and needs to be auditable at startup.
 
 ---
 
@@ -806,13 +818,13 @@ A `model_validator` writes the computed value back onto the model instance, so i
 
 **Use `model_config` instead of inner `Config` class.** The inner `Config` class is the Pydantic v1 pattern. In pydantic-settings 2.x use `model_config = SettingsConfigDict(...)` at the class body level.
 
-**List `.env` in .gitignore before you write the first line of it.** Add `.env*` to `.gitignore` at project creation. Committed `.env` files with real credentials are among the most common causes of secret leaks.
+**List secret `.env` files in .gitignore before you write the first line.** Add `.env.development` and every other file with real credentials to `.gitignore` at project creation. A committed `.env` or `.env.test` holds safe values only. Committed `.env` files with real credentials are among the most common causes of secret leaks.
 
-**Log settings at startup (with SecretStr masking).** Call `logger.info("Settings loaded: %s", settings.model_dump())` in the `lifespan` startup block. This confirms which values were actually loaded in production without leaking secrets, since `SecretStr` renders as `**********` in `model_dump()`.
+**Log settings at startup (with SecretStr masking).** Call `logger.info("Settings loaded: %s", settings.model_dump(exclude={"database_url", "redis_url"}))` in the `lifespan` startup block. This confirms which values were actually loaded in production. `SecretStr` renders as `**********` in `model_dump()`, but a plain `str` such as `database_url` prints in full, so exclude any field that can hold a password.
 
 **Clear the settings cache in tests.** Call `get_settings.cache_clear()` (or `Settings.settings_clear_cache()` with the built-in cache) in test teardown if you mutate environment variables between tests. `dependency_overrides` is cleaner and does not require cache manipulation.
 
-**Use `@model_validator(mode="after")` for derived fields.** Fields that are computed from other fields (e.g., constructing `DATABASE_URL` from `DB_HOST`, `DB_PORT`, `DB_NAME`) should use a `model_validator` rather than a `@property`, so the derived value appears in `model_dump()` and is visible in startup logs.
+**Use `@model_validator(mode="after")` for derived fields.** Fields that are computed from other fields (e.g., constructing `DATABASE_URL` from `DB_HOST`, `DB_PORT`, `DB_NAME`) should use a `model_validator` rather than a `@property`, so the derived value appears in `model_dump()`.
 
 **Pin pydantic-settings to a minor version in requirements.** Pydantic-settings follows pydantic's release cadence; a minor bump occasionally changes field resolution order. Pin with `pydantic-settings>=2.16,<3.0`, which requires Python 3.11+ and `python-dotenv>=1.2.2` (the fix for CVE-2026-28684). 2.16.0 also changed alias resolution: `validation_alias` now wins over `alias`, so values from JSON, YAML, TOML files and the CLI that were silently ignored when the two differed now load, and with `validate_by_alias=False` every source ignores aliases. Re-run config tests on the upgrade.
 
@@ -939,8 +951,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level)
     logger = logging.getLogger(__name__)
-    # SecretStr fields render as *** — safe to log
-    logger.info("Settings loaded: %s", settings.model_dump())
+    # SecretStr fields render as ***. The two URLs can hold passwords, so leave them out.
+    logger.info("Settings loaded: %s", settings.model_dump(exclude={"database_url", "redis_url"}))
     yield
     get_settings.cache_clear()  # Allow clean re-initialisation in tests
 
@@ -997,16 +1009,14 @@ def client(test_settings: Settings) -> TestClient:
 
 ```python
 # BROKEN: database connection pool created at module import using a settings
-# object that was also created at module import. If APP_DATABASE_URL is not set
-# when the module loads (common in test runners that set env vars after import),
-# the connection pool is built with a wrong URL and all queries fail with
-# OperationalError pointing deep into SQLAlchemy rather than at the config mistake.
+# object that was also created at module import. A test cannot change the URL
+# afterwards, and with APP_DATABASE_URL set nowhere the import itself raises.
 
 from sqlalchemy.ext.asyncio import create_async_engine
 from app.config import Settings
 
-_settings = Settings()  # Constructed at import — env vars may not be set yet
-engine = create_async_engine(_settings.database_url)  # Wrong URL possible
+_settings = Settings()  # Constructed at import, before any test setup
+engine = create_async_engine(_settings.database_url)  # URL fixed at import
 ```
 
 ```python

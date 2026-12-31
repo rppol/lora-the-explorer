@@ -68,8 +68,8 @@ section's case studies carries its conditions, and any number that does not shou
 
 **1. Measure warm, always.** Run the code enough times to pass the specialization threshold — at
 minimum a few hundred iterations, comfortably past the roughly eight consistent observations a call
-site needs — then discard those and measure what follows. `timeit` and `pyperf` both do this if you
-let them.
+site needs — then discard those and measure what follows. `pyperf` does this for you. `timeit` discards
+nothing, so run the warm-up loop yourself (§6.1).
 
 **2. Every percentage names its baseline.** "3-5% faster" is meaningless alone. "3-5% geomean faster
 than the same source built with the same Clang 19 without `--with-tail-call-interp`" is a claim
@@ -99,7 +99,7 @@ re-run six months from now is a story, not evidence.
 
 ### 4.1 `timeit` — the standard-library micro-benchmark
 
-Handles warm-up and repetition, and disables the garbage collector during the timed run by default.
+Handles repetition, and disables the garbage collector during the timed run by default.
 Good for comparing two expressions; not sufficient for cross-build comparisons.
 
 ```python
@@ -116,7 +116,7 @@ print(f"best of 7: {min(times) / 10_000 * 1e9:.1f} ns/call")
 background load; the mean is dragged by whatever else the machine was doing. The mean is the honest
 statistic for *throughput under load*, which is a different question.
 
-From the shell, `-o` prints the best raw timing and `-u` sets the unit:
+From the shell, `-v` prints the raw timing results and `-u` sets the unit:
 
 ```
 $ python3 -m timeit -s "data = list(range(1000))" "sum(data)"
@@ -299,7 +299,7 @@ t = timeit.repeat("sum(data)", setup="data = list(range(1000))", repeat=7, numbe
 
 # Allocation-heavy workload: GC is part of the cost, so measure it.
 t = timeit.repeat("[Point(i, i) for i in range(1000)]",
-                  setup="gc.enable()\nimport gc\nfrom __main__ import Point",
+                  setup="import gc\ngc.enable()\nfrom __main__ import Point",
                   repeat=7, number=100)
 ```
 
@@ -539,7 +539,7 @@ measuring a workload.
 
 | Tool | What it does | When to reach for it |
 |---|---|---|
-| `timeit` | Stdlib micro-benchmark; warm-up and GC handling built in | Comparing two expressions |
+| `timeit` | Stdlib micro-benchmark; repetition and GC handling built in | Comparing two expressions |
 | `pyperf` | Multi-process benchmarking with significance testing; `system tune` | Any difference under ~10% |
 | `dis` (with `adaptive=True`) | Shows the specialized bytecode actually executing | Confirming warm-up happened |
 | `cProfile` / `profiling.tracing` `[3.15]` | Deterministic profiler — attribution, not timing | Finding the hot function |

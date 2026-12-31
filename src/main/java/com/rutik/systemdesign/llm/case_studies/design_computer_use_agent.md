@@ -40,7 +40,7 @@
 ### Traffic Estimates
 ```
 Tasks/day at launch:          50,000
-Peak concurrent sessions:     500
+Peak concurrent sessions:     500 (provisioned for 10x growth; section 10 computes ~52 at launch)
 
 Per-task averages:
   Actions per task:           30
@@ -69,17 +69,19 @@ VM fleet for sessions:
   VM spec: 2 vCPU, 4GB RAM, 20GB ephemeral disk
   Total: 1,000 vCPU + 2TB RAM + 10TB ephemeral disk
 
-EC2 r6i.large (2 vCPU, 16GB): $0.126/hr
-  VMs per instance (4GB VM on 16GB host): 4 VMs/instance
-  Instances needed: 500 / 4 = 125 instances
-  Cost: 125 x $0.126/hr x 24hr = $378/day
+EC2 r8i.large (2 vCPU, 16GB): $0.139/hr
+  Firecracker needs KVM: a bare-metal host, or an instance type with nested
+  virtualization (AWS lists r7i and r8i, not r6i)
+  VMs per instance: 3 x 4GB, which leaves 4GB for the host
+  Instances needed: 500 / 3 = 167 instances
+  Cost: 167 x $0.139/hr x 24hr = $557/day
 
 Total daily infrastructure cost:
   LLM tokens:         $18,750
-  EC2 (VM fleet):     $378
+  EC2 (VM fleet):     $557
   S3 storage (daily): $14  (600GB x $0.023/GB)
-  Total:              ~$19,142/day at 50,000 tasks
-  Cost per task:      $0.38
+  Total:              ~$19,321/day at 50,000 tasks
+  Cost per task:      $0.39
 ```
 
 ### Latency Budget Breakdown
@@ -96,7 +98,7 @@ Action cycle (target 1,000ms, SLA 2,000ms):
   Audit log write (async):          0ms  [non-blocking]
   ─────────────────────────────────────────
   Fast path (haiku only):           385ms
-  Reasoning path (opus triggered):  1,035ms  [within 2s SLA]
+  Reasoning path (opus triggered):  1,185ms  [within 2s SLA]
 ```
 
 ---
@@ -160,6 +162,9 @@ flowchart TD
     NU -->|"approved"| EXI["execute()"]
     NU -->|"rejected / timeout"| CAN["cancel()"]
     EXI --> LOG["log(AuditEvent)"]
+    EXR --> LOG
+    EXW --> LOG
+    CAN --> LOG
 
     class PROP io
     class CLSF mathOp
@@ -170,8 +175,8 @@ flowchart TD
 ```
 
 READ actions auto-execute, WRITE actions execute with a 5-second undo window, and
-IRREVERSIBLE actions block on human approval with a 30-second timeout that auto-cancels —
-only the approved irreversible path emits the audit event shown here.
+IRREVERSIBLE actions block on human approval with a 30-second timeout that auto-cancels.
+Every path, including a cancel, emits an audit event.
 
 See also: [Agent Durability Patterns](./cross_cutting/agent_durability_patterns.md) for session checkpoint and resume sequencing.
 
@@ -218,7 +223,7 @@ class ScreenshotOptimizer:
     """
     Captures, crops, and compresses screenshots for VLM input.
     Perceptual hashing enables skip-frame optimization: if phash
-    distance to previous frame is 0, skip the VLM call entirely.
+    distance to previous frame is below 5, skip the VLM call entirely.
     """
 
     PHASH_BITS = 64
@@ -265,7 +270,7 @@ class ScreenshotOptimizer:
         return hamming_distance >= 5
 
     def _perceptual_hash(self, img: Image.Image) -> int:
-        """8x8 DCT-based perceptual hash. Returns 64-bit integer."""
+        """8x8 average hash. Returns 64-bit integer."""
         grayscale = img.convert("L").resize((8, 8), Image.LANCZOS)
         pixels = list(grayscale.getdata())
         avg = sum(pixels) / len(pixels)
@@ -300,6 +305,7 @@ The fix introduces `ActionGate` with three-tier risk classification. The classif
 ```python
 from __future__ import annotations
 import asyncio
+import re
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -340,12 +346,15 @@ class ActionGate:
     IRREVERSIBLE_KEYWORDS = {
         "submit", "purchase", "buy", "pay", "checkout", "delete", "remove",
         "send", "post", "publish", "confirm", "authorize", "transfer", "wire",
+        "order",
     }
 
     WRITE_KEYWORDS = {
         "fill", "type", "enter", "input", "select", "upload", "click",
         "toggle", "enable", "disable",
     }
+
+    READ_KEYWORDS = {"navigate", "scroll", "read", "view", "hover"}
 
     def __init__(
         self,
@@ -357,11 +366,18 @@ class ActionGate:
 
     def classify(self, action: ProposedAction) -> ActionRisk:
         desc_lower = action.description.lower()
-        if any(kw in desc_lower for kw in self.IRREVERSIBLE_KEYWORDS):
+
+        def mentions(keywords: set[str]) -> bool:
+            # match at a word start: "pay" hits "payment", not "display"
+            return any(re.search(rf"\b{kw}", desc_lower) for kw in keywords)
+
+        if mentions(self.IRREVERSIBLE_KEYWORDS):
             return ActionRisk.IRREVERSIBLE
-        if any(kw in desc_lower for kw in self.WRITE_KEYWORDS):
+        if mentions(self.WRITE_KEYWORDS):
             return ActionRisk.WRITE
-        return ActionRisk.READ
+        if mentions(self.READ_KEYWORDS):
+            return ActionRisk.READ
+        return ActionRisk.IRREVERSIBLE  # unknown intent: ask the human
 
     async def evaluate_and_execute(
         self,
@@ -438,7 +454,7 @@ class VMConfig:
 class VMOrchestrator:
     """
     Manages Firecracker VM lifecycle: create, checkpoint, restore, destroy.
-    Boot time: 125ms. Snapshot restore: 200ms. Max concurrent VMs per host: 16.
+    Boot time: 125ms. Snapshot restore: 200ms. Max concurrent VMs per host: 3.
 
     Session affinity: session_id -> vm_id mapping stored in Redis with TTL=24h.
     A task always runs on the same VM; mid-task resume restores from latest checkpoint.
@@ -749,7 +765,7 @@ class ImmutableAuditLogger:
 | Decision | Chosen Approach | Alternative Considered | Rationale |
 |----------|----------------|----------------------|-----------|
 | VM isolation | Firecracker microVM per session | Docker container per session | Docker shares host kernel; Firecracker provides hardware-level VM isolation. Boot time 125ms vs Docker 50ms — acceptable tradeoff for untrusted task execution. |
-| Grounding strategy | AXTree primary, visual fallback | Visual-only (screenshot coordinates) | AXTree grounding achieves 95% confidence vs 70% for visual-only on dynamic UIs; 15% misclick rate in beta with visual-only reduced to 3% with AXTree primary. |
+| Grounding strategy | AXTree primary, visual fallback | Visual-only (screenshot coordinates) | AXTree grounding reads element positions from the page instead of estimating them from pixels; 15% misclick rate in beta with visual-only reduced to 3% with AXTree primary. |
 | Confirmation gate | 3-tier (READ/WRITE/IRREVERSIBLE) | Binary (read/write) | Binary misses the critical distinction between filling a form (reversible) and submitting payment (irreversible). 3-tier reduces unnecessary friction on WRITE actions while protecting IRREVERSIBLE ones. |
 | Human approval mode | Async via WebSocket + 30s timeout | Synchronous (agent blocked) | Synchronous blocks the entire task loop. Async lets the user continue reviewing while the agent waits; 30s timeout auto-cancels rather than hanging indefinitely. |
 | Desktop scope | Full desktop VM (X11) | Browser-only (CDP) | Full desktop supports a wider task surface (native apps, file operations). Browser-only is 3x safer and 40% cheaper but excludes non-web tasks. Offer both as deployment modes. |
@@ -977,7 +993,7 @@ Resolution: fix the root cause — task completion events were dropped by Kafka 
 
 **Coordinate drift at 15% rate** (internal testing, October 2024): in early testing with visual-only grounding, 15% of form submission actions clicked the wrong target. The pattern: screenshot captured, VLM returns coordinate (450, 300) for "Submit" button, a lazy-loaded React component shifts layout by 60 pixels in the 300 ms between screenshot and click, click lands on a "Cancel" link. Impact: tasks failed silently — the VLM saw the page did not progress and retried, wasting 3-5 actions and $0.04-0.06 in tokens before giving up. Fix: check a fresh screenshot before each coordinate click. If the layout changed, locate the target again.
 
-**Session zombie epidemic** (infrastructure incident, Q1 2025): a Kafka consumer lag spike caused task completion events to be delayed by 45 minutes. During this window, 500 Firecracker VMs were not destroyed after their tasks completed. Because the leaked VMs were never reclaimed, the scheduler could not pack new sessions onto their hosts, so each stranded VM pinned a whole r6i.large-equivalent — 500 hosts, 1,000 vCPU and 8 TB of RAM held for 3 hours before the cleanup reconciler detected the anomaly. Cost impact: 500 VMs x 3 hours x $0.126/hr per r6i.large equivalent = $189 in wasted compute. Fix: (1) TTL-based cleanup job (5-minute cadence) independent of event delivery; (2) heartbeat signal from active sessions — absence of heartbeat for 5 minutes triggers cleanup even without a completion event.
+**Session zombie epidemic** (infrastructure incident, Q1 2025): a Kafka consumer lag spike caused task completion events to be delayed by 45 minutes. During this window, 500 Firecracker VMs were not destroyed after their tasks completed. Because the leaked VMs were never reclaimed, the scheduler could not pack new sessions onto their hosts, so each stranded VM pinned a whole r8i.large-equivalent — 500 hosts, 1,000 vCPU and 8 TB of RAM held for 3 hours before the cleanup reconciler detected the anomaly. Cost impact: 500 VMs x 3 hours x $0.139/hr per r8i.large equivalent = ~$208 in wasted compute. Fix: (1) TTL-based cleanup job (5-minute cadence) independent of event delivery; (2) heartbeat signal from active sessions — absence of heartbeat for 5 minutes triggers cleanup even without a completion event.
 
 **CAPTCHA infinite loop** (anonymized, multiple reports): agents encountering a CAPTCHA would attempt to solve it via VLM — generating an answer, typing it, submitting, then seeing a "incorrect CAPTCHA" page, and trying again. Eight retry cycles used 24 minutes and 240 actions ($3.00 at the all-Opus rate). The task timeout was 30 minutes. VLMs cannot reliably solve modern image CAPTCHAs (they are specifically designed to defeat computer vision). Fix: CAPTCHA detection via visual hash matching against a library of known CAPTCHA widget screenshots; if detected, immediate escalation to human with message "CAPTCHA detected — please solve it manually to continue." Detection accuracy 94% against reCAPTCHA v2, hCaptcha, and Cloudflare Turnstile.
 
@@ -1020,15 +1036,15 @@ At scale-up (10x growth, 500K tasks/day):
 
 VM fleet sizing at 521 VMs:
   VM spec: 2 vCPU, 4GB RAM
-  r6i.large (2 vCPU, 16GB): holds 4 VMs (memory-oversubscribed)
-  Instances needed: 521 / 4 = 131 r6i.large instances
-  Cost: 131 x $0.126/hr x 24 = $396/day
-  Cost/task: $0.0008 (< 0.3% of total cost; VLM tokens dominate at $0.375/task)
+  r8i.large (2 vCPU, 16GB): holds 3 VMs (vCPUs 3:1 oversubscribed, 4GB left for the host)
+  Instances needed: 521 / 3 = 174 r8i.large instances
+  Cost: 174 x $0.139/hr x 24 = $580/day
+  Cost/task: $0.0012 (< 0.3% of total cost; VLM tokens dominate at $0.375/task)
 
 LLM cost at 500K tasks/day (all-opus baseline):
   500,000 x $0.375 = $187,500/day
   Revenue needed at $1.50/task: $750,000/day
-  Gross margin: ($750K - $187.5K - $396 - overhead) / $750K ≈ 75%
+  Gross margin: ($750K - $187.5K - $580 - overhead) / $750K ≈ 75%
 
 Model cost sensitivity (Opus 5 $5/$25 per MTok; Haiku 4.5 $1/$5 per MTok):
   Switching from claude-opus-5 (100% usage) to tiered routing (Haiku first, then Opus for 25%):
@@ -1049,7 +1065,7 @@ Enforce a strict instruction hierarchy: the task description provided by the use
 
 **Q: Why Firecracker over Docker for untrusted computer use tasks?**
 
-Docker containers share the host kernel via Linux namespaces and cgroups. A kernel vulnerability (CVE-2019-5736 was the runC breakout; CVE-2022-0847 "Dirty Pipe" affected kernel 5.8-5.16) can allow a malicious payload inside a container to escape to the host and affect other users' containers. Firecracker provides hardware-level isolation via KVM: the guest VM has its own kernel, its own memory pages with hardware-enforced boundaries, and the Firecracker VMM has a minimal attack surface (under 5 MiB of memory overhead per microVM, only 5 emulated devices). The tradeoff is boot latency — 125 ms for Firecracker versus 50 ms for Docker. For computer use agents that run tasks lasting 15-30 minutes, an extra 75 ms at session start is negligible. For workloads where task duration is under 5 seconds, Docker would be preferable.
+Docker containers share the host kernel via Linux namespaces and cgroups. A kernel vulnerability (CVE-2019-5736 was the runC breakout; CVE-2022-0847 "Dirty Pipe" affected kernel 5.8-5.16) can allow a malicious payload inside a container to escape to the host and affect other users' containers. Firecracker provides hardware-level isolation via KVM: the guest VM has its own kernel, its own memory pages with hardware-enforced boundaries, and the Firecracker VMM has a minimal attack surface (under 5 MiB of memory overhead per microVM, only 5 emulated devices). The tradeoff is boot latency — 125 ms for Firecracker versus 50 ms for Docker. For computer use agents that run tasks lasting 30 seconds or more, an extra 75 ms at session start is negligible. For workloads where task duration is under 5 seconds, Docker would be preferable.
 
 **Q: How do you handle CAPTCHAs when the agent encounters them mid-task?**
 
@@ -1057,7 +1073,7 @@ CAPTCHAs are specifically designed to defeat automated computer vision, and mode
 
 **Q: Why separate the grounding step from the reasoning step?**
 
-Grounding (what element to click) and reasoning (what the next step of the task is) are different cognitive tasks that benefit from different models and should be separated to control cost. Reasoning requires understanding the task goal, the current page state, and the history of actions taken — it benefits from a large, capable model like `claude-opus-5`. Grounding requires identifying a specific UI element on the current screenshot — a smaller, faster model like `claude-haiku-4-5` achieves 82% accuracy at one-fifth the cost (Haiku 4.5 lists at $1/$5 per MTok against Opus 5's $5/$25). By routing the reasoning step to opus and the grounding step to haiku, and escalating haiku to opus only when confidence is below 0.7, the system achieves a 60% cost reduction while maintaining task success rates within 3 percentage points of all-opus routing. Additionally, separating grounding allows for AXTree-based grounding as a first-class approach that entirely bypasses the VLM for element selection when accessibility data is available.
+Grounding (what element to click) and reasoning (what the next step of the task is) are different cognitive tasks that benefit from different models and should be separated to control cost. Reasoning requires understanding the task goal, the current page state, and the history of actions taken — it benefits from a large, capable model like `claude-opus-5`. Grounding requires identifying a specific UI element on the current screenshot — a smaller, faster model like `claude-haiku-4-5` achieves 82% accuracy at one-fifth the cost (Haiku 4.5 lists at $1/$5 per MTok against Opus 5's $5/$25). By routing the reasoning step to opus and the grounding step to haiku, and escalating haiku to opus only when confidence is below 0.7, the system achieves a 55% cost reduction while maintaining task success rates within 3 percentage points of all-opus routing. Additionally, separating grounding allows for AXTree-based grounding as a first-class approach that entirely bypasses the VLM for element selection when accessibility data is available.
 
 **Q: How does the action confirmation gate affect user experience, and what is the right timeout for irreversible actions?**
 

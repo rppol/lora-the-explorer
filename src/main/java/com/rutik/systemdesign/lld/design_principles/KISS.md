@@ -285,7 +285,7 @@ Essential complexity is inherent to the domain — network failures and consiste
 A simplistic solution hacks something together that ignores real complexity and breaks under real conditions, like validating email with a single `contains("@")` check. A simple solution requires understanding both the problem and solution space well enough to find the most direct approach while keeping everything the problem actually demands. This is why the module insists true simplicity is hard — it requires more understanding than an over-engineered solution, not less.
 
 **Q: In the over-engineered UserRepository example, what did five design patterns actually buy for a "store and retrieve a user" requirement?**
-**Short:** Nothing — the six-class factory/strategy/manager chain and the one-class HashMap wrapper do the same thing.
+**Short:** Nothing — the seven-type factory/strategy/manager chain and the one-class HashMap wrapper do the same thing.
 The violation example chains an abstract factory manager interface, an abstract strategy factory, a strategy interface, and a concrete strategy just to put and get from a map. The compliant version collapses all of that into one `UserRepository` class with a `save()` and `findById()` method backed by a `HashMap`. Since the requirement never asked for interchangeable storage strategies, the extra layers added navigation cost with zero behavioral benefit — the definition of accidental complexity.
 
 **Q: What five signals tell you that code has become too complex?**

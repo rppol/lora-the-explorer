@@ -379,7 +379,7 @@ with app.run():
 
 ## 7. Real-World Examples
 
-**Cursor Composer / Claude Code**: Uses sandboxed shell execution for every bash command. Commands run in the project's directory but with the agent's own process — isolated from other sessions.
+**Grok Build (formerly Cursor) Composer / Claude Code**: Uses sandboxed shell execution for every bash command. Commands run in the project's directory but with the agent's own process — isolated from other sessions.
 
 **Replit Agent**: Spins up a Replit container per project. LLM-generated code runs in that container with internet access (necessary for `pip install`) but isolated from other users' containers.
 
@@ -403,7 +403,7 @@ with app.run():
 | Filesystem persistence | Yes (host!) | Within session | No | Volumes | Configurable |
 | Cost | Free (risky) | $0.000028/s (2 vCPU) + $0.0000045/GiB/s | Pay-per-call | $0.0000131/core/s + $0.00000222/GiB/s, +$0.000306-0.001097/s for a GPU | Infrastructure cost |
 | Operational overhead | None | None (SaaS) | None (SaaS) | Low | High |
-| Self-hostable | Yes | No | No | No | Yes |
+| Self-hostable | Yes | Yes (open source) | No | No | Yes |
 
 **Put simply.** The Cost row is unreadable as printed because every provider quotes a different bundle of resources. Priced at one comparable configuration, the row says: "per second of sandbox uptime, a Modal GPU container is roughly 21× a Modal CPU container, and the resource preset matters more than the vendor."
 
@@ -663,7 +663,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     Query(["Analyst query"]) --> Gen("Claude sonnet-4-6<br/>generates Pandas code")
-    Gen --> Sandbox["E2B Sandbox<br/>Network: blocked, sample data<br/>Timeout: 30s exec / 5min lifetime<br/>Memory: 2GB<br/>FS: read-only /data, writable /tmp<br/>Output truncated: 100KB max"]
+    Gen --> Sandbox["E2B Sandbox<br/>Network: blocked, sample data<br/>Timeout: 30s exec / 5min lifetime<br/>Memory: 1GB<br/>FS: read-only /data, writable /tmp<br/>Output truncated: 50KB max"]
     Sandbox --> Validate("Output validation<br/>valid JSON or CSV")
     Validate --> Answer(["Agent receives output,<br/>generates NL answer"])
 

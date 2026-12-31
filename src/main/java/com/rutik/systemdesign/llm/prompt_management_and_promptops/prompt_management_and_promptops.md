@@ -726,7 +726,7 @@ Monitor (Langfuse dashboard)
 
 - Named aliases (stable/canary) so application code never needs updating during promotions.
 - Eval-gated CI blocks promotion of any version that regresses quality below threshold.
-- Shadow mode used for the tone experiment (v3) so users see no impact during evaluation.
+- The tone experiment (v3) ran in shadow mode first, so users saw no impact during that evaluation, then moved to the 5% canary.
 - Token count tracked per version; version exceeding 350 tokens requires justification.
 
 **What it means.** "A prompt's token count is a per-request tax paid on every single call forever,
@@ -741,12 +741,12 @@ unfalsifiable claim.
 | Symbol | What it is |
 |--------|------------|
 | baseline | The v1 system prompt at ~300 tokens |
-| growth factor | How much a revision inflates the prompt. The tone experiment added 12% |
+| growth factor | How much a revision inflates the prompt. Assume 12% for the tone experiment |
 | 350-token cap | The review trigger. Not a hard block — exceeding it requires justification |
 | headroom | `cap - current`. How much a future revision can add before triggering review |
-| quality delta | What the growth bought. The tone change cut escalation rate by 8% |
+| quality delta | What the growth must buy, such as fewer escalations |
 
-**Walk one example.** Apply the tone experiment's measured 12% growth to the 300-token baseline:
+**Walk one example.** Assume the tone experiment grows the 300-token baseline by 12%:
 
 ```
   v1 baseline                        300 tokens

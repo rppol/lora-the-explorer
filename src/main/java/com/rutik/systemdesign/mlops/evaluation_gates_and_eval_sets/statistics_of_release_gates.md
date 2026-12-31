@@ -946,8 +946,8 @@ champion and the peeking untouched, and it cuts power on the slices that matter.
 
 | Item | Before | After |
 |---|---|---|
-| Judge calls per full run | 15,000 samples x 2 criteria | 3,000 items x 2 criteria x 3 arms |
-| Judge spend per full run | about $200 (assumed $3 / $15 per 1M, 1,500 in and 150 out per call) | about $2.70 (decision model) plus about $2.40 for the 2% of uncertain items |
+| Judge calls per full run | 15,000 samples x 2 criteria | 3,000 items x 5 samples x 2 criteria x 3 arms |
+| Judge spend per full run | about $200 (assumed $3 / $15 per 1M, 1,500 in and 150 out per call) | about $13.50 (decision model) plus about $12 for the 2% of uncertain calls |
 | Mean items scored per run | 3,000 | about 2,100 (sequential stops) |
 | Median wall clock | 38 minutes | 17 minutes |
 

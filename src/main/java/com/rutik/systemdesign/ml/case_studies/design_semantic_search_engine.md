@@ -78,10 +78,10 @@ The second insight, the one that causes most production incidents, is that **the
 
 **Infrastructure cost** (AWS on-demand, us-east-1, Linux, 730 hr/month):
 - Encoding service (query): 4 × c5.2xlarge at $0.34/hr = $993/month.
-- Cross-encoder re-ranker: 4 × c5.2xlarge at $0.34/hr = $993/month (CPU; GPU not needed for a 100-doc re-rank at this QPS).
+- Cross-encoder re-ranker: 2,000 queries/s × 100 pairs × 2.5ms = 500 busy cores, so at least 63 × c5.2xlarge at $0.34/hr = $15,637/month (CPU, full load, no headroom).
 - FAISS index servers: 2 × r5.large (16 GiB each, ample for the 5.1 GB index) at $0.126/hr = $184/month.
 - Elasticsearch cluster: 3 × m5.2xlarge at $0.384/hr = $841/month.
-- Total: ~$3,011/month.
+- Total: ~$17,655/month.
 
 ---
 
@@ -150,12 +150,12 @@ class DocumentIndex:
 
     def __init__(
         self,
-        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
-        dimension: int = 384,
+        model_name: str = "models/domain-sbert-matryoshka",  # your fine-tuned checkpoint
+        dimension: int = 128,
         nlist: int = 1024,   # number of Voronoi cells for IVF
         nprobe: int = 64,    # cells to search at query time
     ):
-        self.model = SentenceTransformer(model_name)
+        self.model = SentenceTransformer(model_name, truncate_dim=dimension)
         self.dimension = dimension
         self.nlist = nlist
         self.nprobe = nprobe
@@ -180,7 +180,7 @@ class DocumentIndex:
         for i in range(0, len(documents), batch_size):
             batch = documents[i : i + batch_size]
             texts = [d["text"][:2000] for d in batch]  # coarse char cap; the model
-            # itself truncates anything beyond 256 word pieces (all-MiniLM-L6-v2 default)
+            # itself truncates anything beyond its max_seq_length
             embeddings = self.model.encode(
                 texts, batch_size=64, normalize_embeddings=True, show_progress_bar=False
             ).astype(np.float32)
@@ -368,7 +368,7 @@ class IncrementalIndexUpdater:
     Queries search both indexes and merge results via RRF.
     """
 
-    def __init__(self, main_index: DocumentIndex, dimension: int = 384):
+    def __init__(self, main_index: DocumentIndex, dimension: int = 128):
         self.main_index = main_index
         self.delta_doc_ids: list[str] = []
         self.delta_embeddings: list[np.ndarray] = []
@@ -618,11 +618,11 @@ Click logs are the cheapest positive labels (§11 Q4), and they carry two traps 
 
 Only the index-size column is arithmetic (10M × dim × 4 bytes); the recall and latency columns are illustrative, not measured, and no published benchmark gives them for an arbitrary corpus. What is defensible is the *shape*: index size and retrieval time fall roughly linearly with dimension while recall decays slowly and sub-linearly, which is exactly why truncation is worth doing. Run a BEIR-style evaluation at each Matryoshka truncation on your own corpus before quoting a number.
 
-384-dim is the balanced default. This design picks the Matryoshka-trained 128-dim index (§1, §2) because the 5.1 GB index is what keeps the FAISS tier on two small instances; the 3pp recall@100 drop is acceptable when a cross-encoder re-ranks the candidates anyway. Use 384-dim when RAM is not the binding constraint. See [model_selection_and_algorithm_choice](../model_selection_and_algorithm_choice/model_selection_and_algorithm_choice.md).
+384-dim is the balanced default. This design picks the Matryoshka-trained 128-dim index (§1, §2) because the 5.1 GB index is what keeps the FAISS tier on two small instances; its dense-only recall@100 of 0.88 is below the 0.90 target of §1, so the BM25 half of the hybrid retriever must lift it above the target. Measure that on your golden set, because a cross-encoder cannot recover a document that retrieval missed. Use 384-dim when RAM is not the binding constraint. See [model_selection_and_algorithm_choice](../model_selection_and_algorithm_choice/model_selection_and_algorithm_choice.md).
 
 **Decision 2: IVF vs HNSW for FAISS**
 
-HNSW reaches higher recall@100 than IVF at comparable query time, but costs extra RAM for the graph links. FAISS's own sizing guideline puts HNSW at `(d * 4 + M * 2 * 4)` bytes per vector versus `d * 4` for IVF-Flat — so at d=128, M=32 that is 768 vs 512 bytes (7.7 GB vs 5.1 GB for 10M docs), a ~1.5× overhead, not the order-of-magnitude sometimes assumed. The overhead shrinks as d grows (at d=384 it is ~1.17×). The real reasons to prefer IVF at large corpora are build time and the ability to layer PQ compression on top; HNSW's advantage is real-time `add()` without a retrain. Tune nprobe deliberately: FAISS's `IndexIVF` default is `nprobe = 1`, which is far too low for production; use 64 here.
+HNSW reaches higher recall@100 than IVF at comparable query time, but costs extra RAM for the graph links. FAISS's own sizing guideline puts HNSW at `(d * 4 + M * 2 * 4)` bytes per vector versus `d * 4` for IVF-Flat — so at d=128, M=32 that is 768 vs 512 bytes (7.7 GB vs 5.1 GB for 10M docs), a ~1.5× overhead, not the order-of-magnitude sometimes assumed. The overhead shrinks as d grows (at d=384 it is ~1.17×). The real reasons to prefer IVF at large corpora are build time and the ability to layer PQ compression on top; HNSW's advantage is that `add()` needs no trained centroids. Tune nprobe deliberately: FAISS's `IndexIVF` default is `nprobe = 1`, which is far too low for production; use 64 here.
 
 **Decision 3: Hard negative mining vs random negatives**
 
@@ -695,7 +695,7 @@ Post-filtering keeps the ANN index simple and is fine when filters keep at least
 | Tool | Use case | Advantage | Limitation |
 |------|----------|-----------|------------|
 | `sentence-transformers` | SBERT fine-tuning, encoding | Large model hub; MultipleNegativesRankingLoss built-in | CPU-only inference is slow for batch encoding |
-| FAISS | Dense vector ANN index | Industry standard; GPU support; multiple index types | No real-time updates to IVF (requires rebuild) |
+| FAISS | Dense vector ANN index | Industry standard; GPU support; multiple index types | IVF centroids stay fixed after `add()` until a rebuild |
 | Elasticsearch (kNN) | Hybrid dense+sparse search | Managed; native BM25+kNN; shard-level HNSW | HNSW memory-intensive at > 50M docs |
 | Qdrant / Weaviate | Managed vector DB with hybrid search | Out-of-box filtering, metadata, CRUD updates | Less battle-tested at 100M+ scale |
 | Cohere Re-Rank API | Managed cross-encoder re-ranking | No infrastructure; state-of-art models | Per-query cost; vendor lock-in |
@@ -714,10 +714,10 @@ Post-filtering keeps the ANN index simple and is fine when filters keep at least
 - Monitor: FAISS retrieval P99 latency. If > 8ms, check nprobe setting and index fragmentation.
 - Monitor: cross-encoder queue depth. If queue > 50 concurrent requests, add cross-encoder instances.
 - Track: zero-result query rate. If > 5%, the index freshness or retrieval threshold may need adjustment.
-- Monitor: delta index size. If > 100k documents in delta (8 hours of accumulation without merge), trigger emergency IVF index rebuild.
+- Monitor: delta index size. If > 100k documents in delta (10 hours of accumulation without merge), trigger emergency IVF index rebuild.
 
 ### Incident Runbooks
-1. **FAISS index OOM:** Symptom: search service crash with out-of-memory. Diagnosis: IVF index grew beyond server RAM. Mitigation: restart service with HNSW → IVF downgrade and reduced nprobe (lower recall). Resolution: expand RAM or reduce embedding dimension via Matryoshka compression. See [model_calibration_and_thresholding.md](cross_cutting/model_calibration_and_thresholding.md).
+1. **FAISS index OOM:** Symptom: search service crash with out-of-memory. Diagnosis: IVF index grew beyond server RAM. Mitigation: restart the replica on a larger-memory instance (r5.xlarge). Resolution: compress the vectors with IVF-SQ8 (lower recall), or reduce embedding dimension via Matryoshka compression. See [model_calibration_and_thresholding.md](cross_cutting/model_calibration_and_thresholding.md).
 2. **Cross-encoder latency exceeds 200ms p99:** Symptom: total query latency alarm. Diagnosis: cross-encoder CPU saturation (concurrent queries exceed core capacity). Mitigation: temporarily reduce re-ranking depth from 100 to 30 candidates (accept 3pp NDCG@10 loss). Resolution: add cross-encoder instances or switch to batch processing with priority queue.
 3. **Index staleness (new documents not appearing):** Symptom: recently published documents not returned in searches. Diagnosis: delta index updater Flink job lagging behind new document writes. Mitigation: fall back to BM25-only for new documents (ES indexes documents immediately). Resolution: scale Flink job or increase batch size for embedding updates.
 4. **Model update degrades domain-specific queries:** Symptom: NDCG@10 on golden set drops on a specific query cluster. Diagnosis: fine-tuning overfitted to one subdomain. Resolution: roll back model version; retrain with stratified domain sampling.
@@ -815,7 +815,7 @@ Cross-encoder demand:
   Cost: 625 x $0.34/hr x 730            = ~$155,000/month
 
 FAISS retrieval:
-  10 shards x 2M docs (128-dim) = ~0.5 GB/shard; r5.large (16 GiB) is ample
+  10 shards x 1M docs (128-dim) = ~0.5 GB/shard; r5.large (16 GiB) is ample
   Cost: 10 x $0.126/hr x 730            = ~$920/month
 ```
 

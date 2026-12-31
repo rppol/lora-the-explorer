@@ -133,7 +133,7 @@
 "dkpok1rlrv-r2": {"start":"question","nest":"brackets-curly","cfg":"scene:tree","fixed":"ruler","dfa":"scene:states","conflict":"lock-key","nphard":"hourglass|1","arbitrary":"code","undecidable":"stop-circle|1","standard":"check-circle"},
 "e5h8xspyk7-r2": {"f4":"scene:callstack","f3":"scene:callstack","f2":"scene:callstack","f1":"scene:callstack","f0":"anchor|1","out":"flag-checkered"},
 "ehit371yar-r2": {"start":"function","check":"scene:cache","cached":"lightning","compute":"math-operations","store":"floppy-disk","ret":"flag-checkered"},
-"fxl6l5ehn3-r2": {"Stuck":"pause-circle","Q":"signpost","R1":"chat-circle-dots|1","R2":"tree-structure|1","R3":"timer|1","O1":"repeat","O2":"puzzle-piece","O3":"scene:window|1","O4":"scene:tree|1","O5":"scene:pqueue|1","O6":"timer|1","I1":"note","I2":"path","I3":"bug|1","B1":"play-circle","B2":"lightbulb|1"},
+"1tp2hgb655l-r2": {"Stuck":"pause-circle","Q":"signpost","R1":"chat-circle-dots|1","R2":"tree-structure|1","R3":"timer|1","O1":"repeat","O2":"puzzle-piece","O3":"scene:window|1","O4":"scene:tree|1","O5":"scene:pqueue|1","O6":"timer|1","I1":"note","I2":"path","I3":"bug|1","B1":"play-circle","B2":"lightbulb|1"},
 "2dexj6gjjsr-r2": {"A1":"eye","B1":"database","C1":"x-circle","A2":"hash|1","B2":"database","C2":"table","A3":"dice-five|1","B3":"database","C3":"graphics-card|1","A4":"hourglass","B4":"database","C4":"shield-check|1"},
 "g3bi91qj4y-r2": {"va":"map-pin","tlb":"scene:cache","pa":"memory","cr3":"scene:pointer","pgd":"table","pud":"table","pmd":"table","pte":"table"},
 "gbtpn2d087-r2": {"start":"question","fcfs":"queue","rr":"repeat","prio":"list-numbers","mlfq":"scene:layers","cfs":"scales|1","rt":"timer"},

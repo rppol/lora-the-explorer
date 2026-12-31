@@ -370,7 +370,7 @@ Gossip, Merkle-tree repair, hints and tombstones are derived in [Failure Detecti
 
 **etcd (CP)** — Uses Raft consensus. Backbone of Kubernetes control plane. All writes go through the Raft leader. Reads are linearizable by default (the leader confirms it is still leader with a ReadIndex quorum round before it answers). A client can ask for a serializable read instead, which one member answers from local state; it is cheaper and can be stale. Prefers consistency over availability.
 
-**Amazon DynamoDB (AP)** — Default: eventual consistency with low latency. Optional: strongly consistent reads (read from a quorum, slower and more expensive). Global Tables (multi-region) default to AP, with eventual consistency across regions. Since June 2025 a table can instead be created in multi-Region strong consistency mode, where an acknowledged write is readable from every replica; the mode is fixed at table creation and costs a cross-region round trip on each write.
+**Amazon DynamoDB (AP)** — Default: eventual consistency with low latency. Optional: strongly consistent reads (served by the leader replica, double the read cost). Global Tables (multi-region) default to AP, with eventual consistency across regions. Since June 2025 a table can instead be created in multi-Region strong consistency mode, where an acknowledged write is readable from every replica; the mode is fixed at table creation and costs a cross-region round trip on each write.
 
 **MongoDB (tunable, CP by default with majority)** — With `writeConcern: majority` and `readConcern: majority` in a causally consistent session, it provides causal consistency. Linearizable reads need `readConcern: "linearizable"` on the primary. Without it, stale secondary reads are possible. Replica sets use Raft-like election. Sharded clusters add complexity.
 
@@ -854,7 +854,7 @@ public TransferResult transfer(String from, String to, long amount) {
 | Write p99 (regional)| 2ms                | 10ms               | 10ms (ledger)           |
 | Cross-region write  | Saga (~200ms)      | 80ms US / 240ms EU | 80ms US / 240ms EU      |
 | Read scale          | Excellent          | Good (replicas)    | Excellent (feed via AP) |
-| Availability target | 99.999%            | 99.999% in-region  | 99.99% (weakest link)   |
+| Availability target | 99.999%            | 99.999% (nam3)     | 99.99% (weakest link)   |
 | Monthly cost        | $8k                | $48k               | $19k                    |
 | Operational complex.| Low                | Medium             | High (Kafka bridge)     |
 

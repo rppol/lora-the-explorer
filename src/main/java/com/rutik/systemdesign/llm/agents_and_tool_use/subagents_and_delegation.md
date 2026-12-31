@@ -159,11 +159,11 @@ Return Contract
 
 The ratio `w / r` is the compression factor of the return contract, and it is the entire value proposition. A subagent that spends `4,523` tokens and returns `400` compressed 11×; one that returns its raw transcript compressed nothing and you have just added latency for free.
 
-**Walk one example.** Six subagents, each returning a `400`-token structured result, priced at Sonnet input `$3.00/M`:
+**Walk one example.** Six subagents, each returning a `400`-token structured result, priced at Sonnet 5.5 input `$2.00/M`:
 
 ```
-  parent context, inline (20 tool calls)   100,000 tok   ->  $0.30 per parent call
-  parent context, 6 subagents x 400 tok      2,400 tok   ->  $0.0072 per parent call
+  parent context, inline (20 tool calls)   100,000 tok   ->  $0.20 per parent call
+  parent context, 6 subagents x 400 tok      2,400 tok   ->  $0.0048 per parent call
 
   ratio                                        41.7x smaller
 ```
@@ -341,7 +341,7 @@ The worker can make up to eight model calls. It checks the token total before ea
 ```
   worker call cap:      5 x 8 = 40 calls
   token estimate:       5 x 30,000 = 150,000 tokens
-  input-only estimate:  150,000 x $3 / 1,000,000 = $0.45
+  input-only estimate:  150,000 x $2 / 1,000,000 = $0.30
 ```
 
 Output tokens use their own rate. The parent adds one synthesis call with a 4,096-token output limit. A worker that sees its token threshold at the start of a turn returns a partial result.
@@ -354,7 +354,7 @@ Output tokens use their own rate. The parent adds one synthesis call with a 4,09
 
 **Anthropic Research multi-agent system** uses a Claude Opus lead agent that spins up 3-5 Sonnet subagents in parallel (more than 10 for complex research), with each subagent running 3+ tools in parallel of its own; Anthropic reports a 90.2% improvement over single-agent Claude Opus 4 on its internal research eval and research time cut by up to 90% on complex queries — the canonical production deployment of the [orchestrator-worker pattern](../multi_agent_systems/orchestrator_worker_pattern.md).
 
-**Cursor Composer** spawns parallel file-editing subagents when changes span >5 files. Each subagent gets only the files it's editing in context.
+**Grok Build (formerly Cursor) Composer** spawns parallel file-editing subagents when changes span >5 files. Each subagent gets only the files it's editing in context.
 
 **Production legal research tool** at a mid-size law firm: parent gets a legal question, dispatches subagents to (a) case law database, (b) statutes database, (c) legal commentary; each returns structured citations; parent synthesizes a memo with sourced quotes.
 
@@ -365,7 +365,7 @@ Output tokens use their own rate. The parent adds one synthesis call with a 4,09
 | Dimension | Inline (no subagent) | Sequential subagents | Parallel subagents |
 |---|---|---|---|
 | Wall-clock latency | Linear in tools | N × subagent time | max(subagent times) |
-| Context size at parent | Grows monotonically | Grows monotonically | Stays lean |
+| Context size at parent | Grows monotonically | Stays lean | Stays lean |
 | Cost per token | Lowest | Higher (sub prompts) | Higher (sub prompts) |
 | Reliability per task | Lower (context bloat) | Higher (focused) | Higher (focused) |
 | Debugging complexity | Easy (one trace) | Medium | Hard (parallel traces) |
@@ -496,7 +496,7 @@ Delegate when the subtask: (a) is independent (parent doesn't need to interleave
 
 **Q: What is the typical cost overhead of using subagents vs inline execution?**
 **Short:** Each subagent re-pays its system prompt on a cache miss, an overhead that pays back only past roughly ten inline tool calls.
-Each subagent re-pays for its system prompt and tool definitions on its first API call (or first cache-miss). Typical overhead: 1500-3000 tokens × subagent count × input price. For a parent dispatching 5 subagents on Sonnet: ~$0.045 in subagent prompt overhead. This is paid back by reduced parent context bloat — net savings appear at >10 inline tool calls per equivalent task.
+Each subagent re-pays for its system prompt and tool definitions on its first API call (or first cache-miss). Typical overhead: 1500-3000 tokens × subagent count × input price. For a parent dispatching 5 subagents on Sonnet 5.5: up to ~$0.03 in subagent prompt overhead. This is paid back by reduced parent context bloat — net savings appear at >10 inline tool calls per equivalent task.
 
 **Q: Should subagents share state or remain stateless?**
 **Short:** Keep subagents stateless by default, since shared mutable state creates race conditions that break parallel execution.
@@ -523,8 +523,8 @@ Technically yes — a subagent could call `run_subagent()` itself. In practice, 
 Pre-compute the expected cost: N subagents × estimated tokens per subagent × $/token. Enforce per-subagent token budget (return partial result when exceeded). Enforce total parent cost cap by tracking cumulative tokens across all subagents — abort dispatch if cap exceeded. Production systems typically set per-task cost limits ($0.50, $5, $50) configurable per user/feature.
 
 **Q: Should the subagent's system prompt be cached?**
-**Short:** Cache a shared subagent system prompt so identical map-reduce dispatches hit the cache after the very first call.
-Yes — if the same subagent definition is invoked many times in a short window (Anthropic's 5-min cache TTL), caching the system prompt saves 90% on subsequent calls. For map-reduce dispatches where 10 subagents share an identical system prompt, cache the first one's prompt and the rest get cache hits within microseconds.
+**Short:** Cache a shared subagent system prompt so identical map-reduce dispatches hit the cache once the first response starts.
+Yes — if the same subagent definition is invoked many times in a short window (Anthropic's 5-min cache TTL), caching the system prompt saves 90% on subsequent calls. For map-reduce dispatches where 10 subagents share an identical system prompt, send the first one, wait for its response to start, and then send the rest, which get cache hits. A cache entry is not readable before that, so subagents sent all at once each pay the cache write.
 
 **Q: What metrics should you track for a subagent system in production?**
 **Short:** Track per-subagent latency and success rate alongside per-task total cost, parallel count, and end-to-end latency.

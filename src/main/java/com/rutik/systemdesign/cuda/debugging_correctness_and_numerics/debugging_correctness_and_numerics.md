@@ -66,7 +66,7 @@ xychart-beta
     bar [20, 10, 10, 100]
 ```
 
-*racecheck's shared-memory hazard tracking costs an order of magnitude more than the other three tools — this is exactly why §6.7 scopes it to the smallest reproducing input instead of a full production-size run.*
+*racecheck's shared-memory hazard tracking has an upper bound 5x to 10x above the other three tools — this is exactly why §6.7 scopes it to the smallest reproducing input instead of a full production-size run.*
 
 **Read it like this.** A slowdown factor is not a rating — it is a multiplier you apply to
 your own run time to find out whether the tool is usable at all. `sanitized = baseline x
@@ -163,8 +163,8 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     START(["Kernel misbehaves"]) --> Q1{"Did a CUDA API call\nor launch report an error?"}
-    Q1 -->|"wrong output"| Q2{"Same failure\non every run?"}
-    Q1 -->|"error at the\nwrong line"| BLOCK["Blocking launches\npin the error\nto its launch"]
+    Q1 -->|"no, wrong output"| Q2{"Same failure\non every run?"}
+    Q1 -->|"yes, at the\nwrong line"| BLOCK["Blocking launches\npin the error\nto its launch"]
 
     Q2 -->|"yes"| Q3{"Hangs, or\nfinishes with bad data?"}
     Q2 -->|"no"| RACE["compute-sanitizer\n--tool racecheck"]
@@ -914,11 +914,11 @@ such as the bounds guard in a kernel that receives sizes from a caller, needs a 
 
 **Q: Why does `compute-sanitizer --tool racecheck` run so much slower than an unsanitized
 kernel, and what is the practical workaround?**
-**Short:** racecheck instruments every shared-memory access's ordering relative to every other thread in the block, roughly an order of magnitude slower than memcheck.
+**Short:** racecheck instruments every shared-memory access's ordering relative to every other thread in the block, several times slower than memcheck.
 Because it must track every shared-memory access's ordering relative to every other thread
 in the block, which is far more work to instrument than `memcheck`'s per-access bounds
-check. NVIDIA publishes no official overhead figure, but an order of magnitude worse than
-`memcheck` is a reasonable planning assumption. The workaround is always the same: shrink
+check. NVIDIA publishes no official overhead figure, but 5x worse than `memcheck` is a
+reasonable planning assumption. The workaround is always the same: shrink
 the grid and data size to the smallest input that still reproduces the nondeterministic
 symptom, and sanitize that — optionally narrowed further with `--launch-skip` /
 `--launch-count` / `--kernel-name`.
@@ -1023,10 +1023,11 @@ the error bound tells you how far apart they are allowed to drift.
     1.53e-05 + 4.77e-07 = 1.58e-05
 ```
 
-Compare that to the tolerance the CuPy check in 14.4 actually uses — `rtol=1e-5` — and to
-the "~1e-5 to 1e-7 relative tolerance" quoted in Section 9. Those are not arbitrary round
-numbers: `1e-5` is the sequential bound `256u` and `1e-7` is the neighbourhood of the tree
-bound `8u`. The tolerance range in this module is the two ends of this one calculation.
+Compare that to the tolerance the CuPy check in 14.4 uses, `rtol=1e-5`, and to the
+"~1e-5 to 1e-7 relative tolerance" quoted in Section 9. The value `1e-5` sits between the
+tree bound `8u` (4.77e-07) and the sequential bound `256u` (1.53e-05). It is below the
+strict worst case of 1.58e-05, and passes because rounding errors mostly cancel and NumPy
+sums a contiguous axis pairwise, not left to right.
 
 ### 14.2 BROKEN — Missing `__syncthreads()` Between Reduction Steps
 

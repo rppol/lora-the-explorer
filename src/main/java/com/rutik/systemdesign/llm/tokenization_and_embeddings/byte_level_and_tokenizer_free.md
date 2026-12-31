@@ -27,7 +27,7 @@ corpus and then locked to a model that may see very different data for the rest 
   they have no representation for; byte-level BPE (GPT-2 onward) patches this with a 256-value
   byte fallback, but the deeper problem below remains.
 - **Multilingual inequity** — a BPE merge table trained on an English-heavy corpus gives English
-  ~1.3 tokens/word while Thai or Arabic can run 3-5x higher (README.md Section 7) — the vocabulary
+  ~1.3 tokens/word while Thai or Arabic can run 3-5x higher (tokenization_and_embeddings.md Section 7) — the vocabulary
   itself encodes which languages the tokenizer's training data favored.
 - **Glitch tokens** — a vocabulary entry that appeared often enough in the *tokenizer's* training
   corpus to earn a merge, but rarely or never in the *model's* training corpus, ships with an
@@ -37,7 +37,7 @@ corpus and then locked to a model that may see very different data for the rest 
   less-trained token sequence (Section 6, Section 10).
 - **The tokenizer as a separate frozen artifact** — a BPE vocabulary is trained once, often by a
   different team on a different snapshot of data than the model itself, then locked for the
-  model's entire life; expanding or fixing it later means retraining embeddings (README.md
+  model's entire life; expanding or fixing it later means retraining embeddings (tokenization_and_embeddings.md
   Section 12), not just editing a config file.
 
 The byte-level family removes the artifact category entirely — there is no vocabulary to train,
@@ -63,7 +63,7 @@ by patching bytes dynamically based on how predictable they are.
 be re-learned, re-versioned, or re-audited — unlike a 32K-200K subword vocabulary, which is a
 snapshot of whatever corpus happened to train it. The cost of that universality is granularity:
 where a BPE tokenizer might spend one token on the whole word "tokenization," a byte-level model
-starts by seeing 13 individual bytes. The architectures in this file exist to buy back that
+starts by seeing 12 individual bytes. The architectures in this file exist to buy back that
 granularity — not by learning a vocabulary again, but by dynamically grouping bytes into "patches"
 based on how much computation that stretch of text actually needs.
 
@@ -291,7 +291,7 @@ def broken_naive_byte_transformer_cost(num_bytes: int, d_model: int = 4096) -> f
 
 
 bpe_token_count = 2048                       # a typical 2048-BPE-token document
-naive_byte_count = bpe_token_count * 4       # ~4 bytes/BPE-token for English (README.md Sec 6)
+naive_byte_count = bpe_token_count * 4       # ~4 bytes/BPE-token for English (tokenization_and_embeddings.md Sec 6)
 
 bpe_cost = attention_flops(bpe_token_count)
 naive_cost = broken_naive_byte_transformer_cost(naive_byte_count)
@@ -317,7 +317,7 @@ byte-level model inherits both, and the second one is what turns an annoyance in
 | `seq_len ** 2` | Every position attending to every other; the term that punishes long sequences |
 | `d_model` | Width of each position's vector, `4096` here. Scales cost linearly, not quadratically |
 | `2 *` | Two matmuls per attention layer: `QK^T`, then `softmax(...) @ V` |
-| `bpe_token_count * 4` | ~4 bytes per BPE token for English — the fertility figure from README.md Sec 6 |
+| `bpe_token_count * 4` | ~4 bytes per BPE token for English — the fertility figure from tokenization_and_embeddings.md Sec 6 |
 
 **Walk one example.** One 2048-BPE-token document, encoded two ways:
 
@@ -635,8 +635,8 @@ size it turns bytes into the cheaper option.
 
 ## 7. Real-World Examples
 
-- **GPT-2 / GPT-3 / GPT-4 (OpenAI)** — byte-level BPE with a 50,257-entry vocabulary (256 base
-  bytes + 50,000 merges + 1 special token); guarantees zero OOV, but the frozen merge table still
+- **GPT-2 / GPT-3 / GPT-4 (OpenAI)** — byte-level BPE; GPT-2 and GPT-3 use a 50,257-entry vocabulary (256 base
+  bytes + 50,000 merges + 1 special token), GPT-4 uses `cl100k_base` (about 100K). It guarantees zero OOV, but the frozen merge table still
   produced **glitch tokens**: `SolidGoldMagikarp` entered GPT-2/GPT-3's vocabulary because it
   appeared often in the *tokenizer's* training corpus (scraped Reddit data) but almost never in
   the *model's* own training corpus, leaving its embedding near its random initialization and
@@ -682,7 +682,7 @@ size it turns bytes into the cheaper option.
 | Vocabulary | Fixed 256 (or ~259-384) values, never trained | 32K-200K entries, trained on a specific corpus |
 | Out-of-vocabulary | Impossible by construction | Solved for byte-level BPE variants; a real risk for schemes without byte fallback |
 | Glitch-token risk | None — no learned vocabulary entry can go undertrained | Real and documented (`SolidGoldMagikarp`, Section 7) |
-| Multilingual fairness | Every language costs the same 256-symbol alphabet | Fertility varies sharply by script (README.md Sec. 7: Thai ~3.8 tok/word vs. English ~1.3) |
+| Multilingual fairness | Every language costs the same 256-symbol alphabet | Fertility varies sharply by script (tokenization_and_embeddings.md Sec. 7: Thai ~3.8 tok/word vs. English ~1.3) |
 | Robustness to typos/noise | High — a perturbed byte stays a perturbed byte | Fragile — one inserted character can produce a completely different token sequence |
 | Raw sequence length | ~4x longer than BPE tokens for English, before patching | Shorter by design — the entire point of subword merging |
 | Compute without patching | Prohibitive — ~16x the attention FLOPs (Section 6.2) | The baseline this column is compared against |
@@ -721,7 +721,7 @@ size it turns bytes into the cheaper option.
 - Input is characteristically noisy — OCR output, transliterated text, mobile-keyboard typos,
   user-generated support tickets, or adversarial/obfuscated text (Section 14's case study).
 - You want to structurally eliminate an entire incident category (glitch tokens,
-  tokenizer/embedding-mismatch bugs, per-language fertility monitoring — README.md Section 14)
+  tokenizer/embedding-mismatch bugs, per-language fertility monitoring — tokenization_and_embeddings.md Section 14)
   rather than keep monitoring and firefighting it.
 - Character-level tasks are a first-class requirement — spelling, code-identifier manipulation,
   counting or reversing characters, transliteration.
@@ -785,7 +785,7 @@ Llama 3" without the FLOP-matched qualifier overstates what was actually measure
 BLT's entropy model is small (100M params) relative to an 8B main model, but it is still a real
 forward pass sitting in the critical inference path, with its own latency, its own failure modes,
 and its own monitoring surface — the same way the parent module's tokenizer needs an OOV/fertility
-monitor (README.md Section 14), a patch-based byte model needs a "patch health" monitor (patch-size
+monitor (tokenization_and_embeddings.md Section 14), a patch-based byte model needs a "patch health" monitor (patch-size
 distribution, entropy-model latency, degenerate all-one-byte-per-patch behavior under drift).
 
 **10.6 Confusing Byte-Level BPE With Genuinely Tokenizer-Free Models**
@@ -1103,7 +1103,7 @@ Whether your real failures are about the vocabulary — typos, rare scripts, gli
 about something else; byte-level architectures fix the first category, not the second. Start from
 the incident data, not the architecture — if hallucination, refusal, or quality complaints cluster
 specifically around noisy input, underrepresented scripts, or OOV/fallback-heavy traffic
-(the parent module's fertility and OOV monitors, README.md Section 14, are the right instrument
+(the parent module's fertility and OOV monitors, tokenization_and_embeddings.md Section 14, are the right instrument
 here), a byte-level or hybrid-routed approach (Section 14's case study) has a clear target to fix.
 If the failures instead cluster around reasoning depth, factual accuracy, or long-context recall,
 changing the input representation will not move those metrics, and the added engineering cost (an
@@ -1124,7 +1124,7 @@ committing a whole model family to it.
    manipulation eval before committing (Q14).
 3. **Treat the entropy (or hashing) sub-model as a real production dependency**: monitor its
    latency and its patch-size distribution the same way the parent module's OOV monitor watches
-   fertility (README.md Section 14, Pitfall 10.5).
+   fertility (tokenization_and_embeddings.md Section 14, Pitfall 10.5).
 4. **Prefer entropy-based (BLT) over space-boundary (SpaceByte) patching** for any multilingual or
    non-whitespace-segmented-script (CJK, Thai) target — the space heuristic is documented to
    degrade there (Pitfall 10.3).

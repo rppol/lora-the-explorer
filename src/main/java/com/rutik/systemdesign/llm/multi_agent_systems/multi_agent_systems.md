@@ -108,10 +108,10 @@ The framing matters because the second multiplier is invisible in an architectur
     summary                                   500 tokens
     workers                                     5
     5 x 500                     =           2,500 tokens
-    + summarizer call                       ~2,500 tokens
-    input tokens per round                   5,000 tokens
+    + summarizer call reads the history     ~8,000 tokens
+    input tokens per round                  10,500 tokens
 
-    40,000 -> 5,000  =  8x reduction, and the workers still see the same facts
+    40,000 -> 10,500  =  3.8x reduction, and the workers still see the same facts
 ```
 
 **Where the 15x comes from.** Anthropic's published research system ran at ~15x the token spend of a single chat. Decompose that against the formula and it is unremarkable:
@@ -569,7 +569,7 @@ A: The orchestrator pattern has a central coordinator (orchestrator) that manage
 
 **Q: Why do multi-agent systems often cost 5-15x more than a single agent, and how do you keep the cost bounded?**
 **Short:** Multi-agent systems multiply LLM calls and duplicate context across workers, so summarize inter-agent messages to bound cost.
-A: Each agent is a separate LLM call (often several), and orchestration adds coordinating calls on top — a 4-worker pipeline with a planner and a reviewer easily makes 8-12 LLM calls where a single agent made one. The dominant hidden cost is context duplication: naively passing the full conversation history to every worker makes token cost grow as O(agents × history), so 5 workers each receiving 8,000 tokens of accumulated context is 40,000 input tokens per round (see the "full history to every worker" war story below, which cuts this 8x by summarizing first). Controls: summarize inter-agent messages instead of forwarding raw history, route cheap subtasks (routing, extraction) to a small model and reserve the frontier model for synthesis, cap the number of debate/critique rounds, and cache shared context. Always estimate expected calls-per-task before building — if the task does not clearly need parallelism or specialization, a single well-prompted agent is cheaper and far easier to debug.
+A: Each agent is a separate LLM call (often several), and orchestration adds coordinating calls on top — a 4-worker pipeline with a planner and a reviewer easily makes 8-12 LLM calls where a single agent made one. The dominant hidden cost is context duplication: naively passing the full conversation history to every worker makes token cost grow as O(agents × history), so 5 workers each receiving 8,000 tokens of accumulated context is 40,000 input tokens per round (see the "full history to every worker" war story below, which cuts this about 3.8x by summarizing first). Controls: summarize inter-agent messages instead of forwarding raw history, route cheap subtasks (routing, extraction) to a small model and reserve the frontier model for synthesis, cap the number of debate/critique rounds, and cache shared context. Always estimate expected calls-per-task before building — if the task does not clearly need parallelism or specialization, a single well-prompted agent is cheaper and far easier to debug.
 
 **Q: When is a single agent the better choice over a multi-agent system?**
 **Short:** Prefer a single agent until you hit real context overflow, parallelism needs, or measured quality gains from critique.
@@ -775,7 +775,7 @@ async def dispatch_smart(history: list[Message], task: str,
         ])
         for spec in worker_specs
     ])
-# Token cost: 40,000 → 5,000 tokens per round (8× reduction)
+# Token cost: 40,000 → 10,500 tokens per round (summarizer included, 3.8× reduction)
 ```
 
 **How do you prevent agent debate systems from converging to the wrong answer via social pressure?** In multi-agent debate (Model A proposes, Model B critiques, they iterate), a high-confidence but incorrect argument from one agent can cause the other to capitulate — "sycophantic collapse." Mitigations: (1) blind debate — agents cannot see each other's confidence scores, only content; (2) majority voting — use N≥5 agents, take the majority answer rather than the final agreed answer; (3) adversarial role enforcement — explicitly assign one agent the role of devil's advocate with instructions to never agree until shown a proof. The size of the majority-vote gain is not a constant to memorize: it falls straight out of the binomial arithmetic in Section 4.2 (five agents at 70% per-agent accuracy give an 83.7% majority, a 13.7-point gain) and collapses toward zero as the agents' errors become correlated.

@@ -17,7 +17,7 @@ The contrast:
 
 > **One-line analogy**: Service Locator is like a warehouse where workers walk in and grab whatever tools they need without anyone tracking what each worker requires — you can't tell what anyone needs until they're mid-task.
 
-**Mental model**: Instead of a class declaring its dependencies up front (via constructor injection), it sneaks off to a global registry and pulls them at runtime. The class looks simple from the outside — a two-field constructor — but internally it has hidden wires running to a global container. When you want to test it, you have to pre-populate the locator; when you want to understand it, you have to trace every `locator.get()` call inside.
+**Mental model**: Instead of a class declaring its dependencies up front (via constructor injection), it sneaks off to a global registry and pulls them at runtime. The class looks simple from the outside — an empty constructor — but internally it has hidden wires running to a global container. When you want to test it, you have to pre-populate the locator; when you want to understand it, you have to trace every `locator.get()` call inside.
 
 **Why it matters**: Hidden dependencies are the root of test friction and debugging pain. If a class doesn't declare what it needs, you can't reason about it in isolation, mock it cleanly, or refactor it safely.
 
@@ -283,16 +283,19 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final EmailService emailService;
     private final PaymentGateway paymentGateway;
+    private final AuditLogger auditLogger;
 
     // Spring injects these at startup — no ServiceLocator needed
     // @Autowired is optional on a single constructor (Spring 4.3+)
     @Autowired
     public OrderService(OrderRepository orderRepository,
                         EmailService emailService,
-                        PaymentGateway paymentGateway) {
+                        PaymentGateway paymentGateway,
+                        AuditLogger auditLogger) {
         this.orderRepository = orderRepository;
         this.emailService = emailService;
         this.paymentGateway = paymentGateway;
+        this.auditLogger = auditLogger;
     }
 }
 ```

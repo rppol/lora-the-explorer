@@ -495,7 +495,7 @@ The two are not competing methods — they're sequential. The fast estimate deci
 
 **A third axis worth naming explicitly: who the number is for.** A number produced for an interviewer needs to be defensible and self-consistent in real time — it does not need to survive an audit. A number produced for a vendor negotiation or an SRE capacity-headroom review needs to survive exactly that kind of scrutiny, because real money and real on-call pages are downstream of it. Conflating the two — treating an interview-grade estimate as if it were production-grade, or spending production-grade rigor inside a 45-minute interview — is a category error in both directions, and recognizing which mode you're in at the start of the exercise is itself part of the skill.
 
-**A worked example of where the line actually falls.** Take §6.1's 15,000 peak QPS. If the true figure turns out to be 12,000 or 18,000 (a 20-25% swing), the design conclusion — "this needs more than one application server, and probably a load balancer in front of a small fleet" — doesn't change at all; the fast estimate was precise enough, full stop. Now take the same 20-25% swing applied to a $290,000/month storage bill (§14, Pass 1): that's a $60-70K/month difference, which is real money in a budget conversation and absolutely worth the slower, precise pass — pulling actual current per-GB pricing for every storage tier in play, modeling the exact lifecycle-transition schedule, and checking it against a committed-use discount — before anyone signs off on it. Same underlying skill, two very different precision bars, and the bar is set by what's downstream of the number, not by how the number was produced.
+**A worked example of where the line actually falls.** Take §6.1's 15,000 peak QPS. If the true figure turns out to be 12,000 or 18,000 (a 20-25% swing), the design conclusion — "this needs more than one application server, and probably a load balancer in front of a small fleet" — doesn't change at all; the fast estimate was precise enough, full stop. Now take the same 20-25% swing applied to a $97,000/month storage bill (§14, Pass 1): that's a $19-24K/month difference, which is real money in a budget conversation and absolutely worth the slower, precise pass — pulling actual current per-GB pricing for every storage tier in play, modeling the exact lifecycle-transition schedule, and checking it against a committed-use discount — before anyone signs off on it. Same underlying skill, two very different precision bars, and the bar is set by what's downstream of the number, not by how the number was produced.
 
 ---
 
@@ -807,7 +807,7 @@ Egress:     ~40 TB/day, ~1.2 PB/month
 
 **Wrap-up at this scale:** a single-region deployment, one primary metadata database with read replicas (photo *metadata* — owner, timestamp, privacy flag — is small; the photo *bytes* live in object storage, never in the relational database), a CDN in front of object storage, and an async thumbnail-generation queue. Nothing here demands sharding yet — the metadata database's QPS (a few thousand/sec peak) is within a well-tuned single primary's range, per the read-heavy caching pattern doing most of the work.
 
-**Rough monthly storage cost at this scale**, using §5.3's verified pricing: 12.6 PB on S3 Standard ($0.023/GB-month) would be ~$290,000/month if every byte stayed hot — the reason lifecycle tiering matters isn't academic. Moving photos older than, say, 90 days to S3 Glacier Flexible Retrieval ($0.0036/GB-month) once view rates drop off (most social-photo views cluster heavily in the first days after upload) can plausibly cut that blended rate by more than half, which is a concrete, quantified reason to design the lifecycle policy now rather than as a later cost-optimization project.
+**Rough monthly storage cost at this scale**, using §5.3's verified pricing: 4.2 PB on S3 Standard ($0.023/GB-month) would be ~$97,000/month if every byte stayed hot (S3 bills the logical bytes and keeps the redundant copies itself) — the reason lifecycle tiering matters isn't academic. Moving photos older than, say, 90 days to S3 Glacier Flexible Retrieval ($0.0036/GB-month) once view rates drop off (most social-photo views cluster heavily in the first days after upload) can plausibly cut that blended rate by more than half, which is a concrete, quantified reason to design the lifecycle policy now rather than as a later cost-optimization project.
 
 ### Pass 2 — 100 Million DAU (10x)
 
@@ -827,7 +827,7 @@ Egress:     ~12 PB/month                    (10x, linear)
 | | Pass 1 (10M DAU) | Pass 2 (100M DAU) | Ratio |
 |---|---|---|---|
 | Storage (with replication) | ~12.6 PB/year | ~126 PB/year | 10x, linear |
-| Storage cost/month (all-hot, no tiering) | ~$290,000 | ~$2,900,000 | 10x, linear |
+| Storage cost/month (all-hot, no tiering) | ~$97,000 | ~$970,000 | 10x, linear |
 | Peak read QPS | 6,000 | 60,000 | 10x, linear |
 | Metadata DB architecture | Single primary + replicas | Sharded (by user ID) | **Not linear — a step change** |
 | Deployment topology | Single region | Multi-region | **Not linear — a step change** |

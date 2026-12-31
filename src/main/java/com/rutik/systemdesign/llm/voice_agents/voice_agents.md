@@ -260,19 +260,25 @@ async def voice_agent_session():
         
         async def send_audio():
             while True:
-                data = stream.read(1024, exception_on_overflow=False)
+                data = await asyncio.to_thread(stream.read, 1024, exception_on_overflow=False)
                 b64 = base64.b64encode(data).decode("utf-8")
                 await ws.send(json.dumps({"type": "input_audio_buffer.append", "audio": b64}))
-                await asyncio.sleep(0)  # yield
         
         async def receive_events():
             playback_stream = audio.open(format=paInt16, channels=1, rate=24000, output=True)
+            queue: asyncio.Queue[bytes] = asyncio.Queue()
+
+            async def play():  # write() blocks, so it runs off the event loop
+                while True:
+                    await asyncio.to_thread(playback_stream.write, await queue.get())
+
+            player = asyncio.create_task(play())  # keep a reference
             async for msg in ws:
                 event = json.loads(msg)
                 
                 if event["type"] == "response.output_audio.delta":
                     audio_chunk = base64.b64decode(event["delta"])
-                    playback_stream.write(audio_chunk)
+                    queue.put_nowait(audio_chunk)
                 
                 elif event["type"] == "response.function_call_arguments.done":
                     # Execute tool
@@ -290,8 +296,8 @@ async def voice_agent_session():
                 
                 elif event["type"] == "input_audio_buffer.speech_started":
                     # User barged in — model auto-stops via server VAD
-                    playback_stream.stop_stream()
-                    playback_stream = audio.open(format=paInt16, channels=1, rate=24000, output=True)
+                    while not queue.empty():  # drop audio not yet played
+                        queue.get_nowait()
                 
                 elif event["type"] == "error":
                     print(f"Error: {event}")
@@ -856,20 +862,18 @@ async def fixed_collect_card_dtmf(twilio_client: Any, call_sid: str) -> dict[str
     """
     Collect sensitive card number via DTMF (touch-tone).
     1. LLM generates: "For security, please enter your card number on your keypad."
-    2. Twilio <Gather> DTMF — collects digits, sends to secure tokenization endpoint.
+    2. Twilio <Pay> collects the DTMF digits and sends them to the payment processor.
     3. Returns only a payment token — actual digits never touch our systems.
     """
-    # Instruct Twilio to gather DTMF digits
+    # <Gather> would post the raw digits to our server, so use <Pay>
     twiml = """
     <Response>
-      <Say>For your security, please enter your 16-digit card number on your keypad,
-           followed by the pound key.</Say>
-      <Gather input="dtmf" numDigits="16" action="/dtmf-callback" finishOnKey="#">
-      </Gather>
+      <Say>For your security, please enter your card details on your keypad.</Say>
+      <Pay paymentConnector="Default" action="/pay-callback"/>
     </Response>
     """
-    # In callback handler (/dtmf-callback), digits go directly to payment processor
-    # Our system receives: {"token": "tok_visa_xxxx", "last4": "9012"}
+    # <Pay> prompts for the card itself. Its Pay Connector talks to the processor.
+    # The /pay-callback handler receives PaymentToken, not the card number.
     # LLM receives: "User has entered payment information securely."
     return {"status": "dtmf_initiated", "twiml": twiml}
 
@@ -1031,7 +1035,7 @@ VAD gates the STT stream so audio is only sent to the transcription service when
 Barge-in is the ability for a user to interrupt the agent mid-response by speaking, just as in a human conversation. Without it, users must wait for the agent to finish its entire response before they can correct a misunderstanding — creating a frustrating IVR-like experience. Implementation: VAD monitors the incoming audio stream while TTS is playing; when speech probability exceeds threshold, the active TTS task is cancelled within 100ms, the audio playback buffer is flushed, and the STT pipeline activates. The LLM context is updated with a "[agent response interrupted]" marker so the model knows its previous response was not delivered.
 
 **Q: How do you handle sensitive data (credit card numbers, SSNs) in a voice agent?**
-Sensitive data must never enter the LLM context, STT transcript, or application logs. For PCI DSS compliance, use DTMF (touch-tone) collection: the LLM instructs the user to "enter your card number on your keypad," Twilio's Gather TwiML verb collects the digits server-side, sends them directly to a tokenization endpoint, and returns only a payment token to your application. The raw digits never appear in audio, transcripts, or logs. For PII in transcripts, apply regex and NER-based redaction before logging or storing.
+Sensitive data must never enter the LLM context, STT transcript, or application logs. For PCI DSS compliance, use DTMF (touch-tone) collection: the LLM instructs the user to "enter your card number on your keypad," Twilio's `<Pay>` TwiML verb collects the digits, sends them to the payment processor through a Pay Connector, and returns only a payment token to your application. `<Gather>` is not enough, because it posts the digits to your server. The raw digits never appear in audio, transcripts, or logs. For PII in transcripts, apply regex and NER-based redaction before logging or storing.
 
 **Q: What drives the choice between a pipeline architecture (STT+LLM+TTS) and an end-to-end audio model like `gpt-realtime-2.1`?**
 End-to-end models achieve 200-500ms latency vs 800-1500ms for pipelines, and handle prosody, emotion, and laughter natively. Pipelines offer: model swap flexibility (best STT + best LLM + custom TTS voice), cost control (can use cheaper models for parts of the pipeline), multilingual support, and voice cloning (ElevenLabs custom voice). Choose end-to-end when latency is the primary concern and you are on a single-vendor stack; choose pipeline when you need custom voice brand, multilingual support, or the cheapest cost-per-call.

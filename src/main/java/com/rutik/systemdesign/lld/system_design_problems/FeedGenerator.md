@@ -61,6 +61,7 @@ classDiagram
         -ranking FdRankingStrategy
         -filters List~FdFeedFilter~
         -celebrityThreshold int
+        -pulledAuthors Set
         +publish(author, likes, comments, text) FdPost
         +candidates(viewer) List~FdPost~
         +rankAndFilter(viewer) List~FdPost~
@@ -213,7 +214,7 @@ flowchart LR
     Celeb -- yes --> Skip(["no fan-out,<br/>readers pull"])
 
     Read(["read feed"]) --> Inbox["inbox ids"]
-    Read --> Pull["recent posts of<br/>followed celebrities"]
+    Read --> Pull["recent posts of followed<br/>authors not pushed"]
     Inbox --> Merge["merge, dedupe,<br/>hydrate, re-check"]
     Pull --> Merge
     Merge --> Rank["rank with<br/>strategy"]
@@ -226,7 +227,7 @@ flowchart LR
     class Skip,Page base
 ```
 
-*The write path decides once, at publish time, whether an author is pushed or pulled. The read path then merges both sources, so a follower never needs to know which kind of author they follow.*
+*The write path decides at publish time whether a post is pushed or pulled. The read path then merges both sources, so a follower never needs to know which kind of author they follow.*
 
 ### Why offset pagination breaks on a live feed
 
@@ -287,12 +288,14 @@ sequenceDiagram
 
 The full listing is in [`FeedGenerator.java`](FeedGenerator.java). These are the parts that carry the decisions above.
 
-**Write path: push unless the author is a celebrity:**
+**Write path: push unless the author is a celebrity, and remember who was not pushed:**
 
 ```java
 FdPost publish(String author, int likes, int comments, String text) {
     FdPost post = posts.create(author, clock.now(), likes, comments, text);
-    if (!isCelebrity(author)) {
+    if (isCelebrity(author)) {
+        pulledAuthors.add(author);       // sticky: these posts are in no inbox
+    } else {
         for (String follower : graph.followersOf(author)) {
             inboxes.computeIfAbsent(follower, k -> new FdInbox(inboxCapacity)).push(post.id());
         }
@@ -313,7 +316,7 @@ List<FdPost> candidates(String viewer) {
         }
     }
     for (String author : graph.followingOf(viewer)) {
-        if (isCelebrity(author)) {
+        if (pulledAuthors.contains(author)) {
             for (FdPost p : posts.recentByAuthor(author, CELEBRITY_PULL_LIMIT)) byId.put(p.id(), p);
         }
     }
@@ -493,7 +496,7 @@ Fan-out on write copies a post id into every follower's inbox, so a read is one 
 **Q: How do you choose the celebrity threshold?**
 **Short:** Where the cost of pushing to all followers exceeds the cost of every follower pulling that author at read time.
 
-Pushing costs F writes per post, once. Pulling costs one timeline read (usually cached) per follower read. Authors with very many followers and frequent posts are the ones where push cost dominates; authors whose followers read rarely also favour pull. The threshold is a tuning value set from measured costs, not a constant from a paper, and it is checked at publish time, so an author who crosses it simply stops being pushed for new posts.
+Pushing costs F writes per post, once. Pulling costs one timeline read (usually cached) per follower read. Authors with very many followers and frequent posts are the ones where push cost dominates; authors whose followers read rarely also favour pull. The threshold is a tuning value set from measured costs, not a constant from a paper, and this design checks it at publish time only. An author who goes above it stops being pushed for new posts. The read path pulls every author who ever had a post skip the inboxes, so an author who falls back below the threshold does not lose those posts.
 
 **Q: A user unfollows someone, but their old posts are still in the user's inbox. What do you do?**
 **Short:** Leave the ids there and re-check the follow graph on read; removing them would be another fan-out.

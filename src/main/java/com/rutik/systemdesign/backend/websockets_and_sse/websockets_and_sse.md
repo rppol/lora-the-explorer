@@ -336,12 +336,12 @@ public class NotificationController {
 
         emitters.put(userId, emitter);
 
-        emitter.onCompletion(() -> emitters.remove(userId));
+        emitter.onCompletion(() -> emitters.remove(userId, emitter));
         emitter.onTimeout(() -> {
-            emitters.remove(userId);
+            emitters.remove(userId, emitter);
             emitter.complete();
         });
-        emitter.onError(e -> emitters.remove(userId));
+        emitter.onError(e -> emitters.remove(userId, emitter));
 
         // Send initial event
         try {
@@ -367,7 +367,7 @@ public class NotificationController {
                     .name("notification")
                     .data(objectMapper.writeValueAsString(notification)));
             } catch (IOException e) {
-                emitters.remove(userId);
+                emitters.remove(userId, emitter);
             }
         }
     }
@@ -734,22 +734,26 @@ flowchart LR
     lb(["Load Balancer<br/>(sticky)"]) --> s1["WebSocket Server 1<br/>10k connections"]
     lb --> s2["WebSocket Server 2<br/>10k connections"]
     lb --> s3["WebSocket Server 3<br/>10k connections"]
+    lb --> s4["WebSocket Server 4<br/>10k connections"]
+    lb --> s5["WebSocket Server 5<br/>10k connections"]
 
     feed(["Price Feed Service"]) -->|"PUBLISH AAPL:151.23:151.24"| redis@{ icon: "logos:redis", form: "square", label: "Redis", pos: "b", h: 44 }
     redis -.->|"broadcast"| s1
     redis -.->|"broadcast"| s2
     redis -.->|"broadcast"| s3
+    redis -.->|"broadcast"| s4
+    redis -.->|"broadcast"| s5
 
     class lb,feed io
-    class s1,s2,s3 train
+    class s1,s2,s3,s4,s5 train
 ```
 
-Sticky routing only decides which of the 3 servers a trader's connection lands on; delivery itself goes through Redis, so any server can publish a price tick and every server — and therefore every subscribed trader — receives it.
+Sticky routing only decides which of the 5 servers a trader's connection lands on; delivery itself goes through Redis, so any server can publish a price tick and every server — and therefore every subscribed trader — receives it.
 
 **Zero-downtime deployment**:
 1. Start new server with the same load balancer entry.
 2. Load balancer routes new connections to new server (connection-level sticky).
-3. Drain old server: stop accepting new connections, wait for existing connections to timeout or disconnect naturally.
+3. Drain old server: stop accepting new connections, then close existing ones a few at a time (close code 1001) so clients reconnect to the new server.
 4. Shut down old server after 30 minutes of draining.
 
 **Results**: Zero-downtime deployments, horizontal scaling to 200k concurrent connections across 20 servers, 99.99% message delivery rate. Redis Pub/Sub added ~1ms latency per message (acceptable for this use case).

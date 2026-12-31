@@ -25,7 +25,7 @@
 - **Upload processing**: schema inference + auto-EDA complete within 30 seconds for 500MB CSV
 - **Query latency**: first result within 8 seconds for typical analytical query
 - **Sandbox security**: per-user isolation, no cross-tenant data leakage, no network egress
-- **Scale**: 50K concurrent users; 200K analysis queries/hour at peak
+- **Scale**: 50K concurrent users; 600K analysis queries/hour at peak
 - **Data retention**: user datasets stored up to 30 days; reports stored indefinitely
 - **Compliance**: SOC 2, GDPR (data deletion on request), optional HIPAA for healthcare datasets
 
@@ -55,7 +55,7 @@ Daily upload volume: 100K x 50MB = 5TB ingested/day
 
 Sandbox executions per query: 1.3 (some queries require retry after error)
 Daily sandbox executions: 3M x 1.3 = 3.9M executions/day
-Peak sandbox demand: 650 concurrent sandboxes
+Peak sandbox demand: 167 x (3 s restore + 1.3 x 5 s) = ~1,600 concurrent sandboxes (4,800 in a burst)
 ```
 
 ### Storage Estimates
@@ -98,9 +98,9 @@ LLM inference (text-to-code generation):
 
 Sandbox compute:
   Per execution: 2 vCPU, 4GB RAM, avg 5 seconds
-  Peak concurrent: 650 sandboxes
-  Compute: 650 x 2 vCPU = 1,300 vCPUs reserved
-  Cost: ~$0.05/vCPU-hour x 1,300 x 24 = $1,560/day
+  Peak concurrent: 1,600 sandboxes
+  Compute: 1,600 x 2 vCPU = 3,200 vCPUs reserved
+  Cost: ~$0.05/vCPU-hour x 3,200 x 24 = $3,840/day
 
 GPU for large dataset processing (optional):
   RAPIDS/cuDF for datasets > 100MB
@@ -495,16 +495,15 @@ Sandbox architecture:
     └─────────────────────────────────────────────────┘
 
   Lifecycle:
-    Session start → allocate sandbox from warm pool (< 500ms)
+    Query arrives → take a sandbox from the warm pool (< 500ms)
     First query → load dataset into sandbox memory
       (pandas read_csv or read_parquet from /data/)
-    Subsequent queries → DataFrame persists in memory (IPython kernel)
-    Session idle > 15 minutes → snapshot state, release container
-    Session idle > 60 minutes → destroy container, evict dataset
-    Session resume → restore from snapshot (< 3 seconds)
+    Later queries → restore the snapshot (< 3 seconds) while the LLM writes code
+    Answer returned → snapshot state (DataFrames as Parquet on S3), release container
+    Session idle > 60 minutes → delete snapshot, evict dataset
 
   Warm pool management:
-    Pool size: 800 warm containers (23% above the 650 peak estimate)
+    Pool size: 2,000 warm containers (25% above the 1,600 peak estimate)
     Pre-loaded with Python environment + common libraries
     Container creation from warm pool: < 500ms
     Cold start (no warm container): 8-12 seconds
@@ -512,8 +511,8 @@ Sandbox architecture:
 
   Execution flow per query:
     1. Analysis Service sends generated code to Sandbox Orchestrator
-    2. Orchestrator routes to user's assigned sandbox (sticky session)
-    3. Code executed via IPython kernel (maintains state between queries)
+    2. Orchestrator takes a warm sandbox and restores the session snapshot
+    3. Code executed via IPython kernel (state restored from the last query)
     4. Capture: stdout, stderr, return value, files written to /output/
     5. If execution fails (syntax error, runtime error):
        a. Capture error traceback
@@ -736,7 +735,7 @@ Session state:
     session_id: uuid,
     user_id: uuid,
     dataset_id: uuid,
-    sandbox_id: "sandbox-a3f2b1",        // sticky sandbox assignment
+    sandbox_id: "sandbox-a3f2b1",        // set only while a query runs
     conversation: [
       {
         turn: 1,
@@ -802,7 +801,7 @@ Derived variable tracking:
 | Schema inference | Sample-based (15K rows) | Full scan | 15K rows gives 99%+ accuracy for type inference; full scan of 500MB adds 20+ seconds |
 | Ambiguity handling | Default + state assumption | Always ask | Asking clarification on every ambiguous query breaks analysis flow; 80% of defaults are correct |
 | Auto-EDA | Async (Kafka job) | Synchronous | 500MB files take 20-30s for full EDA; async lets user start querying on basic schema while EDA completes |
-| Session persistence | Sandbox snapshot + restore | Always-on containers | Keeping 50K containers alive wastes resources; snapshot/restore gives 3s resume at 10x lower cost |
+| Session persistence | Sandbox snapshot + restore | Always-on containers | Keeping 50K containers alive wastes resources; snapshot/restore gives 3s resume with 2,000 containers, 25x fewer |
 | Report generation | Hierarchical summarization | Single-pass LLM | Sessions with 30+ findings exceed context window; hierarchical approach handles unlimited session length |
 
 ### API Design
@@ -930,10 +929,10 @@ Recurring failure modes and their mitigations:
 
 ```
 Load (Section 2): 3M queries/day, 2,000 input + 300 output tokens each,
-  1.3 sandbox executions per query, 650 concurrent sandboxes at peak
+  1.3 sandbox executions per query, 1,600 concurrent sandboxes at peak
 
 Unoptimized LLM bill on Claude Sonnet 5.5 ($2/$10 per M): $21,000/day = ~$7.7M/year
-Sandboxes: 1,300 vCPUs reserved x $0.05/vCPU-hour x 24 = $1,560/day
+Sandboxes: 3,200 vCPUs reserved x $0.05/vCPU-hour x 24 = $3,840/day
 GPU (RAPIDS/cuDF for datasets > 100MB): 4x A10G at $1.42/GPU-hour = $136/day
 
 1. Schema-aware prompt compression
@@ -969,11 +968,11 @@ Optimized: complex queries ~$8,400/day + simple ~$630/day = ~$3.3M/year
   do not sum.
 
 Sandbox pool sizing:
-  3.9M executions/day x 5 s = 19.5M sandbox-seconds/day; peak 3x average
-  = ~680 concurrent, so 650-700 busy sandboxes with 2 vCPU / 4 GB each at peak.
-  The 800-container warm pool in Section 4.4 adds headroom above that peak.
-  Snapshot/restore of idle sessions (3 s resume) is what keeps 50K open
-  sessions from needing 50K live containers.
+  3.9M executions/day x 5 s + 3M queries x 3 s restore = 28.5M sandbox-seconds,
+  in the 5 peak hours (18,000 s) = ~1,600 busy sandboxes, 2 vCPU / 4 GB each.
+  A session holds a sandbox only while a query runs, so the 50K open sessions
+  need no containers between queries. The 400 spare containers in the 2,000
+  pool (Section 4.4) cover 2.4 s of snapshot write per query at 167 queries/s.
 ```
 
 ---

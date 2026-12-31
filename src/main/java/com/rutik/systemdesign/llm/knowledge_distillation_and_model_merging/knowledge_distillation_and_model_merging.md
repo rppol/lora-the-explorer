@@ -642,7 +642,7 @@ NVIDIA Ampere (A100) and later GPUs support 2:4 sparsity natively — exactly 2 
 
 ```
 Dense:    [0.3, 0.1, 0.8, 0.5, 0.2, 0.9, 0.4, 0.1]
-2:4 Sparse: [0.3, 0, 0.8, 0,   0, 0.9, 0.4, 0     ]
+2:4 Sparse: [0,   0, 0.8, 0.5, 0, 0.9, 0.4, 0     ]
 
 Hardware support: NVIDIA A100, H100, and later GPUs execute 2:4 sparse matrix multiply
 at 2x the throughput of dense multiply — actual speedup on real hardware.
@@ -679,7 +679,7 @@ flowchart TD
     SL["Student logits / T"]
     KL["KL Divergence Loss\n(soft label loss)"]
     CE["Cross-Entropy Loss\n(hard label / ground truth)"]
-    COMB["Combined Loss\nα × KL + (1−α) × CE"]
+    COMB["Combined Loss\n(1−α) × KL + α × CE"]
     UPD["Update Student Weights\n(backprop)"]
 
     DATA --> STU & TCH
@@ -1167,7 +1167,7 @@ The first is length inflation: the student copies the teacher's deliberation len
 
 ### Design: Compress a 70B Model for Production Customer Support
 
-**Problem**: A financial services company uses LLaMA 3 70B for customer support Q&A. The model handles 50K queries/day at $0.15/query ($7,500/day). The goal is a model in the 7B size class that retains at least 90% quality on customer support tasks at <$0.02/query.
+**Problem**: A financial services company uses LLaMA 3 70B for customer support Q&A. The model handles 50K queries/day on 4x A100 80GB at $3.19 per GPU-hour (lambda.com/pricing, 2026-12-31), about $306/day or $0.0061/query. The goal is a model in the 7B size class that retains at least 90% quality on customer support tasks at <$0.001/query.
 
 **Pipeline**:
 
@@ -1198,7 +1198,7 @@ Phase 4: Quantization (1 hour)
 Deployment:
   Serving: vLLM on 1x A10G GPU (vs 4x A100 for the 70B)
   Latency: P50 = 180ms, P99 = 450ms (vs P50 = 800ms for 70B)
-  Cost: $0.015/query (vs $0.15 for 70B) = 10x reduction
+  Cost: $0.0005/query (vs $0.0061 for 70B) = about 13x reduction
   Throughput: 200 QPS (vs 30 QPS for 70B)
 ```
 
@@ -1232,12 +1232,12 @@ The size ratios compound across the stages. The quality scores all use the same 
     Phase 4 quantize ->  90%   (-1 point)
 
   Cost at 50K queries/day:
-    70B  : 50,000 x $0.150 = $7,500/day
-  6.4B   : 50,000 x $0.015 =   $750/day
-    saved                  = $6,750/day = $2.46M/year
+    70B  : 4 x $3.19  x 24 h = $306/day  -> $0.0061/query
+    6.4B : 1 x $1.006 x 24 h =  $24/day  -> $0.0005/query  (g5.xlarge)
+    saved                    = $282/day  = about $103K/year
 ```
 
-Two things fall out that the individual phase numbers hide. First, merging is the only stage that *adds* quality (+4 points) while costing nothing in size — which is why the recommended order puts it before pruning, not after. Second, the 10x cost reduction does not come from the 40x compression; it comes from the hardware tier the smaller model unlocks (1x A10G instead of 4x A100). Compression buys you a cheaper box, and the cheaper box is where the money actually is.
+Two things fall out that the individual phase numbers hide. First, merging is the only stage that *adds* quality (+4 points) while costing nothing in size — which is why the recommended order puts it before pruning, not after. Second, the 13x cost reduction does not come from the 40x compression; it comes from the hardware tier the smaller model unlocks (1x A10G instead of 4x A100). Compression buys you a cheaper box, and the cheaper box is where the money actually is.
 
 **Evaluation Results**:
 
@@ -1247,19 +1247,19 @@ Two things fall out that the individual phase numbers hide. First, merging is th
 | Factual accuracy | 94% | 91% | 96.8% |
 | Customer satisfaction | 4.2/5 | 4.0/5 | 95.2% |
 | Latency P50 | 800ms | 180ms | 4.4x faster |
-| Cost per query | $0.15 | $0.015 | 10x cheaper |
+| Cost per query | $0.0061 | $0.0005 | 13x cheaper |
 
 **Key decisions**:
 - Chose logit distillation over data distillation for the final model because the 5% quality gap was worth the additional complexity
 - Merged with a domain-specialized model to recover quality that distillation alone could not match
-- Used structured pruning (remove heads) rather than unstructured because the deployment hardware (A10G) does not support sparse execution
-- Accepted 90% quality retention as the business approved a small quality-cost tradeoff for 10x cost savings
+- Used structured pruning (remove attention heads and MLP channels) rather than unstructured because the deployment hardware (A10G) does not support sparse execution
+- Accepted 90% quality retention as the business approved a small quality-cost tradeoff for 13x cost savings
 
 ---
 
-**Additional war story — Temperature calibration failure causing overconfident student model outputs after GPT-4 distillation:**
+**Additional war story — Temperature calibration failure causing overconfident student model outputs after distillation from a 70B teacher:**
 
-A team distilled GPT-4 into a 7B student model for customer support. GPT-4 produces well-calibrated soft probability distributions across vocabulary — when uncertain, it assigns meaningful probability to multiple tokens. The student was trained with standard cross-entropy on GPT-4's top-1 outputs (hard labels converted from greedy sampling) rather than on GPT-4's logit distributions. The student model learned to be overconfident: it output hedging phrases like "I'm not sure" far less often than GPT-4 (12% rate vs 34% rate for ambiguous queries), causing customer escalations when the bot gave wrong answers confidently.
+A team distilled a 70B open-weight teacher into a 7B student model for customer support. The teacher produces well-calibrated soft probability distributions across vocabulary — when uncertain, it assigns meaningful probability to multiple tokens. The student was trained with standard cross-entropy on the teacher's top-1 outputs (hard labels converted from greedy sampling) rather than on its logit distributions. The student model learned to be overconfident: it output hedging phrases like "I'm not sure" far less often than the teacher (12% rate vs 34% rate for ambiguous queries), causing customer escalations when the bot gave wrong answers confidently.
 
 ```python
 # BROKEN: distillation on hard labels only — loses calibration signal

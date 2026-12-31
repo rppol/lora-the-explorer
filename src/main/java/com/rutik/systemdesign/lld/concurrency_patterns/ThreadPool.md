@@ -391,7 +391,7 @@ A: `ThreadPoolExecutor` only creates a thread beyond `corePoolSize` when the wor
 **Q: What's the CPU-bound thread pool sizing formula, and why the "+1"?**
 **Short:** Size CPU-bound pools at N_CPUs + 1, with the extra thread covering a briefly paused core.
 
-A: For CPU-bound tasks, `threads = N_CPUs + 1`. The "+1" ensures a thread is available to keep a core busy if another thread is briefly paused — for a page fault or a minor GC pause, for instance — rather than leaving that core idle. Beyond `N_CPUs + 1`, extra threads add context-switch overhead without adding throughput, since there's no more CPU capacity left to hand them. This is why the CPU-bound formula has no `wait_time`/`compute_time` term the way the I/O-bound formula does — when wait time is zero, more threads only compete for the same fixed compute capacity.
+A: For CPU-bound tasks, `threads = N_CPUs + 1`. The "+1" ensures a thread is available to keep a core busy if another thread is briefly paused — for a page fault, for instance — rather than leaving that core idle. Beyond `N_CPUs + 1`, extra threads add context-switch overhead without adding throughput, since there's no more CPU capacity left to hand them. This is why the CPU-bound formula has no `wait_time`/`compute_time` term the way the I/O-bound formula does — when wait time is zero, more threads only compete for the same fixed compute capacity.
 
 ---
 

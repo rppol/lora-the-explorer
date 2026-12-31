@@ -1044,18 +1044,16 @@ The three serving numbers above are not independent; they are one budget seen fr
 ```
   800 tickets/sec  /  32 per batch          =  25.0 batches/sec  (cluster-wide)
   25.0 batches/sec /  2 GPUs                =  12.5 batches/sec  (per GPU)
-  1000 ms          /  12.5 batches/sec      =  80.0 ms per batch (per GPU)
+  1000 ms          /  12.5 batches/sec      =  80.0 ms between full batches (per GPU)
 
-  Amortized GPU cost per ticket:
-    80.0 ms / 32 tickets                    =   2.5 ms per ticket
+  80 ms is how often a full batch must start, not how long one runs.
 
   Latency budget check against p99 = 45ms:
-    up to 10 ms queueing + ~80 ms of batch compute overlapped across 2 GPUs
-    -> the 45 ms p99 only holds because batches pipeline; a single ticket
-       arriving into an idle server is served in well under 10 ms.
+    up to 10 ms queueing + batch compute  <=  45 ms
+    -> a batch must run in about 35 ms or less
 ```
 
-The striking number is `2.5ms` of GPU time per ticket versus roughly `80ms` for the batch that contains it. That ratio is the whole argument for dynamic batching: one ticket alone would also cost most of that 80ms, because the GPU is throughput-bound, not latency-bound. **What breaks without the batcher:** run batch size 1 and you serve roughly 12.5 tickets/sec per GPU instead of 400 — a 32x throughput collapse for a latency gain of at most 10ms.
+A GPU is throughput-bound: one forward pass over 32 tickets costs far less than 32 passes over one ticket, so fuller batches raise throughput. The price is the queueing wait, at most 10ms here. **What breaks without the batcher:** every ticket pays for a forward pass of its own, and the same two GPUs serve far fewer tickets per second.
 
 **Said without the jargon.** "Macro-F1 is the average of the per-class F1 scores with every class counted once — so one tiny class you fail on drags the headline down as hard as a huge class you ace."
 

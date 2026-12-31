@@ -510,15 +510,25 @@ upstream that accepts the connection and then stalls holds a GPU slot, a socket,
 coroutine forever, and no total-duration alarm you would be willing to set will fire.
 
 ```python
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
 
+import anyio
+from fastapi import Depends
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 IDLE_GAP_S = 20.0
 
 
-async def llm_tokens(prompt: str, budget: "CostBudget") -> AsyncIterable[ServerSentEvent]:
+async def gpu_slot() -> AsyncIterator[None]:
+    # A dependency runs before the response starts, so the 503 is still the status code
     await acquire_slot()
+    try:
+        yield
+    finally:
+        GPU_SLOTS.release()
+
+
+async def llm_tokens(prompt: str, budget: "CostBudget") -> AsyncIterable[ServerSentEvent]:
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=IDLE_GAP_S)) as client:
             async with client.stream(
@@ -546,15 +556,16 @@ async def llm_tokens(prompt: str, budget: "CostBudget") -> AsyncIterable[ServerS
         # total budget holding a GPU slot.
         yield ServerSentEvent(event="error", data={"reason": "upstream_stalled"})
     finally:
-        # Runs on normal completion, on error, AND on the GeneratorExit that
-        # Starlette throws in when the client disconnects.
-        GPU_SLOTS.release()
-        await budget.flush()
+        # Runs on completion, error and disconnect. A disconnect cancels the task,
+        # so an unshielded await here does not finish.
+        with anyio.CancelScope(shield=True):
+            await budget.flush()
 
 
-@app.get("/chat/stream", response_class=EventSourceResponse)
+@app.get("/chat/stream", response_class=EventSourceResponse, dependencies=[Depends(gpu_slot)])
 async def chat_stream(prompt: str) -> AsyncIterable[ServerSentEvent]:
-    return llm_tokens(prompt, CostBudget(max_tokens=4096))
+    async for event in llm_tokens(prompt, CostBudget(max_tokens=4096)):
+        yield event
 ```
 
 `httpx.Timeout(10.0, read=IDLE_GAP_S)` is the load-bearing line: `read` is a per-chunk
@@ -567,8 +578,8 @@ inside the generator's own scope, the provider keeps generating and keeps billin
 nobody will ever read. The `async with client.stream(...)` block above is what saves you:
 unwinding the generator exits that context manager, which closes the connection, which is
 the signal the provider uses to abandon the generation. Never move the upstream call into a
-`BackgroundTasks` job or a detached `asyncio.create_task` — both outlive the client and both
-turn a closed tab into a bill.
+detached `asyncio.create_task`: it outlives the client and turns a closed tab into a bill. A
+`BackgroundTasks` job does not even start until the response ends.
 
 **Bill what you served, not what you promised.** The `finally` block flushes the accumulator
 on every exit path, so a request cancelled at token 300 of 4000 is still logged and charged
@@ -712,9 +723,10 @@ hitting the bound simultaneously.
 
 ### 6.9 Heartbeat / Ping-Pong
 
-The browser silently drops WebSocket connections through idle firewalls after ~30–90 seconds.
-The WebSocket protocol has built-in ping/pong frames; Starlette/ASGI does not expose them
-directly, so application-level heartbeats are the pragmatic solution:
+Idle firewalls and proxies silently drop quiet connections after ~30-90 seconds. Uvicorn already
+sends protocol ping frames every 20 s (`--ws-ping-interval`, with a 20 s `--ws-ping-timeout`), which
+keeps the path open and closes a dead peer. ASGI does not expose those frames, so an application
+that must know the client code still answers adds its own heartbeat:
 
 ```mermaid
 stateDiagram-v2
@@ -723,13 +735,13 @@ stateDiagram-v2
     [*] --> Alive
     Alive --> AwaitingPong: send ping<br/>(every 30s)
     AwaitingPong --> Alive: pong received
-    AwaitingPong --> Stale: no pong<br/>within 60s
+    AwaitingPong --> Stale: no message<br/>within 60s
     Alive --> Disconnected: WebSocketDisconnect<br/>or send fails
     Stale --> Disconnected: force close
     Disconnected --> [*]: cancel heartbeat,<br/>cleanup connection
 ```
 
-The heartbeat task and the receive loop race independently: a missed pong for 60 seconds
+The heartbeat task sends and the receive loop listens: 60 seconds with no pong or other message
 (twice the 30-second interval) marks the connection stale and forces the same cleanup
 path as an explicit `WebSocketDisconnect`.
 
@@ -749,10 +761,13 @@ async def ws_with_heartbeat(websocket: WebSocket, client_id: str) -> None:
     heartbeat = asyncio.create_task(send_heartbeat())
     try:
         while True:
-            msg = await websocket.receive_json()
+            # A live client answers each ping, so 60 s of silence means stale
+            msg = await asyncio.wait_for(websocket.receive_json(), timeout=60)
             if msg.get("type") == "pong":
                 continue  # client is alive
             # handle real message
+    except asyncio.TimeoutError:
+        await websocket.close(code=1001)
     except WebSocketDisconnect:
         pass
     finally:
@@ -1181,9 +1196,9 @@ silent one is not. Bound silence.
 ```python
 # BROKEN: the upstream call outlives the client
 @app.get("/chat")
-async def chat(prompt: str, background: BackgroundTasks):
+async def chat(prompt: str):
     queue = asyncio.Queue()
-    background.add_task(pump_upstream, prompt, queue)   # detached
+    asyncio.create_task(pump_upstream(prompt, queue))   # detached
     return EventSourceResponse(drain(queue))
 
 # The user closes the tab. Starlette tears down the response generator, but
@@ -1205,9 +1220,9 @@ async def chat(prompt: str) -> AsyncIterable[ServerSentEvent]:
 ```
 
 The rule generalizes past LLMs: anything expensive that a stream drives must live inside the
-generator, so that cancelling the generator cancels the work. `BackgroundTasks` and a bare
-`asyncio.create_task` both deliberately outlive the request, which is the opposite of what a
-stream wants.
+generator, so that cancelling the generator cancels the work. A bare `asyncio.create_task`
+outlives the request, and a `BackgroundTasks` job starts only after the response ends, so a
+response that waits on its queue never gets a token.
 
 ### Pitfall 7 — JWT in query param leaks into access logs
 
@@ -1326,9 +1341,9 @@ drain, which stalls the event loop task for that connection.
 **Short:** An application-level ping/pong heartbeat is the most reliable way to detect a dead WebSocket connection.
 
 Three approaches: (a) Application-level heartbeat — server sends `{"type": "ping"}` every
-30 seconds; client replies `{"type": "pong"}`; no pong in 60 seconds → disconnect.
-(b) WebSocket protocol ping/pong frames — Starlette does not expose these directly; requires
-monkey-patching or a lower-level library. (c) Try/except on `send_text` — catch the
+30 seconds; client replies `{"type": "pong"}`; a receive timeout of 60 seconds → disconnect.
+(b) WebSocket protocol ping/pong frames — Uvicorn sends them by default (every 20 s, 20 s timeout)
+and closes a dead peer, but ASGI does not expose them to the application. (c) Try/except on `send_text` — catch the
 exception, remove connection from the manager, cancel the handler task. The heartbeat approach
 is the most reliable and portable.
 
@@ -1363,7 +1378,7 @@ Starlette throws `GeneratorExit` into the response generator when the client goe
 cancels the upstream request only if the upstream request is inside that generator's scope —
 typically an `async with client.stream(...)` block, whose unwind closes the HTTP connection,
 which is the signal the provider uses to abandon the generation. If you instead pumped the
-upstream from a `BackgroundTasks` job or a bare `asyncio.create_task` and fed the response
+upstream from a bare `asyncio.create_task` and fed the response
 through a queue, the disconnect tears down the response and the generation keeps running to
 completion and keeps billing. On a chat UI with typical abandonment rates that is a large
 fraction of token spend buying output nobody reads. Put the expensive call inside the
@@ -1434,7 +1449,8 @@ This scales horizontally without sticky sessions.
 HTTP/1.1 browsers cap concurrent connections per domain at 6. Since each SSE stream holds
 one connection, a single user opening 7 SSE streams on the same domain will queue the 7th.
 HTTP/2 multiplexes all streams over one TCP connection, removing this limit entirely.
-Uvicorn supports HTTP/2 via the `h2` library (`uvicorn --http h2`). When SSE runs over
+Uvicorn 0.53.0+ has experimental HTTP/2 through the `zttp` parser (`pip install zttp`, then
+`uvicorn --http zttp --http2`). When SSE runs over
 HTTP/2, hundreds of SSE streams share a single TCP connection with no browser-side throttling.
 
 **Q17: When would you choose Kafka over Redis pub/sub for WebSocket fan-out, given Redis is faster?**
@@ -1518,7 +1534,7 @@ more than delivering the complete response in one shot.
 
 9. **Keep expensive upstream work inside the response generator.** A client disconnect throws
    `GeneratorExit` into the generator, which unwinds `async with client.stream(...)` and
-   closes the connection the provider is watching. Pump it from `BackgroundTasks` or a
+   closes the connection the provider is watching. Pump it from a
    detached `asyncio.create_task` instead and a closed tab keeps generating and keeps
    billing. Put usage accounting in a `finally` so a cancelled request is still metered for
    what it consumed.
@@ -1541,10 +1557,9 @@ more than delivering the complete response in one shot.
    but never send (or never authenticate) hold a file descriptor and a coroutine. Enforce a
    5-second authentication timeout to shed ghost connections.
 
-14. **Test with `websockets` and `httpx` in pytest.** For SSE, drive the app with
-    `AsyncClient(transport=ASGITransport(app=app), base_url="http://test")` under
-    `pytest-asyncio` and assert on chunk boundaries, not just the concatenated body —
-    `AsyncClient` has no `app=` parameter. For WebSocket tests, Starlette's `TestClient`
+14. **Test with `websockets` and `httpx` in pytest.** `ASGITransport` returns the body only after
+    the app returns, so it cannot show chunk boundaries and hangs on an endless stream. Test SSE
+    timing against a real Uvicorn server on a local port with `client.stream(...)`. For WebSocket tests, Starlette's `TestClient`
     exposes `with client.websocket_connect("/ws")` for synchronous test code.
 
 ---
@@ -1566,8 +1581,9 @@ sequenceDiagram
     participant P as K8s Pod (x4)
     participant R as Redis
 
-    U->>P: WS /notifications/ws?token=jwt
+    U->>P: WS /notifications/ws
     P-->>U: 101 Switching Protocols
+    U->>P: first message with the JWT
     Note over P: ConnectionManager stores<br/>{user_id: ws, ...}
     Note over P: Application event<br/>(e.g., payment.received)
     P->>R: PUBLISH notification:{user_id}
@@ -1576,7 +1592,7 @@ sequenceDiagram
     P-->>U: send_text(notification)
 ```
 
-A pod accepts the WebSocket after the JWT handshake, but the event that triggers a
+A pod accepts the WebSocket and then checks the JWT, but the event that triggers a
 notification can originate on any pod; publishing to Redis lets whichever pod is
 actually holding that user's connection deliver it.
 
@@ -1634,7 +1650,7 @@ import asyncio
 import json
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
 from redis.asyncio import Redis
-from .manager import notification_manager
+from .manager import NotificationManager, notification_manager
 from ..deps import get_redis, decode_token
 
 router = APIRouter()
@@ -1693,10 +1709,15 @@ async def notification_ws(
 
     try:
         while True:
-            msg = await websocket.receive_json()
+            # A live client answers each ping, so 60 s of silence means stale
+            msg = await asyncio.wait_for(
+                websocket.receive_json(), timeout=2 * HEARTBEAT_INTERVAL
+            )
             if msg.get("type") == "pong":
                 continue   # respond to heartbeat
             # clients can send read-receipts, etc.
+    except asyncio.TimeoutError:
+        await websocket.close(code=1001)
     except WebSocketDisconnect:
         pass
     finally:

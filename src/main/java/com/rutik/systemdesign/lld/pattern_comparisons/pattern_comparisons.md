@@ -235,7 +235,7 @@ Result: 4 state classes (or 4 enum constants) plus 1 command class per operation
 
 | Confusion | Where it shows up in real code | Correct reading |
 |-----------|-------------------------------|-----------------|
-| Decorator vs Proxy | `BufferedInputStream` vs Spring `@Transactional` | The stream changes what `read()` returns (Decorator). The transaction proxy changes only when and how the method runs (Proxy) |
+| Decorator vs Proxy | `BufferedInputStream` vs Spring `@Transactional` | The stream adds a buffer that the caller chose to stack on (Decorator). The transaction proxy changes only when and how the method runs (Proxy) |
 | Strategy vs State | `Comparator` passed to `List.sort` vs a TCP connection's `LISTEN` to `ESTABLISHED` moves | The caller picks the comparator (Strategy). The protocol moves the connection (State) |
 | Adapter vs Facade | `InputStreamReader` vs Spring `JdbcTemplate` | One byte stream translated to characters (Adapter). A whole JDBC workflow behind one call (Facade) |
 | Composite vs Decorator | `java.awt.Container` vs `Collections.unmodifiableList` | A container holds many children (Composite). The wrapper holds one list (Decorator) |

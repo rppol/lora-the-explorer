@@ -1231,7 +1231,6 @@ async def create_item(
 
 ```python
 from starlette.testclient import TestClient
-from tests.factories import create_item
 import pytest
 
 def test_create_item_returns_201(client, fake_user, db_session):
@@ -1242,23 +1241,6 @@ def test_create_item_returns_201(client, fake_user, db_session):
     assert body["name"] == "Gadget"
     assert body["owner_id"] == fake_user.id
     assert "id" in body
-
-def test_get_item_owned_by_user_returns_200(client, fake_user, db_session):
-    import asyncio
-    item = asyncio.get_event_loop().run_until_complete(
-        create_item(db_session, name="Widget", owner_id=fake_user.id)
-    )
-    response = client.get(f"/items/{item.id}")
-    assert response.status_code == 200
-    assert response.json()["name"] == "Widget"
-
-def test_get_item_owned_by_other_returns_404(client, db_session):
-    import asyncio
-    other = asyncio.get_event_loop().run_until_complete(
-        create_item(db_session, name="Other", owner_id=999)
-    )
-    response = client.get(f"/items/{other.id}")
-    assert response.status_code == 404
 
 @pytest.mark.parametrize("payload,expected_detail", [
     ({"name": "", "price": 9.99}, "name"),
@@ -1290,6 +1272,20 @@ async def test_create_and_read_item(async_client, db_session, fake_user):
     response = await async_client.get(f"/items/{item_id}")
     assert response.status_code == 200
     assert response.json()["price"] == 5.00
+
+# Tests that seed rows are async: the factory and the route then share one event loop
+@pytest.mark.anyio
+async def test_get_item_owned_by_user_returns_200(async_client, db_session, fake_user):
+    item = await create_item(db_session, name="Widget", owner_id=fake_user.id)
+    response = await async_client.get(f"/items/{item.id}")
+    assert response.status_code == 200
+    assert response.json()["name"] == "Widget"
+
+@pytest.mark.anyio
+async def test_get_item_owned_by_other_returns_404(async_client, db_session):
+    other = await create_item(db_session, name="Other", owner_id=999)
+    response = await async_client.get(f"/items/{other.id}")
+    assert response.status_code == 404
 
 @pytest.mark.anyio
 async def test_item_not_found_returns_404(async_client):

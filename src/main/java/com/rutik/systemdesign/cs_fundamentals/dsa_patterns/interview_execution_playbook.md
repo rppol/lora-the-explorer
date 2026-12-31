@@ -107,7 +107,7 @@ pattern needs, and state a target complexity — **before** writing any code.
   are Y, and I need [BFS/DFS/Dijkstra] because Z."
 - **Anchoring on the first pattern that "sort of" fits** — if your stated
   complexity doesn't match what `n`'s constraint demands (see
-  [README §3](dsa_patterns.md#3-constraints--complexity--pattern-inference)), say
+  [README §2](dsa_patterns.md#2-read-n-before-you-write-anything)), say
   so out loud and re-match: "Actually, with `n <= 10^5`, O(n^2) won't pass —
   let me reconsider."
 - **Silently picking a pattern** — the interviewer cannot grade reasoning
@@ -335,7 +335,7 @@ flowchart LR
     subgraph Recognition["Stuck at Recognition (2+ min, no pattern)"]
         direction TB
         R1("Restate data shape:<br/>array / string / tree / graph?")
-        R2("Run README §5 tree out loud:<br/>sorted? contiguous subarray?")
+        R2("Run README §4 tree out loud:<br/>sorted? contiguous subarray?")
         R3{"Still stuck after 1 more min?<br/>Start brute force,<br/>find bottleneck later"}
         R1 --> R2 --> R3
     end
@@ -674,8 +674,8 @@ budgeted for exactly this. Panic only starts once the slack is gone.
 you keep 17 minutes for follow-ups, optimizations, and questions — the part of
 the loop where above-bar signal actually gets generated. Finish at the upper
 bound and you have 4 minutes, enough to say goodbye. Note also that Implement's
-range (15-20) is 5 minutes wide, the same absolute width as Understand's (3-5)
-but a far smaller *fraction* — which is why Implement overruns are usually
+range (15-20) is 5 minutes wide against 2 for Understand's (3-5), but that is
+a far smaller *fraction* — which is why Implement overruns are usually
 caused by a bad Match, not by slow typing. Fixing a 2-minute phase is what buys
 back the 20-minute one.
 
@@ -717,8 +717,8 @@ pattern's Problem Bank).
 
 ## 8. Cross-Links
 
-- [dsa_patterns/dsa_patterns.md](dsa_patterns.md) — §1 (UMPIRE compressed), §3
-  (constraints->complexity table), §4 (cue->pattern table), §9 (quick
+- [dsa_patterns/dsa_patterns.md](dsa_patterns.md) — §1 (UMPIRE compressed), §2
+  (constraints->complexity table), §3 (cue->pattern table), §9 (quick
   reference); this playbook is the expanded companion
 - [dsa_patterns/study_plans.md](study_plans.md) — once you can execute
   UMPIRE smoothly, use the study plan to drill problems in a structured

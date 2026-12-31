@@ -286,8 +286,8 @@ T=0.5 sharpens (logits scaled ×2 → token A takes 0.976); T=1.0 is the raw sof
 
 "king − man + woman" ≈ "queen"
 
-Navigate the embedding space: start at king (•), subtract the man→origin
-direction, add the woman→origin direction — arrive near queen (•).
+Navigate the embedding space: start at king (•), subtract the man
+vector, add the woman vector — arrive near queen (•).
 
 Why this works: during training, "king" and "queen" appear in similar contexts
 (royal, power, throne) → their gradient updates push their vectors close.
@@ -368,7 +368,7 @@ Complete walkthrough with tensor shapes (LLaMA 3 8B config: d_model=4096, 32 hea
 Input:  "Hello world"
         │
         ▼ Tokenizer (BPE)
-Token IDs: [15496, 995]                    dtype: int64, shape: [2]
+Token IDs: [9906, 1917]                    dtype: int64, shape: [2]
         │
         ▼ Embedding lookup  E[token_id, :]
 Token embeddings: shape [seq_len=2, d_model=4096]   dtype: float32/bf16
@@ -413,7 +413,7 @@ The embedding layer is a **learned lookup table**: a matrix `E` of shape `[vocab
 
 ```python
 # Conceptually:
-token_ids = [15496, 995]       # token indices
+token_ids = [9906, 1917]       # token indices
 embeddings = E[token_ids, :]   # shape: [2, d_model] — just indexing rows of E
 
 # Each row E[i] is the d_model-dimensional vector for token i
@@ -795,7 +795,7 @@ That last clause is the insight Flash Attention exploits: `softmax(QKᵀ/√d_k)
    Compare against the hardware and the model:
      one H100                                    80 GB   -> 9 layers would fill it
      the 70B model weights in FP8                70 GB   -> the matrix rivals the model
-     all 80 layers at once                      688 GB   -> impossible by two orders
+     all 80 layers at once                      688 GB   -> almost 9 cards
 
    Flash Attention 2, same layer, same context:  ~64 MB   -> 134x less
 ```
@@ -1261,7 +1261,7 @@ A: Sum the embedding table, the per-block attention and MLP matrices times the l
 
 ## 13. Best Practices
 
-1. **Use Flash Attention** — always enable it; saves 2-4x memory and speeds training significantly.
+1. **Use Flash Attention** — always enable it; attention memory drops from O(n^2) to O(n) and training runs 2-4x faster.
 2. **Pre-norm over post-norm** — pre-norm (normalize before sublayer) is more stable for deep models.
 3. **Use SwiGLU/GELU activations** — outperform ReLU empirically across tasks.
 4. **Set weight decay on non-normalization parameters** — standard regularization for transformer training.
@@ -1274,7 +1274,7 @@ A: Sum the embedding table, the per-block attention and MLP matrices times the l
 
 ## 14. Case Study
 
-**Scenario:** A consumer AI company serves GPT-4-scale transformer inference to 1M daily active users. The model is a 70B parameter dense decoder-only transformer (LLaMA-3-70B architecture: 80 layers, hidden dim 8192, 64 attention heads, 8 KV heads via GQA, context window 8192 tokens). Traffic: 500 RPS peak, average prompt 600 tokens, average output 400 tokens, p99 TTFT SLA 700ms, p99 decode latency 45ms/token, monthly GPU budget $180k.
+**Scenario:** A consumer AI company serves GPT-4-scale transformer inference to 1M daily active users. The model is a 70B parameter dense decoder-only transformer (LLaMA-3-70B architecture: 80 layers, hidden dim 8192, 64 attention heads, 8 KV heads via GQA, context window 8192 tokens). Traffic: 500 RPS peak, average prompt 600 tokens, average output 400 tokens, p99 TTFT SLA 700ms, p99 decode latency 45ms/token, monthly GPU budget $360k.
 
 **Architecture:**
 
@@ -1291,7 +1291,7 @@ A: Sum the embedding table, the per-block attention and MLP matrices times the l
           ┌──────────────────┼──────────────────┐
           │                  │                  │
    ┌──────▼──────┐    ┌──────▼──────┐   ┌──────▼──────┐
-   │  Pod 0      │    │  Pod 1      │   │  Pod 2      │
+   │  Pod 0      │    │  Pod 1      │   │  ... Pod 24 │
    │  TP=4       │    │  TP=4       │   │  TP=4       │
    │  4×H100 80G │    │  4×H100 80G │   │  4×H100 80G │
    │  vLLM v1    │    │  vLLM v1    │   │  vLLM v1    │
@@ -1610,13 +1610,13 @@ def route_by_prompt_length(prompt_tokens: int) -> str:
 ```python
 # BROKEN: TP=4 across GPUs on different PCIe switches.
 # Each transformer layer requires 2 AllReduce operations.
-# PCIe bandwidth: 32 GB/s; each AllReduce for 70B layer: ~200 MB.
-# Latency per AllReduce: 200MB / 32GB/s = 6.25ms; 80 layers × 2 = 1 second added per step.
+# PCIe bandwidth: 32 GB/s; a decode step with 512 sequences: 512 × 8192 × 2 B = 8.4 MB per AllReduce.
+# Latency per AllReduce: 8.4MB / 32GB/s = 0.26ms; 80 layers × 2 = 42ms added per step.
 # Decode becomes compute-and-communication-bound — unusable.
 
 # FIX: Ensure all TP GPUs are within same NVLink domain.
-# H100 SXM NVLink 4: 900 GB/s; same AllReduce = 200MB / 900GB/s = 0.22ms;
-# 80 layers × 2 = 36ms.
+# H100 SXM NVLink 4: 900 GB/s; same AllReduce = 8.4MB / 900GB/s = 0.009ms;
+# 80 layers × 2 = 1.5ms.
 # Verify with: nvidia-smi topo -m — NVLink connections shown as NV4/NV18.
 ```
 
@@ -1644,8 +1644,10 @@ def route_by_prompt_length(prompt_tokens: int) -> str:
 | Max concurrent sequences | 320 | 1,280 |
 | GPU utilization | 41% | 74% |
 | KV cache hit rate (prefix) | 0% | 68% |
-| Monthly GPU cost | $180K | $72K (same load, fewer pods) |
-| Throughput | 180 RPS | 520 RPS |
+| Monthly GPU cost | $959K (70 pods) | $342K (25 pods) |
+| Throughput on 25 pods | 180 RPS | 520 RPS |
+
+The cost row is for the 500 RPS peak: 4 H100 per pod at $4.69 per GPU-hour (Lambda on-demand list price, lambda.com/pricing, 2026-12-31), 730 hours a month.
 
 **Interview Q&As:**
 

@@ -23,7 +23,7 @@ For running the gateway as a production service with its own config, release pro
 - A/B testing: route traffic percentages to different models
 
 ### Non-Functional Requirements
-- **Latency overhead**: < 10ms added latency (gateway should be transparent)
+- **Latency overhead**: < 10ms added latency (gateway should be transparent), not counting the ~15ms semantic-cache lookup
 - **Availability**: 99.99% (gateway must be more reliable than individual providers)
 - **Scale**: 10M requests/day (~116 req/sec average, ~350 req/sec peak); ~8B tokens/day
 - **Multi-tenant**: 500 enterprise clients with isolated quotas and logs
@@ -63,8 +63,8 @@ Request logs:
   Retention: 90 days → 1.8TB total log storage
 
 Semantic cache:
-  Cache entry: ~3KB (query embedding + response text + metadata)
-  Cache size target: 10M entries = 30GB
+  Cache entry: ~8KB (6KB float32 embedding + ~2KB response text and metadata)
+  Cache size target: 10M entries = 80GB
   Hit rate target: 20% → 10M x 20% x $0.0035 = $7,000/day saved (see Section 10)
 
 Metrics time series:
@@ -191,10 +191,10 @@ flowchart LR
 
     query([Incoming Query]) --> embed[Embed Query]
     embed --> qvec[q_vec<br/>1536-dim]
-    qvec --> faiss[FAISS Index<br/>10M cached embeddings]
+    qvec --> faiss[Redis HNSW Index<br/>10M cached embeddings]
     faiss --> ann{ANN Search<br/>nearest neighbor}
-    ann -->|"Hit: similarity > 0.95"| hit[Return Cached Response<br/>log cache_hit=true]
-    ann -->|"Miss: similarity < 0.95"| miss[Forward to LLM Provider<br/>store q_vec + response<br/>index into FAISS]
+    ann -->|"Hit: similarity >= 0.92"| hit[Return Cached Response<br/>log cache_hit=true]
+    ann -->|"Miss: similarity < 0.92"| miss[Forward to LLM Provider<br/>store q_vec + response<br/>index in Redis HNSW]
 
     class query req
     class embed,qvec,faiss,ann base
@@ -218,7 +218,7 @@ Cache TTL strategy:
   Factual queries (low staleness risk): 24 hours
   News/current events: 30 minutes
   Code generation: no cache (personalized to context)
-  Template-based queries: 7 days
+  Template-based queries: 24 hours
 
 Cache invalidation:
   Manual: admin can flush by tenant or query pattern
@@ -828,17 +828,18 @@ def store_semantic_cache(
     tenant_id: str,
     query_hash: str,
     response: str,
+    embedding: bytes,
     ttl_seconds: int = 86400,   # 1 day, not 7 days
     max_tenant_cache_mb: int = 512,
 ) -> None:
     # Enforce per-tenant cache budget with SCAN + TTL refresh
     tenant_key_pattern = f"sem:{tenant_id}:*"
     # ... check tenant cache size before storing
-    semantic_cache_redis.setex(
-        f"sem:{tenant_id}:{query_hash}",
-        ttl_seconds,
-        response,
-    )
+    key = f"sem:{tenant_id}:{query_hash}"
+    pipe = semantic_cache_redis.pipeline(transaction=True)
+    pipe.hset(key, mapping={"response": response, "tenant": tenant_id, "embedding": embedding})
+    pipe.expire(key, ttl_seconds)
+    pipe.execute()
 ```
 
 **Prevention:** Set `maxmemory-policy noeviction` on the rate-limit Redis and alert when memory > 70%. Semantic cache Redis: cap per-tenant cache size, use 24h TTL not 7 days, and monitor key count × average key size separately.
@@ -974,7 +975,7 @@ Token throughput at peak:
 Gateway nodes (routing + caching layer, NOT inference):
   Each gateway node: 4 vCPU, 8 GB RAM, handles 800 req/s
   At peak 46.2 req/s: 1 node is sufficient (add 2nd for HA)
-  Redis semantic cache: 1 × r6g.xlarge (32 GB) — covers 6-month cache growth at 20% hit rate
+  Redis semantic cache: 1 × r6g.xlarge (32 GB) — one day of entries (24h TTL) at 40M req/month is ~11 GB
   Redis rate-limit: 1 × r6g.large (16 GB) — never needs eviction
 
 Cost breakdown at 40M req/month (list prices as of 2026-11-25; input and output
@@ -1034,7 +1035,7 @@ Treat model retirement as a scheduled event, not a surprise. Pin exact model IDs
 **Q: How do you keep the gateway's added latency under 10 ms?**
 **Short:** Keep only sub-millisecond checks such as Redis lookups on the synchronous path, push logging and deep safety analysis async, and pool provider connections.
 
-The 10ms latency requirement is challenging. Every synchronous check in the request path (auth, rate limit, cache, safety filter) adds latency. The solution: run fast checks synchronously (Redis lookup: < 1ms), async checks where possible (logging, detailed safety analysis), and use connection pooling to LLM providers to amortize connection setup.
+The 10ms latency requirement is challenging. The semantic-cache lookup (about 15 ms with the embedding call) sits outside that budget. Every synchronous check in the request path (auth, rate limit, cache, safety filter) adds latency. The solution: run fast checks synchronously (Redis lookup: < 1ms), async checks where possible (logging, detailed safety analysis), and use connection pooling to LLM providers to amortize connection setup.
 
 **Q: Why not just use LiteLLM or Portkey instead of building a gateway?**
 **Short:** Off-the-shelf gateways cover routing and format translation; build only when you need custom routing, strict VPC-only compliance, tuned semantic caching or deep observability.

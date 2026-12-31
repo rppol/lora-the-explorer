@@ -132,8 +132,11 @@ Different model families use different instruction templates. The training data 
 ```
 LLaMA-3 / LLaMA-3-Instruct template:
 <|begin_of_text|><|start_header_id|>system<|end_header_id|>
+
 {system_prompt}<|eot_id|><|start_header_id|>user<|end_header_id|>
+
 {user_message}<|eot_id|><|start_header_id|>assistant<|end_header_id|>
+
 {assistant_response}<|eot_id|>
 
 Mistral template:
@@ -207,9 +210,9 @@ Compute cross-entropy loss only on the response tokens; mask the instruction tok
 
 ```
 Example input sequence:
-  <|begin_of_text|><|start_header_id|>user<|end_header_id|>
+  <|begin_of_text|><|start_header_id|>user<|end_header_id|>\n\n
   Translate to French: "Hello, how are you?"<|eot_id|>
-  <|start_header_id|>assistant<|end_header_id|>
+  <|start_header_id|>assistant<|end_header_id|>\n\n
   Bonjour, comment allez-vous?<|eot_id|>
 
 Without label masking (wrong):
@@ -344,7 +347,7 @@ The quality and diversity of training data is the primary determinant of instruc
 
 ```mermaid
 xychart-beta
-    title "Physician rating: quality-filtered vs raw volume (LIMA effect)"
+    title "Physician rating: filtered vs raw volume (healthcare case example)"
     x-axis ["4.8K curated + filtered", "50K synthetic, unfiltered"]
     y-axis "Physician rating (1-5)" 0 --> 5
     bar [4.3, 3.8]
@@ -405,8 +408,8 @@ from trl import SFTTrainer, SFTConfig
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from peft import LoraConfig
 
-model = AutoModelForCausalLM.from_pretrained("meta-llama/Meta-Llama-3-8B")
-tokenizer = AutoTokenizer.from_pretrained("meta-llama/Meta-Llama-3-8B")
+model = AutoModelForCausalLM.from_pretrained("meta-llama/Meta-Llama-3-8B-Instruct")
+tokenizer = AutoTokenizer.from_pretrained("meta-llama/Meta-Llama-3-8B-Instruct")
 
 # Training configuration
 sft_config = SFTConfig(
@@ -477,7 +480,7 @@ Nearly every SFT config quantity derives from one chain: examples to tokens, tok
   warmup = 0.03 x steps    =      1.8  ->  2      =      3.5  ->  4
 ```
 
-With the default `eval_strategy="no"` and step-based saving, `load_best_model_at_end=True` fails strategy validation. The case study sets both strategies to `steps`. Its estimated 59 to 118 updates still fall short of the 200-step evaluation interval. Set evaluation and save intervals for the actual packed run length.
+With the default `eval_strategy="no"` and step-based saving, `load_best_model_at_end=True` fails strategy validation. The case study sets both strategies to `steps`. Its run is only an estimated 59 to 118 updates, so it uses a 20-step interval. Set evaluation and save intervals for the actual packed run length.
 
 The warmup row has the same problem in miniature: a 3% ratio on a 59-step run gives a **2-step** warmup. Warmup exists to stop the first few updates from destabilizing the optimizer's moment estimates, and two steps barely does that. On short SFT runs, set warmup by absolute step count (20 to 50 steps) rather than by ratio.
 
@@ -555,7 +558,7 @@ The section's two-example figure works the same way: `500 / (2 x 2048) = 12.2%`,
   same tokens, same learning -- 5.12x fewer logged steps
 ```
 
-This is why the `eval_steps=200` above never fires: with packing off it would have triggered once, and turning packing on pushed the whole run below the threshold. Any step-indexed setting — eval, save, logging, LR schedule length — must be recomputed when you toggle packing.
+This is why an `eval_steps=200` would never fire here: with packing off it would have triggered once, and turning packing on pushed the whole run below the threshold. Any step-indexed setting — eval, save, logging, LR schedule length — must be recomputed when you toggle packing.
 
 **Why the attention mask is the whole risk.** Concatenating examples puts unrelated content in one causal sequence, so by default example 3's tokens attend back over examples 1 and 2. The model then learns spurious conditioning: it sees a French translation followed by a Python function and infers a relationship that does not exist. TRL constructs a block-diagonal mask so each example only attends within itself. A hand-rolled packer that skips this trains on a corrupted objective and — because loss still descends smoothly — gives you no signal that anything is wrong.
 
@@ -873,8 +876,8 @@ sft_config = SFTConfig(
     bf16=True,
     eval_strategy="steps",   # required: load_best_model_at_end raises ValueError
     save_strategy="steps",   # unless eval_strategy and save_strategy match
-    eval_steps=200,
-    save_steps=200,
+    eval_steps=20,           # the whole run is only about 59 to 118 steps
+    save_steps=20,
     load_best_model_at_end=True,
     metric_for_best_model="eval_loss",
 )

@@ -354,7 +354,7 @@ class IsolationForestDetector:
     def score(self, window: np.ndarray) -> float:
         """
         Returns anomaly score in [0, 1]. Higher = more anomalous.
-        Isolation Forest raw score: -1 (anomaly) to 1 (normal).
+        decision_function is below 0 for anomalies and above 0 for normal points.
         We map to [0, 1] where 1 = definite anomaly.
         """
         if not self._fitted:
@@ -540,7 +540,11 @@ class AlertCorrelator:
             root = find(i)
             groups.setdefault(root, []).append(a)
 
-        return list(groups.values())
+        return [
+            out
+            for grp in groups.values()
+            for out in ([grp] if len(grp) >= self.min_group_size else [[a] for a in grp])
+        ]
 
 
 # --- Orchestrator ---
@@ -763,7 +767,7 @@ Trained exclusively on normal traffic. High reconstruction error signals an unkn
 
 ### 5. Alert Correlation via Metric Graph
 
-When 200 metrics spike simultaneously (e.g., host failure), naive detection fires 200 alerts. Correlation layer builds a similarity graph on anomaly timestamps and scores. Connected components with > 3 co-occurring anomalies are grouped into one incident. The reduction is not a fixed percentage — it is 1 - (incidents / raw alerts), so it scales with how correlated the event is: a single host failure firing 200 alerts collapses to 1 (99.5%), while a scattered mix of independent anomalies collapses hardly at all. Size the win from your own incident distribution.
+When 200 metrics spike simultaneously (e.g., host failure), naive detection fires 200 alerts. Correlation layer builds a similarity graph on anomaly timestamps and scores. Connected components with at least 3 co-occurring anomalies are grouped into one incident. The reduction is not a fixed percentage — it is 1 - (incidents / raw alerts), so it scales with how correlated the event is: a single host failure firing 200 alerts collapses to 1 (99.5%), while a scattered mix of independent anomalies collapses hardly at all. Size the win from your own incident distribution.
 
 ```mermaid
 sankey-beta
@@ -1062,7 +1066,7 @@ A: Cold start problem. Apply a 24-hour observation window collecting data before
 
 **Q: How do you prevent the model from treating a new normal as anomalous?**
 **Short:** Let CUSUM rebase after a sustained 6-hour shift and retrain Isolation Forest and the autoencoder weekly on the last 30 days, so a lasting shift becomes the baseline within about a week.
-A: Concept drift. CUSUM resets its baseline when cumulative drift persists for > 6 hours (sustained shift, not a spike). Isolation Forest is retrained weekly on last 30 days — new normal is included after 1 week. Autoencoder threshold is recalculated on the validation set at each weekly retrain. The key insight: drift changes the baseline gradually; the model must relearn the baseline without forgetting extreme values are still anomalous.
+A: Concept drift. Refit the CUSUM baseline (mu) when drift alarms persist for > 6 hours (sustained shift, not a spike); the §4 detector alone only clears its accumulators after each alarm. Isolation Forest is retrained weekly on last 30 days — new normal is included after 1 week. Autoencoder threshold is recalculated on the validation set at each weekly retrain. The key insight: drift changes the baseline gradually; the model must relearn the baseline without forgetting extreme values are still anomalous.
 
 **Q: How do you handle correlated metrics causing alert storms during incidents?**
 **Short:** Group anomalies that co-occur within 30 seconds, apply a 5-minute cooldown per metric, and attribute each group to a shared host or AZ, turning ~10,000 alerts into one incident.

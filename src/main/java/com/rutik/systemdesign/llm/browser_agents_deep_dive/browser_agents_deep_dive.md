@@ -854,7 +854,7 @@ async def fixed_fill_quantity(page: Page, quantity: int, selector_hint: str) -> 
     qty_input = page.get_by_role("spinbutton", name="Quantity").first
 
     await qty_input.click()
-    await qty_input.triple_click()          # select all existing content
+    await qty_input.click(click_count=3)    # select all existing content
     await qty_input.type(str(quantity))     # type character by character
 
     # Tab away to trigger validation (known quirk: click-away resets some portals)
@@ -988,7 +988,7 @@ async def fixed_rate_limited(orders: list[Any], per_portal_limit: int = 3) -> li
 | Human escalation rate | 1% (edge cases) | 1.7% (CAPTCHA + SKU issues) |
 | Monthly labor cost | $18,400 (4 FTE × 60% time) | $640 (LLM API + Browserbase) |
 | Errors causing incorrect orders | ~0.3%/month | 0.05%/month (verification catches) |
-| WebArena benchmark (12-portal subset) | N/A | 61% zero-shot success |
+| Zero-shot success on the 12 portals | N/A | 61% |
 
 ### Reading the metrics table as arithmetic
 

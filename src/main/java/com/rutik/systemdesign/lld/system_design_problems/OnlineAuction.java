@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -442,7 +443,7 @@ class AuAuction {
 // -----------------------------------------------------------------------------
 class AuAuctionHouse {
     private final Map<String, AuAuction> auctions = new ConcurrentHashMap<>();
-    private final Map<String, AuBidResult> resultsByRequestId = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<AuBidResult>> resultsByRequestId = new ConcurrentHashMap<>();
     private final AuClock clock;
 
     AuAuctionHouse(AuClock clock) {
@@ -460,8 +461,20 @@ class AuAuctionHouse {
         if (auction == null) {
             return new AuBidResult(false, "no such auction", null, 0, null);
         }
-        return resultsByRequestId.computeIfAbsent(requestId,
-                rid -> auction.bid(rid, bidder, maxCents, clock.now()));
+        CompletableFuture<AuBidResult> mine = new CompletableFuture<>();
+        CompletableFuture<AuBidResult> first = resultsByRequestId.putIfAbsent(requestId, mine);
+        if (first != null) {
+            return first.join();             // a retry waits for the first call's result
+        }
+        try {
+            AuBidResult result = auction.bid(requestId, bidder, maxCents, clock.now());
+            mine.complete(result);
+            return result;
+        } catch (RuntimeException e) {
+            resultsByRequestId.remove(requestId, mine);
+            mine.completeExceptionally(e);
+            throw e;
+        }
     }
 
     /** What a scheduler would call every second. Lazy close on each bid covers any gap. */

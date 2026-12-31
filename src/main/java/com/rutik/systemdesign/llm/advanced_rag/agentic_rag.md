@@ -245,7 +245,7 @@ graph.add_edge("generate", END)
 
 **Why the quadratic term exists.** The sufficiency check must see everything gathered so far or it cannot judge sufficiency — so iteration 5 re-reads what iterations 1-4 already paid to read. That is exactly what Section 12's context-compression strategies attack: summarizing the accumulated context after each pass replaces the growing `2500 x i` prefix with a flat few-hundred-token digest, collapsing the sum back toward linear.
 
-**Walk the context-window risk.** Pitfall 2 warns that iteration 3 can exhaust a 128K window. Whether that happens is entirely a function of `top_k x chunk_size`:
+**Walk the context-window risk.** Pitfall 2 warns that the loop can fill a 128K window. Whether that happens is entirely a function of `top_k x chunk_size`:
 
 ```
   small chunks : 5 docs  x   500 tok =  2,500/iter -> i=5 reaches  12,500 tok  (10% of 128K)
@@ -467,7 +467,7 @@ stack justify one.
 
 | Aspect | Standard RAG | Agentic RAG (3 iterations) |
 |--------|-------------|---------------------------|
-| Latency | 500ms-1s | 3-15 seconds |
+| Latency | 500ms-1.5s | 3-15 seconds |
 | Cost | 1× | 5-10× |
 | Accuracy on multi-hop | 40-60% | 80-95% |
 | Accuracy on simple Q&A | 85-90% | 85-90% (no gain) |
@@ -506,7 +506,7 @@ An agentic loop that never achieves sufficiency will run indefinitely. The suffi
 Fix: Always set max_iterations (3-5 for production). Log iteration count as a metric; alert if max_iterations is frequently hit.
 
 **2. Context accumulation without management**
-Each iteration adds more context. By iteration 3, the context window may be exhausted (hitting 128K token limit).
+Each iteration adds more context. With large chunks, a few iterations can fill most of a 128K window (Section 6).
 Fix: Summarize or select the most relevant prior context before adding new retrieval results. Use a context manager that compresses older context.
 
 **3. Sufficiency check is poorly calibrated**

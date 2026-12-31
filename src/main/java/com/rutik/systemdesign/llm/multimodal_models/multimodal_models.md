@@ -664,7 +664,7 @@ flowchart TD
     UserUpload(["User Upload"]) --> ImgValid["Image Validation<br/>max 5MB,<br/>image MIME"]
     ImgValid --> CLIPVision["CLIP Vision<br/>ViT-L/14,<br/>224x224, fp16"]
     ImgValid --> CLIPText["CLIP Text<br/>same space,<br/>768-d"]
-    CLIPVision --> QueryFusion["Query Fusion<br/>concat, MLP,<br/>768-d"]
+    CLIPVision --> QueryFusion["Query Fusion<br/>0.7 image, 0.3 text<br/>weighted sum, 768-d"]
     CLIPText --> QueryFusion
     QueryFusion --> FAISSIdx["FAISS HNSW Index<br/>400M vectors, fp16,<br/>768-d, ef_search=128"]
     QueryFusion --> BM25Idx["BM25 Text Index<br/>title, description,<br/>title boosted x3"]
@@ -687,11 +687,11 @@ flowchart TD
 
 2. **768-d shared embedding space**: CLIP's shared image-text embedding space allows direct cosine similarity between query photo and text-described products without a cross-modal bridge. Dimension choice: 768-d (not 512-d) — empirically +4% recall@10 on internal eval.
 
-3. **HNSW over flat FAISS**: HNSW gives O(log N) approximate nearest-neighbor at 400M scale. ef_search=128 gives 97% recall vs exact search at 8ms latency (flat index: 2,100ms). Trade-off: 3.2 GB HNSW graph overhead per 400M vectors.
+3. **HNSW over flat FAISS**: HNSW gives O(log N) approximate nearest-neighbor at 400M scale. ef_search=128 gives 97% recall vs exact search at 8ms latency (flat index: 2,100ms). Trade-off: about 105 GB of HNSW graph for 400M vectors at M=32 (64 level-0 links x 4 bytes = 256 bytes a vector).
 
-4. **Quantization: fp16 for embeddings, INT8 for CLIP inference**: fp16 embeddings halve memory (400M × 768 × 2 bytes = 614 GB) vs fp32 (1.2 TB). INT8 inference on CLIP encoder adds 1.2% recall loss but 2.4× throughput gain. Quantization applied post-normalization — cosine similarity is invariant to scale.
+4. **Quantization: fp16 for embeddings and CLIP inference**: fp16 embeddings halve memory (400M × 768 × 2 bytes = 614 GB) vs fp32 (1.2 TB). The CLIP encoders also run in fp16 on the GPU. Quantization applied post-normalization — cosine similarity is invariant to scale.
 
-5. **Cross-encoder reranker only on top-50**: Full cross-encoder on 400M items is infeasible (2.4M ms). Reranking top-50 from first-stage retrieval costs 18ms. MiniLM-L12 chosen over BERT-large — 87% of quality at 6× speed.
+5. **Cross-encoder reranker only on top-50**: Full cross-encoder on 400M items is infeasible (about 144M ms, or 40 hours). Reranking top-50 from first-stage retrieval costs 18ms. MiniLM-L12 chosen over BERT-large — 87% of quality at 6× speed.
 
 6. **Incremental FAISS index updates**: New product listings use FAISS `IndexIDMap` with `add_with_ids` — no full rebuild needed. Rebuild triggered only when fragmentation > 15% (monitored via `index.ntotal` vs expected count).
 
@@ -735,11 +735,9 @@ class MultimodalSearchEngine:
         self.index = faiss.read_index(index_path)
         if hasattr(self.index, "hnsw"):
             self.index.hnsw.efSearch = 128
-
-        # Move index to GPU for batch queries
-        if device == "cuda":
-            res = faiss.StandardGpuResources()
-            self.index = faiss.index_cpu_to_gpu(res, 0, self.index)
+        # HNSW cannot delete, so updates leave dead IDs behind until a rebuild
+        self.stale: set[int] = set()
+        self.product_of: dict[int, int] = {}
 
     @torch.inference_mode()
     def encode_image(self, image_tensor: torch.Tensor) -> np.ndarray:
@@ -777,8 +775,9 @@ class MultimodalSearchEngine:
         distances, ids = self.index.search(query_emb.astype(np.float32), k * 2)
         results = []
         for dist, pid in zip(distances[0], ids[0]):
-            if pid == -1:
+            if pid == -1 or int(pid) in self.stale:
                 continue
+            pid = self.product_of.get(int(pid), int(pid))
             product = self._fetch_metadata(pid)
             if price_max and product.price > price_max:
                 continue
@@ -818,6 +817,8 @@ class IncrementalSearchEngine(MultimodalSearchEngine):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._pending: deque = deque()
+        self._current: dict[int, int] = {}
+        self._next_id = 1 << 40  # above every product ID
         self._lock = threading.Lock()
         self._update_thread = threading.Thread(target=self._flush_loop, daemon=True)
         self._update_thread.start()
@@ -842,10 +843,14 @@ class IncrementalSearchEngine(MultimodalSearchEngine):
         ids = np.array([b[0] for b in batch], dtype=np.int64)
         vecs = np.stack([b[1] for b in batch]).astype(np.float32)
 
-        # Remove stale vectors then re-add with updated embeddings
-        # IndexIDMap supports id-based removal
-        self.index.remove_ids(faiss.IDSelectorArray(ids))
-        self.index.add_with_ids(vecs, ids)
+        # HNSW cannot remove vectors: add under new IDs and hide the old ones
+        new_ids = np.arange(self._next_id, self._next_id + len(ids), dtype=np.int64)
+        self._next_id += len(ids)
+        self.index.add_with_ids(vecs, new_ids)
+        for product_id, new_id in zip(ids.tolist(), new_ids.tolist()):
+            self.stale.add(self._current.get(product_id, product_id))
+            self._current[product_id] = new_id
+            self.product_of[new_id] = product_id
 ```
 
 **BROKEN: Dot products with unnormalized CLIP queries**
@@ -879,7 +884,7 @@ scores = (image_features @ text_features.T)
 | Vision encoders (ViT) | ViT-L/14 patch-based image encoding at 224×224 |
 | Embedding similarity search | FAISS HNSW index, cosine similarity, ef_search=128 |
 | Multimodal fusion | Weighted combination of image + text embeddings |
-| Quantization (INT8/fp16) | fp16 embeddings, INT8 inference on CLIP encoder |
+| Quantization (fp16) | fp16 embeddings, fp16 inference on CLIP encoder |
 | Reranking | MiniLM-L12 cross-encoder on top-50 candidates |
 | Diffusion models | Used offline for product image augmentation during indexing |
 
@@ -901,7 +906,7 @@ scores = (image_features @ text_features.T)
 | p99 visual search latency | — | 267ms |
 | Catalog recall@10 | 61% text-only | 83% multimodal |
 | GPU cost per 1M queries | — | $1.40 (A10G) |
-| Index size (400M products) | 2.1 GB (text BM25) | 614 GB (fp16 HNSW) |
+| Index size (400M products) | 2.1 GB (text BM25) | ~720 GB (fp16 HNSW, vectors and graph) |
 | New product indexing lag | < 5 min (text) | < 60 sec (incremental) |
 
 **Common Pitfalls**
@@ -914,7 +919,7 @@ scores = (image_features @ text_features.T)
 
 4. **Serving both image and text encoders on the same GPU without batching.** Single-item CLIP inference wastes GPU bandwidth (82% underutilized). Implement dynamic batching: collect queries for 5ms, run as batch of 32–64. Throughput goes from 140 to 2,800 queries/sec on A10G.
 
-5. **Not accounting for HNSW memory in container sizing.** 400M × 768 × 2 bytes (fp16) = 614 GB for vectors alone. HNSW graph adds another ~3.2 GB. Containers must have 650+ GB RAM or use memory-mapped index files with sufficient swap.
+5. **Not accounting for HNSW memory in container sizing.** 400M × 768 × 2 bytes (fp16) = 614 GB for vectors alone. HNSW graph adds about 105 GB at M=32. Containers must have 750+ GB RAM or use memory-mapped index files with sufficient swap.
 
 **Interview Discussion Points**
 

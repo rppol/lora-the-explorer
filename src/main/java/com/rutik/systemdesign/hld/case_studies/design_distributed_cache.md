@@ -790,7 +790,7 @@ At 30% annual growth in items and 20% in traffic (assumptions), memory is the bi
 | Hot key ceiling after near cache | 5,000 hosts x 1 refresh/sec | ~5,000 gets/sec per hot key |
 | DB read load at 98% hit ratio | 18M x 2% | 360k/sec |
 | Extra DB load per cold shard | 18M / 85 | ~212k/sec |
-| Reliable-delete log per shard, 10-minute outage | Up to (2M deletes/sec / 85) x 600 s | Up to 14.1M entries |
+| Reliable-delete log per shard, 10-minute outage | (2M writes/sec / 85) x 600 s, if all are deletes | Up to 14.1M entries |
 | Slot step size for resharding | ~1% of keyspace | ~164 slots |
 
 ---

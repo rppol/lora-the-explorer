@@ -21,9 +21,12 @@ enum TransactionType {
 // ─────────────────────────────────────────────
 
 class BankAccount {
+    static final int MAX_PIN_ATTEMPTS = 3;
+
     private final String accountNumber;
     private final int pin;
     private double balance;
+    private int failedPins;   // lives on the account, so a new card insert cannot reset it
 
     public BankAccount(String accountNumber, int pin, double initialBalance) {
         this.accountNumber = accountNumber;
@@ -33,8 +36,14 @@ class BankAccount {
 
     /** PIN never logged — only a boolean result is returned to the caller. */
     public boolean verifyPIN(int inputPin) {
-        return this.pin == inputPin;
+        if (isBlocked()) return false;
+        boolean ok = this.pin == inputPin;
+        failedPins = ok ? 0 : failedPins + 1;
+        return ok;
     }
+
+    public int getFailedPins()       { return failedPins; }
+    public boolean isBlocked()       { return failedPins >= MAX_PIN_ATTEMPTS; }
 
     public String getAccountNumber() { return accountNumber; }
     public double getBalance()       { return balance; }
@@ -353,6 +362,10 @@ interface ATMStateHandler {
 class IdleState implements ATMStateHandler {
     @Override
     public void insertCard(ATMContext ctx, BankAccount account) {
+        if (account.isBlocked()) {
+            System.out.println("[Idle] Card is blocked.");
+            return;
+        }
         System.out.println("[Idle] Card inserted. Please enter your PIN.");
         ctx.setCurrentAccount(account);
         ctx.setState(new CardInsertedState());
@@ -370,9 +383,6 @@ class IdleState implements ATMStateHandler {
 // ── CardInsertedState ──────────────────────────
 
 class CardInsertedState implements ATMStateHandler {
-    private int failedAttempts = 0;
-    private static final int MAX_ATTEMPTS = 3;
-
     @Override public void insertCard(ATMContext ctx, BankAccount account) {
         System.out.println("[CardInserted] Card already in slot."); }
 
@@ -383,10 +393,10 @@ class CardInsertedState implements ATMStateHandler {
             System.out.println("[CardInserted] PIN verified.");
             ctx.setState(new PINVerifiedState());
         } else {
-            failedAttempts++;
+            BankAccount account = ctx.getCurrentAccount();
             System.out.printf("[CardInserted] Wrong PIN (%d/%d attempts).%n",
-                    failedAttempts, MAX_ATTEMPTS);
-            if (failedAttempts >= MAX_ATTEMPTS) {
+                    account.getFailedPins(), BankAccount.MAX_PIN_ATTEMPTS);
+            if (account.isBlocked()) {
                 System.out.println("[CardInserted] Card blocked — too many wrong PINs.");
                 ctx.setCurrentAccount(null);
                 ctx.setState(new IdleState());

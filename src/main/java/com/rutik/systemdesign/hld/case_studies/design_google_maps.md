@@ -210,27 +210,41 @@ A quadtree recursively subdivides 2D space into four quadrants, but — unlike g
 ```java
 public class QuadTreeNode {
     private static final int MAX_POINTS = 4;
+    private static final int MAX_DEPTH = 20; // equal points would split for ever
+    private final int depth;
     private final BoundingBox boundary;
     private final List<Poi> points = new ArrayList<>();
     private QuadTreeNode[] children; // NW, NE, SW, SE, or null if leaf
 
     public QuadTreeNode(BoundingBox boundary) {
+        this(boundary, 0);
+    }
+
+    private QuadTreeNode(BoundingBox boundary, int depth) {
         this.boundary = boundary;
+        this.depth = depth;
     }
 
     public void insert(Poi poi) {
         if (!boundary.contains(poi.lat(), poi.lng())) {
             return;
         }
-        if (children == null && points.size() < MAX_POINTS) {
+        if (children == null && (points.size() < MAX_POINTS || depth == MAX_DEPTH)) {
             points.add(poi);
             return;
         }
         if (children == null) {
             subdivide();
         }
+        insertIntoOneChild(poi);
+    }
+
+    private void insertIntoOneChild(Poi poi) {
         for (QuadTreeNode child : children) {
-            child.insert(poi);
+            if (child.boundary.contains(poi.lat(), poi.lng())) {
+                child.insert(poi);
+                return; // a point on a middle line goes to one child only
+            }
         }
     }
 
@@ -238,15 +252,13 @@ public class QuadTreeNode {
         double midLat = (boundary.minLat() + boundary.maxLat()) / 2;
         double midLng = (boundary.minLng() + boundary.maxLng()) / 2;
         children = new QuadTreeNode[]{
-            new QuadTreeNode(new BoundingBox(midLat, boundary.maxLat(), boundary.minLng(), midLng)), // NW
-            new QuadTreeNode(new BoundingBox(midLat, boundary.maxLat(), midLng, boundary.maxLng())), // NE
-            new QuadTreeNode(new BoundingBox(boundary.minLat(), midLat, boundary.minLng(), midLng)), // SW
-            new QuadTreeNode(new BoundingBox(boundary.minLat(), midLat, midLng, boundary.maxLng()))  // SE
+            new QuadTreeNode(new BoundingBox(midLat, boundary.maxLat(), boundary.minLng(), midLng), depth + 1), // NW
+            new QuadTreeNode(new BoundingBox(midLat, boundary.maxLat(), midLng, boundary.maxLng()), depth + 1), // NE
+            new QuadTreeNode(new BoundingBox(boundary.minLat(), midLat, boundary.minLng(), midLng), depth + 1), // SW
+            new QuadTreeNode(new BoundingBox(boundary.minLat(), midLat, midLng, boundary.maxLng()), depth + 1)  // SE
         };
         for (Poi existing : points) {
-            for (QuadTreeNode child : children) {
-                child.insert(existing);
-            }
+            insertIntoOneChild(existing);
         }
         points.clear();
     }
@@ -540,7 +552,7 @@ While the user is actively navigating, the client periodically reports its curre
 | Dimension | Pre-render (zoom 0-14) | On-demand (zoom 15-20) |
 |---|---|---|
 | Storage cost | Bounded — full world coverage fits the ~10TB tile store (§2) | Pre-rendering fully would be combinatorially infeasible (`4^z` tile growth) |
-| First-request latency | Always a CDN hit (pre-seeded) | First request per tile is a cache miss, hits Tile Rendering Service |
+| First-request latency | No rendering: an edge miss reads the stored tile | First request per tile is a cache miss, hits Tile Rendering Service |
 | Update propagation | Versioned-URL bump + re-render (§4.2) | Naturally re-rendered on next cache-miss after TTL expiry |
 | Dominant use case | Zoomed-out views — the majority of traffic | Dense urban exploration at street-level detail |
 
@@ -862,7 +874,7 @@ The roughly 100x gap between CDN egress (~32 Gbps) and origin egress (~320 Mbps)
 
 When map coverage launches in a new country or region, the incremental update pipeline (§9, "Map Data Ingestion Pipeline") doesn't apply — every subsystem starts from zero, on a compressed timeline:
 
-1. **Road graph and CH preprocessing**: raw road-network data for the new region is loaded, and full CH preprocessing (§4.5) runs once for the entire region's graph. For a region near the §2 average (~172MB base graph), full preprocessing on a dedicated batch cluster takes on the order of **tens of minutes to a few hours** — notably *more* than the nightly *incremental* re-preprocessing referenced in §4.5 and War Story 4, because incremental re-preprocessing only re-contracts the subgraph affected by a diff, while a cold start contracts the entire graph from an unordered initial state.
+1. **Road graph and CH preprocessing**: raw road-network data for the new region is loaded, and full CH preprocessing (§4.5) runs once for the entire region's graph. For a region near the §2 average (~172MB base graph), full preprocessing on a dedicated batch cluster takes on the order of **tens of minutes to a few hours** — the same full preprocessing that the nightly job of War Story 4 runs, but here the region has no older hierarchy to serve from while it runs.
 2. **Tile pre-rendering**: zoom levels 0-14 (§4.2) are rendered in a batch job. A country-sized region has on the order of 500K-1M tiles across those zoom levels; at 200 parallel render workers (§10's Tile Rendering Service sizing) and ~50ms/tile, `1,000,000 tiles x 0.05 sec / 200 workers` ~= **250 seconds, roughly 4 minutes** — tile pre-rendering is, perhaps counter-intuitively, the *fastest* part of a regional cold start.
 3. **POI and geocoding index population**: bulk-loaded into the new region's index shard (§4.3, §4.4) via bulk-insert APIs — typically faster per-record than the steady-state incremental "online apply" path (§9's ingestion pipeline), since bulk loads avoid per-diff overhead.
 4. **Traffic Service cold start**: no historical data exists for the `(segmentId, dayOfWeek, hourOfDay)` historical-typical-traffic model (War Story 2's fallback). The new region operates on **live overlay data only** (§4.6) until enough history accumulates — typically a few weeks — to populate the historical model. During this window, the region has *no* fallback for live-overlay staleness, making the freshness alerting from §8 especially important for newly-launched regions.
@@ -911,7 +923,7 @@ A: A closed edge can be hidden inside a precomputed shortcut. Even discarding th
 
 **Q: Live traffic data is stale for an entire region due to a pipeline issue — what does the system do, and what's the wrong way to handle it?**
 **Short:** Treating no data as no congestion is wrong, so alert on overlay freshness and fall back to a historical traffic model per segment, weekday and hour.
-A: The wrong way is what War Story 2's broken version did: silently treat "no data" as "no congestion" (`congestionFactor = 1.0`), which produced ETAs that were 2-3x too optimistic during the region's worst congestion of the year. The correct approach is twofold — track per-region overlay freshness as a first-class metric with an alert well before the 1-2 minute SLA is meaningfully violated (§8's runbook), and when freshness does degrade, fall back to a **historical-typical-traffic model** keyed by `(segmentId, dayOfWeek, hourOfDay)` rather than to free-flow. A historical model that "knows" Tuesday at 8am is usually congested is a far better estimate during a data outage than assuming an empty road.
+A: The wrong way is what War Story 2's broken version did: silently treat "no data" as "no congestion" (`congestionFactor = 1.0`), which produced ETAs that were 2-3x too optimistic during the region's worst congestion of the year. The correct approach is twofold — track per-region overlay freshness as a first-class metric with an alert when the overlay age passes 2 minutes, the limit of the freshness target (§8's runbook), and when freshness does degrade, fall back to a **historical-typical-traffic model** keyed by `(segmentId, dayOfWeek, hourOfDay)` rather than to free-flow. A historical model that "knows" Tuesday at 8am is usually congested is a far better estimate during a data outage than assuming an empty road.
 
 **Q: A map-data update needs to refresh 50 million tiles — how do you push that update without taking down the Tile Rendering Service origin?**
 **Short:** Use versioned tile URLs, so old tiles age out through TTL and new versions fill one cache miss at a time, with no mass purge.
@@ -959,7 +971,7 @@ A: Detection happens via a circuit breaker tripping for the region (§10, cross-
 
 **Q: A new country launches Maps coverage for the first time — what's the bottleneck in getting it live?**
 **Short:** The bottleneck is full CH preprocessing of the region's graph, which takes tens of minutes to hours, while tile pre-rendering takes about 4 minutes.
-A: Counter-intuitively, it's **not** tile rendering — pre-rendering zoom levels 0-14 for a country-sized region (~500K-1M tiles) takes only about 4 minutes at typical parallelism (§10's cold-start analysis). The bottleneck is **CH preprocessing** (§4.5): contracting an entire region's road graph from an unordered initial state takes tens of minutes to a few hours, an order of magnitude longer than the *incremental* re-preprocessing used for steady-state updates (§9's ingestion pipeline, War Story 4), because cold-start preprocessing has no prior contraction order to build on incrementally. A secondary risk is **under-provisioning the routing fleet** based on a traffic forecast — launch-day curiosity traffic routinely exceeds steady-state forecasts, so new regions are commonly over-provisioned by one tier (§10) for the first 1-2 weeks.
+A: Counter-intuitively, it's **not** tile rendering — pre-rendering zoom levels 0-14 for a country-sized region (~500K-1M tiles) takes only about 4 minutes at typical parallelism (§10's cold-start analysis). The bottleneck is **CH preprocessing** (§4.5): contracting an entire region's road graph from an unordered initial state takes tens of minutes to a few hours, and unlike a nightly rebuild (War Story 4) there is no older hierarchy to serve from meanwhile. A secondary risk is **under-provisioning the routing fleet** based on a traffic forecast — launch-day curiosity traffic routinely exceeds steady-state forecasts, so new regions are commonly over-provisioned by one tier (§10) for the first 1-2 weeks.
 
 ---
 

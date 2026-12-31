@@ -530,10 +530,12 @@ def tick(dirty_series):
                 continue
             candidates.append((series, cp))
 
-    # FILTER 5: Apply Benjamini-Hochberg to the candidates from this tick.
+    # FILTER 5: Benjamini-Hochberg over every series in this tick; a series with no
+    # candidate counts as p = 1. E-Divisive needs enough permutations for small p.
     if not candidates:
         return
     pvals = [cp.pvalue for _, cp in candidates]
+    pvals += [1.0] * (len(dirty_series) - len(candidates))
     keep, _, _, _ = multipletests(pvals, alpha=FDR, method="fdr_bh")
 
     for (series, cp), ok in zip(candidates, keep):
@@ -843,7 +845,7 @@ Within four hours the label dictionary held **43 million** distinct label sets f
 
 A service opted into the CI gate at a 5% threshold. The benchmark ran on a shared burstable CI runner whose A/A noise floor was later measured at **9%**. The gate therefore fired on roughly a third of all pull requests, essentially at random.
 
-The team did the rational thing: they used the ratchet. Fourteen times over five months, each time accepting a 1.5-4% "regression" that was mostly noise, each accepted by a bot-approved workflow with `accepted_by = 'ci-bot'`.
+The team did the rational thing: they used the ratchet. Fourteen times over five months, each time accepting a "regression" reading of 5-12% that was mostly noise (the real slowdown averaged about 2%), each accepted by a bot-approved workflow with `accepted_by = 'ci-bot'`.
 
 **Impact:** the recorded baseline drifted **31% slower** than the original, and the gate had by then accepted every real regression that occurred in that window. The genuine 12% regression that prompted the investigation had sailed through as ratchet number nine.
 
@@ -880,7 +882,7 @@ The corollary, which is what earns the right to be default-on: **the overhead bu
      336 x 730 h x $0.04                    = $9,811 / month
 ```
 
-This is the largest line item in the platform — ahead of the $7,299 runner pool, though only by 1.34x — and it appears on **other teams' cost centers**, which is why it is invisible until someone does this arithmetic. It is also the line item with the most direct lever: the overhead scales linearly in sampling rate (see [`continuous_profiling` §6.1](../../../hld/observability/continuous_profiling.md)), so halving 100 Hz to 50 Hz halves it while still producing hundreds of samples per second per host — enough to resolve any function above 1-2% of total time. The GWP-style alternative is to profile a **rotating 25% of pods** at full rate, which cuts the bill 4x with no loss of fleet-level resolution and a real loss of per-pod resolution during an incident.
+This is one of the two largest line items in the platform, just behind the $10,431 runner pool, and it appears on **other teams' cost centers**, which is why it is invisible until someone does this arithmetic. It is also the line item with the most direct lever: the overhead scales linearly in sampling rate (see [`continuous_profiling` §6.1](../../../hld/observability/continuous_profiling.md)), so halving 100 Hz to 50 Hz halves it while still producing hundreds of samples per second per host — enough to resolve any function above 1-2% of total time. The GWP-style alternative is to profile a **rotating 25% of pods** at full rate, which cuts the bill 4x with no loss of fleet-level resolution and a real loss of per-pod resolution during an incident.
 
 ```text
   2. INGEST + COMPACTION COMPUTE
@@ -907,32 +909,32 @@ This is the largest line item in the platform — ahead of the $7,299 runner poo
      hot   (7 d, full res)    189 GB/day x 7   = 1.3 TB @ $0.023/GB-mo = $30
      warm  (8-30 d, hourly rollup, 10x)         = 0.4 TB @ $0.023      = $10
      cold  (31-400 d, daily rollup, 100x)       = 0.7 TB @ $0.004      =  $3
-     debuginfo (2,400 binaries x 40 MB, 400 d)  = 0.1 TB @ $0.023      =  $3
+     debuginfo (540 builds/d x 40 MB x 400 d)   = 8.6 TB @ $0.023      = $199
      benchmark store (30 GB/yr, Postgres db.r7g.large, multi-AZ)       = $290
      -----------------------------------------------------
-                                                             ~ $336 / month
+                                                             ~ $532 / month
 
   5. BENCHMARK + BISECT RUNNERS
 
-     4 x c7i.8xlarge, dedicated tenancy, pinned  4 x $1.43/h x 730 = $4,175
+     7 x c7i.8xlarge, dedicated tenancy, pinned  7 x $1.43/h x 730 = $7,307
      1 x c7i.metal-24xl (the sub-1% suite)       1 x $4.28/h x 730 = $3,124
      -----------------------------------------------------
-                                                             = $7,299 / month
+                                                             = $10,431 / month
 
   ==========================================================
-  TOTAL                                          ~ $20,000 / month
-                                                 ~ $240,000 / year
-  per service                                    ~ $50 / month
-  per engineer                                   ~ $67 / month
+  TOTAL                                          ~ $23,300 / month
+                                                 ~ $280,000 / year
+  per service                                    ~ $58 / month
+  per engineer                                   ~ $78 / month
 ```
 
 ### Reading that table
 
-**Storage is under 2% of the bill.** The instinct that "profiles are expensive to store" is wrong at this scale — 189 GB/day compresses and tiers down to about 2.5 TB steady state, which is a rounding error on an object store. What profiles are expensive in is **CPU on the pods being profiled** and **CPU to normalize them**. Optimize those and ignore the bytes.
+**Storage is about 2% of the bill.** The instinct that "profiles are expensive to store" is wrong at this scale — 189 GB/day compresses and tiers down to about 2.4 TB of profiles, plus 8.6 TB of debuginfo, which is a rounding error on an object store. What profiles are expensive in is **CPU on the pods being profiled** and **CPU to normalize them**. Optimize those and ignore the bytes.
 
-**The runner pool is the second-largest item, and it is the one people cut first.** Cutting it is the most expensive saving available: §4.6's worked example shows the same bisect going from 4.8 machine-hours on a pinned runner to 120 on shared CI. The metal host exists for exactly six benchmarks that need to resolve below 1%; everything else runs fine on pinned dedicated instances at sigma ≈ 0.6%.
+**The runner pool is the largest item, and it is the one people cut first.** Cutting it is the most expensive saving available: §4.6's worked example shows the same bisect going from 4.8 machine-hours on a pinned runner to 120 on shared CI. The metal host exists for exactly six benchmarks that need to resolve below 1%; everything else runs fine on pinned dedicated instances at sigma ≈ 0.6%.
 
-**$240k/year is roughly one senior engineer.** The honest framing for a funding conversation is not "the platform costs $240k" but "the platform costs one headcount, and the alternative is that every performance investigation starts with a week of archaeology." The first month after the §9.6 default-on rollout surfaced four regressions that had been in production for over a year. Whether that beats one engineer is a real question with a real answer, and it should be asked with these numbers, not with adjectives.
+**$280k/year is roughly one senior engineer.** The honest framing for a funding conversation is not "the platform costs $280k" but "the platform costs one headcount, and the alternative is that every performance investigation starts with a week of archaeology." The first month after the §9.6 default-on rollout surfaced four regressions that had been in production for over a year. Whether that beats one engineer is a real question with a real answer, and it should be asked with these numbers, not with adjectives.
 
 ### Growth model
 
@@ -964,7 +966,7 @@ Two independent multipliers. First, the unit of storage was the pod-minute, so o
 **Q: You have 9,000 benchmark series getting 162,000 new points a day. Your detector has a 1% false-positive rate. What happens?**
 **Short:** At one test per point, expect 1,620 false alerts a day if all null hypotheses are true.
 
-A 1% false-positive rate gives an expected 1,620 false positives in 162,000 tests if all null hypotheses are true. The important framing is that this is a *multiple-comparisons* problem, not a detector-quality problem — you cannot tune your way out of it by lowering alpha, because a low enough alpha stops detecting real 3% regressions. The fix is a pipeline of filters: seed known environment transitions so a base-image bump is one known change point rather than 9,000 discovered ones; alert only on *newly* appearing change points, not on the continued existence of old ones; require a practical effect-size floor of 3%; require the new level to persist for three points; and finally apply Benjamini-Hochberg at 5% to the candidates from each five-minute tick. The measured count across all filters falls from about 540 to 15 detections per day. Note which filter does the most work: the environment seeding, which is not statistics at all.
+A 1% false-positive rate gives an expected 1,620 false positives in 162,000 tests if all null hypotheses are true. The important framing is that this is a *multiple-comparisons* problem, not a detector-quality problem — you cannot tune your way out of it by lowering alpha, because a low enough alpha stops detecting real 3% regressions. The fix is a pipeline of filters: seed known environment transitions so a base-image bump is one known change point rather than 9,000 discovered ones; alert only on *newly* appearing change points, not on the continued existence of old ones; require a practical effect-size floor of 3%; require the new level to persist for three points; and finally apply Benjamini-Hochberg at 5% over every series in each five-minute tick. The measured count across all filters falls from about 540 to 15 detections per day. Note which filter does the most work: the environment seeding, which is not statistics at all.
 
 **Q: When do you bisect automatically, and how do you decide it is worth it?**
 **Short:** Only above about 40 commits, and only after you estimate the machine-hours from steps, repetitions and benchmark runtime.
@@ -999,7 +1001,7 @@ Because a commit is a location, not a mechanism. A 400-line commit tells you whe
 **Q: You have a 400-day profile retention and a 30-day debuginfo lifecycle. What breaks, and when do you find out?**
 **Short:** Native profiles older than 30 days lose their symbols and become unreadable; tie debuginfo retention to profile retention in code.
 
-Native profiles older than 30 days render as raw hex addresses — byte-perfect, completely unreadable. You find out roughly five months in, during the first post-incident review that needs to compare against a six-week-old baseline, which is precisely the moment the data is most valuable and least recoverable. The fix is to treat debuginfo retention as a *dependency* of profile retention rather than an independent setting, and to enforce it in code by refusing to configure a profile retention longer than the debuginfo lifecycle. Two related points worth raising: JVM and Python profiles are unaffected because they symbolize in-process and arrive with names already inline, so the failure is silently partial across a mixed fleet; and debuginfo for 2,400 live binaries at 40 MB each is about 100 GB, roughly three dollars a month, so the policy that deleted it saved nothing at all.
+Native profiles older than 30 days render as raw hex addresses — byte-perfect, completely unreadable. You find out roughly five months in, during the first post-incident review that needs to compare against a six-week-old baseline, which is precisely the moment the data is most valuable and least recoverable. The fix is to treat debuginfo retention as a *dependency* of profile retention rather than an independent setting, and to enforce it in code by refusing to configure a profile retention longer than the debuginfo lifecycle. Two related points worth raising: JVM and Python profiles are unaffected because they symbolize in-process and arrive with names already inline, so the failure is silently partial across a mixed fleet; and 400 days of debuginfo (540 native builds a day at 40 MB each) is about 8.6 TB, roughly $200 a month, which is under 1% of the bill.
 
 **Q: How do you stop one team from taking down profile ingest for everyone?**
 **Short:** A per-tenant token bucket checked before parsing, a label allowlist at the gateway, and per-tenant query limits on the read path.
@@ -1007,9 +1009,9 @@ Native profiles older than 30 days render as raw hex addresses — byte-perfect,
 Three separate mechanisms for three separate failure modes, and the ordering matters. A per-tenant token bucket at the gateway, sized at twice the tenant's provisioned pod count in profiles per minute — and checked *before* parsing the body, because an abusive tenant that gets parsed before being rejected is consuming exactly the resource the quota protects. A label allowlist enforced at the same gateway, rejecting unknown labels with a 400 naming the offender, which is what stops the `request_id` cardinality bomb that OOM-crashlooped our normalizers for 2 hours 40 minutes. And per-tenant query concurrency plus a bytes-scanned budget on the read path, since a single unbounded time-range scan starves the query tier just as effectively. The lesson from the outage was not really the allowlist — it was that one tenant's ingest failure was allowed to become a fleet-wide failure, and isolating the ingest path mattered more than the specific bug that triggered it.
 
 **Q: If you had to cut this platform's cost in half tomorrow, what would you cut?**
-**Short:** Halving the sampling rate saves about $4,900 per month in this model, so reaching $10,000 per month requires more cuts.
+**Short:** Halving the sampling rate saves about $4,900 per month in this model, so cutting the bill in half needs more cuts.
 
-Start with sampling rate, since agent overhead accounts for about 49% of the bill. Going from 100 Hz to 50 Hz leaves about $15,100 per month in this model. Test coverage at the lower rate before deciding where else to cut. The GWP-style alternative — full rate on a rotating 25% of pods — cuts it 4x and preserves fleet-level resolution, at the cost of per-pod resolution during an incident, which is a real loss worth naming. What you should *not* cut: storage is under 2% of the bill and cutting retention saves nothing while destroying the ability to diff against a six-week-old baseline. And cutting the pinned runner pool is the most expensive saving available, because the same bisect that takes 4.8 machine-hours at sigma 0.6% takes 120 at sigma 6% — you would save $7,300 a month in instances and spend far more than that in machine-hours and engineer-days.
+Start with sampling rate, since agent overhead accounts for about 42% of the bill. Going from 100 Hz to 50 Hz leaves about $18,400 per month in this model. Test coverage at the lower rate before deciding where else to cut. The GWP-style alternative — full rate on a rotating 25% of pods — cuts it 4x and preserves fleet-level resolution, at the cost of per-pod resolution during an incident, which is a real loss worth naming. What you should *not* cut: storage is about 2% of the bill and cutting retention saves nothing while destroying the ability to diff against a six-week-old baseline. And cutting the pinned runner pool is the most expensive saving available, because the same bisect that takes 4.8 machine-hours at sigma 0.6% takes 120 at sigma 6% — you would save up to $10,400 a month in instances and spend far more than that in machine-hours and engineer-days.
 
 ---
 

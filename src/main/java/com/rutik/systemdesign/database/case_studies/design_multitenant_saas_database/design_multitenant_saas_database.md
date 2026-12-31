@@ -171,7 +171,7 @@ sized to the tenant, not the tier average.
 
 `tenants x users x app instances x pool-size-per-instance` is the naive formula, and it is
 why raw client-to-database connections cannot be the model: SMB alone is 7,000 tenants x 10
-users avg (peak concurrency) = 70,000 potential connections against `max_connections = 500`
+users (the top of the band) = 70,000 potential connections against `max_connections = 500`
 — at 5-10 MB RAM per backend, 70,000 backends would need 350-700 GB just for idle
 connections. PgBouncer transaction mode is what makes the ratio survivable (§4.8, §10).
 
@@ -289,8 +289,8 @@ CREATE POLICY tenant_isolation ON contacts
     WITH CHECK (org_id = current_setting('app.current_org_id')::UUID);
 -- No FOR clause means this policy defaults to ALL: SELECT, INSERT, UPDATE, DELETE.
 -- A common mistake is writing a policy scoped FOR SELECT only, then forgetting a
--- second policy for writes — that leaves INSERT/UPDATE/DELETE completely
--- unprotected. Confirm with: SELECT policyname, cmd FROM pg_policies WHERE
+-- second policy for writes: RLS then denies them by default (INSERT fails,
+-- UPDATE and DELETE touch no rows). Confirm with: SELECT policyname, cmd FROM pg_policies WHERE
 -- tablename = 'contacts'; cmd must read 'ALL' or be covered by matching policies.
 
 -- Role: application user (cannot bypass RLS)
@@ -498,7 +498,7 @@ ALTER TABLE tenant_abc123.contacts
 ```
 SMB tier (shared cluster):
   7,000 tenants share 1 PostgreSQL cluster
-  7,000 tenants x 10 users avg = 70,000 potential connections
+  7,000 tenants x 10 users max = 70,000 potential connections
   PostgreSQL max_connections = 500
   Solution: PgBouncer in transaction mode
     - 70,000 client connections -> ~100 PostgreSQL server connections
@@ -607,10 +607,11 @@ public class TenantProvisioningService {
     public Organization provisionTenant(CreateTenantRequest req) {
         Tier tier = determineTier(req.getExpectedUsers(), req.getExpectedRecords());
 
-        Organization org = Organization.builder()
+        // Save first: the insert assigns the id that the names below use
+        Organization org = orgRepo.save(Organization.builder()
             .name(req.getName())
             .tier(tier.name())
-            .build();
+            .build());
 
         switch (tier) {
             case SMB -> {
@@ -655,10 +656,10 @@ sequenceDiagram
     participant R as Tenant Router
 
     M->>Tgt: 1. createSchema(cluster, schema)
-    M->>Src: 2. copyTenant() bulk copy
+    M->>CDC: 2. startCapture() saves the stream position
+    M->>Src: 3. copyTenant() bulk copy
     Src-->>Tgt: batched rows, no source lock
-    M->>CDC: 3. startReplication(delta)
-    CDC->>Tgt: replicate changes since copy
+    CDC->>Tgt: replay changes from that position
     M->>M: 4. verify row count + checksum
     M->>R: 5. switchToNewSchema
     Note over M,R: writes briefly rejected<br/>(under 1 second)
@@ -679,11 +680,14 @@ public class TenantMigrationService {
         String newSchema = "tenant_" + orgId.toString().replace("-", "");
         schemaProvisioner.createSchema(targetCluster, newSchema);
 
-        // Step 2: Copy data using PostgreSQL COPY or pg_dump/pg_restore
+        // Step 2: Capture every change from this point on (CDC/outbox events)
+        cdcBridge.startCapture(orgId);
+
+        // Step 3: Copy data using PostgreSQL COPY or pg_dump/pg_restore
         // Use a background job to copy in batches (no lock on source)
         dataCopier.copyTenant(orgId, targetCluster, newSchema);
 
-        // Step 3: Catch up delta during copy via CDC/outbox events
+        // Then replay the captured changes onto the copy
         cdcBridge.startReplication(orgId, targetCluster, newSchema);
 
         // Step 4: Verify data parity (row count + checksum on sample)
@@ -741,7 +745,7 @@ placement decision, not three unrelated architectures bolted together.
 | Custom fields (SMB) | JSONB | EAV / new columns | JSONB allows flexible custom fields without schema changes; GIN index supports queries |
 | Connection pooling | PgBouncer transaction mode | Session mode | Transaction mode lets ~100 PostgreSQL connections serve 10K tenants' worth of client connections |
 | RLS tenant context | `SET LOCAL` / `set_config(..., true)` | Plain `SET` | Only the transaction-scoped forms are safe under PgBouncer transaction pooling — see §4.4 |
-| Migrations (shared) | Expand-contract | Big-bang ALTER | A single `ALTER TABLE ... SET NOT NULL` on the shared 70M-row contacts table takes ACCESS EXCLUSIVE and a full scan, blocking all 7,000 SMB tenants for its duration; expand-contract keeps every step at SHARE UPDATE EXCLUSIVE or lower |
+| Migrations (shared) | Expand-contract | Big-bang ALTER | A single `ALTER TABLE ... SET NOT NULL` on the shared 14M-row contacts table takes ACCESS EXCLUSIVE and a full scan, blocking all 7,000 SMB tenants for its duration; expand-contract keeps every step at SHARE UPDATE EXCLUSIVE or lower |
 
 For the isolation-vs-performance-vs-compliance argument in more general form, see
 [`database_security_and_compliance`](../../database_security_and_compliance/database_security_and_compliance.md)
@@ -834,15 +838,15 @@ application-layer histogram:
 - **`app_query_duration_seconds{tenant_tier, org_id_bucket}`** — a histogram tagged by a
   *hashed bucket* of `org_id` (never the raw UUID, cardinality blowup), emitted at
   `getConnection()`.
-- **`pgbouncer_pool_client_active` / `pgbouncer_pool_server_active`** (from `SHOW POOLS`,
+- **`pgbouncer_pool_client_active`, `pgbouncer_pool_server_active`, `pgbouncer_pool_cl_waiting`** (from `SHOW POOLS`,
   scraped every 15s) and **`pg_stat_statements` by query fingerprint** cross-referenced
   against 1%-sampled slow-query logs — the pair that attributes a pathological tenant query
   without per-tenant tagging in the hot path.
 
 ### Noisy-Neighbour Detection and Throttling
 
-- **Alert**: `pgbouncer_pool_server_active / max_db_connections > 0.85` sustained 2 minutes
-  -> page on-call — the pool approaching exhaustion (§2).
+- **Alert**: `pgbouncer_pool_cl_waiting > 0` sustained 2 minutes (clients wait for a server
+  connection) -> page on-call. The pool is exhausted (§2).
 - **Detection**: a per-`org_id` rate limiter at the gateway (token bucket, 100 req/s burst
   200) catches the common case — a runaway integration or bulk import — before it reaches
   the database.
@@ -862,7 +866,7 @@ application-layer histogram:
 
 1. **SMB (shared schema)**: `DELETE FROM contacts WHERE org_id = ?` and the same for every
    other tenant-scoped table, in FK-safe order (or via `ON DELETE CASCADE` from
-   `organizations`). This is a real `DELETE`, not free — on a 70M-row shared table it is a
+   `organizations`). This is a real `DELETE`, not free — on a 14M-row shared table it is a
    scan-and-filter operation, not an instant boundary drop.
 2. **Mid-market (schema-per-tenant)**: `DROP SCHEMA tenant_abc123 CASCADE` — this is where
    schema-per-tenant earns its keep. One statement, atomic, removes every table, index, and
@@ -970,14 +974,14 @@ Total, illustrative monthly database spend                  ≈ $157,600
 
 Enterprise dominates the bill (95% of it) for the same reason it dominates the record
 count in §2 — 500 tenants, each with dedicated 3-node HA infrastructure, is simply more
-hardware than 9,500 tenants sharing 13 clusters between them. This is the direct dollar
+hardware than 9,500 tenants sharing 6 clusters (13 nodes) between them. This is the direct dollar
 cost of the isolation guarantee enterprise contracts require.
 
 ### Growth Headroom and Scaling Triggers
 
 | Tier | Current headroom | Next scaling trigger | Action at trigger |
 |------|---------------------|--------------------------|------------------------|
-| SMB shared cluster | Disk: >40x (4.2 GB used of ~200 GB); connections: near steady-state (96 of 500 backends) | Sustained `pgbouncer_pool_server_active` > 340 across the 8 instances (85% of the 400-backend `max_db_connections` cap) | Add a second shared cluster, split tenants by hash of `org_id` |
+| SMB shared cluster | Disk: >40x (4.2 GB used of ~200 GB); connections: near steady-state (96 of 500 backends) | Sustained `pgbouncer_pool_cl_waiting` > 0 on any of the 8 instances (a pool holds only `default_pool_size` = 12 backends) | Add a second shared cluster, split tenants by hash of `org_id` |
 | Mid-market clusters | None: 2,500 tenants on 5 clusters is 500 schemas each, the §9 cap | The next mid-market signup or SMB promotion | Provision cluster 6 ahead of demand, route new tenants there |
 | Enterprise instances | Per-tenant, sized to contract | Tenant's own p99 latency SLO breached, or record count approaches the class's practical ceiling | Vertical resize (instance class step-up) before considering a split |
 | Analytics pipeline | ClickHouse at ~30% of provisioned IOPS | Kafka consumer lag > 5 minutes sustained | Add a ClickHouse shard, rebalance by `org_id` |
@@ -1004,7 +1008,7 @@ platforms commonly auto-promote a tenant between tiers as it grows (§4.11).
 
 **Q: How do you handle connection pooling for 10,000 tenants?**
 **Short:** PgBouncer in transaction mode multiplexes about 70,000 potential SMB client connections onto roughly 96 PostgreSQL backends.
-PgBouncer in transaction mode is essential: 7,000 SMB tenants x 10 users avg is 70,000
+PgBouncer in transaction mode is essential: 7,000 SMB tenants x at most 10 users is 70,000
 potential client connections against a `max_connections` of 500, and PgBouncer multiplexes
 that down to roughly 96 steady-state backends because a server connection is released and
 reused after every transaction, not held per client (§2, §4.8). Confirm the version before
@@ -1041,7 +1045,7 @@ A tenant with a disproportionately large *workload*, not necessarily a large amo
 *data*, consumes a share of the connection pool or CPU wildly out of proportion to its data
 footprint — 0.07% of a table's rows can consume 40%+ of a tier's query capacity via a bulk
 import in a tight transaction loop, since every tenant multiplexes onto the same fixed-size
-pool. Detection is a `pgbouncer_pool_server_active` ratio alert plus per-org rate limiting
+pool. Detection is an alert on `pgbouncer_pool_cl_waiting` plus per-org rate limiting
 at the gateway; containment is a per-tenant `statement_timeout`/`work_mem` cap plus routing
 bulk operations through a separate, lower-priority pool.
 
@@ -1085,10 +1089,10 @@ fixed worker pool services every schema's tables. This design caps mid-market cl
 500 tenant schemas and adds a new cluster past that point (§9).
 
 **Q: How do you migrate a tenant from the shared schema to its own dedicated schema?**
-**Short:** Create the schema, bulk copy, replicate the delta with CDC, verify, flip routing with a pause under one second, then clean up the old rows.
+**Short:** Create the schema, start CDC capture, bulk copy, replay the changes, verify, flip routing with a pause under one second, then clean up the old rows.
 Six steps, writable through five of them: (1) create the target schema from the template on
-the least-loaded cluster; (2) bulk-copy the tenant's rows in batches with no source lock;
-(3) start CDC/outbox delta replication to catch changes during the copy; (4) verify
+the least-loaded cluster; (2) start CDC/outbox capture, so no change is lost; (3) bulk-copy the tenant's rows in
+batches with no source lock, then replay the captured changes; (4) verify
 row-count and checksum parity; (5) flip the tenant's routing entry — the only step where
 writes are briefly rejected, under one second; (6) asynchronously clean up the stale rows in
 the shared schema. Enterprise promotion is the same six steps with a longer step 1 (minutes,

@@ -81,7 +81,7 @@ Re-warm and re-decay are both load-bearing: skip the warm-up and steps are too s
 | Replay buffer (5-10% original pre-training data) | Good | Original data often unavailable | Substitute C4 / The Pile |
 | EWC (Fisher-weighted anchoring) | Comparable to mixing | ~48GB extra resident memory on an 8B model | Theoretically sound, practically skipped |
 
-**Orthogonal: tokenizer adaptation.** Independent of every choice above, decide whether to extend the vocabulary. Measure fertility first — tokens emitted per source word — and extend only when it sits well above 1.1, because base tokenizers already cover most medical and legal vocabulary and a non-standard tokenizer costs deployment complexity for the rest of the model's life. when you do extend, initialize new embeddings from the average of their sub-token embeddings rather than randomly.
+**Orthogonal: tokenizer adaptation.** Independent of every choice above, decide whether to extend the vocabulary. Measure fertility first — tokens emitted per source word — and extend only when it sits well above what plain English gives (about 1.2), because base tokenizers already cover most medical and legal vocabulary and a non-standard tokenizer costs deployment complexity for the rest of the model's life. when you do extend, initialize new embeddings from the average of their sub-token embeddings rather than randomly.
 
 See also: [Transfer Learning and Domain Adaptation](../../ml/transfer_learning_and_domain_adaptation/transfer_learning_and_domain_adaptation.md) for the classical-ML view (covariate, label and concept shift, importance weighting, test-time adaptation).
 
@@ -167,7 +167,7 @@ training_args = TrainingArguments(
     output_dir="./medical-llama-cpt",
     per_device_train_batch_size=4,
     gradient_accumulation_steps=16,  # effective batch = 64
-    learning_rate=1e-4,              # lower than initial pre-training; higher than SFT
+    learning_rate=1e-4,              # lower than initial pre-training; higher than full-weight SFT
     num_train_epochs=1,              # typically 1 epoch over large corpus
     lr_scheduler_type="cosine",
     warmup_ratio=0.01,
@@ -184,7 +184,7 @@ Initial pre-training:    1e-3 to 3e-4 (high LR for learning from scratch)
 Continued pre-training:  5e-5 to 1e-4 (moderate LR; don't disrupt existing weights too much)
 Instruction tuning:      1e-4 to 3e-4 for LoRA (very fine adjustment)
 
-Why CPT uses higher LR than SFT:
+Why CPT uses higher LR than full-weight SFT (about 1e-5):
   CPT changes substantial domain knowledge representations
   SFT adjusts behavioral patterns with minimal knowledge changes
 ```
@@ -514,7 +514,7 @@ Every mitigation above is judged by one arithmetic: `regression = score_after - 
     HumanEval   4.1 / 8.0  =  51.2% of the allowed regression
 ```
 
-Three things fall out of that table. **Forgetting is reversible while training continues** — halving the LR recovered 2.4 points, so an alert is a steering signal, not a write-off. **The SFT phase contributed almost nothing to forgetting**, 0.3 points on each benchmark, because it ran under LoRA with frozen base weights; essentially all the damage came from full-weight CPT, which is exactly the split the section's mitigation list predicts. And **detection cadence is what made the save possible**: at 1,000-step checkpoints the alert fired at step 7,000; evaluating only at the end would have surfaced it after four days of GPU time.
+Three things fall out of that table. **Forgetting is reversible while training continues** — halving the LR recovered 2.4 points, so an alert is a steering signal, not a write-off. **The SFT phase contributed almost nothing to forgetting**, 0.3 points on each benchmark, because it ran under LoRA with frozen base weights; essentially all the damage came from full-weight CPT, which is exactly the split the section's mitigation list predicts. And **detection cadence is what made the save possible**: at 1,000-step checkpoints the alert fired at step 7,000; evaluating only at the end would have surfaced it after the full run of about 35 days.
 
 **On EWC.** The section names Elastic Weight Consolidation and its Fisher information matrix without writing the rule out; stated plainly, it is "charge the model rent for moving weights that mattered before, and let the unimportant ones move free." Each parameter gets an importance score `F_i` from the Fisher information, and the loss gains a penalty proportional to `F_i × (drift)²`:
 
@@ -578,7 +578,7 @@ fertility = tokens_emitted / words_source
 
 **Put simply.** "If your domain's most common words each cost three tokens instead of one, you are renting a smaller context window than you paid for."
 
-The measurable quantity is fertility — tokens emitted per word. A tokenizer well-matched to the text sits near 1.0; the splits above are fertility 3 and 4 on exactly the terms that appear most often in domain text.
+The measurable quantity is fertility — tokens emitted per word. A tokenizer well-matched to English sits near 1.2 on plain text; the splits above are fertility 3 and 4 on exactly the terms that appear most often in domain text.
 
 | Symbol | What it is |
 |--------|------------|
@@ -593,20 +593,20 @@ The measurable quantity is fertility — tokens emitted per word. A tokenizer we
 
 ```
   domain terms      1,000 x 0.15 = 150 words  x 3 tokens  =    450 tokens
-  ordinary English  1,000 x 0.85 = 850 words  x 1 token   =    850 tokens
+  ordinary English  1,000 x 0.85 = 850 words  x 1.2 tokens =  1,020 tokens
                                                               ----------
-  total                                                        1,300 tokens
+  total                                                        1,470 tokens
 
-  fertility  =  1,300 / 1,000  =  1.30
+  fertility  =  1,470 / 1,000  =  1.47
 
   after extending the vocabulary (domain terms -> 1 token each)
-    150 x 1 + 850 x 1  =  1,000 tokens        saving 300 tokens = 23.1%
+    150 x 1 + 850 x 1.2  =  1,170 tokens      saving 300 tokens = 20.4%
 
   what that means for a 2048-token window
-    before extension   2048 / 1.30  =  1,575 words of real content
-    after  extension   2048 / 1.00  =  2,048 words of real content
+    before extension   2048 / 1.47  =  1,393 words of real content
+    after  extension   2048 / 1.17  =  1,750 words of real content
                                        -----
-                                       +473 words, a 30% larger effective window
+                                       +357 words, a 26% larger effective window
 ```
 
 **And what the extension costs.** Adding 5,000 domain terms to LLaMA-3-8B (`d = 4096`) grows two tables, input and output embeddings:
@@ -617,7 +617,7 @@ The measurable quantity is fertility — tokens emitted per word. A tokenizer we
   as % of the 8B base   40,960,000 / 8,000,000,000  =  0.512%
 ```
 
-Half a percent of the model for a 30% larger effective window is a good trade *if* your fertility is genuinely 1.30. Measure it first — tokenize 1,000 real domain documents, divide tokens by words, and only act if the number is well above 1.1. The section's caution is the reason: base tokenizers already cover most medical and legal vocabulary, so teams routinely pay the extension cost and the deployment complexity of a non-standard tokenizer to recover fertility 1.05, which was never the bottleneck.
+Half a percent of the model for a 26% larger effective window is a good trade *if* your fertility is genuinely 1.47. Measure it first — tokenize 1,000 real domain documents, divide tokens by words, and only act if the number is well above plain English on the same tokenizer (about 1.2). The section's caution is the reason: base tokenizers already cover most medical and legal vocabulary, so teams routinely pay the extension cost and the deployment complexity of a non-standard tokenizer to recover a few percent, which was never the bottleneck.
 
 **Why initialization method decides whether this works.** Those 40,960,000 new parameters start with no meaning at all. Averaging the sub-token embeddings (Option A) places `"myocardial"` at the centroid of `["my", "ocard", "ial"]` — already close to correct, since that is roughly what the model was composing anyway. Random initialization (Option B) drops it in an arbitrary location and every occurrence during CPT must drag it back across the embedding space. Same final architecture, radically different token budget to converge, which is why Option A is the default in practice.
 
@@ -759,14 +759,14 @@ A: Continued pre-training is warranted when the domain has substantial vocabular
 
 **Q: How does the domain-then-instruct pipeline compare to simultaneous training?**
 **Short:** Sequential domain-then-instruct training outperforms doing both at once because CPT and SFT need different learning rates, masking, and data formats.
-A: Domain-then-instruct (CPT first, SFT second) consistently outperforms simultaneous training on both phases combined. The reason: CPT requires different training dynamics (higher LR, no label masking, sequence-packed datasets) than SFT (lower LR, label masking, instruction-response pairs). Attempting to do both simultaneously requires a curriculum that serves neither objective well. Additionally, CPT trains on millions of domain documents (building foundational knowledge), while SFT requires relatively few high-quality examples (teaching behavior). Sequential training allows each phase to be optimized independently. The exception: for very small domain shifts, a single instruction tuning phase on domain-specific examples (without CPT) is simpler and often sufficient — reserve the domain-then-instruct pipeline for significant domain shifts.
+A: Domain-then-instruct (CPT first, SFT second) consistently outperforms simultaneous training on both phases combined. The reason: CPT requires different training dynamics (higher LR than full-weight SFT, no label masking, sequence-packed datasets) than SFT (label masking, instruction-response pairs). Attempting to do both simultaneously requires a curriculum that serves neither objective well. Additionally, CPT trains on millions of domain documents (building foundational knowledge), while SFT requires relatively few high-quality examples (teaching behavior). Sequential training allows each phase to be optimized independently. The exception: for very small domain shifts, a single instruction tuning phase on domain-specific examples (without CPT) is simpler and often sufficient — reserve the domain-then-instruct pipeline for significant domain shifts.
 
 **Q: How do you construct a high-quality domain corpus for continued pre-training?**
 **Short:** A domain CPT corpus is built by sourcing authoritative documents, deduplicating with MinHash, quality-filtering, decontaminating against eval sets, and mixing in general text.
 A: Five steps. First, sourcing: identify authoritative domain sources — peer-reviewed journals for medical (PubMed), regulatory filings for financial (SEC EDGAR), court decisions for legal. Second, deduplication: apply MinHash/LSH to remove near-duplicate documents; domain corpora have high redundancy (syndicated articles, republished content). Third, quality filtering: remove documents below a quality threshold using perplexity scoring or heuristics (length filters, language detection, HTML artifact removal). Fourth, decontamination: check that no evaluation benchmark examples appear in the training corpus. Fifth, general data mixing: include 15-20% of high-quality general text (The Pile, C4) to prevent catastrophic forgetting. Typical domain CPT corpus: 5B-100B tokens after filtering.
 
 **Q: What are the signs that your domain adaptation has caused catastrophic forgetting?**
-**Short:** Forgetting shows up as over 10% MMLU or GSM8K regression, broken instruction-template following, and degraded code or reasoning ability versus the base model.
+**Short:** Forgetting shows up as over 5% MMLU or GSM8K regression, broken instruction-template following, and degraded code or reasoning ability versus the base model.
 A: Four primary signals. (1) General benchmark regression: MMLU or GSM8K score drops more than 5% relative to the base model — direct measurement of general capability loss. (2) Instruction format failures: model no longer follows the instruction template correctly; reverts to completion-style text generation; ignores system prompts. (3) Code/reasoning degradation: model struggles with tasks it handled well before adaptation (code generation, multi-step math reasoning). (4) Language quality degradation: sentences become stilted or ungrammatical; response quality on general topics degrades noticeably in human evaluation. Prevention is far easier than recovery — always monitor these metrics during training, not after.
 
 **Q: How do you decide on the right amount of domain data for CPT?**
@@ -908,7 +908,7 @@ Phase 2: Instruction Tuning (clause extraction + analysis tasks)
 }
 ```
 
-Training on this structured format (8,000 examples) produced 94% JSON schema compliance at inference vs. 41% with prompting alone on the base model. The schema also made downstream pipeline integration deterministic — the risk flagging system consumed the JSON directly rather than parsing free-text.
+Training on this structured format (8,000 examples) produced 94% JSON schema compliance at inference vs. 41% for GPT-4 with prompting and 38% for the base model. The schema also made downstream pipeline integration deterministic — the risk flagging system consumed the JSON directly rather than parsing free-text.
 
 **20% general data mixing ratio for CPT.** The team ran ablations at 5%, 10%, 15%, 20%, and 30% general mixing ratios.
 

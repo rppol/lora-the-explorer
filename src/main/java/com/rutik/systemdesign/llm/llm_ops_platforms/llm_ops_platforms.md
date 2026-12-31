@@ -214,15 +214,15 @@ mlflow.register_model(f"runs:/{run_id}/model", "llama3-customer-support")
         |
         v
   Model Registry
-  +-----------+--------+----------+-----------+
-  | Version   | Stage  | Run ID   | Metrics   |
-  |-----------|--------|----------|-----------|
-  | v3        | Staging| abc123   | R-L: 0.74 |
-  | v2        | Prod   | def456   | R-L: 0.71 |
-  | v1        | Archived| ghi789  | R-L: 0.65 |
-  +-----------+--------+----------+-----------+
+  +-----------+------------+--------+-----------+
+  | Version   | Alias      | Run ID | Metrics   |
+  |-----------|------------|--------|-----------|
+  | v3        | challenger | abc123 | R-L: 0.74 |
+  | v2        | champion   | def456 | R-L: 0.71 |
+  | v1        | -          | ghi789 | R-L: 0.65 |
+  +-----------+------------+--------+-----------+
         |
-  Transition: Staging -> Production (after eval pass)
+  Promote: move champion to v3 (after eval pass)
 ```
 
 ### LangSmith Trace Tree
@@ -396,8 +396,7 @@ would have won.
 LangFuse traces production LLM calls with minimal code changes. The `@observe()` decorator automatically captures the function call as a span.
 
 ```python
-from langfuse import Langfuse
-from langfuse.decorators import observe, langfuse_context
+from langfuse import Langfuse, observe, propagate_attributes
 
 langfuse = Langfuse(
     public_key="pk-...",
@@ -413,33 +412,32 @@ def calculate_cost(usage: object, model: str) -> float:
     p = pricing.get(model, {"input": 0, "output": 0})
     return usage.prompt_tokens * p["input"] + usage.completion_tokens * p["output"]
 
-@observe()
+@observe(as_type="generation")
 async def generate_response(
     user_query: str,
     customer_id: str,
     feature: str,
 ) -> str:
     # Tag the trace with cost-attribution metadata
-    langfuse_context.update_current_trace(
+    with propagate_attributes(
         user_id=customer_id,
         metadata={"feature": feature, "customer_id": customer_id},
-    )
+    ):
+        response = await openai_client.chat.completions.create(
+            model="gpt-6.1-sol",
+            messages=[{"role": "user", "content": user_query}],
+        )
 
-    response = await openai_client.chat.completions.create(
-        model="gpt-6.1-sol",
-        messages=[{"role": "user", "content": user_query}],
-    )
+        cost = calculate_cost(response.usage, "gpt-6.1-sol")
 
-    cost = calculate_cost(response.usage, "gpt-6.1-sol")
-
-    # Update the span with token + cost data
-    langfuse_context.update_current_observation(
-        usage={
-            "input": response.usage.prompt_tokens,
-            "output": response.usage.completion_tokens,
-        },
-        cost_details={"total": cost},
-    )
+        # Update the generation with token + cost data
+        langfuse.update_current_generation(
+            usage_details={
+                "input": response.usage.prompt_tokens,
+                "output": response.usage.completion_tokens,
+            },
+            cost_details={"total": cost},
+        )
 
     return response.choices[0].message.content
 ```
@@ -817,7 +815,7 @@ W&B's primary advantage is its Sweeps system — automated hyperparameter search
 
 **Q: What problems does LangSmith solve that Datadog or New Relic cannot?**
 **Short:** Standard APM tools see only HTTP timing, while LangSmith captures the nested LLM-specific span structure with per-call token counts, prompts, and tool call details.
-Standard APM tools see HTTP requests and database queries — they can tell you that a POST to `/api/chat` took 3.2 seconds and returned 200. They cannot tell you that within that request, an agent made 2 tool calls and 1 LLM call, that the LLM call consumed 2,847 tokens at a cost of $0.0023, that the system prompt was 847 tokens, that the tool call `lookup_order_status` returned a stale result, or that the LLM's chain-of-thought led it to recommend an action it was not authorized to take. LangSmith captures the nested span structure of LLM application calls — each span has LLM-specific attributes (model, prompt, completion, token counts) that standard APM tools have no schema for.
+Standard APM tools see HTTP requests and database queries — they can tell you that a POST to `/api/chat` took 3.2 seconds and returned 200. They cannot tell you that within that request, an agent made 2 tool calls and 1 LLM call, that the LLM call consumed 2,847 tokens at a cost of $0.0116, that the system prompt was 847 tokens, that the tool call `lookup_order_status` returned a stale result, or that the LLM's chain-of-thought led it to recommend an action it was not authorized to take. LangSmith captures the nested span structure of LLM application calls — each span has LLM-specific attributes (model, prompt, completion, token counts) that standard APM tools have no schema for.
 
 **Q: How do you track prompt versions and prevent unreviewed prompt changes from reaching production?**
 **Short:** Eval-gated deployment stores prompts in Git and blocks any PR whose new version drops the primary quality metric more than 2% against the golden baseline.
@@ -901,20 +899,20 @@ Tag every LLM API call with metadata at call time: `customer_id` from the authen
 
 ### LLMOps Stack for a RAG-Based Customer Support Agent
 
-**System requirements**: 10,000 support queries per day using GPT-6.1 Sol for response generation and text-embedding-3-small for retrieval. Must detect quality regressions before production deployments. Must attribute cost to individual enterprise customers.
+**System requirements**: 10,000 support queries per day using GPT-6.1 Sol for response generation and a self-hosted BGE embedding model for retrieval. Must detect quality regressions before production deployments. Must attribute cost to individual enterprise customers.
 
 ---
 
 ### Experiment Tracking Setup
 
-The system uses a fine-tuned embedding model (text-embedding-3-small fine-tuned on domain-specific query/document pairs) alongside the base GPT-6.1 Sol. MLflow tracks all fine-tuning experiments.
+The system uses a fine-tuned embedding model (bge-base-en-v1.5 fine-tuned on domain-specific query/document pairs) alongside the base GPT-6.1 Sol. MLflow tracks all fine-tuning experiments.
 
 ```python
 # Fine-tuning the embedding model with experiment tracking
 def run_embedding_finetuning(config: dict) -> str:
     with mlflow.start_run(run_name=f"embed-finetune-{config['version']}") as run:
         mlflow.log_params({
-            "base_model": "text-embedding-3-small",
+            "base_model": "BAAI/bge-base-en-v1.5",
             "train_pairs": 50000,
             "eval_pairs": 5000,
             "learning_rate": config["lr"],
@@ -951,8 +949,8 @@ FastAPI application
          |
          +-- LangFuse trace start (tag: customer_id=acme-corp, feature=support-chat)
          |
-         +-- Retrieval: text-embedding-3-small embed query (0.08s)
-         |         embedding API: 100 tokens, $0.000013
+         +-- Retrieval: fine-tuned BGE embed query (0.08s)
+         |         self-hosted: 100 tokens, no per-token fee
          |
          +-- Retrieval: pgvector similarity search (0.05s)
          |         top-5 chunks retrieved, MRR logged
@@ -963,7 +961,7 @@ FastAPI application
          |
          +-- LangFuse trace end
                total_tokens: 2,359
-               total_cost: $0.00783
+               total_cost: $0.00781
                customer_id: acme-corp
                latency_ms: 2,310
 ```
@@ -979,7 +977,7 @@ it is spent, and the monthly invoice becomes a reconciliation check rather than 
 | Symbol | What it is |
 |--------|------------|
 | span cost | Cost of one billable operation — one embedding call or one generation call |
-| trace cost | Sum of the span costs. `$0.000013 + $0.007814 = $0.007827`, rounded to `$0.00783` |
+| trace cost | Sum of the span costs. `$0 + $0.007814 = $0.007814`, rounded to `$0.00781` |
 | `customer_id` tag | Propagated from the `X-Customer-ID` header onto every span in the trace |
 | grouping key | Whatever you aggregate by: customer, feature, model, day. The arithmetic is identical |
 | billing variance | Gap between what you charge and what the provider actually bills you |
@@ -988,31 +986,29 @@ it is spent, and the monthly invoice becomes a reconciliation check rather than 
 
 ```
   ONE TRACE
-    embedding span   $0.000013
+    embedding span   $0         (self-hosted)
     generation span  $0.007814   (1,847 x $2/1M + 412 x $10/1M)
                      ---------
-    trace total      $0.007827  -> logged as $0.00783
+    trace total      $0.007814  -> logged as $0.00781
 
   SCALE TO THE SYSTEM (10,000 support queries per day)
-    per day    10,000 x $0.00783 = $78.30
-    per month  $78.30 x 30       = $2,349
-    per year   $78.30 x 365      = $28,580
+    per day    10,000 x $0.00781 = $78.10
+    per month  $78.10 x 30       = $2,343
+    per year   $78.10 x 365      = $28,507
 
   ONE ENTERPRISE CUSTOMER sending 500 queries/day
-    500 x $0.00783 = $3.92/day, tagged automatically, no estimation
+    500 x $0.00781 = $3.91/day, tagged automatically, no estimation
 
-  WHAT THE ACCURACY IMPROVEMENT IS WORTH (monthly, at $2,349)
+  WHAT THE ACCURACY IMPROVEMENT IS WORTH (monthly, at $2,343)
     old flat-rate estimate, 40% variance:  +/- $940
     traced attribution,      2% variance:  +/-  $47
 ```
 
-That variance line is the whole business case for tracing. A 40% swing on a $2,349 monthly bill is
+That variance line is the whole business case for tracing. A 40% swing on a $2,343 monthly bill is
 ±$940 of un-attributable cost, which means every enterprise contract is either overcharging a
 customer or silently eating margin, and nobody can tell which. Tagged spans collapse that to ±$47.
-Note also that the cost is dominated almost entirely by generation — the embedding span is
-`$0.000013 / $0.007827 = 0.17%` of the trace, so retrieval optimization is a latency lever, not a
-cost lever. Teams routinely invert this and spend weeks shrinking embedding calls that account for
-one-sixth of one percent of the bill.
+Note also that the whole cost is generation. The self-hosted embedding span carries no per-token
+fee, so retrieval optimization is a latency lever, not a cost lever.
 
 Daily cost attribution query run at midnight:
 

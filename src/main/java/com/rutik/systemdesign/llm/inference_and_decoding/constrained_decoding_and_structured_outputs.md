@@ -522,7 +522,7 @@ Three layers. Parse rate (count truncated or interrupted outputs as incomplete).
 
 **Scenario**: An insurance company extracts 22 structured fields (dates, amounts, ICD codes, free-text summaries) from claim documents — 1.2M documents/month on self-hosted vLLM (Qwen2.5-32B, 4×A100). The v1 pipeline used prompt-only JSON with an Instructor-style retry loop.
 
-**v1 pain (quantified)**: 6.8% first-pass parse failures; retries pushed mean calls/doc to 1.11 (+11% GPU cost ≈ $4,100/month) and p95 latency from 3.1s to 7.4s; 0.4% of documents failed all 3 retries and fell to a manual queue (~4,800 docs/month at ~$0.85 handling cost each).
+**v1 pain (quantified)**: 6.8% first-pass parse failures; retries pushed mean calls/doc to 1.11 (+11% GPU cost ≈ $900/month) and p95 latency from 3.1s to 7.4s; 0.4% of documents failed all 3 retries and fell to a manual queue (~4,800 docs/month at ~$0.85 handling cost each).
 
 **Stated plainly.** "Run the retry arithmetic from §1 against these measurements and it under-predicts both the cost and the leakage — because document failures are not independent coin flips, they are the same hard documents failing over and over."
 
@@ -559,7 +559,7 @@ The mean was off by 3.5% but the tail was off by **187×** — 4,800 documents t
 3. Post-hoc layer kept: full-schema Pydantic validation with semantic validators (date orderings, amount sanity) — now the *only* source of retries, capped at one.
 4. Eval harness: 1,500-document golden set; field-level F1 tracked per release alongside parse rate.
 
-**Outcome**: parse failures 6.8% → 0% by construction; calls/doc 1.11 → 1.004 (semantic retries only); p95 latency 7.4s → 3.3s; manual queue from parse failures eliminated (~$4,100 + $4,080/month recovered). Field-level F1 *rose* 1.9 points — attributed in ablation to the rationale-first schema, not the mask itself. One incident worth recording: a schema update added an unbounded `notes` field; within hours a malformed scan produced a 14K-token string output and tail latency alarms — caught by the `max_tokens` defense, fixed by restoring the length bound. The lesson the team kept: the grammar is part of the prompt-engineering surface and goes through the same eval-gated review as prompt changes.
+**Outcome**: parse failures 6.8% → 0% by construction; calls/doc 1.11 → 1.004 (semantic retries only); p95 latency 7.4s → 3.3s; manual queue from parse failures eliminated (~$900 + $4,080/month recovered). Field-level F1 *rose* 1.9 points — attributed in ablation to the rationale-first schema, not the mask itself. One incident worth recording: a schema update added an unbounded `notes` field; within hours a malformed scan produced a 14K-token string output and tail latency alarms — caught by the `max_tokens` defense, fixed by restoring the length bound. The lesson the team kept: the grammar is part of the prompt-engineering surface and goes through the same eval-gated review as prompt changes.
 
 ---
 

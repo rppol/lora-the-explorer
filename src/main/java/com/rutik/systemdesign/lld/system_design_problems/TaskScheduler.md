@@ -7,7 +7,7 @@ A priority-ordered, delay-aware, cancellable scheduler backed by a bounded worke
 
 **Key insight**: the entire correctness story lives in one place — the condition variable that the scheduler thread sleeps on. `wait(exact delay until next task)` sounds trivial until a *nearer* task is submitted while the scheduler is asleep waiting on an older, farther-away head. If the insert path doesn't wake the scheduler in that specific case, you have written a **lost wakeup**: a real bug, not a theoretical one, and the one this page spends the most time on.
 
-**Full runnable implementation:** [`TaskScheduler.java`](TaskScheduler.java) — 387 lines, one file, `main()` at the bottom. It demonstrates `ScheduledTask` as both Command and sort key (deadline, then priority, then task ID), the single scheduler thread parking on `awaitNanos()` for the exact delay to the head, the fixed half of the lost-wakeup pair (`insert()` signals whenever the new task becomes the head), `WorkerPool` handling retry and fixed-rate/fixed-delay reschedule, and cooperative cancellation of both a queued and a running task. Its `main()` runs `schedule()` and `scheduleAtInstant()` side by side to show why nanosecond deadlines essentially never tie. The same listing is reproduced in the [Implementation](#implementation) section below — every class from the diagram, plus the documented broken/fixed pair whose BROKEN half is teaching material and is not carried into the `.java`. Read [`../concurrency_patterns/ThreadPool.md`](../concurrency_patterns/ThreadPool.md) and [`../concurrency_patterns/ProducerConsumer.md`](../concurrency_patterns/ProducerConsumer.md) first if `ReentrantLock`/`Condition`/`awaitNanos` aren't already comfortable — this page uses those primitives without re-explaining them.
+**Full runnable implementation:** [`TaskScheduler.java`](TaskScheduler.java) — 418 lines, one file, `main()` at the bottom. It demonstrates `ScheduledTask` as both Command and sort key (deadline, then priority, then task ID), the single scheduler thread parking on `awaitNanos()` for the exact delay to the head, the fixed half of the lost-wakeup pair (`insert()` signals whenever the new task becomes the head), `WorkerPool` handling retry and fixed-rate/fixed-delay reschedule, and cooperative cancellation of both a queued and a running task. Its `main()` runs `schedule()` and `scheduleAtInstant()` side by side to show why nanosecond deadlines essentially never tie. The same listing is reproduced in the [Implementation](#implementation) section below — every class from the diagram, plus the documented broken/fixed pair whose BROKEN half is teaching material and is not carried into the `.java`. Read [`../concurrency_patterns/ThreadPool.md`](../concurrency_patterns/ThreadPool.md) and [`../concurrency_patterns/ProducerConsumer.md`](../concurrency_patterns/ProducerConsumer.md) first if `ReentrantLock`/`Condition`/`awaitNanos` aren't already comfortable — this page uses those primitives without re-explaining them.
 
 ---
 
@@ -221,12 +221,12 @@ stateDiagram-v2
     QUEUED --> RUNNING: worker starts the task
     QUEUED --> CANCELLED: cancel() before the worker starts
     RUNNING --> COMPLETED: command.run() returns normally
-    RUNNING --> FAILED: command.run() throws
-    RUNNING --> CANCELLED: interrupt() honored cooperatively by the task
-    FAILED --> QUEUED: RetryPolicy says retry, re-armed after backoff
-    COMPLETED --> QUEUED: periodic task, next occurrence computed
+    RUNNING --> FAILED: command.run() throws, no retry left
+    RUNNING --> CANCELLED: cancel() during the run
+    RUNNING --> QUEUED: command.run() throws, RetryPolicy re-arms after backoff
+    RUNNING --> QUEUED: periodic task, next occurrence computed
     FAILED --> [*]: retries exhausted
-    COMPLETED --> [*]: one-shot task, nothing left to do
+    COMPLETED --> [*]: one-shot task, or shutdown
     CANCELLED --> [*]
 ```
 
@@ -397,37 +397,33 @@ public final class WorkerPool {
     }
 
     private void run(ScheduledTask task, TaskScheduler scheduler) {
-        if (task.status == TaskStatus.CANCELLED) {
+        if (!scheduler.start(task)) {
             return; // cancelled after poll() removed it from the queue, before this ran
         }
-        task.status = TaskStatus.RUNNING;
-        task.runningThread = Thread.currentThread();
         try {
             task.command.run();
-            task.status = TaskStatus.COMPLETED;
-            task.attempt = 0;
         } catch (Throwable failure) {
             task.attempt++;
             if (task.retryPolicy.shouldRetry(task.attempt, failure)) {
                 long backoffNanos = TimeUnit.MILLISECONDS.toNanos(task.retryPolicy.backoffMillis(task.attempt));
                 task.nextRunNanos = System.nanoTime() + backoffNanos;
-                task.status = TaskStatus.QUEUED;
                 scheduler.reinsert(task);
                 return;
             }
-            task.status = TaskStatus.FAILED;
-        } finally {
-            task.runningThread = null;
+            scheduler.finish(task, TaskStatus.FAILED);
+            return;
         }
-        if (task.status == TaskStatus.COMPLETED && task.isPeriodic() && !scheduler.isShutdown()) {
+        task.attempt = 0;
+        if (task.isPeriodic() && !scheduler.isShutdown()) {
             // fixed-rate: next start is measured from the PREVIOUS scheduled start, so a slow
             // run causes the next one to fire immediately if it's already overdue (catch-up,
             // never concurrent, never skipped). fixed-delay: next start is measured from NOW,
             // so a slow run just pushes everything after it later, permanently.
             long base = task.fixedDelay ? System.nanoTime() : task.nextRunNanos;
             task.nextRunNanos = base + task.periodNanos;
-            task.status = TaskStatus.QUEUED;
             scheduler.reinsert(task);
+        } else {
+            scheduler.finish(task, TaskStatus.COMPLETED);
         }
     }
 
@@ -538,8 +534,43 @@ public final class TaskScheduler {
         return new TaskHandle(task, this);
     }
 
+    // start, finish, reinsert and cancel share the lock, so a CANCELLED status is never overwritten.
+    boolean start(ScheduledTask task) {
+        lock.lock();
+        try {
+            if (task.status == TaskStatus.CANCELLED) {
+                return false;
+            }
+            task.status = TaskStatus.RUNNING;
+            task.runningThread = Thread.currentThread();
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void finish(ScheduledTask task, TaskStatus outcome) {
+        lock.lock();
+        try {
+            task.runningThread = null;
+            if (task.status != TaskStatus.CANCELLED) {
+                task.status = outcome;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     void reinsert(ScheduledTask task) {
-        insert(task); // the same "signal if new head" rule applies to reschedules and retries
+        lock.lock();
+        try {
+            task.runningThread = null;
+            if (task.status != TaskStatus.CANCELLED) {
+                insert(task); // the same "signal if new head" rule applies to reschedules and retries
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void loop() {
@@ -576,18 +607,18 @@ public final class TaskScheduler {
                 task.status = TaskStatus.CANCELLED;
                 return true;
             }
+            if (task.status == TaskStatus.RUNNING) {
+                task.status = TaskStatus.CANCELLED;
+                Thread runner = task.runningThread;
+                if (mayInterruptIfRunning && runner != null) {
+                    runner.interrupt(); // cooperative — see Design Decisions
+                }
+                return true;
+            }
+            return false; // already COMPLETED, FAILED, or CANCELLED
         } finally {
             lock.unlock();
         }
-        if (task.status == TaskStatus.RUNNING) {
-            task.status = TaskStatus.CANCELLED;
-            Thread runner = task.runningThread;
-            if (mayInterruptIfRunning && runner != null) {
-                runner.interrupt(); // cooperative — see Design Decisions
-            }
-            return true;
-        }
-        return false; // already COMPLETED, FAILED, or CANCELLED
     }
 
     boolean isShutdown() {
@@ -779,9 +810,9 @@ A binary heap supports O(log n) removal of its *head* because the head is always
 Under fixed-rate semantics, each completion computes `nextRun = previousScheduledStart + period`; if that's already in the past by the time it's recomputed, the task is immediately due again and fires with zero idle time, but each firing still corresponds to exactly one scheduled instant — none are silently dropped, and (per the "will not concurrently execute" guarantee) none overlap either. This is a real production trap: a task whose body chronically takes longer than its period never actually stabilizes at the configured rate, it just runs continuously back-to-back forever, consuming a worker thread the whole time — which is a signal to either shorten the work, lengthen the period, or switch to fixed-delay if a guaranteed gap between runs matters more than hitting the nominal rate.
 
 **Q: A task is popped off the queue by the scheduler thread and handed to the worker pool; `cancel()` is called in the exact window before the worker actually starts running it. What stops the command from executing anyway?**
-**Short:** the worker checks `status == CANCELLED` as the very first thing it does, before touching `command.run()`.
+**Short:** the worker first calls `start()`, which refuses a `CANCELLED` task under the same lock that `cancel()` takes.
 
-`TaskScheduler.loop()`'s `queue.poll()` takes the task out of the queue but leaves its status at `QUEUED`, so `cancel()` in that window still takes the `QUEUED` branch: `queue.remove(task)` finds nothing to remove, the status becomes `CANCELLED`, and `cancel()` returns `true`. Nothing in the scheduler can recall the task from the worker pool at that point, so `WorkerPool.run()` re-checks `task.status == TaskStatus.CANCELLED` as its very first line and returns without running the command. A narrower race remains between that check and the worker's `status = RUNNING` write; a compare-and-set on an `AtomicReference<TaskStatus>` closes it. This is the reason status is checked *inside* the worker rather than trusted from whatever it was when `dispatch()` was called — a status read at dispatch time could already be stale by the time the worker thread actually gets scheduled to run.
+`TaskScheduler.loop()`'s `queue.poll()` takes the task out of the queue but leaves its status at `QUEUED`, so `cancel()` in that window still takes the `QUEUED` branch: `queue.remove(task)` finds nothing to remove, the status becomes `CANCELLED`, and `cancel()` returns `true`. Nothing in the scheduler can recall the task from the worker pool at that point, so `WorkerPool.run()` first calls `scheduler.start(task)`, which returns `false` for a `CANCELLED` task, and the command never runs. `start()` checks the status and writes `RUNNING` under the same lock as `cancel()`, so no cancel can land between the two. This is the reason status is checked *inside* the worker rather than trusted from whatever it was when `dispatch()` was called — a status read at dispatch time could already be stale by the time the worker thread actually gets scheduled to run.
 
 **Q: Why does `awaitNanos()` on the exact remaining delay beat a fixed short poll interval?**
 **Short:** zero wasted wakeups while idle, and zero polling lag when a task actually comes due.

@@ -260,7 +260,7 @@ flowchart LR
     class ok train
 ```
 
-A single-window alert either flaps on noise or keeps firing long after the errors end. Pairing a short window (proves the burn is still happening) with a long window (proves it's sustained, not a blip) across the three severity tiers from the burn-rate table above is exactly what the alert config in Section 6 implements.
+A single-window alert either flaps on noise or keeps firing long after the errors end. Pairing a short window (proves the burn is still happening) with a long window (proves it's sustained, not a blip) fits each of the three severity tiers in the burn-rate table above. The alert config in Section 6 implements the 14.4x and 6x tiers.
 
 ---
 

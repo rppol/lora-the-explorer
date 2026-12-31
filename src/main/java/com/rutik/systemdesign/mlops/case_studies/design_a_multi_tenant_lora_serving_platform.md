@@ -837,7 +837,7 @@ why this platform does not run a custom engine.
 | Alert | Condition | Severity |
 |---|---|---|
 | `AdapterBaseMismatch` | Any pod loads an adapter whose registry base digest differs from the pod's | Page |
-| `SyncLagHigh` | A node more than 5 minutes behind the published revision | Ticket; cordon after 10 minutes |
+| `SyncLagHigh` | A node more than 5 minutes behind the published revision | Ticket; publish already cordoned it at 4 minutes |
 | `AliasRevisionSplit` | Gateways on more than one revision for over 60 s | Page |
 | `SlotThrash` | A pod above 120 adapter loads per minute for 5 minutes | Page |
 | `HotPod` | Busiest pod over 1.25x pool mean for 10 minutes | Ticket |
@@ -893,7 +893,7 @@ set. The tail loads through the resolver on first request.
 
 **A tenant's eval sweep thrashed 9 pods.** A tenant's offline eval ran 450 of its own
 experimental adapter versions round robin at 30 req/s against the interactive API. Affinity
-routing spread the versions over 9 pods; each pod's slots and CPU cache turned over every few
+routing spread the versions over 9 pods; each pod's 16 GPU slots turned over every few
 seconds, and TTFT p95 for the other 140 tenants on those pods went from 600 ms to 1,900 ms for
 40 minutes. The tenant was inside its request and token budgets. Fix: the per-tenant churn
 cap (Section 4.7) and a batch pool for eval traffic.

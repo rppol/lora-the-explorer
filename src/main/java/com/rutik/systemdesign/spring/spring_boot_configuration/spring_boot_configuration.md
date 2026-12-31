@@ -622,8 +622,12 @@ Config resolution priority (highest to lowest):
 The Config Server ranks its Git and Vault backends by their `order` property, and the lower number
 wins; here Git has the lower one. Keep secrets under a path with the profile
 (`secret/order-service,prod`), because a path without one ranks below the packaged
-`application-{profile}.yml`. The same is true for a `vault://` import that a service declares in its
-packaged `application.yml`; declare it in `application-{profile}.yml` to rank it above that file.
+`application-{profile}.yml`.
+
+A `vault://` import follows the file that declares it: its values rank just above that file. Declared
+in the packaged `application.yml`, they rank below the packaged `application-{profile}.yml`, even for
+a Vault path with the profile. Declared in `application-{profile}.yml`, they rank above that file.
+The Config Server client differs, because it marks its profile sources as profile-specific.
 
 **Deployment topology**
 

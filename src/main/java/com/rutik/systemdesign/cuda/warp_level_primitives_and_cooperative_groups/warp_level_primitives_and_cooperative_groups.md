@@ -420,8 +420,8 @@ instruction, and after five rounds every lane has heard from all 32."
 
 The asymmetry of `__shfl_down_sync` is what forces the extra broadcast: only the lower
 lane accumulates, so only lane 0 ends up correct. XOR is an involution — `(i XOR m) XOR
-m == i` — which makes the exchange mutual. Same 5 steps, same instruction count, but no
-sixth broadcast instruction afterward.
+m == i` — which makes the exchange mutual. Same 5 shuffles, and no sixth broadcast
+instruction afterward.
 
 | Symbol | What it is |
 |--------|------------|

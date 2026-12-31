@@ -36,7 +36,7 @@ Grouped by primary engineering concern, not product category:
 
 | Case Study | Primary Concern | What It Teaches |
 |------------|----------------|----------------|
-| [Design a Payment Processor](design_payment_processor/design_payment_processor.md) | Saga orchestration, outbox pattern, idempotency | How to coordinate multi-service money movement without 2PC: saga orchestrator with compensating transactions; transactional outbox for reliable Kafka publish; idempotency keys scoped to request lifetime. |
+| [Design a Payment Processor](design_payment_processor/design_payment_processor.md) | Saga orchestration, outbox pattern, idempotency | How to coordinate multi-service money movement without 2PC: saga orchestrator with compensating transactions; transactional outbox for reliable Kafka publish; idempotency keys kept for 24 hours, so a retry in that time finds them. |
 
 ### Read Scalability & Caching
 

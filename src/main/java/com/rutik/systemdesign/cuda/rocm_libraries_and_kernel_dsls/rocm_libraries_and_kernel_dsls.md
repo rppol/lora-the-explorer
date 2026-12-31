@@ -717,7 +717,7 @@ The simplest fix of all is `hipcub::BlockReduce`, which hides the width entirely
 
 **4. Triton configs that assume 32-wide warps.** A CUDA-tuned config with `num_warps=8` launches 512 threads per program on MI300X. Combined with a large `BLOCK_K` and `num_stages=3`, it can exceed the 64 KB LDS budget or drop occupancy to one wave per SIMD. Re-autotune on the target with AMD-specific keys.
 
-**5. Row-major data into rocBLAS without the transpose trick.** No error, transposed output. Same fix as cuBLAS (§6.2).
+**5. Row-major data into rocBLAS without the transpose trick.** No error, wrong result: unchanged square operands give `B x A`. Same fix as cuBLAS (§6.2).
 
 **6. Measuring the first iteration.** MIOpen compiles kernels into `$HOME/.cache/miopen` on first use, AITER JIT-compiles some kernels on first use, rocBLAS pays a startup cost on the first GEMM, and hipBLASLt 1.5.0 decompresses its solution catalog on first use. A benchmark that includes iteration 0 measures compilers and file I/O.
 
@@ -789,7 +789,7 @@ Each SIMD on MI300X has 512 VGPRs allocated in blocks of 8. A kernel using 170 V
 **Q: Which `matrix_instr_nonkdim` should a GEMM use on MI300X?**
 **Short:** AMD's MI300X guidance says 16, selecting mfma_16x16, typically beats 32 (mfma_32x32) for GEMM even at large tile sizes, so start at 16 and let autotune confirm.
 
-The option chooses the MFMA instruction shape: 16 selects `mfma_16x16`, 32 selects `mfma_32x32`. The ROCm workload-optimization guide calls it an experimental feature aimed at flash-attention-like kernels and states the 16x16 result for GEMMs on MI300X. Put both values in the autotune space when the kernel is attention-shaped, and keep 16 as the default for plain GEMMs.
+The option chooses the MFMA instruction shape: 16 selects `mfma_16x16`, 32 selects `mfma_32x32`. The ROCm workload-optimization guide calls it an experimental feature aimed at flash-attention-like kernels and states that 16x16 typically wins for GEMMs on MI300X. Put both values in the autotune space when the kernel is attention-shaped, and keep 16 as the default for plain GEMMs.
 
 **Q: How do you choose the flash-attention backend PyTorch uses on ROCm?**
 **Short:** AOTriton is the default SDPA flash backend on ROCm; call preferred_rocm_fa_library with ck, or set TORCH_ROCM_FA_PREFER_CK=1, on a PyTorch built with USE_ROCM_CK_SDPA=1.

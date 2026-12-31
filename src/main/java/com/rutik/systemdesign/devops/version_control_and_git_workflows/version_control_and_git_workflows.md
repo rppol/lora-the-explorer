@@ -537,8 +537,9 @@ kubectl patch hpa app -p '{"spec":{"minReplicas":3}}'
 
 ```bash
 # FIX: fix the source of truth, because Git is the source of truth under GitOps.
+git switch -c revert-482 origin/main
 git revert <sha-of-PR-482>          # creates a new commit undoing the change
-git push origin main                # ArgoCD reconciles -> minReplicas back to 3
+git push -u origin revert-482       # merge the PR -> ArgoCD reconciles -> minReplicas back to 3
 #   Recovery is auditable (the revert commit), and there is zero drift.
 # argocd app rollback is refused while automated sync is on. For relief before the
 # merge, turn automated sync off for this app, roll back, and turn it on after the merge.

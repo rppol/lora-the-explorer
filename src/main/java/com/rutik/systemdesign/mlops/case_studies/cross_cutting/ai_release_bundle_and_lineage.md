@@ -350,7 +350,7 @@ The release pipeline validates every manifest against this schema before hashing
     "apiVersion": {"const": "bundle.acme.io/v1"},
     "kind": {"const": "ReleaseBundle"},
     "feature": {"$ref": "#/$defs/name"},
-    "risk_tier": {"enum": ["T1", "T2", "T3"]},
+    "risk_tier": {"enum": ["T1", "T2", "T3", "T4"]},
     "metadata": {"type": "object"},
     "code": {
       "type": "object", "additionalProperties": false,
@@ -533,12 +533,15 @@ The lineage store keeps one row per component. The diff uses these fields to sel
 ```python
 def components(doc: dict) -> dict[str, str]:
     """Flatten a manifest into field -> identity rows for the lineage store."""
-    rows = {"code": doc["code"]["image"], "runtime": doc["runtime"]["image"]}
+    rows = {"code": doc["code"]["image"], "code.commit": doc["code"]["commit"],
+            "runtime": doc["runtime"]["image"], "risk_tier": doc["risk_tier"]}
     for key in ("engine", "engine_version", "gpu"):
         if key in doc["runtime"]:
             rows[f"runtime.{key}"] = doc["runtime"][key]
     model = doc["model"]
     rows["model"] = model["digest"] if model["kind"] == "self_hosted" else model["id"]
+    if "source" in model:
+        rows["model.source"] = model["source"]
     for a in doc.get("adapters", []):
         rows[f"adapters[{a['name']}]"] = a["digest"]
         rows[f"adapters[{a['name']}].base"] = a["base_digest"]
@@ -547,9 +550,13 @@ def components(doc: dict) -> dict[str, str]:
     for t in doc.get("tools", []):
         rows[f"tools[{t['name']}]"] = t["image"]
         rows[f"tools[{t['name']}].schema"] = t["schema_digest"]
+        if "mcp_revision" in t:
+            rows[f"tools[{t['name']}].mcp_revision"] = t["mcp_revision"]
     if "index" in doc:
         rows["index"] = doc["index"]["snapshot_id"]
         rows["index.embedding_model"] = doc["index"]["embedding_model_digest"]
+        rows["index.corpus"] = doc["index"]["corpus"]
+        rows["index.dim"] = doc["index"]["dim"]
     for key in ("tokenizer", "guardrails", "eval_set"):
         if key in doc:
             rows[key] = doc[key]["digest"]
@@ -574,7 +581,7 @@ def sha(value) -> str:
 GATES = [
     ("full_gate_plus_shadow", ("model", "adapters[", "tokenizer", "runtime")),
     ("full_gate", ("prompts[", "decoding", "tools[", "index", "code", "guardrails",
-                   "eval_set", "decision.questions", "unpinned")),
+                   "eval_set", "decision.questions", "unpinned", "risk_tier")),
     ("policy_replay", ("decision.policy",)),
 ]
 
@@ -657,7 +664,7 @@ What each gate class costs for `support-assistant` (1,840-row eval set, judge at
 |---|---|---|---|---|
 | `none` | Metadata only, same digest | 0 | 0 | $0 |
 | `policy_replay` | `decision.policy` | 0 (stored probabilities re-scored) | under 1 min | $0 |
-| `full_gate` | Prompt, decoding, tools, index, code, guardrails, eval set, decision questions, `unpinned` | 1,840 app calls plus 1,840 judge calls | 12 to 20 min | about $37 judge plus app tokens |
+| `full_gate` | Prompt, decoding, tools, index, code, guardrails, eval set, decision questions, `unpinned`, risk tier | 1,840 app calls plus 1,840 judge calls | 12 to 20 min | about $37 judge plus app tokens |
 | `full_gate_plus_shadow` | Model, adapter, tokenizer, runtime image, engine, engine version, or GPU | Full gate plus 24 h shadow | 1 to 2 days | full gate plus shadow GPU hours |
 
 Gate statistics and how the eval set is sized are in [Evaluation Gates and Eval Sets](../../evaluation_gates_and_eval_sets/evaluation_gates_and_eval_sets.md).

@@ -57,7 +57,7 @@ Design the core of an online auction service:
 classDiagram
     class AuAuctionHouse {
         -auctions Map~String,AuAuction~
-        -resultsByRequestId Map~String,AuBidResult~
+        -resultsByRequestId Map~String,CompletableFuture~
         -clock AuClock
         +list(auction) AuAuction
         +placeBid(requestId, auctionId, bidder, max) AuBidResult
@@ -312,7 +312,7 @@ flowchart LR
     class Rej lossN
 ```
 
-*The lock covers everything from the state refresh to the end-policy update. The idempotency lookup sits outside it, keyed by request id, so a retry never touches the auction at all.*
+*The lock covers everything from the state refresh to the end-policy update. The idempotency lookup sits outside it, keyed by request id, so a retry never touches the auction at all. The map stores a future and the bid runs outside the map, so one slow auction cannot block a request id that hashes to the same bin.*
 
 ---
 
@@ -391,8 +391,20 @@ AuBidResult placeBid(String auctionId, String bidder, long max) {
 // FIX -- the request id is the key; the first result is stored and returned again
 AuBidResult placeBid(String requestId, String auctionId, String bidder, long maxCents) {
     AuAuction auction = auctions.get(auctionId);
-    return resultsByRequestId.computeIfAbsent(requestId,
-            rid -> auction.bid(rid, bidder, maxCents, clock.now()));
+    CompletableFuture<AuBidResult> mine = new CompletableFuture<>();
+    CompletableFuture<AuBidResult> first = resultsByRequestId.putIfAbsent(requestId, mine);
+    if (first != null) {
+        return first.join();             // a retry waits for the first call's result
+    }
+    try {
+        AuBidResult result = auction.bid(requestId, bidder, maxCents, clock.now());
+        mine.complete(result);
+        return result;
+    } catch (RuntimeException e) {
+        resultsByRequestId.remove(requestId, mine);
+        mine.completeExceptionally(e);
+        throw e;
+    }
 }
 ```
 

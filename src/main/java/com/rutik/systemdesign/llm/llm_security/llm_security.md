@@ -566,8 +566,8 @@ def sanitize_input(raw_input: str) -> str:
             break
 
     # Stage 3: Decode encoded payloads
-    # Detect and flag base64-encoded content > 50 chars
-    b64_pattern = re.compile(r'[A-Za-z0-9+/]{50,}={0,2}')
+    # Detect and flag base64-like runs of 40 or more characters
+    b64_pattern = re.compile(r'[A-Za-z0-9+/]{40,}={0,2}')
     if b64_pattern.search(cleaned):
         log_warning("Potential encoded payload detected")
 
@@ -599,7 +599,7 @@ class OutputFilter:
         'credit_card': re.compile(r'\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b'),
         'email': re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'),
         'phone': re.compile(r'\b\d{3}[-.]?\d{3}[-.]?\d{4}\b'),
-        'api_key': re.compile(r'\b(sk-|pk_|AKIA)[A-Za-z0-9]{20,}\b'),
+        'api_key': re.compile(r'\b(?:(?:sk-|pk_)[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})\b'),
     }
 
     def __init__(self, system_prompt: str, canary_tokens: list):
@@ -1291,7 +1291,7 @@ def summarize_pdf_safe(pdf_path: str, tenant_config: dict) -> str:
     response = client.messages.create(
         model="claude-sonnet-5",
         max_tokens=1024,
-        system=tenant_config["system_prompt"],  # trusted, at system level
+        system=f"{SYSTEM_PROMPT_SENTINEL}\n{tenant_config['system_prompt']}",  # trusted
         messages=[{
             "role": "user",
             "content": f"""Please summarize the following document.

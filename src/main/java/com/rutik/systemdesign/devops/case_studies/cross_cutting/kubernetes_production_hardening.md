@@ -2,7 +2,7 @@
 
 > Cross-Cutting Primitive — DevOps Case Studies · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** Kubernetes **1.37** is the current minor. `ValidatingAdmissionPolicy` is stable since **1.30** and `MutatingAdmissionPolicy` since **1.36**; Pod Security Admission is stable since **1.25**, the release that removed PodSecurityPolicy. Since 1.37, admission webhooks no longer receive the virtual TokenReview and access-review writes (`ExcludeAdmissionWebhookVirtualResources` on by default). **Kyverno v1.20.0** (2026-11-12) is the current policy-engine release.
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Kubernetes **1.38** (2026-12-16) is the current minor. `ValidatingAdmissionPolicy` is stable since **1.30** and `MutatingAdmissionPolicy` since **1.36**; Pod Security Admission is stable since **1.25**, the release that removed PodSecurityPolicy. Since 1.37, admission webhooks no longer receive the virtual TokenReview and access-review writes (`ExcludeAdmissionWebhookVirtualResources` on by default). **Kyverno v1.20.0** (2026-11-12) is the current policy-engine release.
 
 ---
 
@@ -500,9 +500,9 @@ topologySpreadConstraints declaratively bound skew across a topology domain (e.g
 
 ## 14. Case Study
 
-**Scenario**: A fintech runs a `ledger-api` (3 replicas) on a shared EKS cluster with mixed-tenant batch jobs. During a nightly batch run, a memory-leaking analytics pod (BestEffort) climbed to 12 GiB on an `m5.xlarge` (16 GiB of RAM, ~14.5 GiB allocatable after system reservations and the eviction threshold). The kubelet hit memory pressure and evicted pods. Because `ledger-api` had requests but no limits and no PDB, two of its three replicas were evicted simultaneously during the same eviction sweep, and a concurrent `kubectl drain` for a node upgrade took the third — a full outage of a regulated service for 90 seconds, violating a 99.95% SLA and triggering a reconciliation backlog.
+**Scenario**: A fintech runs a `ledger-api` (3 replicas) on a shared EKS cluster with mixed-tenant batch jobs. During a nightly batch run, a memory-leaking analytics pod (BestEffort, but with a high PriorityClass set by the batch team) climbed to 10 GiB on an `m5.xlarge` (16 GiB of RAM, ~14.5 GiB allocatable after system reservations and the eviction threshold). The kubelet hit memory pressure and evicted pods. Two `ledger-api` replicas on the node used more than their 2Gi request and had priority 0, so the kubelet ranked them ahead of the higher-priority analytics pod. With no PDB and no memory limit, both were evicted within seconds, and a concurrent `kubectl drain` for a node upgrade took the third — a full outage of a regulated service for 90 seconds, violating a 99.95% SLA and triggering a reconciliation backlog.
 
-**Root cause**: `ledger-api` was Burstable-without-limit (evictable), had no PDB (drain took the last replica), and the analytics namespace had no ResourceQuota (the leak was unbounded).
+**Root cause**: `ledger-api` was Burstable-without-limit and ran above its request (evictable), had no PDB (drain took the last replica), and the analytics namespace had no ResourceQuota (the leak was unbounded).
 
 ```yaml
 # BROKEN: ledger-api as-deployed during the incident.

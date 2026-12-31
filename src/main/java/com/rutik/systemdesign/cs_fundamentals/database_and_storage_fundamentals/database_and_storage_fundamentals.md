@@ -893,7 +893,7 @@ No isolation level sits in the high-safety-and-high-throughput quadrant — the 
 
 ### When to use B+Tree indexes
 
-- Equality lookups (`WHERE id = 42`): O(log n), 4 I/Os for 10 M rows.
+- Equality lookups (`WHERE id = 42`): O(log n), 3 I/Os for 10 M rows with an integer key.
 - Range queries (`WHERE created_at BETWEEN ...`): leaf linked-list provides efficient sequential scan.
 - Sorted output (`ORDER BY indexed_col`): the index is already sorted; avoids a sort step.
 
@@ -1173,7 +1173,7 @@ ACID is a set of guarantees (Atomicity, Consistency, Isolation, Durability) for 
 
 **Q: What is the Write-Ahead Log (WAL) and how does it provide durability?**
 **Short:** The WAL flushes a record of every change before the commit is acknowledged, so recovery can replay it, and one log flush replaces many random page writes at commit.
-The WAL is a sequential append-only log on disk that records the intent of every database change before the change is applied to the data file. On commit, the WAL record is fsynced to disk; only then is the acknowledgement returned to the client. If the server crashes, recovery replays WAL records from the last checkpoint to reconstruct all committed changes and roll back uncommitted ones. One WAL flush (~0.5–1 ms on NVMe) covers all pages that a transaction changed, and often several commits at once, while the pages themselves are written later. So WAL improves both durability and throughput.
+The WAL is a sequential append-only log on disk that records the intent of every database change before the change is applied to the data file. On commit, the WAL record is fsynced to disk; only then is the acknowledgement returned to the client. If the server crashes, recovery replays WAL records from the last checkpoint to reconstruct all committed changes. Uncommitted changes are then undone (InnoDB) or stay invisible (PostgreSQL). One WAL flush (~0.5–1 ms on NVMe) covers all pages that a transaction changed, and often several commits at once, while the pages themselves are written later. So WAL improves both durability and throughput.
 
 **Q: What is two-phase commit (2PC) and what is its main weakness?**
 **Short:** 2PC's main weakness is that it blocks: if the coordinator crashes between Prepare and Commit, participants hold locks indefinitely awaiting its recovery.

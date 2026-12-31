@@ -238,8 +238,7 @@ tile-level model — NVIDIA's own framing is that "CUDA Tile IR for tile program
 analogous to PTX for SIMT programming." The open-source reference implementation
 (`NVIDIA/cuda-tile`) is built as an MLIR dialect. cuTile itself targets a broad range
 of NVIDIA hardware — compute capability 8.x through 12.x, per NVIDIA's own install
-prerequisites — a wider stated floor than Triton's Ampere-only (CC 8.0) cutoff in §3
-implies, though NVIDIA's docs do not publish a per-generation performance-parity
+prerequisites — the same floor as Triton's CC 8.0 cutoff in §3, though NVIDIA's docs do not publish a per-generation performance-parity
 guarantee to go with it (see "Honest limits" below).
 
 CUDA Tile is no longer Python-only. CUDA 13.3 extended it to **C++** (in `nvcc` and
@@ -508,7 +507,7 @@ xychart-beta
     title "Relative iteration speed vs. peak-performance ceiling by layer (qualitative, 0-100 scale)"
     x-axis ["cuBLAS/cuDNN", "Triton", "CUTLASS", "CUDA C++", "Raw PTX/SASS"]
     y-axis "Score (0-100)" 0 --> 100
-    bar "Peak-perf ceiling" [90, 85, 98, 92, 100]
+    bar "Peak-perf ceiling" [100, 85, 98, 92, 100]
     bar "Iteration speed" [95, 85, 45, 30, 10]
 ```
 
@@ -685,7 +684,7 @@ is what the clock measures.
 
 | Symbol | What it is |
 |--------|------------|
-| `bytes_per_pass` | `rows x cols x 2` for FP16 — one full read *plus* one full write of the tensor |
+| `bytes_per_pass` | `rows x cols x 2` for FP16 — the size of the tensor in bytes, moved once per read or write |
 | `passes` | Number of separate kernel launches; each launch is one read + one write of HBM |
 | `traffic` | `2 x bytes_per_pass x passes` — the total HBM bytes the operation costs |
 | HBM bandwidth | A100 measured ceiling, `2039 GB/s` — the divisor that turns bytes into time |
@@ -800,8 +799,8 @@ memory by hand, one thread per output element, explicit `__syncthreads()`
 between the load and compute phases of every K-step):
 
 ```cuda
-#define BLOCK_M 64
-#define BLOCK_N 64
+#define BLOCK_M 32   // one thread per output element: 32 x 32 = 1,024 threads per block
+#define BLOCK_N 32
 #define BLOCK_K 32
 
 __global__ void matmul_kernel(const half* A, const half* B, half* C,

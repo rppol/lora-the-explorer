@@ -285,14 +285,14 @@ Search strategies:
   DFS: follow most promising branch, backtrack on failure
   Beam search: keep top-B candidates at each level (B = beam width)
 
-Cost: B × D × LLM calls (e.g., 3 branches × 4 depth = 12 LLM calls minimum)
+Cost: B + (D-1) × K × B scores at beam width K (B × D = 12 at width 1, B=3, D=4)
 Use when: planning problems where early choices have large impact on outcome
 Avoid when: single-step tasks where one good CoT is sufficient
 ```
 
 **What this actually says.** "Every level of the tree multiplies the level above it, so cost is exponential in depth — and the only thing standing between you and that exponential is the pruning rule."
 
-The `B × D` figure quoted above is the *pruned* cost, not the tree's true size. Knowing which of the two you are paying for is the whole budgeting question for ToT.
+The formula above is the *pruned* cost, not the tree's true size. Knowing which of the two you are paying for is the whole budgeting question for ToT.
 
 | Symbol | What it is |
 |--------|------------|
@@ -520,7 +520,7 @@ A healthcare AI system uses N=7 self-consistency for clinical decision support:
 | ReAct | N calls (N steps) | +20-30% multi-step | Agentic tasks with tools |
 | Reflexion | K attempts × N steps | +15-30% on retry | Tasks with verifiable feedback |
 | Tree of Thoughts | B × D calls at beam width 1, more for wider beams | +20-40% planning | Complex planning, search |
-| Self-consistency | N× calls | +5-15% on reasoning | High-stakes single Q&A |
+| Self-consistency | N× calls | +3.9 to +17.9 points on reasoning | High-stakes single Q&A |
 
 ---
 

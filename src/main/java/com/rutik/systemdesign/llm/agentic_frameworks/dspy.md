@@ -143,7 +143,7 @@ ChainOfThought adds "reasoning" field:
 flowchart TD
     Q(["Question: 'Who was the CEO of the company that acquired DeepMind?'"]) --> H1R
     H1R["Hop 1: retrieve('DeepMind acquisition')\n→ context_1"] --> H1G
-    H1G["Question + context_1\n→ generate_search_query\n→ 'Google acquired DeepMind'"] --> H2R
+    H1G["Question + context_1\n→ generate_search_query\n→ 'Google CEO 2014'"] --> H2R
     H2R["Hop 2: retrieve('Google CEO 2014')\n→ context_2"] --> Final
     Final["question + context_1 + context_2\n→ generate_answer\n→ 'Larry Page (2014)'"] --> Answer(["Larry Page (2014)"])
 
@@ -373,6 +373,7 @@ def confidence_and_length_reward(args, pred: dspy.Prediction) -> float:
 
 class FactualQA(dspy.Module):
     def __init__(self):
+        super().__init__()
         base = dspy.ChainOfThought("question -> answer, confidence")
         # Retries up to 3 times, using LM-generated feedback between attempts,
         # until reward_fn returns >= threshold

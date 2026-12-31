@@ -369,10 +369,8 @@ class OpenMandate:
     signature: str = ""
 
     def sign(self, user_secret: bytes) -> None:
-        # Every field the constraint evaluation reads must be inside the signed
-        # payload, merchant_allowlist and agent_public_key included -- otherwise an
-        # attacker who can reach the mandate object appends a merchant, or swaps in
-        # their own key, and meets_constraints() still passes.
+        # Sign every constraint, merchant_allowlist and agent_public_key included.
+        # A verifier must check this signature first; meets_constraints() does not.
         allowlist = ",".join(sorted(self.merchant_allowlist))
         payload = (
             f"{self.user_id}|{self.max_price_usd}|{self.category}"
@@ -715,6 +713,10 @@ original payment settled before signing a new authorization. Expiry only bars la
 | | Stablecoin (x402, Skyfire) | Card Network (ACP, Visa IC, Mastercard Agent Pay) |
 |---|---|---|
 | Per-transaction fee at small amounts (<$1) | Near-zero (L2 gas fees) — viable for micropayments | Merchant discount rate (~2.9% + $0.30 for standard US online cards) makes sub-$1 transactions uneconomical |
+| Settlement speed | Seconds (on-chain finality on L2s) | Typically T+1 or T+2 for merchant settlement, though authorization is real-time |
+| Regulatory clarity (as of 2026) | Evolving — stablecoin regulation varies by jurisdiction | Mature — decades of card-network regulatory frameworks |
+| Merchant acceptance | Limited to merchants/APIs integrating x402 or Skyfire directly | Near-universal — leverages existing card-accepting merchant base |
+| Dispute/chargeback mechanisms | Limited — on-chain transactions are largely final | Mature chargeback/dispute processes, now extended with agent-initiated signals (§3.7) |
 
 **What it means.** "A card fee has a fixed floor of about thirty cents no matter how small the
 purchase is, so below a few dollars you are not paying a fee on the transaction — the fee *is*
@@ -768,14 +770,10 @@ winner: the correct rail is a function of transaction size, and agentic systems 
 sizes at once.
 
 Read the cost the other way, too. Stablecoin rails buy the sub-cent regime by giving up the
-"Dispute/chargeback mechanisms" row below — on-chain finality means no reversal. For a $0.001
+"Dispute/chargeback mechanisms" row above — on-chain finality means no reversal. For a $0.001
 API call that is a trivial exposure; for a $129.99 purchase from an unfamiliar merchant it is the
 entire consumer-protection story, which is why the same table that makes x402 look strictly
-better at the top makes it clearly worse three rows down.
-| Settlement speed | Seconds (on-chain finality on L2s) | Typically T+1 or T+2 for merchant settlement, though authorization is real-time |
-| Regulatory clarity (as of 2026) | Evolving — stablecoin regulation varies by jurisdiction | Mature — decades of card-network regulatory frameworks |
-| Merchant acceptance | Limited to merchants/APIs integrating x402 or Skyfire directly | Near-universal — leverages existing card-accepting merchant base |
-| Dispute/chargeback mechanisms | Limited — on-chain transactions are largely final | Mature chargeback/dispute processes, now extended with agent-initiated signals (§3.7) |
+better at the top makes it clearly worse at the bottom.
 
 ### Authorization Granularity: Open/Closed Mandates (AP2) vs. Single Scoped Token (ACP/Visa/Mastercard)
 

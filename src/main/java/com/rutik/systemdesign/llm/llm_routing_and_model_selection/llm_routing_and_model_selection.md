@@ -851,7 +851,7 @@ A team deployed a DistilBERT router on CPU with 80ms P50 latency. Their cheap mo
 
 ### Pitfall 2: Over-Routing to Cheap Models Degrades User Experience
 
-A startup set an aggressive cost target (90% of queries to the cheapest model). The classifier was only 75% accurate. Net result: 15% of queries (1.5M/day) routed incorrectly to a weak model. User satisfaction scores dropped 12 points before the team noticed. The problem was caught only because they had a quality monitoring pipeline. Lesson: set the routing threshold conservatively (start with 50-60% to cheap models, expand gradually) and monitor quality per route segment.
+A startup set an aggressive cost target (90% of queries to the cheapest model). The classifier was only 75% accurate. Net result: 20% of queries (2.0M/day) routed incorrectly to a weak model. User satisfaction scores dropped 12 points before the team noticed. The problem was caught only because they had a quality monitoring pipeline. Lesson: set the routing threshold conservatively (start with 50-60% to cheap models, expand gradually) and monitor quality per route segment.
 
 ```
 error_rate = 1 - A
@@ -885,35 +885,35 @@ Step 1 -- split the errors by direction:
 
     total error rate      = 1 - 0.75             = 25%  = 2.5M queries/day
     the 90% cheap target pushes errors downward:
-      downward misroutes  ~ 15% of all traffic   = 1.5M queries/day
-      upward misroutes    ~ 10% of all traffic   = 1.0M queries/day
+      downward misroutes  ~ 20% of all traffic   = 2.0M queries/day
+      upward misroutes    ~  5% of all traffic   = 0.5M queries/day
 
 Step 2 -- price each direction (Haiku $0.00020, Sonnet $0.00400):
 
     upward misroute   waste per query = $0.00400 - $0.00020 = $0.00380
-                      1.0M/day x $0.00380                   = $3,800/day burned
+                      0.5M/day x $0.00380                   = $1,900/day burned
 
     downward misroute waste per query = a degraded answer, not dollars
-                      1.5M/day users get the weak model     -> -12 CSAT points
+                      2.0M/day users get the weak model     -> -12 CSAT points
 
 Step 3 -- retune to the conservative 60% cheap-routing target:
 
-    downward misroutes fall to ~6%   = 0.6M/day    (-900K/day)
-    upward misroutes rise to 31%    = 3.1M/day
-                      3.1M x $0.00380                       = $11,780/day in upward misroutes
+    downward misroutes fall to ~6%   = 0.6M/day    (-1.4M/day)
+    upward misroutes rise to 21%    = 2.1M/day
+                      2.1M x $0.00380                       = $7,980/day in upward misroutes
 
-    Both settings have 85% of requests suited to the cheap route.
+    Both settings have 75% of requests suited to the cheap route.
     Total extra spend = 3.0M upgrades x $0.00380            = $11,400/day
 
 Step 4 -- price the trade:
 
-    $11,400/day / 900,000 fewer downward misroutes/day      ≈ $0.0127 per corrected route
+    $11,400/day / 1,400,000 fewer downward misroutes/day    ≈ $0.0081 per corrected route
 ```
 
-The extra spend covers 900,000 corrected downward routes and 2.1 million extra upward routes. Both contribute to the cost per corrected route.
+The extra spend covers 1.4 million corrected downward routes and 1.6 million extra upward routes. Both contribute to the cost per corrected route.
 
 **Why the two error directions must never be summed.** Reporting "25% error rate" invites the fix of
-"improve the classifier", which is slow and expensive. Reporting "15% downward, 10% upward" invites
+"improve the classifier", which is slow and expensive. Reporting "20% downward, 5% upward" invites
 the fix of "move the decision threshold", which is a config change shipping this afternoon and which
 converts the unbounded risk into the bounded one. Bias the threshold toward upward misroutes; you
 can always find the money, and you cannot always find the user again.
@@ -936,7 +936,7 @@ Model retirements are routine and the notice window is finite: OpenAI announced 
 
 ### Pitfall 7: Not Accounting for Context Length in Routing
 
-A team's rule-based router sent all short queries (<500 tokens) to the cheap model. They did not account for system prompt length. A feature added a 2,000-token system prompt. The system prompt and a short query used up to 2,499 tokens before conversation history. The router needed to count the full prompt before checking the cheap model's limit. Lesson: route on total token count (system prompt + conversation history + query), not just the user message length.
+A team's rule-based router sent all short queries (<500 tokens) to a self-hosted cheap model served with a 2,048-token context window. They did not account for system prompt length. A feature added a 2,000-token system prompt. The system prompt and a short query used up to 2,499 tokens before conversation history. The router needed to count the full prompt before checking the cheap model's limit. Lesson: route on total token count (system prompt + conversation history + query), not just the user message length.
 
 ---
 
@@ -1243,7 +1243,7 @@ The 59% cost reduction sits below the headline figures quoted for routing benchm
 
 ---
 
-**Additional war story — Cascade routing confidence threshold set too low, sending 40% of complex queries to cheap model:**
+**Additional war story — Cascade routing confidence threshold set too high, sending 40% of complex queries to cheap model:**
 
 This is an illustrative composite of a common failure, not a single public incident. A code assistance platform implemented cascade routing: a DistilBERT classifier scored queries 0-1 for complexity; queries with score < 0.6 routed to the cheap tier, queries with score >= 0.6 routed to the mid tier. The threshold was set based on a 200-sample dataset collected in week 1 of the product. After 3 months, the product expanded into more complex enterprise use cases. The original training set underrepresented complex queries, so the classifier's calibration was off — it scored "explain this 500-line async codebase" as 0.54 (below threshold) and routed it to the cheap tier. User satisfaction for enterprise customers dropped 18% before the miscalibration was detected.
 
@@ -1371,7 +1371,7 @@ rhythm — mornings skew simple, deploy windows skew complex — never trips it.
 
 **How does circuit breaking integrate with cascade routing for model provider outages?** Add a circuit breaker per model tier: if the primary tier's error rate exceeds 5% over 30 seconds, open the circuit breaker and route all traffic to a fallback tier — ideally at a different provider, since a provider-wide incident takes its cheap tier down with its frontier tier — regardless of complexity score. Log a high-severity alert. The half-open state (after 60 seconds) routes 10% of traffic to the primary tier to test recovery. During circuit open state, set a `X-Degraded-Mode: true` response header so the client can show a "using backup model" indicator to users. This prevents a provider outage from causing total service failure at the cost of degraded quality for complex queries during the outage window.
 
-**What is model canary routing and how does it differ from standard A/B testing for LLM model upgrades?** Standard A/B testing assigns users to model A or B based on a random split and runs for a fixed duration (typically 2 weeks for statistical significance). Model canary routing sends a small percentage of live traffic (1-5%) to the new model version while keeping 95-99% on the current version, with automatic rollback if quality metrics degrade. The key difference: canary routing uses the same users on both models (interleaved, not split), which eliminates user-segment confounds; and it has an automated rollback gate that A/B testing lacks. Use canary routing for production model upgrades where rollback speed matters; use A/B testing for measuring business impact of a model change where statistical rigor and segment isolation are required.
+**What is model canary routing and how does it differ from standard A/B testing for LLM model upgrades?** Standard A/B testing assigns users to model A or B based on a random split and runs for a fixed duration (typically 2 weeks for statistical significance). Model canary routing sends a small percentage of live traffic (1-5%) to the new model version while keeping 95-99% on the current version, with automatic rollback if quality metrics degrade. The key difference: a canary also splits live traffic, but unevenly, to limit the damage of a bad model, and it has an automated rollback gate that a plain A/B test lacks. Use canary routing for production model upgrades where rollback speed matters; use A/B testing for measuring business impact of a model change where statistical rigor and segment isolation are required.
 
 **Quick-reference table:**
 

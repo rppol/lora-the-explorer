@@ -4,7 +4,7 @@
 
 ## 1. Concept Overview
 
-Haystack is an open-source LLM framework from deepset (now Haystack.ai) built around the concept of pipelines — directed acyclic graphs of components that transform data. Where LangChain uses a Python pipe operator and LangGraph uses state machines, Haystack uses a declarative pipeline definition with typed inputs and outputs, making it particularly suited for production NLP and RAG deployments.
+Haystack is an open-source LLM framework from deepset (now Haystack.ai) built around the concept of pipelines — directed graphs of components that transform data, which can contain branches and loops. Where LangChain uses a Python pipe operator and LangGraph uses state machines, Haystack uses a declarative pipeline definition with typed inputs and outputs, making it particularly suited for production NLP and RAG deployments.
 
 Haystack 2.0 (released early 2024) was a complete rewrite from Haystack 1.x, introducing: a cleaner component protocol, typed pipeline connections, native async support, and a more Pythonic API. Haystack 3.0 built on that foundation rather than rewriting it again: a leaner core (many optional-dependency components, including the Sentence Transformers embedders/rankers and Azure OCR, moved into separate `haystack-core-integrations` packages), an Agent that owns tool execution end-to-end (the standalone `ToolInvoker` was removed), and the retirement of the legacy text-completion Generators (`OpenAIGenerator`, `AzureOpenAIGenerator`) in favor of Chat Generators, which now also accept a plain string as input. It is the most production-grade pipeline framework for RAG, with strong support for document processing, hybrid retrieval, and custom component development.
 
@@ -15,9 +15,9 @@ Haystack 2.0 (released early 2024) was a complete rewrite from Haystack 1.x, int
 
 ## 2. Intuition
 
-**One-line analogy**: Haystack is like Apache Airflow for LLM pipelines — you define a DAG of typed components, connect them, and execute the pipeline with type safety enforced at runtime.
+**One-line analogy**: Haystack is like Apache Airflow for LLM pipelines — you define a graph of typed components, connect them, and execute the pipeline with type safety enforced at runtime.
 
-**Mental model**: A Haystack pipeline is a DAG where each node is a `Component` (data transformer) and edges are typed connections between component outputs and inputs. A RAG pipeline: `[Embedder] → [Retriever] → [PromptBuilder] → [Generator] → output`. Each component has declared input types and output types; Haystack validates that connections are type-compatible at pipeline construction time.
+**Mental model**: A Haystack pipeline is a directed graph where each node is a `Component` (data transformer) and edges are typed connections between component outputs and inputs. A RAG pipeline: `[Embedder] → [Retriever] → [PromptBuilder] → [Generator] → output`. Each component has declared input types and output types; Haystack validates that connections are type-compatible at pipeline construction time.
 
 **Why it matters**: Haystack's typed pipeline model prevents a class of bugs common in LangChain — connecting components with incompatible types (retriever output → prompt template that expects a different format). Type validation at construction time catches these errors before runtime.
 
@@ -29,7 +29,7 @@ Haystack 2.0 (released early 2024) was a complete rewrite from Haystack 1.x, int
 
 **Component protocol**: Every `Component` implements `@component` decorator and declares `@component.output_types(key=type)`. The `run()` method takes typed keyword arguments and returns a dict matching declared output types. This protocol enables the pipeline to validate connections at build time.
 
-**Pipeline as a DAG**: `Pipeline.add_component(name, component)` adds nodes; `Pipeline.connect("source.output_key", "target.input_key")` adds edges. Haystack validates: component exists, output key exists, input key exists, types are compatible.
+**Pipeline as a graph**: `Pipeline.add_component(name, component)` adds nodes; `Pipeline.connect("source.output_key", "target.input_key")` adds edges. Haystack validates: component exists, output key exists, input key exists, types are compatible.
 
 **Document as the unit of data**: `Document` is the central data class — text content + metadata + embedding + score. Pipelines pass `List[Document]` between retrieval and processing components. This uniformity means all retrieval components produce the same type.
 
@@ -148,7 +148,7 @@ class DocumentRanker:
         #   - input 'query' must be str
         #   - return must contain 'documents' key with List[Document]
         scored = [(score(doc, query), doc) for doc in documents]
-        return {"documents": [doc for _, doc in sorted(scored)[:3]]}
+        return {"documents": [doc for _, doc in sorted(scored, key=lambda p: p[0], reverse=True)[:3]]}
 
 # Pipeline validates at connection time:
 pipeline.add_component("ranker", DocumentRanker())
@@ -253,7 +253,6 @@ rag.add_component("llm", OpenAIChatGenerator(model="gpt-6.2-sol"))
 
 rag.connect("query_embedder.embedding", "retriever.query_embedding")
 rag.connect("retriever.documents", "ranker.documents")
-rag.connect("query_embedder.query", "ranker.query")
 rag.connect("ranker.documents", "prompt_builder.documents")
 rag.connect("prompt_builder.prompt", "llm.messages")
 
@@ -463,7 +462,7 @@ result = pipeline.run({
     "ranker": {"query": query},          # for reranking
     "prompt_builder": {"query": query}   # for prompt formatting
 })
-# Missing any of these causes the component to receive None and fail silently
+# Leaving out a mandatory input raises ValueError: Missing mandatory input
 ```
 Mitigation: design a single-input wrapper component that fans out the query to all consumers.
 
@@ -498,8 +497,8 @@ Default `top_k=1` or `top_k=3` in retrievers is insufficient for diverse corpora
 ## 12. Interview Questions with Answers
 
 **Q: What is Haystack and how does its pipeline model work?**
-**Short:** Haystack pipelines are typed Component DAGs whose connections are validated for type compatibility at build time, not at runtime.
-Haystack is a Python LLM framework from deepset built around typed pipeline DAGs. A pipeline is a set of `Component` nodes connected by typed edges. Each component declares its output types with `@component.output_types` and implements `run()` with typed parameters. `Pipeline.connect("source.output_key", "target.input_key")` adds an edge; Haystack validates type compatibility at connection time. Pipelines are executed by calling `pipeline.run({"component_name": {"input_key": value}})`. This model catches integration bugs early (type mismatches at build, not runtime) and enables YAML serialization.
+**Short:** Haystack pipelines are typed Component graphs whose connections are validated for type compatibility at build time, not at runtime.
+Haystack is a Python LLM framework from deepset built around typed pipeline graphs. A pipeline is a set of `Component` nodes connected by typed edges. Each component declares its output types with `@component.output_types` and implements `run()` with typed parameters. `Pipeline.connect("source.output_key", "target.input_key")` adds an edge; Haystack validates type compatibility at connection time. Pipelines are executed by calling `pipeline.run({"component_name": {"input_key": value}})`. This model catches integration bugs early (type mismatches at build, not runtime) and enables YAML serialization.
 
 **Q: What is the @component protocol and how do you create a custom component?**
 **Short:** Decorate a class, declare output types, implement a typed `run()`, and Haystack checks connected component types at construction.
@@ -507,7 +506,7 @@ The `@component` decorator marks a class as a Haystack component. The class must
 
 **Q: How does Haystack handle hybrid retrieval?**
 **Short:** Run BM25 and embedding retrievers in parallel, merge their results with a `DocumentJoiner`, then rerank with a cross-encoder model.
-Haystack implements hybrid retrieval by running BM25 and embedding retrievers in parallel, then merging and reranking results. In the pipeline: connect the query to both `InMemoryBM25Retriever` and `InMemoryEmbeddingRetriever`; both outputs connect to `DocumentJoiner`; the joiner deduplicates (by document ID) and merges the lists; the merged list goes to a `SentenceTransformersSimilarityRanker` which reranks using a cross-encoder model. The pipeline DAG supports fan-out (one input → multiple components) and fan-in (multiple inputs → one component) natively.
+Haystack implements hybrid retrieval by running BM25 and embedding retrievers in parallel, then merging and reranking results. In the pipeline: connect the query to both `InMemoryBM25Retriever` and `InMemoryEmbeddingRetriever`; both outputs connect to `DocumentJoiner`; the joiner deduplicates (by document ID) and merges the lists; the merged list goes to a `SentenceTransformersSimilarityRanker` which reranks using a cross-encoder model. The pipeline graph supports fan-out (one input → multiple components) and fan-in (multiple inputs → one component) natively.
 
 **Q: How does Haystack pipeline serialization work?**
 **Short:** `to_dict()`/`from_dict()` round-trip a pipeline through YAML, enabling version control and config-driven, code-free deployment.

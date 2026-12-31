@@ -241,7 +241,7 @@ The RecursiveCharacterTextSplitter hierarchy:
 
 Advantages: preserves sentence meaning, widely applicable.
 Disadvantages: chunk sizes vary significantly; can still split mid-argument.
-Sweet spot: 300-600 characters (approximately 75-150 tokens) with 50-100 character overlap.
+Sweet spot: 200-500 tokens. `chunk_size` here counts characters, so use `from_tiktoken_encoder` to size chunks in tokens.
 
 ### 6.3 Semantic Chunking
 
@@ -767,8 +767,8 @@ def chunk_long_regulation(doc_text: str, metadata: dict) -> list[LegalChunk]:
         parent_id = f"{metadata['regulation_id']}_section_{section_idx}"
 
         # Child chunks: paragraphs within section, 200-350 tokens, 20% overlap
-        child_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=300, chunk_overlap=60,
+        child_splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
+            chunk_size=300, chunk_overlap=60,  # tokens, not characters
             separators=["\n\n", "\n", ". ", " "]
         )
         child_texts = child_splitter.split_text(section_text)

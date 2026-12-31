@@ -1,11 +1,11 @@
 # Progressive Delivery for Model Servers
 
-> **Version anchor (2026-11-25).** KServe v0.21.0 (2026-09-25): the `InferenceService`
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** KServe v0.21.0 (2026-09-25): the `InferenceService`
 > `spec.canary` list, its Standard-mode-only validation and the `LLMInferenceService`
 > `rolloutStrategy`, route `group` and `weight` fields were read from the v0.21.0 source.
 > Gateway API Inference Extension v1.6.2 (2026-09-17) supplies `InferencePool`.
 > LeaderWorkerSet v1.0.0 (2026-10-16): `rolloutStrategy` and `partition` were read from the
-> v1.0.0 API types. Kubernetes 1.37 (1.37.2, 2026-10-13). Argo Rollouts v1.10.2
+> v1.0.0 API types. Kubernetes 1.38 (1.38.0, 2026-12-16). Argo Rollouts v1.10.2
 > (2026-11-04) and Flagger v1.45.0 (2026-09-01) run the analysis steps. Metric names are from
 > vLLM v0.32.0 (2026-10-18) and are unchanged in `vllm/v1/metrics/loggers.py` at v0.34.0
 > (2026-11-16). Gateway API's `RequestMirror` `percent` field was read from the
@@ -796,7 +796,7 @@ a real generation across the group, so the group is not ready until all ranks an
 | Envoy | Data-plane proxy under most Gateway API implementations | `request_mirror_policies`; mirrored `Host` gets a `-shadow` suffix |
 | vLLM | Model server whose metrics drive the gates | v0.34.0. `vllm:time_to_first_token_seconds`, `vllm:num_requests_running`, `vllm:prefix_cache_hits` |
 | Prometheus | Metric store queried by AnalysisRuns and MetricTemplates | Needs the version or pod template hash as a label |
-| Kubernetes | Deployment strategies, probes, grace periods | 1.37. `Recreate`, `RollingUpdate`, `minReadySeconds`, `progressDeadlineSeconds` |
+| Kubernetes | Deployment strategies, probes, grace periods | 1.38. `Recreate`, `RollingUpdate`, `minReadySeconds`, `progressDeadlineSeconds` |
 
 Argo CD or Flux applies the manifests these controllers change; see
 [GitOps with Argo CD and Flux](../../devops/gitops_argocd_flux/gitops_argocd_flux.md).
@@ -970,8 +970,8 @@ plan in [AI Release Engineering](../ai_release_engineering/ai_release_engineerin
 
 **Strategy choice.** 8 spare GPUs rule out blue-green (32 needed). A rolling update would give no
 step below 12.5%, and its rollback would be another hour-long rolling update. The team picks two `InferencePool`s behind one weighted
-`HTTPRoute`, with shadow first, and uses the 8 spare GPUs as 2 replicas: one shadow, then one
-canary, then surge.
+`HTTPRoute`, with shadow first, and uses the 8 spare GPUs as 2 replicas: both for the shadow, then one
+for the canary, then surge.
 
 **Plan and results.**
 

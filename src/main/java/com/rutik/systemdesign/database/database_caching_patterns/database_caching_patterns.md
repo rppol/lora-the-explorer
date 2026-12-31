@@ -49,8 +49,9 @@ because engineers read "90% hit rate" as "90% of the win" and it is not close: a
 
 Read the last two columns together. Going 0.90 to 0.99 is only 9 percentage points of hit
 rate, but it cuts database QPS by 10x (10,000 to 1,000) and latency by 3.6x (2.50 to 0.70 ms).
-That is the nonlinear payoff: the same 9-point move from 0.00 to 0.09 would barely register.
-Every point of hit rate is worth more than the one before it, which is why cache work that
+That is the nonlinear payoff: the same 9-point move from 0.00 to 0.09 removes the same 9,000
+queries, but only from 100,000 to 91,000. Each point of hit rate removes a larger share of what
+is left than the one before it, which is why cache work that
 looks like chasing diminishing returns is usually the opposite.
 
 **Why the "100x load" claim in Cold cache is exactly this formula.** A cold cache is `h = 0`,
@@ -185,9 +186,9 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    A(["10K requests<br/>same expired key"]) --> B
+    A(["10K req/s<br/>same expired key"]) --> B
     B@{ icon: "logos:redis", form: "square", label: "Redis: MISS", pos: "b", h: 44 }
-    B --> C["10K DB queries<br/>at once"]
+    B --> C["one DB query per request<br/>until the key is refilled"]
     C --> D["DB overloaded"]
 
     class A req
@@ -305,9 +306,8 @@ The second delete must be durable, not a `Thread.sleep` in the request thread: e
 ### Write-Through
 
 ```java
-@Transactional
 public void updateProduct(long productId, ProductUpdate req) {
-    // 1. Write to DB (atomic)
+    // 1. Write to DB. No outer transaction, so save() commits before it returns
     Product product = productRepository.findById(productId)
         .orElseThrow();
     product.apply(req);
@@ -369,7 +369,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    A(["page TTL expires<br/>10K req/s (normal: 100 req/s)"]) --> B["10K requests<br/>hit DB at once"]
+    A(["page TTL expires<br/>10K req/s (normal: 100 req/s)"]) --> B["each request<br/>queries the DB"]
     B --> C["DB overwhelmed<br/>cascade failure"]
 
     A -.-> D["Option 1: Mutex lock<br/>serialize to 1 DB query"]
@@ -388,7 +388,7 @@ flowchart LR
     class E,G,I train
 ```
 
-Without protection, 10K requests per second hit the database at once when a popular page's TTL expires (versus a normal load of 100 req/s), overwhelming it; mutex locking, background refresh, and TTL jitter each prevent the pile-up in a different way.
+Without protection, 10K requests per second go to the database when a popular page's TTL expires (versus a normal load of 100 req/s), overwhelming it; mutex locking, background refresh, and TTL jitter each prevent the pile-up in a different way.
 
 **In plain terms.** "The size of the herd is not the request rate — it is the request rate
 multiplied by how long the database takes to answer, because every request that arrives during
@@ -597,16 +597,16 @@ sequenceDiagram
 
     Note over C,CDN: after max-age expires, within the 60s SWR window
     C->>CDN: GET /products/42, If-None-Match "abc123"
-    CDN->>O: revalidate
+    CDN-->>C: 304 Not Modified (from the old copy, at once)
+    CDN->>O: revalidate in the background
     O-->>CDN: 304 Not Modified
-    CDN-->>C: 304 Not Modified (serves cached body)
 
     Note over O,CDN: on a price update
     O->>CDN: POST purge_cache, files /products/42
     CDN-->>O: purge acknowledged
 ```
 
-The first request is a cache miss and gets a fresh response carrying Cache-Control directives (1-hour max-age plus a 60-second stale-while-revalidate window); a later conditional GET with the ETag returns 304 without re-sending the body; the origin can force-evict one URL via the purge API on a price update. `Cache-Control: private, no-store` skips the CDN tier entirely for user-specific responses.
+The first request is a cache miss and gets a fresh response carrying Cache-Control directives (1-hour max-age plus a 60-second stale-while-revalidate window); inside that window a conditional GET with the ETag gets a 304 at once while the CDN checks the copy with the origin in the background; the origin can force-evict one URL via the purge API on a price update. `Cache-Control: private, no-store` skips the CDN tier entirely for user-specific responses.
 
 ---
 
@@ -716,7 +716,7 @@ sharing a batch, not more jitter.
 
 **Thundering herd after Redis restart**: Redis is restarted for maintenance. All 10M cache keys are gone. Application traffic continues at full rate. Every request hits the database. Database saturates within seconds. Fix: pre-warm cache before cutting traffic back; use blue-green Redis with data migration; implement circuit breaker on DB if Redis is unavailable.
 
-**Write-behind losing financial data**: Team uses write-behind (async persist) for order counts. Redis server crashes before the 30-second flush. 3 minutes of order count increments are lost. Financial reports are incorrect. Fix: write-behind is only appropriate for data where loss is acceptable (view counts, non-critical analytics). Financial data must use write-through or cache-aside with synchronous DB writes.
+**Write-behind losing financial data**: Team uses write-behind (async persist) for order counts. Redis server crashes before the 30-second flush. Up to 30 seconds of order count increments are lost. Financial reports are incorrect. Fix: write-behind is only appropriate for data where loss is acceptable (view counts, non-critical analytics). Financial data must use write-through or cache-aside with synchronous DB writes.
 
 **Hot key causing Redis node saturation**: A "flash sale active" flag is checked on every request (100K/second). All requests go to one Redis key on one node. That node hits 100% CPU. Other keys on that node also slow down. Fix: cache the flag locally in the application process (Caffeine/Guava cache) with a 100ms TTL; check Redis only on miss. This reduces Redis reads for that key by 99%.
 
@@ -980,35 +980,35 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    A(["50K req/s"]) --> B["Layer 1: Caffeine<br/>JVM in-process, 500ms TTL"]
+    A(["50K req/s"]) --> B["Layer 1: Caffeine<br/>JVM in-process<br/>500ms TTL, discounts 60 s"]
     B -->|"80% hit rate<br/>sub-microsecond<br/>no network"| C(["return"])
     B -.->|"miss"| D
     D@{ icon: "logos:redis", form: "square", label: "Layer 2: Redis<br/>shared, 5-min TTL", pos: "b", h: 44 }
     D -->|"95% hit rate"| C
     D -.->|"miss"| E
     E@{ icon: "logos:postgresql", form: "square", label: "Layer 3: PostgreSQL<br/>cache-miss path only", pos: "b", h: 44 }
-    E -->|"~500 QPS<br/>20% x 5% of 50K req/s"| C
+    E -->|"~2,000 QPS<br/>4 lookups x 50K x 20% x 5%"| C
 
     class A req
     class B base
     class C io
 ```
 
-Product and pricing keys are cached in both layers; user-specific discounts vary per user and live only in Caffeine (Layer 1), while inventory keys live only in Layer 2 (Redis) with acceptable 60-second staleness. The design projects roughly 500 database queries per second at 50K req/s: the two miss rates multiply, so 50,000 x 0.20 x 0.05 = 500, not the 2,500 you would get by counting only the Redis layer.
+All four lookups are cached in both layers, each under its own key: discounts are keyed by user, and inventory accepts 60-second staleness. A Caffeine discount entry lives for 60 seconds and the load balancer keeps each user on one instance, because a per-user key is rarely read twice in 500ms. The design projects roughly 2,000 database queries per second at 50K req/s: 4 lookups x 50,000 x 0.20 x 0.05. The two miss rates multiply, so this is not the 10,000 you would get by counting only the Redis layer.
 
 **Cache invalidation**:
 - Product data updated: outbox event → Debezium → Kafka → cache invalidation service deletes Redis key
-- Pricing updated: delete Redis key; Caffeine entries expire within 500ms
+- Pricing or discount updated: delete Redis key; Caffeine price entries expire within 500ms, discount entries within 60 seconds
 - Inventory updated: delete Redis key; show 60-second staleness for inventory (acceptable)
 
 **Results at 50K req/s**:
-- Caffeine hit rate: 82% (41K requests served from JVM)
-- Redis hit rate: 94% of remaining 9K (8.46K from Redis)
-- DB QPS: 540 (from 200K theoretical; 99.7% reduction)
-- DB CPU: 8% (from 70%)
+- Caffeine hit rate: 82% (164K of 200K lookups per second served from JVM)
+- Redis hit rate: 94% of remaining 36K (33.84K from Redis)
+- DB QPS: 2,160 (from 200K theoretical; 98.9% reduction)
+- DB CPU: about 19% (from 70%)
 
 **At 150K req/s (3× event)**:
-- Caffeine: 123K requests (82% of 150K)
-- Redis: 25.4K requests (94% of the remaining 27K)
-- DB QPS: 1,620 — exactly 3× the 540 measured at 50K req/s, because the hit rates are unchanged and only the input scaled (well within capacity)
+- Caffeine: 492K lookups per second (82% of 600K)
+- Redis: 101.5K lookups per second (94% of the remaining 108K)
+- DB QPS: 6,480, exactly 3× the 2,160 measured at 50K req/s, because the hit rates are unchanged and only the input scaled (under the 8K limit, about 57% CPU)
 - Action: increase Redis memory from 16GB to 32GB for larger working set; no DB scaling needed

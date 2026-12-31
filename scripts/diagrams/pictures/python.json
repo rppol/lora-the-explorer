@@ -105,7 +105,7 @@
 "iytv4z4lr5-r2": {"A":"-","B":"-","C":"-","D":"-"},
 "m8miic6mjk-r2": {"src":"file-code","fe":"terminal-window","be":"hammer","dist":"package|1","registry":"scene:registry"},
 "mq0zlfji8o-r2": {"http":"scene:request","mw":"tag|1","handler":"function|1","fmt":"brackets-curly|1","stream":"terminal-window|1","file":"file-text|1","filebeat":"tray-arrow-down","es":"scene:searchindex","kibana":"chart-line-up"},
-"myr2bqp69e-r2": {"baseV":"function|1","schemaV":"function|1","strictV":"function|1","trueN":"check-circle","falseN":"x-circle","errN":"warning-octagon"},
+"1s128vxj9t-r2": {"baseV":"function|1","schemaV":"function|1","strictV":"function|1","trueN":"check-circle","falseN":"x-circle","errN":"warning-octagon"},
 "njpczcote6-r2": {"dbc":"plugs-connected|1","db":"database|1","seeded":"table|1","client":"browser|1","test":"test-tube"},
 "owyzw3n5v2-r2": {"START":"signpost|9","Q1":"cpu","Q2":"gauge","ASYNCIO":"scene:eventloop|1","THREADING":"scene:threads|1","Q3":"repeat","CEXT":"bridge|2","Q4":"lock-key","FREET":"scene:lanes|1","MP":"scene:worker|2"},
 "pnjftfc1cw-r2": {"image":"scene:container|9","riskA":"fish-simple|9","riskB":"keyboard|9","riskC":"shuffle|9","riskD":"bug|9","riskE":"key|9","defA":"fingerprint|9","defB":"seal-check|9","defC":"hourglass|9","defD":"hash|9","defE":"identification-card|9"},

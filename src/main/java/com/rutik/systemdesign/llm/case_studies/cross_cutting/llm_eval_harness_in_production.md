@@ -34,9 +34,9 @@ Related modules: [`../../evaluation_and_benchmarks/evaluation_and_benchmarks.md`
 
 **Dataset versioning**: Every golden dataset has a semantic version (v1.2.3) and a content hash. The eval runner logs both at run time. A regression alarm is only meaningful if you know which dataset version was used. Dataset v1 and dataset v2 are not directly comparable.
 
-**Metric layering**: Apply metrics in ascending cost order. Run lexical metrics ($0.00) on every example. Run semantic similarity ($0.001/call for embedding) on examples that fail lexical. Run LLM-as-judge ($0.05–0.30/call) on a stratified sample. Reserve human review for model releases, safety incidents, and judge calibration.
+**Metric layering**: Apply metrics in ascending cost order. Run lexical metrics ($0.00) on every example. Run semantic similarity ($0.001/call for embedding) on examples that fail lexical. Run LLM-as-judge ($0.001-0.02/call) on a stratified sample. Reserve human review for model releases, safety incidents, and judge calibration.
 
-**Regression checks.** The score test uses Welch's test with a minimum effect size. The pass-rate check compares Wilson lower bounds as an operational threshold.
+**Regression checks.** The score test uses a paired t-test with a minimum effect size. The pass-rate check compares Wilson lower bounds as an operational threshold.
 
 ---
 
@@ -269,7 +269,7 @@ class LLMJudge:
 
     def __init__(
         self,
-        model: str = "claude-haiku-4-5",
+        model: str = "claude-haiku-4-5",  # for a Claude app, use another provider's judge
         n_samples: int = 3,
         temperature: float = 0.2,
         agreement_threshold: float = 0.85,
@@ -355,13 +355,16 @@ class EvalRunResult:
 class RegressionDetector:
     """
     Compares a candidate run to a baseline run.
-    Uses Welch's t-test for continuous scores and Wilson score interval
+    Uses a paired t-test for continuous scores (both runs score the same
+    examples in the same order) and Wilson score interval
     for pass/fail proportions. The score gate checks the p-value and effect size. The pass-rate rule compares Wilson lower bounds.
     """
 
-    def __init__(self, significance_level: float = 0.05, min_effect_size: float = 0.1) -> None:
+    def __init__(self, significance_level: float = 0.05, min_effect_size: float = 0.1,
+                 pass_rate_margin: float = 0.05) -> None:
         self.alpha = significance_level
         self.min_effect = min_effect_size  # absolute score units; ignore noise below this
+        self.pass_rate_margin = pass_rate_margin  # fraction of examples
 
     def _wilson_lower_bound(self, successes: int, total: int, confidence: float = 0.95) -> float:
         if total == 0:
@@ -385,10 +388,8 @@ class RegressionDetector:
                 "reason": "Dataset hashes differ — not a valid comparison",
             }
 
-        # Continuous score regression: Welch's t-test
-        t_stat, p_value = stats.ttest_ind(
-            baseline.scores, candidate.scores, equal_var=False
-        )
+        # Continuous score regression: paired t-test
+        t_stat, p_value = stats.ttest_rel(baseline.scores, candidate.scores)
         score_delta = candidate.mean_score - baseline.mean_score
         score_regression = (
             p_value < self.alpha
@@ -398,7 +399,7 @@ class RegressionDetector:
         # Pass-rate regression: Wilson score lower bounds
         baseline_lb = self._wilson_lower_bound(baseline.pass_count, baseline.total)
         candidate_lb = self._wilson_lower_bound(candidate.pass_count, candidate.total)
-        passrate_regression = candidate_lb < baseline_lb - self.min_effect
+        passrate_regression = candidate_lb < baseline_lb - self.pass_rate_margin
 
         regression = score_regression or passrate_regression
         return {
@@ -587,7 +588,7 @@ For independent samples at 80% power and a 0.05 significance level, the approxim
 
 | Dimension | LLM-as-Judge | Human Raters | Lexical (ROUGE/F1) | Semantic (Embedding) |
 |-----------|-------------|-------------|-------------------|---------------------|
-| Cost per example | $0.05–0.30 | $2–15 | $0.00 | $0.001 |
+| Cost per example | $0.001-0.02 | $2–15 | $0.00 | $0.001 |
 | Latency | 2–5 seconds | Hours to days | <1ms | 50–200ms |
 | Accuracy vs human | 75–90% agreement | Ground truth | 40–60% on open-ended | 65–80% |
 | Handles paraphrase | Yes | Yes | No | Yes |
@@ -601,7 +602,7 @@ The paid tiers range 15,000-fold in cost per example ($0.001 to $15), so you nev
 of them on every example — you cascade, resolving as many as possible at the cheap top:
 
 ```
- cost/example:  $0.00        $0.001        $0.05-0.30        $2-15
+ cost/example:  $0.00        $0.001        $0.001-0.02       $2-15
                   |            |               |               |
  tier:         Lexical      Semantic       LLM-Judge        Human
  latency:      <1ms         50-200ms       2-5s             hours-days
@@ -613,12 +614,12 @@ of them on every example — you cascade, resolving as many as possible at the c
                     [Semantic]   pass?      --> done   ($0.001)
                        | still uncertain
                        v
-                    [LLM-Judge]  confident? --> done   ($0.05-0.30)
+                    [LLM-Judge]  confident? --> done   ($0.001-0.02)
                        | judge disagrees / high-stakes sample
                        v
                     [Human]      final arbiter         ($2-15, only the last few %)
 
- The lowest human review estimate is $2, about 6.7 times the $0.30 judge example.
+ The lowest human review estimate is $2, 100 times the $0.02 top of the judge range.
  The lexical tier has zero per-call charge in this estimate.
 ```
 
@@ -659,7 +660,7 @@ of them on every example — you cascade, resolving as many as possible at the c
 **Do NOT use LLM-as-judge as the sole gate for:**
 - Safety-critical classification (CSAM detection, suicide/self-harm screening) — use deterministic classifiers with human review loops
 - Latency-sensitive paths where the eval judge call would add 3–5 seconds to a user-facing response
-- Cases where the judge model is the same as the application model — self-serving bias inflates scores by 10–15%
+- Cases where the judge model is the same as the application model — self-serving bias inflates scores, by an amount that depends on the model pair
 - Compliance audits — LLM-judge scores are not legally defensible; human rater logs are
 
 ---
@@ -674,7 +675,7 @@ Fix: always use a judge model from a different provider — or at minimum a diff
 
 **Pitfall 2: Golden-set contamination from training data leakage**
 
-A team built a 300-example golden set for their code generation application by sampling from public GitHub repositories. They later discovered that 47 examples were present in the fine-tuning dataset used by the model being evaluated. The model scored 94% on those 47 examples and 71% on the remaining 253 — an aggregate of (47 x 0.94 + 253 x 0.71) / 300 = 75%, which still cleared their 70% bar. The 71% true score on uncontaminated examples was the number that mattered, and it was never reported separately.
+A team built a 300-example golden set for their code generation application by sampling from public GitHub repositories. They later discovered that 47 examples were present in the fine-tuning dataset used by the model being evaluated. The model scored 94% on those 47 examples and 71% on the remaining 253 — an aggregate of (47 x 0.94 + 253 x 0.71) / 300 = 75%, which cleared their 72% bar. The 71% true score on uncontaminated examples failed it, and it was never reported separately.
 
 Fix: For any golden set built from public data, run a deduplication check against the training data of every model you intend to evaluate. Use n-gram overlap (minimum 8-gram) and embedding similarity (threshold 0.92 cosine) to flag potential contamination. For internally generated golden sets, use data generated after the model's training cutoff date.
 
@@ -719,10 +720,10 @@ Unit tests check deterministic string equality — they pass or fail based on ex
 A good golden dataset is diverse, fresh, human-curated, and large enough for the effect you need to detect. Those four properties in detail: diversity (covers all major query types including at least 20% adversarial or edge case examples), freshness (no examples predating the model training cutoff to prevent contamination), human-curated references (not model-generated, not scraped without curation), and sufficient size. On size, use the standard two-sample approximation n ≈ 16/d² per arm for 80% power at p=0.05: 200 examples per arm detects only a fairly large shift of d ≈ 0.28 standard deviations, and detecting the 0.15–0.20 effects that matter in practice takes about 400 to 712 per arm. Treat 200 as the floor below which the gate is decorative, not as the number that buys you power. In practice, the hardest property to maintain is freshness — as the application evolves, examples that were edge cases in month 1 become routine in month 6, requiring periodic rebalancing.
 
 **Q: How does LLM-as-judge work and what are its main failure modes?**
-LLM-as-judge presents the judge model with a question, reference answer, and model output, asking it to score on a rubric (typically 1–5) and provide a one-sentence rationale. The main failure modes are: self-serving bias (15% score inflation when judge and application share the same model family), verbosity bias (longer answers score higher independent of correctness — mitigated by rubric-grounded prompts that penalize unnecessary length), positional bias (in pairwise comparison, option A scores higher than option B when identical — mitigated by randomizing order and averaging both orderings), and prompt drift (changing the judge prompt changes scores without any application change — mitigated by pinning judge prompt version). Agreement across 3 samples at temperature 0.2 with threshold 0.85 is the standard calibration check.
+LLM-as-judge presents the judge model with a question, reference answer, and model output, asking it to score on a rubric (typically 1–5) and provide a one-sentence rationale. The main failure modes are: self-serving bias (score inflation when judge and application share the same model family, sized by the model pair), verbosity bias (longer answers score higher independent of correctness — mitigated by rubric-grounded prompts that penalize unnecessary length), positional bias (in pairwise comparison, option A scores higher than option B when identical — mitigated by randomizing order and averaging both orderings), and prompt drift (changing the judge prompt changes scores without any application change — mitigated by pinning judge prompt version). Agreement across 3 samples at temperature 0.2 with threshold 0.85 is the standard calibration check.
 
 **Q: How do you detect a statistically significant regression in LLM eval scores?**
-Use Welch's t-test for continuous scores (does not assume equal variances — appropriate because baseline and candidate may differ in score distribution shape). Regression is flagged when p < 0.05 AND the score delta exceeds the minimum effect size threshold (typically 0.1 absolute points on a 1–5 scale). For binary pass/fail outcomes, compute Wilson score confidence intervals for each proportion and flag regression when the candidate lower bound falls below the baseline lower bound by more than the minimum effect size. The lower-bound comparison is an operational threshold. It does not give a p-value for the difference.
+Use a paired t-test for continuous scores, because baseline and candidate score the same examples and pairing removes the spread between examples. Regression is flagged when p < 0.05 AND the score delta exceeds the minimum effect size threshold (typically 0.1 absolute points on a 1–5 scale). For binary pass/fail outcomes, compute Wilson score confidence intervals for each proportion and flag regression when the candidate lower bound falls below the baseline lower bound by more than a separate pass-rate margin (0.05, or five points). The lower-bound comparison is an operational threshold. It does not give a p-value for the difference.
 
 **Q: What is the difference between offline batch eval and online shadow eval?**
 Offline batch eval runs against a fixed golden dataset before deployment — it catches regressions on known failure modes but cannot detect distribution shift (queries evolving over time). Online shadow eval samples 2–5% of live traffic, runs the LLM judge asynchronously, and reports quality metrics with a 5–15 minute lag — it catches distribution shift and novel failure modes but provides lower coverage and requires reference-free judging (no ground truth for live queries). Production systems need both: offline as the CI gate, online as the continuous quality monitor. Online eval also feeds the golden set flywheel — low-scoring production examples become new golden records after human review.
@@ -743,7 +744,7 @@ The correlation is real but indirect and requires explicit measurement. The work
 Calibration is a three-step process run on a 100-example calibration set with human ratings. Step 1: collect 3 human ratings per example using a specific rubric and compute inter-rater agreement (target: Krippendorff's alpha > 0.70). Step 2: run the candidate judge prompt on the same 100 examples and compute agreement with the majority human rating. Step 3: if judge–human agreement is below 75%, modify the rubric (add examples, clarify scoring criteria) and repeat. After calibration, the judge is accepted if it achieves 80%+ agreement with human majority on the calibration set. Re-run calibration quarterly and after any judge model upgrade.
 
 **Q: What is the cost of running a production eval harness and how do you contain it?**
-Work it from the token count. A 300-example golden set judged at 3 samples per example is 900 judge calls; at a 400-input / 100-output split that is 360K input and 90K output tokens per eval run. Judged by Claude Sonnet 5 at its list price of $2/M input and $10/M output: 0.36 × $2 + 0.09 × $10 = **$1.62 per run**, so 20 CI runs/day for an active team is about $32/day. Swap the judge for Claude Haiku 4.5 at $1/M input and $5/M output and the same run costs 0.36 × $1 + 0.09 × $5 = **$0.81**, or about $16/day — a 2x saving from one config change. Online eval at a 3% sample rate on 10K requests/day adds 300 shadow evals, well under $1/day either way. Cost reduction levers, in order of leverage: use the cheap judge for routine regression checks and reserve the expensive one for edge cases and calibration; drop judge samples from 3 to 1 once the judge is well calibrated; and scope eval to the parts of the application a PR actually touches.
+Work it from the token count. A 300-example golden set judged at 3 samples per example is 900 judge calls; at a 400-input / 100-output split that is 360K input and 90K output tokens per eval run. Judged by Claude Sonnet 5 at its list price of $2/M input and $10/M output: 0.36 × $2 + 0.09 × $10 = **$1.62 per run**, so 20 CI runs/day for an active team is about $32/day. Swap the judge for Claude Haiku 4.5 at $1/M input and $5/M output and the same run costs 0.36 × $1 + 0.09 × $5 = **$0.81**, or about $16/day — a 2x saving from one config change. Online eval at a 3% sample rate on 10K requests/day adds 300 shadow evals, or $0.54/day on Sonnet 5 at one sample each. Cost reduction levers, in order of leverage: use the cheap judge for routine regression checks and reserve the expensive one for edge cases and calibration; drop judge samples from 3 to 1 once the judge is well calibrated; and scope eval to the parts of the application a PR actually touches.
 
 **Q: How should you version and manage eval datasets over time?**
 Use semantic versioning: MAJOR.MINOR.PATCH. MAJOR: complete rebuild of the dataset (new composition policy, different task definition). MINOR: addition of 20+ new examples or removal of contaminated examples. PATCH: metadata fixes, tag corrections. Store each version as an immutable file in object storage (S3, GCS) with a content hash. Never modify a published version in place — create a new version. The regression detector requires the same dataset hash for baseline and candidate; comparing across dataset versions is a separate migration analysis. Quarterly, audit the dataset against the current production query distribution and bump MINOR if coverage has dropped below 80% of active query clusters.
@@ -792,7 +793,7 @@ This eval harness primitive is used as the quality control layer across multiple
 
 ### [`../design_chatgpt.md`](../design_chatgpt.md) — Model Release Gating at Scale
 
-ChatGPT's model release process gates every checkpoint on a multi-tier eval suite before traffic is shifted. The offline eval tier runs 10,000+ examples across categories including instruction following, factual QA, coding, math, and safety. LLM-as-judge (using a separate judge model) scores subjective quality; automated metrics score structured outputs. The regression detector compares candidate checkpoint to the currently deployed model with statistical significance testing. A category-level regression (not just aggregate) blocks the release — a model that improves coding but regresses on instruction following fails the gate. The A/B-gated eval tier then runs both models on live traffic (1% canary) before full traffic shift, with real-time quality monitoring closing the loop. The golden dataset at this scale has millions of examples versioned by capability domain, and the eval runs are parallelized across GPU clusters.
+The design study's release process gates every checkpoint on a multi-tier eval suite before traffic is shifted. The offline eval tier runs 10,000+ examples across categories including instruction following, factual QA, coding, math, and safety. LLM-as-judge (using a separate judge model) scores subjective quality; automated metrics score structured outputs. The regression detector compares candidate checkpoint to the currently deployed model with statistical significance testing. A category-level regression (not just aggregate) blocks the release — a model that improves coding but regresses on instruction following fails the gate. The A/B-gated eval tier then runs both models on live traffic (1% canary) before full traffic shift, with real-time quality monitoring closing the loop. The golden dataset at this scale has millions of examples versioned by capability domain, and the eval runs are parallelized across GPU clusters.
 
 ### [`../design_ai_search_engine.md`](../design_ai_search_engine.md) — Answer Faithfulness Evaluation
 

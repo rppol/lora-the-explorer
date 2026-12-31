@@ -56,12 +56,12 @@
 
 ### Provider Rate-Limit Constraints (the real bottleneck)
 
-- **FCM**: No hard documented cap on total throughput, but per-app and per-project quotas exist, and FCM applies its own server-side throttling if a single app suddenly spikes — practical safe ceiling for a well-behaved sender is in the tens of thousands of messages/sec. **There is no longer a batch-send HTTP endpoint**: the `/batch` endpoint that once packed up to 500 sends into one HTTP request was retired in June 2024, along with the `sendAll()` / `sendMulticast()` Admin SDK methods that called it. The replacements — `sendEach()` / `sendEachForMulticast()` — still accept a list of up to **500 messages per call**, but issue **one HTTP request per message**, multiplexed over the HTTP/2 connection pool. The 500 is now a client-side fan-out batch, not a network-level one; sizing must be done in requests/sec, not batches/sec (§4.5).
+- **FCM**: The default quota is 600,000 messages per minute per project (10,000/sec), and FCM answers 429 above it. This design's push peak of ~101K/sec needs a raised quota, and a campaign needs a temporary increase requested at least 15 days ahead. **There is no longer a batch-send HTTP endpoint**: the `/batch` endpoint that once packed up to 500 sends into one HTTP request was retired in June 2024, along with the `sendAll()` / `sendMulticast()` Admin SDK methods that called it. The replacements — `sendEach()` / `sendEachForMulticast()` — still accept a list of up to **500 messages per call**, but issue **one HTTP request per message**, multiplexed over the HTTP/2 connection pool. The 500 is now a client-side fan-out batch, not a network-level one; sizing must be done in requests/sec, not batches/sec (§4.5).
 - **APNs**: HTTP/2-based, supports thousands of notifications/sec per connection, but Apple recommends connection pooling (multiple persistent HTTP/2 connections) rather than one-shot connections — connection churn itself becomes a bottleneck before raw throughput does.
 - **Twilio**: SMS throughput is capped **per sending phone number**. A US **10DLC long code** starts at ~1 message/sec and rises to anywhere between **3 and 180 MPS** depending on the brand's Trust Score and registered campaign type; a **toll-free** number is **3 MPS** by default; a **short code** is **100 MPS**. To send 580 SMS/sec sustained you need roughly **6 short codes**, or a comparable pool of high-Trust-Score 10DLC numbers — in practice, a Twilio Messaging Service with a number pool that load-balances across them automatically.
 - **SES**: Sending quota is account-level and **per AWS Region**. A sandbox account is capped at **1 email/sec and 200 emails per 24 hours**; once production access is granted, AWS sets the rate and daily quota per account based on the use case rather than publishing a fixed default, and raises them on request. Exceeding the granted rate returns `Throttling` errors — so the limiter in §4.4 must be configured from the account's *actual* granted quota, never from a remembered number.
 
-**Conclusion**: at peak, push (101K/sec) and in-app (29K/sec) are absorbed by horizontally-scaled internal infrastructure (FCM/Kafka/workers scale linearly), but SMS (2.9K/sec) and email (11.6K/sec) are bottlenecked by *provider-side* per-account/per-number limits that don't scale just by adding more workers — this drives the per-provider token-bucket design in §4.
+**Conclusion**: at peak, push (101K/sec, within a raised FCM quota) and in-app (29K/sec) are absorbed by horizontally-scaled infrastructure, but SMS (2.9K/sec) and email (11.6K/sec) are bottlenecked by *provider-side* per-account/per-number limits that don't scale just by adding more workers — this drives the per-provider token-bucket design in §4.
 
 ### Storage
 
@@ -74,7 +74,7 @@
 ### Dedup Cache (Redis)
 
 - 2.5B notifications/day, each needing a dedup key with 24h TTL.
-- Key string (`dedup:notif:` + a 64-char SHA-256 hex digest = 76 bytes) + a 1-byte marker value + Redis's per-key overhead (dict entry, object headers, and a second entry in the expires dict because every key carries a TTL) ≈ **~140 bytes/key**.
+- Key string (`dedup:notif:` + a 64-char SHA-256 hex digest = 76 bytes) + a short marker value (`lease` or `done`) + Redis's per-key overhead (dict entry, object headers, and a second entry in the expires dict because every key carries a TTL) ≈ **~140 bytes/key**.
 - 2.5B keys x ~140 bytes ≈ **~350 GB** — sized in detail in §10, where it drives the shard count.
 
 ---
@@ -185,7 +185,7 @@ The target is one send per logical event, channel, and user. The Redis claim pre
 
 **Key construction**: `notification_id = hash(event_id + user_id + channel)`. The `event_id` comes from the producer (e.g., Order Service's `order_id + "shipped"`), so retries of the *same business event* always hash to the same key. Combining with `user_id` and `channel` ensures a single event that fans out to push+email+SMS gets three independent dedup keys (we *want* all three channels to fire — we just don't want the *push* channel to fire twice).
 
-**Redis SETNX with 24h TTL**: `SETNX` (SET if Not eXists) is atomic — exactly one caller wins the race even if two workers process the "same" Kafka message concurrently after a rebalance. The 24-hour TTL bounds memory usage while comfortably covering the realistic window in which a duplicate redelivery could occur (Kafka consumer-group rebalances, retry queues, and producer retries all resolve within minutes to low hours, not days).
+**Redis `SET NX`: a short lease, then 24h**: `SET NX` (set if not exists) is atomic — exactly one caller wins the race even if two workers process the "same" Kafka message concurrently after a rebalance. The claim is a 5-minute lease, and only a send that the provider accepted turns it into a 24-hour "done" key, so a failed or crashed attempt can run again. A worker that finds a live lease retries later, and one that finds "done" skips. The 24-hour TTL bounds memory usage while comfortably covering the realistic window in which a duplicate redelivery could occur (Kafka consumer-group rebalances, retry queues, and producer retries all resolve within minutes to low hours, not days).
 
 ```java
 import redis.clients.jedis.JedisPool;
@@ -195,6 +195,7 @@ import java.security.MessageDigest;
 
 public class NotificationDedupService {
 
+    private static final long LEASE_SECONDS = 5 * 60;           // one send attempt
     private static final long DEDUP_TTL_SECONDS = 24 * 60 * 60; // 24h
     private final JedisPool jedisPool;
 
@@ -204,6 +205,7 @@ public class NotificationDedupService {
 
     /**
      * Returns true if this call acquires the Redis claim.
+     * On false, read the key: "done" means skip, "lease" means retry later.
      * Check durable send state before calling the provider.
      */
     public boolean tryClaim(String eventId, String userId, String channel) {
@@ -211,11 +213,19 @@ public class NotificationDedupService {
         String key = "dedup:notif:" + notificationId;
 
         try (var jedis = jedisPool.getResource()) {
-            // SET key value NX EX 86400 -> atomic "set if not exists, with TTL"
-            SetParams params = SetParams.setParams().nx().ex(DEDUP_TTL_SECONDS);
-            String result = jedis.set(key, "1", params);
+            // SET key value NX EX 300 -> atomic "set if not exists, with TTL"
+            SetParams params = SetParams.setParams().nx().ex(LEASE_SECONDS);
+            String result = jedis.set(key, "lease", params);
             // Redis returns "OK" if the key was newly set, null if it already existed
             return "OK".equals(result);
+        }
+    }
+
+    /** Call after the provider accepts the send. */
+    public void markDone(String eventId, String userId, String channel) {
+        String key = "dedup:notif:" + computeNotificationId(eventId, userId, channel);
+        try (var jedis = jedisPool.getResource()) {
+            jedis.setex(key, DEDUP_TTL_SECONDS, "done");
         }
     }
 
@@ -236,7 +246,7 @@ public class NotificationDedupService {
 }
 ```
 
-**Backstop**: Redis is fast but not infinitely durable (a Redis node could fail and lose recent writes if AOF/RDB persistence lags). The Status DB (Cassandra/DynamoDB) carries a **unique constraint / conditional write** on `notification_id` as a second line of defense — `INSERT ... IF NOT EXISTS` (Cassandra LWT) or a DynamoDB `ConditionExpression: attribute_not_exists(notification_id)`. If the Redis check somehow lets a duplicate through (rare, but possible during Redis failover), the DB write fails on the second attempt and the worker treats that as "already sent, skip."
+**Backstop**: Redis is fast but not infinitely durable (a Redis node could fail and lose recent writes if AOF/RDB persistence lags). The Status DB (Cassandra/DynamoDB) carries a **unique constraint / conditional write** on `notification_id` as a second line of defense — `INSERT ... IF NOT EXISTS` (Cassandra LWT) or a DynamoDB `ConditionExpression: attribute_not_exists(notification_id)`. The worker reads the row before it calls the provider, so a later redelivery skips even if Redis lost the key. The row is written after the provider call, so it cannot stop two workers that call at the same moment. The conflict then only shows that two sends went out.
 
 ---
 
@@ -317,7 +327,7 @@ import java.time.temporal.ChronoUnit;
 
 public class PreferenceFilter {
 
-    public enum Decision { SEND_NOW, SUPPRESS, DEFER_TO_QUIET_HOURS_END }
+    public enum Decision { SEND_NOW, SEND_SILENT_IN_APP, SUPPRESS, DEFER_TO_QUIET_HOURS_END }
 
     public Decision evaluate(UserPreferences prefs, NotificationRequest req) {
         // 1. Critical categories bypass everything
@@ -342,7 +352,7 @@ public class PreferenceFilter {
                 if (req.priority() == Priority.TRANSACTIONAL) {
                     // Non-critical transactional: still send, but downgrade
                     // to silent in-app only (no push alert sound).
-                    return Decision.SEND_NOW; // caller downgrades channel separately
+                    return Decision.SEND_SILENT_IN_APP;
                 }
                 return Decision.DEFER_TO_QUIET_HOURS_END;
             }
@@ -537,14 +547,14 @@ The rate limiter and the breaker answer different questions: the limiter asks "*
 
 2. **Throttled producer math**: The fan-out producer doesn't dump 100M messages into Kafka instantaneously — it paces itself to match what the *downstream* (FCM + workers) can sustain without tripping FCM's throttling.
 
-   - Example capacity: 145,000 messages/sec shared. Reserve 25,000/sec for transactional sends, leaving at most 120,000/sec for this campaign.
+   - Example capacity: a granted FCM quota of 145,000 messages/sec (8.7M a minute), shared. Reserve 25,000/sec for transactional sends, leaving at most 120,000/sec for this campaign.
    - At 120,000 messages/sec, 100 million sends take about 833 seconds (13.9 minutes) before retries or throttling.
 
 3. **Worker-side fan-out, not network batching**: `sendEachForMulticast` takes up to 500 messages per call, so the worker pool issues about **240 SDK calls/sec** at 120,000 messages/sec — but since the `/batch` endpoint's retirement (§2) each of those calls expands into 500 separate HTTP requests, so FCM still sees the full **~120,000 campaign requests/sec**, multiplexed as HTTP/2 streams over a pooled set of connections. Size the connection pool and the worker's outbound concurrency against that request rate; the 500-message call is an ergonomics and error-handling boundary (it is what returns the per-message result list War Story 2 depends on), not a network-traffic reduction.
 
 4. **Backpressure-aware pacing**: The fan-out producer monitors the `push.marketing` consumer group's lag. If lag grows beyond a threshold (e.g., 2 minutes of backlog), the producer slows its enqueue rate — there's no point producing faster than the workers (and FCM) can drain, since Kafka's disk is not infinite and a runaway producer just shifts the bottleneck from "FCM throttling us" to "Kafka disk filling up."
 
-5. **Result**: At the example rate, the campaign drains in about 13.9 minutes if the provider sustains the load. Separate consumer groups isolate queue backlogs. Provider-side pacing must reserve transactional capacity separately.
+5. **Result**: At the example rate, the campaign drains in about 13.9 minutes if the provider sustains the load. At the default 10,000 messages/sec the same campaign takes about 167 minutes. Separate consumer groups isolate queue backlogs. Provider-side pacing must reserve transactional capacity separately.
 
 ```
 Campaign: 100,000,000 users, push channel
@@ -723,7 +733,7 @@ mistake — users turn the channel off entirely, which costs more than the summa
 
 - **Choice**: Redis `SETNX` as the primary, fast dedup check, with a DB-level conditional write (`IF NOT EXISTS` / `ConditionExpression`) as a backstop.
 - **Reason**: A DB-only approach means every single notification (145K/sec peak) performs a conditional write to Cassandra/DynamoDB on the hot path *before* any other processing — adding DB round-trip latency (typically 5-15ms) to every send, and putting 145K/sec of write load on the DB just for dedup checks (most of which are non-duplicates and "wasted" in some sense). Redis SETNX is sub-millisecond and handles this volume trivially.
-- **Trade-off**: Redis is in-memory and (despite persistence options) has a small window where a node failure could lose a very recent dedup key, theoretically allowing a duplicate through. The DB unique-constraint backstop catches this rare case at write time — the worker's write to the Status DB fails with a conflict, and the worker treats that as "already sent."
+- **Trade-off**: Redis is in-memory and (despite persistence options) has a small window where a node failure could lose a very recent dedup key, theoretically allowing a duplicate through. The DB row stops a later redelivery, because the worker reads it before sending. Two sends at the same moment still go out, and the conflict on the second write records it.
 
 ### At-Least-Once + Idempotent Consumer vs. Kafka Exactly-Once Transactions
 
@@ -778,7 +788,7 @@ Following the RED method (Rate, Errors, Duration) — see [`../observability/obs
 
 | Condition | Threshold | Severity |
 |---|---|---|
-| `push.transactional` / `email.transactional` / `sms.transactional` consumer-group lag | > 5 minutes of backlog | **Page** (transactional SLA at risk) |
+| `push.transactional` / `email.transactional` / `sms.transactional` consumer-group lag | oldest unread message > 5 seconds old for 1 minute | **Page** (the 5 s p99 is at risk) |
 | Any provider error rate (5xx + timeouts) | > 5% over 5 minutes | **Ticket** (investigate; may need failover) |
 | Any provider error rate | > 25% over 2 minutes | **Page** (likely provider outage — trigger failover runbook) |
 | Dedup Redis cluster memory usage | > 80% of provisioned capacity | **Ticket** (plan shard addition before TTL-driven eviction starts dropping legitimate dedup keys early) |
@@ -796,12 +806,12 @@ Following the RED method (Rate, Errors, Duration) — see [`../observability/obs
 
 ### Runbook: Queue Lag Spike on a Transactional Topic
 
-1. **Detect**: `push.transactional` consumer-group lag > 5 minutes — page fires.
+1. **Detect**: the oldest unread `push.transactional` message is more than 5 seconds old for 1 minute — page fires.
 2. **Triage — is it a worker problem or a downstream problem?**
    - Check worker pool health (CPU, memory, pod restarts). If workers are healthy but lag is growing, the bottleneck is downstream (FCM/APNs).
    - Check the token-bucket limiter's reject rate (§4.4) — if it's near 100%, the limiter is correctly throttling but the *configured* limit may be too low relative to actual provider capacity, or the provider itself is degraded.
 3. **Mitigate**:
-   - If workers are under-provisioned: scale out the consumer group (Kafka partitions already provisioned for headroom — §10 — so this is a quick horizontal scale, not a repartitioning operation).
+   - If workers are under-provisioned: scale out the consumer group, up to one pod per partition (24, §10). Above that, add threads to each pod.
    - If the provider is degraded: check circuit-breaker state; if open, confirm failover path (e.g., FCM degraded has no clean failover for Android push — mitigation here is queueing and waiting, with user-facing impact communicated).
 4. **Verify**: Lag trending back toward zero; p99 latency back under 5s.
 
@@ -817,7 +827,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    Page(["push.transactional<br/>lag over 5 min: page fires"])
+    Page(["push.transactional<br/>oldest unread over 5 s<br/>for 1 min: page fires"])
     Triage{workers healthy?}
     Breaker{circuit breaker<br/>open?}
     ScaleOut([Scale out<br/>consumer group])
@@ -1014,10 +1024,10 @@ The fix also included a one-time backfill: for existing users with only a stored
 
 Per Little's Law, `L = λ * W` (number of in-flight items = arrival rate x average time in system). For the `push.transactional` worker pool targeting p99 < 5s:
 
-- Arrival rate λ ≈ 20,250/sec average (push transactional share of 29K/sec average — see §2's channel mix applied to transactional volume), peaking at ~101,250/sec for push overall (transactional portion scales similarly).
+- Arrival rate λ ≈ 20,250/sec average for all push (70% of 29K/sec, §2), peaking at ~101,250/sec. The transactional topic carries a part of this.
 - Average processing time W per message (preference cache lookup + dedup check + FCM call) ≈ 50-150ms under normal conditions.
 - At λ = 100,000/sec and W = 0.1s: L = 100,000 x 0.1 = **10,000 messages in flight** at any instant during peak.
-- If each worker thread handles one in-flight message at a time (synchronous provider call per thread) and a worker pod runs ~200 threads, that's `10,000 / 200 = 50` worker pods needed at peak — sized with headroom (e.g., 65-70 pods) to keep W from creeping upward as utilization approaches 100% (queueing theory: latency degrades sharply as utilization -> 1; see [`../resilience_patterns/resilience_patterns.md`](../resilience_patterns/resilience_patterns.md) for the broader treatment of load-shedding and backpressure when a pool approaches saturation).
+- A consumer group gives each partition to one consumer, so a 24-partition topic keeps at most 24 pods busy. If each worker thread handles one in-flight message at a time (synchronous provider call per thread), 24 pods need `10,000 / 24` ≈ 420 threads each at peak — sized with headroom (e.g., ~600 threads a pod) to keep W from creeping upward as utilization approaches 100% (queueing theory: latency degrades sharply as utilization -> 1; see [`../resilience_patterns/resilience_patterns.md`](../resilience_patterns/resilience_patterns.md) for the broader treatment of load-shedding and backpressure when a pool approaches saturation).
 
 ### Redis Dedup Cache Footprint
 
@@ -1061,8 +1071,8 @@ A: Apply the campaign cap at the producer and shared provider limiter. With 120,
 A: EOS adds real overhead (transactional producers have higher per-write latency, transaction coordinators are an additional failure mode) and only guarantees exactly-once *within Kafka itself* — it does not, and cannot, make the external side effect (calling FCM/Twilio/SES) idempotent, since those are systems Kafka has no visibility into. Since application-level idempotency (§4.1) is therefore mandatory regardless of whether you use EOS, the marginal value of also paying EOS's overhead is small — at-least-once + a Redis `SETNX`-based idempotency check achieves the same user-visible guarantee (no duplicate sends) at lower cost and complexity.
 
 **Q: How do you implement scheduled or delayed sends (e.g., "send 24 hours after signup" or "send at 9am user-local-time")?**
-**Short:** Keep due items in a Redis sorted set by send time, or in tiered delay topics, and compute a user-local send time once at enqueue from the IANA timezone.
-A: Two common mechanisms: (1) a Redis sorted set keyed by send-timestamp (`ZADD scheduled_notifications <unix_ts> <notification_payload>`), with a background poller that periodically `ZRANGEBYSCORE`s for due items and re-injects them into the priority router; or (2) a "delayed Kafka topic" pattern, where a message is written with a target-send-time header and a consumer either holds it (if the delay is short) or re-publishes it to a series of topics with increasing TTLs (tiered delay queues) until it's due. For "9am user-local-time," the scheduled timestamp is computed once at enqueue time using the user's IANA timezone (§4.2) — converting "9am tomorrow in `Asia/Kolkata`" to a UTC instant — so the Scheduler itself only ever deals in absolute UTC timestamps.
+**Short:** Keep due items in a Redis sorted set by send time, or in tiered delay topics, and for a user-local time keep the IANA zone with the item and recompute the UTC time when rules change.
+A: Two common mechanisms: (1) a Redis sorted set keyed by send-timestamp (`ZADD scheduled_notifications <unix_ts> <notification_payload>`), with a background poller that periodically `ZRANGEBYSCORE`s for due items and re-injects them into the priority router; or (2) a "delayed Kafka topic" pattern, where a message is written with a target-send-time header and a consumer either holds it (if the delay is short) or re-publishes it to a series of topics with increasing TTLs (tiered delay queues) until it's due. For "9am user-local-time," keep the local time and the IANA timezone name (§4.2) with the item. The UTC send time in the sorted set is derived from them, so compute it again when `tzdata` changes or the user moves, or an item set weeks ahead goes out an hour off (War Story 4).
 
 **Q: How do you track delivery status when providers report it asynchronously, sometimes minutes later?**
 **Short:** A webhook receiver checks each provider callback, maps it to the notification ID and publishes a status event to Kafka, and a consumer then updates the Status DB.
@@ -1100,7 +1110,7 @@ A: (1) Order Service publishes an `OrderShippedEvent` with a stable `event_id` (
 ### Cost Estimate (rough order of magnitude)
 
 - **Provider fees dominate**: at Twilio's US list price of **$0.0083 per outbound message segment** (long code and short code price identically; carrier surcharges are additional) and 50M SMS/day (2% of 2.5B), SMS alone is **~$415K/day, ~$150M/year** before carrier fees -> this is why SMS is reserved for high-priority/transactional only, with push as the default channel.
-- **Push (FCM/APNs) is effectively free** at this volume, so the infrastructure cost is dominated by Kafka, Redis, and the worker fleet -> low-to-mid six figures per year, an order of magnitude below the SMS provider bill.
+- **Push (FCM/APNs) is effectively free** at this volume, so the infrastructure cost is dominated by Kafka, Redis, and the worker fleet -> low-to-mid six figures per year, more than two orders of magnitude below the SMS bill. Email is not free: at SES's $0.10 per 1,000, 200M/day is ~$20K/day, ~$7M/year.
 - **Takeaway for interviews**: channel selection is a cost decision as much as a UX one — defaulting marketing/broadcast traffic to push and reserving SMS/email for transactional or opt-in cases is the single biggest lever on the provider bill.
 
 ---

@@ -445,7 +445,7 @@ for partial_dict in chain.stream("Extract review info: ..."):
 |-----------|-----------------|-----------------|-----------|
 | Development speed | Fast (pre-built patterns) | Slow (write everything) | Fast (for RAG) |
 | Debugging | Medium (LangSmith helps) | Easy (your code) | Medium |
-| Abstraction overhead | 50-150ms per chain step | ~0ms | 50-100ms |
+| Abstraction overhead | Under 1ms per chain step | ~0ms | Low next to the model call |
 | Integration breadth | Highest (300+ integrations) | None (build yourself) | High (RAG-focused) |
 | Version stability | Low (frequent breaking changes) | N/A | Medium |
 | Lock-in risk | High (framework-specific APIs) | None | Medium |
@@ -453,7 +453,7 @@ for partial_dict in chain.stream("Extract review info: ..."):
 | Test coverage | Medium (framework is complex) | High (your code) | Medium |
 | Community/docs | Excellent | N/A | Good |
 
-### Decoding the "50-150ms per chain step" row
+### Decoding the "Under 1ms per chain step" row
 
 ```
 overhead = s x o
@@ -466,7 +466,7 @@ overhead = s x o
 | Symbol | What it is |
 |--------|------------|
 | `s` | Number of Runnables in the chain — every `\|` adds one |
-| `o` | LCEL overhead per step, 50-150ms depending on callbacks and tracing |
+| `o` | LCEL overhead per step, about 0.05ms for a plain synchronous step on a laptop; callbacks and tracing add to it |
 | `s x o` | Total framework tax added to the request |
 | `L` | The real work — the LLM call itself, 1.8s P50 in the case study below |
 | `s x o / L` | Overhead as a fraction of user-visible latency |
@@ -474,19 +474,12 @@ overhead = s x o
 **Walk one example.** A four-step RAG chain (`retriever | prompt | model | parser`) against the 1.8s P50 measured in Section 14:
 
 ```
-                       s     o        s x o     as % of 1.8s
-  best case            4  x   50ms  =   200ms       11.1%
-  worst case           4  x  150ms  =   600ms       33.3%
-
-  same overhead on a 10-step chain
-  best case           10  x   50ms  =   500ms
-  worst case          10  x  150ms  =  1500ms   <- now rivals the LLM call itself
+                       s      o        s x o     as % of 1.8s
+  four-step chain      4  x  0.05ms  =  0.2ms        0.01%
+  ten-step chain      10  x  0.05ms  =  0.5ms        0.03%
 ```
 
-At four steps the tax is an annoyance; at ten steps the worst case adds 1.5s, which is
-most of another model call spent entirely inside Python. This is the concrete reason the
-"When NOT to use" section flags performance-critical paths — the overhead does not
-amortize, it accumulates linearly with composition depth.
+The tax is far below the noise of one model call. Measure your own chain with your own callbacks before you remove LangChain for speed.
 
 **Why chain P99 is not the sum of the steps' P99s.** Suppose four independent steps each take one second on 99% of requests and two seconds on 1%. Each step has a p99 of one second. The chance that any step exceeds one second is
 
@@ -522,7 +515,7 @@ Only about 96.1% of requests finish in four seconds. About 99.94% finish within 
 
 **Do NOT use LangChain when:**
 - Simple use case (single LLM call + output parsing is 20 lines without framework)
-- Performance is the primary constraint — 50-200ms overhead per invocation is significant at scale
+- Performance is the primary constraint and you have measured that the framework layer is part of the cost
 - Team needs to understand exactly what happens at each step — abstraction hides this
 - Heavy customization of retrieval logic — often faster to write custom Python than fight LangChain's retriever abstraction
 - Your team spends more time debugging LangChain than debugging your logic (a common symptom)

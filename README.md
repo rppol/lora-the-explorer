@@ -805,7 +805,7 @@ you cannot teach Server Components honestly without the framework that implement
 | Module | Key Concepts |
 |--------|-------------|
 | [Styling & Design Systems](src/main/java/com/rutik/systemdesign/react/styling_and_design_systems/styling_and_design_systems.md) | Tailwind v4, CSS Modules, vanilla-extract, why runtime CSS-in-JS struggles with RSC, shadcn and Base UI |
-| [Testing & Frontend CI](src/main/java/com/rutik/systemdesign/react/testing_and_frontend_ci/testing_and_frontend_ci.md) | RTL, role queries, `act()`, Vitest browser mode, Playwright, MSW v2, Storybook 10, visual regression |
+| [Testing & Frontend CI](src/main/java/com/rutik/systemdesign/react/testing_and_frontend_ci/testing_and_frontend_ci.md) | RTL, role queries, `act()`, Vitest browser mode, Playwright, MSW 3, Storybook 11, visual regression |
 | [React Architecture & Antipatterns](src/main/java/com/rutik/systemdesign/react/react_architecture_and_antipatterns/react_architecture_and_antipatterns.md) | Feature-sliced structure, the client/server seam, micro-frontends and Module Federation, migration |
 
 #### React Case Studies

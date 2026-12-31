@@ -169,7 +169,7 @@ flowchart TD
     class serve1,serve2 io
 ```
 
-Routing only the uncertain 20% to the DNN gives an effective cost of 0.8·$0.001 + 0.2·$0.01 = $0.0028/req (72% cheaper than DNN-only) and an average latency of 0.8·2ms + 0.2·47ms ≈ 11ms (versus 45ms for DNN-only), while keeping the expensive model's quality on the hard cases.
+Routing only the uncertain 20% to the DNN gives an effective cost of $0.001 + 0.2·$0.01 = $0.003/req (70% cheaper than DNN-only) and an average latency of 0.8·2ms + 0.2·47ms ≈ 11ms (versus 45ms for DNN-only), while keeping the expensive model's quality on the hard cases.
 
 ### Dynamic Batching
 
@@ -889,21 +889,20 @@ INT4 tensor-core path. Do not budget an INT4 compute multiplier on an H100.
 
 There is no industry "typical" hit rate — hit rate is a pure function of your request
 locality, so derive it instead of looking it up. For a key whose requests arrive as a
-Poisson process with mean inter-arrival `m`, a TTL of `T` yields a hit whenever the next
-request lands inside the window: `hit_rate = 1 - exp(-T/m)`. The column below is that
+Poisson process with mean inter-arrival `m`, a TTL of `T` set on write (a hit does not
+restart it) gives one miss and then `T/m` hits on average: `hit_rate = T / (T + m)`. The column below is that
 formula evaluated at **one stated workload, `m = 10 minutes` per key** — substitute your
 own `m` and the numbers move.
 
 | Cache TTL | Hit rate at `m = 10 min` | Staleness Risk | Use For |
 |-----------|------------------|---------------|---------|
-| 1 minute | `1 - e^-0.1` = 10% | Very Low | Real-time-sensitive predictions |
-| 5 minutes | `1 - e^-0.5` = 39% | Low | User segment scores |
-| 30 minutes | `1 - e^-3` = 95% | Medium | Item quality scores |
-| 24 hours | `1 - e^-144` ≈ 100% | High | Stable entity properties |
+| 1 minute | `1 / 11` = 9% | Very Low | Real-time-sensitive predictions |
+| 5 minutes | `5 / 15` = 33% | Low | User segment scores |
+| 30 minutes | `30 / 40` = 75% | Medium | Item quality scores |
+| 24 hours | `1440 / 1450` = 99% | High | Stable entity properties |
 
-The shape is what to take away: hit rate saturates exponentially in `T/m`, so the first
-multiple of the inter-arrival time buys most of the win and every TTL extension past
-roughly `3m` buys staleness for nothing.
+The shape is what to take away: hit rate saturates in `T/m`. A TTL of `m` gives 50%, `3m`
+gives 75% and `9m` gives 90%, so each longer TTL buys less hit rate for more staleness.
 
 ### Batching: Latency vs Throughput
 
@@ -1045,7 +1044,7 @@ At low QPS, requests arrive slower than the batch fills, so each one waits the f
 
 **Q: Explain the model cascade pattern and when it applies.**
 **Short:** A cascade routes requests through increasingly costly models, serving most from a cheap tier and escalating only uncertain cases.
-A model cascade routes requests through models of increasing complexity and cost, stopping as soon as a model is confident enough. Tier 1 is a cheap, fast model (logistic regression or shallow GBT, 2ms, $0.001/req). If its score exceeds a high-confidence threshold (e.g., 0.90) or falls below a low-confidence threshold (e.g., 0.10), the result is served. For uncertain scores (middle region), the request escalates to Tier 2 (expensive DNN, 50ms, $0.01/req). In practice, if 80% of requests are handled by Tier 1, the average cost is $0.001*0.8 + $0.01*0.2 = $0.0028 (72% cheaper than DNN-only), and average latency is 0.8*2ms + 0.2*52ms = 12ms (vs 50ms). Applies to: fraud detection, ad quality scoring, content moderation.
+A model cascade routes requests through models of increasing complexity and cost, stopping as soon as a model is confident enough. Tier 1 is a cheap, fast model (logistic regression or shallow GBT, 2ms, $0.001/req). If its score exceeds a high-confidence threshold (e.g., 0.90) or falls below a low-confidence threshold (e.g., 0.10), the result is served. For uncertain scores (middle region), the request escalates to Tier 2 (expensive DNN, 50ms, $0.01/req). In practice, if 80% of requests are handled by Tier 1, the average cost is $0.001 + 0.2*$0.01 = $0.003, because every request pays for Tier 1 (70% cheaper than DNN-only), and average latency is 0.8*2ms + 0.2*52ms = 12ms (vs 50ms). Applies to: fraud detection, ad quality scoring, content moderation.
 
 **Q: What is quantization in the context of ML inference and what are the tradeoffs?**
 **Short:** Quantization lowers weight and activation precision to shrink models and speed inference, trading a small, precision-dependent quality loss.

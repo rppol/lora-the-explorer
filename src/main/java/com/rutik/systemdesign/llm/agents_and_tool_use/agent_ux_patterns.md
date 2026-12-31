@@ -6,7 +6,7 @@
 
 Agent UX patterns are the user-facing conventions that make autonomous agent systems trustworthy, debuggable, and pleasant to use. Unlike traditional CRUD applications where each click maps to a known response, agents take multi-step actions that may take seconds to minutes, may make mistakes, may take irreversible actions, and may surprise the user. The UX layer is where the agent's autonomy meets the user's need for control, visibility, and confidence.
 
-The eight core patterns covered here — streaming thoughts, interrupt/resume, approval gates, artifact rendering, step visualization, error transparency, confidence/uncertainty signaling, and consent/scope declaration — are what separates production-grade agent products (Claude Code, Cursor, Devin) from research prototypes. Get these wrong and users either abandon the agent (silent waits) or learn to distrust it (false confidence, surprise actions).
+The eight core patterns covered here — streaming thoughts, interrupt/resume, approval gates, artifact rendering, step visualization, error transparency, confidence/uncertainty signaling, and consent/scope declaration — are what separates production-grade agent products (Claude Code, Grok Build (formerly Cursor), Devin) from research prototypes. Get these wrong and users either abandon the agent (silent waits) or learn to distrust it (false confidence, surprise actions).
 
 See also: [Generative UI and Agent UI Protocols](generative_ui_and_agent_ui_protocols.md) for the wire level underneath these conventions: AG-UI event streams, A2UI and MCP Apps.
 
@@ -329,7 +329,7 @@ state that makes indefinite parking survivable is a separate problem, solved in
 
 **Claude Code** streams reasoning incrementally; uses approval gates for bash commands (configurable per-pattern); shows artifact diffs inline; uses checklist visualization for multi-step tasks.
 
-**Cursor Composer** shows file-by-file edit progress with checkmarks; uses inline diff renderer for code changes; approval gate before bulk file modifications.
+**Grok Build Composer** shows file-by-file edit progress with checkmarks; uses inline diff renderer for code changes; approval gate before bulk file modifications.
 
 **Devin** has a "live screen" showing the agent's browser/IDE in real-time; users can take control at any moment.
 
@@ -405,7 +405,7 @@ async def bash_tool(command: str):
 ```
 
 ```python
-# FIXED: pattern-based approval; whitelist auto-approve
+# FIXED: blocklist: a command that matches a pattern needs approval, the rest runs
 DESTRUCTIVE_PATTERNS = [r"rm -rf", r"git reset", r"DROP TABLE", r"DELETE FROM"]
 
 async def bash_tool(command: str):

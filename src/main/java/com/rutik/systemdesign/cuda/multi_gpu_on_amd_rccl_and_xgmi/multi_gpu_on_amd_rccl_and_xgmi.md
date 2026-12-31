@@ -777,7 +777,7 @@ AMD's product page lists seven Infinity Fabric links at 144 GB/s each for MI355X
 
 ## 14. Case Study
 
-**Scenario.** A team moves a Llama-class 70B fine-tuning job from an 8x H100 node to an 8x MI300X node. The training code is unchanged PyTorch FSDP; for convenience during bring-up, an engineer runs it as one Python process that drives all eight GPUs with threads, the way an old single-node script on the H100 box was written. Step time is 1.9x the H100 step time (an illustrative scenario figure), and `rocprofv3` timelines show long gaps between the RCCL kernels on different GPUs at every all-gather. rccl-tests on the same node reaches the expected large-message bus bandwidth.
+**Scenario.** A team moves a Llama-class 70B fine-tuning job from an 8x H100 node to an 8x MI300X node. The PyTorch training loop shards parameters as FSDP does, with its own all-gather and reduce-scatter calls; for convenience during bring-up, an engineer runs it as one Python process that drives all eight GPUs with threads, the way an old single-node script on the H100 box was written. Step time is 1.9x the H100 step time (an illustrative scenario figure), and `rocprofv3` timelines show long gaps between the RCCL kernels on different GPUs at every all-gather. rccl-tests on the same node reaches the expected large-message bus bandwidth.
 
 ### Diagram — one process vs one process per GPU
 
@@ -801,7 +801,7 @@ flowchart LR
 
 ### Investigation and fix
 
-The library is healthy, because rccl-tests uses one process per GPU (`mpirun -np 8 ... -g 1`) and reaches the expected bandwidth. The application differs in one way: a single process issues every GPU's collective kernels. AMD's tuning guide names this exact cause, ROCm serializing kernel launches on multiple GPUs from one process. Every FSDP all-gather starts on GPU 0, then GPU 1, and so on, and each collective waits for its slowest participant.
+The library is healthy, because rccl-tests uses one process per GPU (`mpirun -np 8 ... -g 1`) and reaches the expected bandwidth. The application differs in one way: a single process issues every GPU's collective kernels. AMD's tuning guide names this exact cause, ROCm serializing kernel launches on multiple GPUs from one process. Every all-gather starts on GPU 0, then GPU 1, and so on, and each collective waits for its slowest participant.
 
 ```python
 # BROKEN -- one process, eight GPUs, one thread per GPU.
@@ -809,11 +809,13 @@ The library is healthy, because rccl-tests uses one process per GPU (`mpirun -np
 # so each RCCL collective starts at staggered times and every rank waits.
 import threading, torch, torch.distributed as dist
 
+store = dist.HashStore()                  # shared by the eight threads
+
 def worker(rank: int) -> None:
     torch.cuda.set_device(rank)
-    dist.init_process_group("nccl", rank=rank, world_size=8,
-                            init_method="tcp://127.0.0.1:29500")
-    train_loop(rank)                      # FSDP all-gather / reduce-scatter inside
+    # init_process_group allows one default group per process, so build one per thread.
+    pg = dist.ProcessGroupNCCL(store, rank, 8)
+    train_loop(rank, pg)                  # all-gather / reduce-scatter on pg
 
 threads = [threading.Thread(target=worker, args=(r,)) for r in range(8)]
 for t in threads: t.start()

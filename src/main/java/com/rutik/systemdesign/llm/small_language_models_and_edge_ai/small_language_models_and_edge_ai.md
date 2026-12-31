@@ -125,12 +125,12 @@ The ratios in the table use `16 / bits` for weights alone. Real files include sc
   FP16        16      3.8e9 x 2      = 7.60 GB        1.00x   (baseline)
   Q8          8       3.8e9 x 1      = 3.80 GB        2.00x
   Q4 nominal  4       3.8e9 x 0.5    = 1.90 GB        4.00x
-  Q4_K_M      4.125   3.8e9 x 0.5156 = 1.96 GB        3.88x   <- scales cost the 0.125
+  Q4_K_M      4.5     3.8e9 x 0.5625 = 2.14 GB        3.56x   <- scales cost the 0.5
 
   Shipped Q4_K_M file: 2.4 GB  ->  2.4 / 7.6 = 31.6% of FP16
 ```
 
-That last line is where "cutting file size to 32% of FP16" comes from. The gap between the 1.96 GB of pure weight data and the 2.4 GB file is the packaging — embedding tables often kept at higher precision, zero points, and the tensor metadata described in Section 6.3.
+That last line is where "cutting file size to 32% of FP16" comes from. The gap between the 2.14 GB of weight blocks and the 2.4 GB file is the packaging — embedding tables often kept at higher precision, zero points, and the tensor metadata described in Section 6.3.
 
 **Every format in that table is post-training quantization (PTQ)** — you take a finished model and round its weights down. The Quality Impact column is the price of doing that to a model that never knew it was coming.
 
@@ -407,7 +407,7 @@ flowchart TD
 
     OG["Original Model (FP32/FP16)\nweights: 7.6 GB (Phi-3 3.8B, FP16)"]
     QUANT["Quantization Step\nGPTQ / AWQ / GGUF\ncalibration dataset\ngroup-wise scaling (Q4_K_M: groups of 32)"]
-    INT4["Quantized Model (INT4)\nweights: 2.4 GB\n2 INT4 per byte · FP16 scale per 32 · zero points"]
+    INT4["Quantized Model (INT4)\nweights: 2.4 GB\n2 INT4 per byte · 6-bit scale and min per 32"]
     DEQU["Runtime Dequantisation (on-the-fly)\nINT4 → FP16 per matmul\nXNNPACK / Metal / Vulkan / Qualcomm HTP"]
 
     OG --> QUANT --> INT4 --> DEQU
@@ -538,10 +538,11 @@ GGUF File Structure:
 |  ...              |
 +-------------------+
 
-Q4_K_M block layout (per 256 weights):
-  - 2 FP16 scale factors (4 bytes)
+Q4_K_M block layout (per 256 weights, 8 sub-blocks of 32):
+  - 2 FP16 super-block scales (4 bytes)
+  - 8 sub-block scales and 8 mins, 6 bits each (12 bytes)
   - 256 x 4-bit values packed (128 bytes)
-  - Total: 132 bytes per 256 weights = 4.125 bits/weight effective
+  - Total: 144 bytes per 256 weights = 4.5 bits/weight effective
 ```
 
 **Read it like this.** "Four-bit quantization is never exactly four bits. You also pay for the scale factors that tell the runtime how to turn those 4-bit integers back into real numbers."
@@ -550,28 +551,29 @@ Quantization stores each weight as a small integer plus a shared multiplier. The
 
 | Symbol | What it is |
 |--------|------------|
-| block | A run of 256 consecutive weights that share the same scale factors |
-| FP16 scale factor | The multiplier that converts a stored 4-bit integer back to a real weight. 2 bytes each |
+| block | A run of 256 consecutive weights, split into 8 sub-blocks of 32 |
+| scales and mins | Each sub-block has a 6-bit scale and min. 2 FP16 values per block scale them |
 | 4-bit value | The quantized weight itself. Two of them pack into one byte |
 | bits/weight effective | Total block bytes x 8, divided by the 256 weights in the block |
 
-**Walk one example.** One Q4_K_M block, from bytes to the 4.125 figure:
+**Walk one example.** One Q4_K_M block, from bytes to the 4.5 figure:
 
 ```
   per block of 256 weights:
-    2 FP16 scale factors        2 x 2 bytes   =    4 bytes
+    2 FP16 super-block scales   2 x 2 bytes   =    4 bytes
+    16 values at 6 bits         16 x 6 / 8    =   12 bytes
     256 weights at 4 bits       256 x 0.5     =  128 bytes
     ----------------------------------------------------
-    total                                        132 bytes
+    total                                        144 bytes
 
-  effective bits/weight = 132 bytes x 8 bits / 256 weights
-                        = 1056 / 256
-                        = 4.125 bits            <- 3% overhead over a clean 4.0
+  effective bits/weight = 144 bytes x 8 bits / 256 weights
+                        = 1152 / 256
+                        = 4.5 bits              <- 12.5% overhead over a clean 4.0
 
-  across the whole model:  3.8e9 x 4.125 / 8 = 1.96 GB of weight data
+  across the whole model:  3.8e9 x 4.5 / 8 = 2.14 GB of weight data
 ```
 
-**Why the block size matters.** Shrink the block to 32 weights and the same 4-byte scale overhead is spread over 8x fewer values — the tax jumps from 0.125 to 1.0 extra bits per weight, and your "4-bit" model is really 5-bit. Grow the block to 4096 and the overhead vanishes, but a single pair of scales now has to cover 4096 weights of wildly different magnitude, so outliers get crushed and quality drops. 256 is the compromise llama.cpp settled on: 3% size overhead for scales that stay locally accurate.
+**Why the block size matters.** Small sub-blocks keep scales locally accurate, but each one costs metadata. A pair of FP16 values per 32 weights adds 1.0 bit per weight, so the "4-bit" model is really 5-bit. Q4_K stores the sub-block values in 6 bits under one FP16 pair per 256 weights, so the cost is 0.5 bit.
 
 llama.cpp inference loop (simplified):
 ```
@@ -752,7 +754,7 @@ Device thermal envelopes (sustained):
 
 At 5W sustained on phone, Phi-3 Mini Q4 (CPU):
   ~15-20 tokens/sec (throttled)
-  Battery drain: ~5% per minute of continuous inference
+  Battery drain: ~0.5% per minute (5 W on a ~17 Wh battery)
   Practical limit: burst tasks <30 seconds, not streaming chat
 
 Mitigation strategies:
@@ -784,11 +786,11 @@ Every published tokens/second number is really two numbers: a burst figure measu
   a 300-token answer = 300 x 0.25 joules    = 75 joules
   time for it        = 300 / 20 tokens/sec  = 15 seconds  <- inside the <30s burst budget
 
-  Battery, at the stated ~5% drain per minute of continuous inference:
-    100% / 5% per minute = 20 minutes of continuous generation to a flat battery
+  Battery, at ~0.5% drain per minute (5 W / 17 Wh = ~30% per hour):
+    100% / 0.5% per minute = 200 minutes of continuous generation to a flat battery
 ```
 
-**Why this kills streaming chat but not burst tasks.** A 15-second, 75-joule answer is affordable; a user can request dozens per day. Continuous generation is not — 20 minutes to empty means an always-on writing assistant is a battery emergency, which is exactly the Pitfall 8 failure mode in Section 10. The NPU is the escape hatch: at roughly 10x the matmul efficiency of the CPU, the same 0.25 joules/token drops toward 0.025, and the sustained-vs-burst gap that drives users to say "the app got slow" mostly closes.
+**Why this kills streaming chat but not burst tasks.** A 15-second, 75-joule answer is affordable; a user can request dozens per day. Continuous generation is not — under 4 hours to empty means an always-on writing assistant is a battery emergency, which is exactly the Pitfall 8 failure mode in Section 10. The NPU is the escape hatch: at roughly 10x the matmul efficiency of the CPU, the same 0.25 joules/token drops toward 0.025, and the sustained-vs-burst gap that drives users to say "the app got slow" mostly closes.
 
 ---
 
@@ -1214,9 +1216,9 @@ Model Loader (lazy, on first AI request)
 
 **Model Selection: Phi-3 Mini 3.8B Q4_K_M**
 
-Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3.2 8B on many tasks), and the MIT license with no usage restrictions. The Q4_K_M working set is about 3.4 GB at 4,096 tokens. Check available RAM before loading on a 4 GB device. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
+Phi-3 Mini was selected over LLaMA 3.2 3B for two reasons: higher benchmark quality on instruction following and summarization tasks (Phi-3 Mini 3.8B matches LLaMA 3 8B on many tasks), and the MIT license with no usage restrictions. The Q4_K_M working set is about 3.4 GB at 4,096 tokens. Check available RAM before loading on a 4 GB device. The 128K training context (though runtime is limited to 4K on-device to control KV cache) provides good long-document summarization quality even at 4K context via chunking.
 
-For translation, a separate dedicated model was evaluated: NLLB-200 200M (Meta, 200M parameter encoder-decoder specialized for translation across 200 languages). At 400 MB Q8, it fits alongside the main model if RAM allows, and outperforms the general Phi-3 Mini at translation with 5x lower inference latency. The architecture uses NLLB-200 when available (flagship devices, 6+ GB RAM) and Phi-3 Mini for translation as fallback on 4 GB devices.
+For translation, a separate dedicated model was evaluated: NLLB-200 distilled 600M (Meta, 600M parameter encoder-decoder specialized for translation across 200 languages). At about 600 MB Q8, it fits alongside the main model if RAM allows, and outperforms the general Phi-3 Mini at translation with 5x lower inference latency. The architecture uses NLLB-200 when available (flagship devices, 6+ GB RAM) and Phi-3 Mini for translation as fallback on 4 GB devices.
 
 **Platform-Specific Runtime Strategy**
 

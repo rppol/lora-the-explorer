@@ -397,7 +397,7 @@ public final class SnakeAndLadder {
         }
 
         System.out.println();
-        System.out.println("=== 6. BROKEN: naive chain-resolution loops forever on that exact config ===");
+        System.out.println("=== 6. BROKEN: naive chain-resolution loops forever on a cyclic config ===");
         Map<Integer, Jump> unsafeChain = new HashMap<>();
         unsafeChain.put(10, new Jump(10, 50));
         unsafeChain.put(50, new Jump(50, 10)); // a genuine 2-cycle: 10 -> 50 -> 10 -> ...

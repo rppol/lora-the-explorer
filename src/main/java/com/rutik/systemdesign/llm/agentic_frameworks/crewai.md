@@ -518,7 +518,7 @@ Key limitations: (1) No built-in checkpointing — if a long-running crew fails 
 
 **Q: How do you debug a CrewAI crew that produces poor output?**
 **Short:** Turn on verbose ReAct traces, test agents individually, check task descriptions and tool outputs, and add LangSmith tracing.
-Approach: (1) Set `verbose=True` on all agents — this logs the full ReAct trace for each agent; (2) Check task descriptions — are they specific enough? Does the expected_output format match what downstream tasks expect? (3) Test agents individually: create a single-task crew with one agent and verify it works before composing; (4) Check tool outputs: log what tools return; agents may misinterpret tool output; (5) Add LangSmith tracing (set LANGSMITH_TRACING=true) — CrewAI uses LangChain internals, so all LLM calls are traced automatically.
+Approach: (1) Set `verbose=True` on all agents — this logs the full ReAct trace for each agent; (2) Check task descriptions — are they specific enough? Does the expected_output format match what downstream tasks expect? (3) Test agents individually: create a single-task crew with one agent and verify it works before composing; (4) Check tool outputs: log what tools return; agents may misinterpret tool output; (5) Add tracing with one of the observability integrations that CrewAI documents. `crewai.LLM` does not use LangChain, so `LANGSMITH_TRACING=true` alone does not trace its calls.
 
 **Q: How do you handle errors in CrewAI tasks?**
 **Short:** Catch exceptions inside tools, cap `max_iter`, wrap `kickoff()` in try/except, and use LangGraph instead for per-node retry control.
@@ -529,8 +529,8 @@ Task-level error handling is limited in CrewAI. Options: (1) Tool-level: catch e
 Use cheaper models (for example `openai/gpt-6-luna`) for: simple classification agents, formatting/cleanup agents, routing decisions, and QA checklist agents. Use a stronger model (for example `openai/gpt-6.2-sol` or `anthropic/claude-sonnet-5-5`) for: research synthesis, complex reasoning, code generation, and security analysis. A typical crew might use gpt-6-luna for a "format checker" task and gpt-6.2-sol for the "senior researcher" and "technical writer." This can reduce crew cost by 40-60% with minimal quality impact. Test each agent independently with both models to determine where the cost/quality tradeoff is acceptable.
 
 **Q: How does CrewAI handle long-running tasks that exceed context windows?**
-**Short:** Summarize intermediate outputs, limit explicit `context=[...]`, and chunk tool results instead of relying on LLM truncation.
-CrewAI has limited built-in protection. The main mechanism: `max_tokens` on the LLM. When context grows too large, the LLM truncates from the beginning (losing task context). Mitigation: (1) Summarize intermediate outputs — write a post-processing step that compresses task outputs before passing as context; (2) Limit `context=[...]` explicitly rather than passing all previous outputs; (3) Use chunking strategies in tool implementations — search tools return 500 tokens of context per result, not full articles; (4) For very long documents: implement a "summarize first" agent that reduces the document before the main analysis agent processes it.
+**Short:** Summarize intermediate outputs, limit explicit `context=[...]`, and chunk tool results instead of relying on automatic summarization.
+CrewAI has limited built-in protection. The main mechanism is `respect_context_window` on the agent (default `True`): when the context is too large, CrewAI summarizes the messages, which loses detail. With `False`, the run stops with an error. Mitigation: (1) Summarize intermediate outputs — write a post-processing step that compresses task outputs before passing as context; (2) Limit `context=[...]` explicitly rather than passing all previous outputs; (3) Use chunking strategies in tool implementations — search tools return 500 tokens of context per result, not full articles; (4) For very long documents: implement a "summarize first" agent that reduces the document before the main analysis agent processes it.
 
 **Q: What is the CrewAI Flow API and when should you use it?**
 **Short:** `@start()`, `@listen()`, and `@router()`-decorated methods orchestrate multiple crews with explicit branching and Pydantic-modeled state.
@@ -538,7 +538,7 @@ CrewAI Flows (added in 0.30+) provide a more explicit workflow definition using 
 
 **Q: How do you test a CrewAI crew?**
 **Short:** Unit test tools and single-agent crews with mock LLMs, then integration-test the full crew on a cheap model before scoring outputs.
-Testing approach: (1) Unit test tools — test each tool function independently with representative inputs and edge cases; (2) Unit test agents — create single-task crews for each agent and verify the agent handles different inputs correctly; use mock LLMs (LangChain's FakeListLLM) for deterministic testing; (3) Integration test with a small model — run the full crew with GPT-4o-mini against a representative test case to catch coordination issues; (4) Evaluate outputs — for content generation: human review or LLM-as-judge; for data extraction: compare to ground truth. Use LangSmith datasets to track quality regression across crew versions.
+Testing approach: (1) Unit test tools — test each tool function independently with representative inputs and edge cases; (2) Unit test agents — create single-task crews for each agent and verify the agent handles different inputs correctly; use mock LLMs (LangChain's FakeListLLM) for deterministic testing; (3) Integration test with a small model — run the full crew with GPT-6 Luna against a representative test case to catch coordination issues; (4) Evaluate outputs — for content generation: human review or LLM-as-judge; for data extraction: compare to ground truth. Use LangSmith datasets to track quality regression across crew versions.
 
 **Q: How does CrewAI handle agent-to-agent delegation?**
 **Short:** With `allow_delegation=True` in hierarchical mode, the manager hands a task to a specific teammate and folds its result back in.
@@ -700,6 +700,6 @@ result = crew.kickoff(inputs={"topic": "LangGraph state management patterns"})
 | Technical accuracy | 97% (expert writers) | 91% (with tech reviewer agent) |
 | Human review required | Full review | 30 min quality check |
 | Output per week | 2 articles | 15 articles |
-| Cost per article | ~$200 (labor) | $0.85 (GPT-4o API) |
+| Cost per article | ~$200 (labor) | $0.85 (API) |
 
 Key finding: the `tech_reviewer` agent caught technical inaccuracies in 23% of articles that the writer produced, preventing publication of incorrect information. This is the highest-value agent in the crew.

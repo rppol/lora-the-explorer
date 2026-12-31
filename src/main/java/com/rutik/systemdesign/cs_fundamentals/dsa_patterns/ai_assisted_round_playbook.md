@@ -22,8 +22,8 @@ The one-line thesis: **the assessment moved from "did you produce a correct solu
 suggestion is a bigger trap than a blank page, because a blank page announces that you're
 stuck and an almost-right suggestion does not.
 
-Read this file once before your first AI-enabled mock. Then use §2 as a pre-interview
-checklist, §5 as your prompt-quality reference during practice, and §6 as your post-mock
+Read this file once before your first AI-enabled mock. Then use §5 as a pre-interview
+checklist, §4 as your prompt-quality reference during practice, and §6 as your post-mock
 review — did you fall into any of these traps, and did you recover the way the fix shows.
 
 **The loop this whole format tests**, run every time you touch the AI, not once per round:

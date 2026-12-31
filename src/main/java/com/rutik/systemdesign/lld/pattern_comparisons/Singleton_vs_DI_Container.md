@@ -194,7 +194,7 @@ flowchart LR
     class DI,StillDI req
 ```
 
-*The only branch that reaches a classic Singleton and stays there is "no mutable state, and no test will ever need to swap it out" — every other path lands on the container.*
+*Two branches reach a classic Singleton: a stateless flyweight, and a type with state that stands for one real thing. Every other path lands on the container.*
 
 ---
 

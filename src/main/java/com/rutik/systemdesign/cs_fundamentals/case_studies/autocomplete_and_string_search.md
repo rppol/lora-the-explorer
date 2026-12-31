@@ -617,7 +617,7 @@ Some systems (browser address bar) rank by recency, not frequency. The data stru
 Both use trie-like prefix indexes sharded by the first 2–3 characters (prefix partitioning), storing the top-1000 completions per prefix node pre-computed offline. Frequency is derived from query logs with time decay. At Google's scale, serving 5 trillion searches/year, a 50 ms linear scan per keystroke would consume ~20x the query volume in pure CPU for autocomplete alone. The trie lookup brings this to sub-millisecond, served from DRAM-resident structures behind anycast CDN.
 
 **GitHub Code Search**
-GitHub's code search (introduced 2023) uses a combination of trigram indexing (for regex) and exact substring matching using SIMD-accelerated variants of Boyer-Moore-Horspool on the blob content. Pattern length > 16 bytes benefits from SSE2/AVX2 memcmp optimizations. KMP is the baseline; SIMD allows 16–32 bytes compared per CPU cycle, achieving throughput of ~20 GB/s on modern hardware.
+GitHub's code search (introduced 2023) runs on Blackbird, an engine written in Rust. It turns a query or a regex into substring lookups in an inverted ngram index, intersects or unions the results, and then checks the matching documents.
 
 **Elasticsearch Term Suggest API**
 The `term` suggester runs edit-distance candidate generation over Lucene's terms dictionary, whose term index is itself an FST (Finite State Transducer — a compressed automaton over byte sequences). The `completion` suggester is FST-based too (Lucene's `AnalyzingSuggester` / `NRTSuggester`), storing the suggestions as a weighted FST in a dedicated Lucene segment — the FST maps each byte sequence to a weight, so top-k comes straight off the automaton. Completion suggestions are served entirely from heap-resident data, avoiding disk I/O.
@@ -761,7 +761,7 @@ A production search API serving 50,000 requests/second with 500,000 words per re
 
 - Naive scan: 500,000 words × 10 chars/word = 5,000,000 char comparisons per request.
   At 50,000 req/s: 250,000,000,000 comparisons/second. A single Python process can do ~200,000,000 comparisons/second. You need 1,250 Python workers just for autocomplete scanning. A 32-core machine runs ~32 workers — you are 40x under-provisioned from day one.
-- Trie lookup: O(prefix_length + results) = O(10 + 30) = 40 operations per request.
+- Trie lookup with the top-3 cached at each node: O(prefix_length + results) = O(10 + 30) = 40 operations per request.
   At 50,000 req/s: 2,000,000 operations/second. A single Python process handles this in under 1% CPU.
 - The ratio: 250 billion vs 2 million = **125,000x difference in CPU budget**.
 
@@ -815,7 +815,7 @@ The most common bug: initializing `lps[0] = 1` or starting the inner loop at `i 
 
 ### Mistake 6 — Forgetting to verify hash matches in Rabin-Karp
 
-A hash match is a *necessary* condition for a real match, not a *sufficient* one. Skipping the `window == candidate` verification step after a hash match introduces false positives. In a security context (intrusion detection), a false negative means a missed attack; a false positive means a spurious alert. Both are acceptable at low rates but catastrophic if the hash is not collision-resistant or the base/mod is poorly chosen. Always verify.
+A hash match is a *necessary* condition for a real match, not a *sufficient* one. Skipping the `window == candidate` verification step after a hash match introduces false positives. In a security context (intrusion detection), a false positive means a spurious alert, and a poorly chosen base or mod makes such alerts common. Equal strings always have equal hashes, so there are no false negatives. Always verify.
 
 ---
 
@@ -882,7 +882,7 @@ The Z-array for string S: `Z[i]` = length of the longest substring starting at `
 Three techniques: (1) Cache top-k at every trie node, not just terminal nodes — precompute on build/update so DFS is O(1) per query (just return the cached list). (2) Shard the trie by first 2 characters (26^2 = 676 shards) and hold each shard in DRAM on a dedicated server; anycast routes each prefix query to the correct shard. (3) Serve from memory-mapped radix trie files — the OS page cache acts as a second-level cache and the FST (Finite State Transducer) representation allows sub-100-microsecond lookups from a 4-byte-per-word compressed structure. Elasticsearch's completion suggester uses exactly this FST-based approach via Lucene.
 
 **Q: What is the suffix array and when is it preferable to a trie?**
-A suffix array is a sorted array of all suffixes of a text T. Building it takes O(n log n) or O(n) with SA-IS. Binary search finds all occurrences of a pattern P in O(m log n) per query. Compared to a trie over all suffixes (which uses O(n^2) memory in the worst case), a suffix array uses O(n) space. It is preferred when: the text is fixed and large, many short queries are expected, and memory is constrained. Production full-text search engines (Sphinx, some Elasticsearch analyzers) use suffix arrays or their compressed variants (FM-index, Compressed Suffix Array) for space-efficient substring indexing.
+A suffix array is a sorted array of all suffixes of a text T. Building it takes O(n log n) or O(n) with SA-IS. Binary search finds all occurrences of a pattern P in O(m log n) per query. Compared to a trie over all suffixes (which uses O(n^2) memory in the worst case), a suffix array uses O(n) space. It is preferred when: the text is fixed and large, many short queries are expected, and memory is constrained. DNA read aligners such as BWA and Bowtie use the FM-index, a compressed relative of the suffix array, for space-efficient substring search.
 
 **Q: What is a DAWG (Directed Acyclic Word Graph) and how does it differ from a trie?**
 A DAWG (also called a minimal automaton or CDAWG) merges not only common prefixes (like a trie) but also common suffixes. Two nodes that have identical subtrees are collapsed into one. For a dictionary of English words, the DAWG can be 10–20x smaller than the equivalent trie because many word endings ("-ing", "-ed", "-tion") are shared. The tradeoff: construction is more complex (requires a canonicalization step after each insert); lookup is the same O(L). The DAWG was introduced for exactly this purpose by Appel and Jacobson's 1988 Scrabble program, and word-game solvers and mobile keyboard dictionaries still use DAWG-family encodings to fit a full lexicon in a small memory footprint.

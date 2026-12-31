@@ -529,7 +529,7 @@ summarization call; context editing at least removes the second cost.
 
 ## 7. Real-World Examples
 
-**Cursor Composer** uses prompt caching extensively — file contents are cached so iterative edits don't re-pay for file context on every turn. Cursor has not published a per-user cost-reduction figure; treat any specific percentage you see quoted as unverified.
+**Grok Build (formerly Cursor) Composer** uses prompt caching extensively — file contents are cached so iterative edits don't re-pay for file context on every turn. Grok Build has not published a per-user cost-reduction figure; treat any specific percentage you see quoted as unverified.
 
 **Claude Code** maintains `CLAUDE.md` as a long-lived cached prefix. Project-level conventions injected at the start of every conversation; cached so subsequent calls in a session bill that prefix at the `0.1×` cache-read rate instead of full input price.
 
@@ -572,7 +572,7 @@ summarization call; context editing at least removes the second cost.
 ### Pitfall 1: Reading a large file verbatim
 
 ```python
-# BROKEN: 500KB file → 400K tokens → $1.20/call after iteration 5
+# BROKEN: 500KB file → about 125K tokens (4 bytes each) → $0.25 on every later Sonnet 5.5 call
 content = open("/data/sales.csv").read()
 result = await client.messages.create(messages=[
     {"role": "user", "content": f"Analyze this CSV:\n{content}"}

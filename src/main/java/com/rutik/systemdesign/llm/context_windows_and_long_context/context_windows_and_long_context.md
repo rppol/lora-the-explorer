@@ -101,7 +101,7 @@ r_{i-j}: learned embedding for the relative distance (i-j)
   r_0: same position
   r_1: adjacent
   r_10: 10 positions apart
-  r_{-5}: 5 positions before
+  r_{-5}: j is 5 positions ahead of i
 
 Benefits: position patterns generalize better; model sees "how far apart" not "where"
 Problem: still needs learned embeddings for all distances seen in training
@@ -500,7 +500,7 @@ Long context makes KV cache the dominant cost — recomputing 100K tokens of sha
 ```
 Short context (2K tokens):
   KV compute cost: 2K tokens × prefill_cost = small
-  Caching benefit: modest (~$0.006 savings per cached request)
+  Caching benefit: modest (at most ~$0.004 saved per cached request at $2/1M)
 
 Long context (200K tokens):
   KV compute cost: 200K tokens × prefill_cost = significant
@@ -856,7 +856,7 @@ Use LONG CONTEXT when:
   ✓ Full document understanding required (not just specific facts)
   ✓ Synthesizing across many documents simultaneously
   ✓ Full codebase reasoning (dependencies, patterns, architecture)
-  ✓ Latency is important (no retrieval delay)
+  ✓ Latency is not critical (a long prompt takes seconds to prefill)
   ✓ Budget allows (100K tokens costs $0.20 at Sonnet 5.5's $2/1M,
     $0.40 at Opus 5.5's $4/1M, $1.00 at Fable 5.1's $10/1M)
   ✓ Document is small enough: <100K tokens
@@ -914,7 +914,7 @@ For deciding *what* goes into the window and in what order (compaction, ordering
 - Maintains coherent conversation over long sessions
 - "Project" feature: upload files → persistent context across sessions
 
-### Cursor IDE (Repository Context)
+### Grok Build (formerly Cursor) IDE (Repository Context)
 - The model's window receives: current file + most relevant files from repo
 - Uses embedding-based retrieval to fill remaining context budget
 - Hybrid: RAG for initial selection + long context for reasoning
@@ -1010,11 +1010,11 @@ A: Standard attention requires materializing the full [seq × seq] attention mat
 
 **Q: How does RoPE (Rotary Position Embedding) work and why is it the dominant position encoding?**
 **Short:** RoPE encodes relative position via multiplicative rotation with no added parameters, extrapolates with NTK/YaRN scaling, and composes cleanly with GQA and KV caching.
-RoPE encodes position information by rotating the query and key vectors in 2D subspaces by angles proportional to their position, making attention scores naturally decay with distance. Unlike absolute position embeddings (learned vectors added at each position) or ALiBi (linear attention bias), RoPE is applied multiplicatively through rotation matrices in the attention computation. RoPE dominates because: (1) it naturally supports relative position encoding (attention depends on the distance between tokens, not their absolute position); (2) it extrapolates to longer sequences with techniques like NTK-aware scaling and YaRN; (3) it doesn't add parameters (the rotations are deterministic); (4) it works with grouped query attention and KV caching. LLaMA, Mistral, Qwen, and most modern models use RoPE. The base frequency (typically 10,000) determines the maximum effective context — increasing it (LLaMA 3 uses 500,000) extends context length at the cost of reduced position resolution for nearby tokens.
+RoPE encodes position information by rotating the query and key vectors in 2D subspaces by angles proportional to their position, making attention scores depend on the distance between tokens. Unlike absolute position embeddings (learned vectors added at each position) or ALiBi (linear attention bias), RoPE is applied multiplicatively through rotation matrices in the attention computation. RoPE dominates because: (1) it naturally supports relative position encoding (attention depends on the distance between tokens, not their absolute position); (2) it extrapolates to longer sequences with techniques like NTK-aware scaling and YaRN; (3) it doesn't add parameters (the rotations are deterministic); (4) it works with grouped query attention and KV caching. LLaMA, Mistral, Qwen, and most modern models use RoPE. The base frequency (typically 10,000) determines the maximum effective context — increasing it (LLaMA 3 uses 500,000) extends context length at the cost of reduced position resolution for nearby tokens.
 
 **Q: How does YaRN differ from ALiBi for extending context length?**
 **Short:** YaRN rescales RoPE's frequency bands to extend context with a short fine-tune, while ALiBi adds a fixed linear distance bias that needs no fine-tuning at all.
-YaRN (Yet another RoPE extensioN) modifies RoPE's rotation frequencies to extend context without retraining, while ALiBi adds a linear attention bias that penalizes distant tokens. YaRN works by partitioning RoPE dimensions into three groups: low-frequency dimensions (interpolated — these encode long-range position), medium-frequency (NTK-interpolated), and high-frequency (unchanged — these encode local position). This allows extending context from 4K to 128K+ with minimal quality loss and only a few hundred steps of fine-tuning. ALiBi takes a different approach: it adds a position-dependent bias to attention scores (slope * |i-j|), causing attention to naturally attend more to nearby tokens. ALiBi advantages: no fine-tuning needed, simple implementation. YaRN advantages: better quality at very long contexts, works with existing RoPE models. In practice, YaRN has become more popular because most models already use RoPE, and YaRN extends them more effectively than ALiBi would require architectural changes.
+YaRN (Yet another RoPE extensioN) modifies RoPE's rotation frequencies to extend context without full retraining, while ALiBi adds a linear attention bias that penalizes distant tokens. YaRN works by partitioning RoPE dimensions into three groups: low-frequency dimensions (interpolated — these encode long-range position), medium-frequency (NTK-interpolated), and high-frequency (unchanged — these encode local position). This allows extending context from 4K to 128K+ with minimal quality loss and only a few hundred steps of fine-tuning. ALiBi takes a different approach: it adds a position-dependent bias to attention scores (slope * |i-j|), causing attention to naturally attend more to nearby tokens. ALiBi advantages: no fine-tuning needed, simple implementation. YaRN advantages: better quality at very long contexts, works with existing RoPE models. In practice, YaRN has become more popular because most models already use RoPE, and YaRN extends them more effectively than ALiBi would require architectural changes.
 
 **Q: What is the "lost in the middle" problem and how do long-context models address it?**
 **Short:** Mitigate it by placing key facts at the start or end, reranking down to a handful of highly relevant chunks, and iteratively summarizing long documents.
@@ -1073,7 +1073,7 @@ A: Because autoregressive models learn to park a large fraction of attention mas
 
 **Architecture:**
 ```
-Codebase: 500K tokens (2500 files × 200 tokens avg)
+Codebase: 500K tokens (250 files × 2,000 tokens avg)
 Input prices used below (as of 2026-10-19): Sonnet 5.5 $2/1M, Opus 5.5 $4/1M, cache read 0.05x
 
 Option 1: Pure long context (Claude Opus 5.5, 1M context)
@@ -1084,7 +1084,7 @@ Option 1: Pure long context (Claude Opus 5.5, 1M context)
 
 Option 2: RAG only
   Index codebase in vector DB
-  Retrieve top-20 relevant files (20K tokens)
+  Retrieve top-10 relevant files (20K tokens)
   Cost per query: 20K × $2/1M = $0.04
   TTFT: 1-2 seconds
   Quality: poor for architecture questions (context too fragmented)
@@ -1144,7 +1144,7 @@ model = AutoModelForCausalLM.from_pretrained(
 # Validate: needle-in-haystack test before production deployment
 def needle_in_haystack_test(model, tokenizer, target_depth: float = 0.8) -> float:
     """Place a unique fact at target_depth (0.0=start, 1.0=end) of a long document."""
-    filler = "The company reported quarterly earnings." * 5000  # ~40k tokens
+    filler = "The company reported quarterly earnings." * 15_000  # ~100k tokens
     needle = "SECRET_CODE: RUTIK-42"
     tokens = tokenizer.encode(filler)
     insert_pos = int(len(tokens) * target_depth)

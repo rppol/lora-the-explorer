@@ -502,7 +502,7 @@ A: Several production-viable adaptations capture Self-RAG benefits without fine-
 ## 13. Best Practices
 
 1. **Use LoRA for Self-RAG fine-tuning** — prevents catastrophic forgetting; preserves base model capabilities; reduces compute cost.
-2. **Generate high-quality training data** — use the strongest available model to produce the critic's reflection-token labels; validate 10% of annotations manually before training.
+2. **Generate high-quality training data** — use the strongest available model to produce the critic's reflection-token labels; validate 5% of annotations manually before training.
 3. **Implement the fallback path** — always handle the all-[Irrelevant] case; never silently fail when no relevant passage is found.
 4. **Evaluate each reflection token separately** — retrieval decision accuracy, relevance accuracy, and support accuracy each require their own test sets.
 5. **Use RAGAS faithfulness as an approximation** — for teams that can't fine-tune, RAGAS faithfulness checking post-generation captures much of Self-RAG's faithfulness benefit.
@@ -695,6 +695,6 @@ def legal_self_rag_generate(query: str) -> LegalResponse:
 
 **Tradeoffs and Alternatives**:
 - Fine-tuning cost of $2,400 was justified by the citation hallucination reduction (14% → 2.1%), which represented a compliance risk reduction; the firm's general counsel estimated each attorney verification of a hallucinated citation cost $85 in attorney time; at 200 queries/day the 14% → 2.1% reduction avoids about 23.8 such verifications per day (200 × 0.119), roughly $2,020/day, so the $2,400 fine-tuning spend pays back in a little over one day of use.
-- The LoRA rank=16 choice required 3 experiments (rank=8, 16, 32); rank=16 achieved the best balance of [Supported] token accuracy (88%) vs. inference speed overhead (22%); rank=32 improved accuracy to 90% but added 35% inference latency.
+- The LoRA rank=16 choice required 3 experiments (rank=8, 16, 32). Rank=16 reached 88% [Supported] token accuracy and rank=32 reached 90% with about twice the adapter parameters. The team kept rank=16. A merged adapter adds no inference latency at any rank.
 - Considered using RAGAS faithfulness as an approximation (no fine-tuning) before committing to Self-RAG; RAGAS reduced citation hallucinations from 14% to 8% — significant but insufficient for the firm's risk tolerance; Self-RAG reduced to 2.1%.
 - The citation verification layer (Westlaw-format validator) caught an additional 0.9% of errors that Self-RAG's [Supported] tokens missed (correctly cited case names but wrong year or wrong court); the two-layer approach (Self-RAG + citation validator) achieved the 2.1% final error rate.

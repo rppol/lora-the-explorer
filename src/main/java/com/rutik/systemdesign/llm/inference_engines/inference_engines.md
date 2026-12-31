@@ -867,7 +867,7 @@ A: Chunked prefill splits a long prompt's prefill into fixed-size chunks (typica
 
 **Q: How does vLLM's automatic prefix caching differ from SGLang's RadixAttention?**
 **Short:** vLLM's prefix caching hashes fixed 64-token blocks for exact matches, while SGLang's radix tree matches arbitrary-length shared prefixes, winning bigger on tree-shaped workloads.
-A: Both reuse the KV cache of shared prompt prefixes, but at different granularity. vLLM's automatic prefix caching hashes fixed-size KV blocks (64 tokens by default) and reuses exact block-aligned matches; SGLang's RadixAttention maintains a token-level radix tree that matches arbitrary-length shared prefixes across requests and across branches of structured generation. For a single common system prompt, both deliver similar wins. For tree-shaped workloads — few-shot prompt variants, multi-branch JSON filling, multi-turn chats where each turn extends a shared prefix — the radix tree matches more aggressively, which is where SGLang's 2-5× advantage comes from. If your traffic is flat single-turn requests with unique prompts, expect near-parity; benchmark your actual prefix-share rate before switching engines.
+A: Both reuse the KV cache of shared prompt prefixes, but at different granularity. vLLM's automatic prefix caching hashes fixed-size KV blocks (64 tokens by default) and reuses exact block-aligned matches; SGLang's RadixAttention maintains a token-level radix tree that matches arbitrary-length shared prefixes across requests and across branches of structured generation. For a single common system prompt, both deliver similar wins. For tree-shaped workloads — few-shot prompt variants, multi-branch JSON filling, multi-turn chats where each turn extends a shared prefix — the radix tree matches more aggressively, which is where SGLang can pull ahead, though there is no published band for how far. If your traffic is flat single-turn requests with unique prompts, expect near-parity; benchmark your actual prefix-share rate before switching engines.
 
 **Q: You scaled vLLM from 1 replica to 8 behind a round-robin load balancer and TTFT got worse. Why?**
 **Short:** Round-robin routing adds cold prefix misses until each replica caches a shared prefix, and eviction can keep the misses recurring.
@@ -1053,7 +1053,7 @@ async def generate(prompt: str, request_id: str) -> str:
 
 **Should a new 13B production deployment use TGI (Text Generation Inference) or vLLM?** vLLM or SGLang: `huggingface/text-generation-inference` was **archived read-only on 2026-03-21**, so TGI ships no new model architectures, no CVE patches and no kernel work, and it is not a green-field choice. TGI's old advantages (native Hugging Face Hub loading, the SageMaker container, built-in Prometheus metrics and health endpoints) matter only if you are already standardised on it — an existing SageMaker fleet, an internal image built on it — and then only with an exit plan. If you do stay, pin `3.3.7` deliberately: it is the final release, not merely the latest, so "upgrade the container" is not an available remediation for anything. vLLM is preferred when: you want the deepest PagedAttention/scheduler tuning surface; you need speculative decoding; you need fine-grained control over scheduling. Do not memorize a percentage gap between the two — vLLM's own 2023 launch benchmark claimed up to 3.5x over TGI and both projects have leapfrogged each other many times since, so any number you quote is a version-specific artifact. Benchmark both on your own traffic shape.
 
-**How do you right-size the number of GPU replicas for a 13B model serving 200 RPS with P95 < 500ms SLA?** Start from the memory-bandwidth ceiling, not a remembered benchmark: 13B at FP16 is 26GB of weights, an A100 80GB streams ~2.0 TB/s, so one decode step costs 26GB of reads and the per-step rate is ~77/sec — at a batch of 32 that is ~2,460 tokens/sec aggregate, and ~2,000 tokens/sec is a safe planning figure once attention overhead is included. Demand is 200 RPS × 128 average output tokens = 25,600 tokens/second. Minimum replicas: ceil(25,600 / 2,000) = 13 A100s, but that ignores head-of-line blocking and latency headroom. For P95 < 500ms with queue jitter, size for ~60% utilization at peak → ceil(25,600 / 0.6 / 2,000) = 22 A100s. Add auto-scaling on queue depth (HPA on Kubernetes) to handle bursty traffic.
+**How do you right-size the number of GPU replicas for a 13B model serving 200 RPS with P95 < 500ms SLA?** Start from the memory-bandwidth ceiling, not a remembered benchmark: 13B at FP16 is 26GB of weights, an A100 80GB streams ~2.0 TB/s, so one decode step costs 26GB of reads and the per-step rate is ~77/sec — at a batch of 32 that is ~2,460 tokens/sec aggregate, and ~2,000 tokens/sec is a safe planning figure once attention overhead is included. Demand is 200 RPS × 128 average output tokens = 25,600 tokens/second. Minimum replicas: ceil(25,600 / 2,000) = 13 A100s, but that ignores head-of-line blocking and latency headroom. A full 128-token reply takes about 1.7s at 77 steps a second, so the 500ms can only be a time-to-first-token target. To hold it with queue jitter, size for ~60% utilization at peak → ceil(25,600 / 0.6 / 2,000) = 22 A100s. Add auto-scaling on queue depth (HPA on Kubernetes) to handle bursty traffic.
 
 **Quick-reference table:**
 
@@ -1064,13 +1064,13 @@ async def generate(prompt: str, request_id: str) -> str:
 | llama.cpp | Low-medium (CPU/low VRAM) | Edge deployment, MacBook M-series, 4-bit quantized models | Continuous batching is on by default with `--parallel` slots sized automatically, but it is built for one to a few users per box, not multi-user high-RPS fleets |
 | SGLang | High (RadixAttention prefix caching) | High prefix reuse (system prompts, RAG boilerplate) | Smaller community; fewer deployment examples |
 
-**Pitfall — vLLM PagedAttention fragmentation under long-context requests wastes GPU memory.**
+**Pitfall — long-context requests take most of the vLLM KV block pool and starve short ones.**
 
 ```python
 # BROKEN: mixing short (256-token) and long (32k-token) requests in the same vLLM instance
-# PagedAttention allocates KV cache pages on demand; long requests hold many pages
-# short requests can't get pages even though most GPU memory is "reserved but unused"
-# by long-running incomplete requests → OOM despite 40% average utilization
+# PagedAttention allocates KV cache blocks on demand; long requests hold many blocks
+# the pool runs out, so short requests wait in the queue or get preempted
+# → latency spikes, although almost no memory is lost to fragmentation
 
 # FIX: separate serving pools by expected context length
 # Short-context pool (4k max): high concurrency, small KV cache pages

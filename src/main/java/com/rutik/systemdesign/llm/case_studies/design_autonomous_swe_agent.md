@@ -3,7 +3,7 @@
 
 > **Design intuition**: An autonomous SWE agent is like a junior engineer on probation — it gets a GitHub issue, checks out the repo, writes code, runs tests, iterates, and opens a PR, all without human help. The engineering challenge is not the LLM intelligence but the scaffolding: durable execution across 50+ tool calls, repo-level context management within a finite context window, sandboxed code execution, and test-driven self-correction loops that catch regressions before the PR is opened.
 
-**Key insight**: The difference between a "coding assistant" (Cursor, Copilot) and an "autonomous SWE agent" is that the agent must be correct by the time the PR is opened — it has no human in the loop to catch its mistakes. This demands eval-gated iteration: run tests, check lint, fix regressions. Generation alone is insufficient. The scaffolding that enforces this loop — durable checkpoints, sandbox isolation, flakiness-aware test retry, cost ceilings — is where the engineering complexity lives, not in the LLM prompt.
+**Key insight**: The difference between a "coding assistant" (Grok Build (formerly Cursor), Copilot) and an "autonomous SWE agent" is that the agent must be correct by the time the PR is opened — it has no human in the loop to catch its mistakes. This demands eval-gated iteration: run tests, check lint, fix regressions. Generation alone is insufficient. The scaffolding that enforces this loop — durable checkpoints, sandbox isolation, flakiness-aware test retry, cost ceilings — is where the engineering complexity lives, not in the LLM prompt.
 
 See also: [Design an Agent-First Software Factory](design_agent_first_software_factory.md) for many such agents working in one organization's repository (risk-tiered review, path leases, merge queue), and [Agent Harness Engineering](../agent_harness_engineering/agent_harness_engineering.md) for the per-repository discipline that makes an agent succeed.
 
@@ -47,33 +47,40 @@ Scale target:          100,000 tasks/day
 
 Per-task resource budget:
   Avg tool calls:      50 per task
-  Avg tokens/call:     2,000 (input + output blended)
-  Tokens per task:     50 x 2,000 = 100,000 tokens
+  Starting prompt:     50,000 tokens (system prompt, repo files, tests, config)
+  New tokens/call:     1,500 (700 of tool output in, 800 of model output)
+  Context at the end:  50,000 + 50 x 1,500 = 125,000 tokens (inside the 128K limit of 4.1)
+  Resent context:      each call resends all earlier tokens, read from the prompt cache:
+                       49 x 50,000 + 1,500 x (0 + 1 + ... + 48) = ~4.2M cached tokens
   Avg task duration:   30 minutes wall-clock
 
 Daily token demand:
-  Launch:    10,000 tasks x 100,000 tokens  =  1B tokens/day
-  Scale:    100,000 tasks x 100,000 tokens  = 10B tokens/day
+  Launch:    10,000 tasks x 125,000 tokens  = 1.25B tokens/day, plus 42B cache reads
+  Scale:    100,000 tasks x 125,000 tokens  = 12.5B tokens/day, plus 420B cache reads
 ```
 
 ### Cost Per Task
 ```
-LLM cost (blended $0.015/1K tokens = $15/M, a conservative frontier planning rate:
-Claude Opus 5.5 is $4/M in, $20/M out, and adaptive thinking bills as output, so a
-60% output share blends to $13.60/M; the rest covers retries and the fallback model):
-  100,000 tokens x $0.015 / 1,000           = $1.50
+LLM cost (Claude Opus 5.5: $5/M cache write, $0.20/M cache read, $20/M output;
+adaptive thinking bills as output):
+  Cache reads:   4.2M tokens x $0.20/M      = $0.84
+  Cache writes:  ~124,000 tokens x $5/M     = $0.62
+  Output:        50 x 800 x $20/M           = $0.80
+  Retries, expired cache, fallback (~10%)   = $0.24
+  LLM total                                 = $2.50
+  (without the cache, 4.3M input tokens at $4/M would cost ~$17 a task)
 
-Sandbox compute (Docker/Firecracker, 4 vCPU, 4 GB RAM, 30 min):
-  EC2 t3.medium on-demand ($0.0416/hr):
-  0.5 hr x $0.0416                          = $0.021
+Sandbox compute (Firecracker, 4 vCPU, 4 GB RAM, 30 min):
+  One of 7 slots on an m8i.2xlarge ($0.4234/hr), 70% of the slots busy:
+  0.5 hr x $0.4234 / (7 x 0.70)             = $0.043
 
 Storage (cloned repo ephemeral, checkpoint state):
   Repo clone avg 200 MB ephemeral           = $0.002
   Checkpoint Postgres rows avg 50 KB        = negligible
 
-Total cost per task:                        ~ $1.52
-Cost ceiling headroom:                      $20 - $1.52 = $18.48 buffer
-  (buffer consumed by correction iterations, up to 12 additional correction rounds)
+Total cost per task:                        ~ $2.54
+Cost ceiling headroom:                      $20 - $2.54 = $17.46 buffer
+  (4.4 caps correction at 5 iterations and $5 of spend, well inside the buffer)
 ```
 
 ### Storage Estimates
@@ -87,7 +94,7 @@ Task logs and artifacts:
 
 Cloned repos (ephemeral, deleted after PR):
   100,000 tasks x 200 MB avg               = 20 TB/day peak scratch
-  Concurrent at 500 sandboxes:             500 x 200 MB = 100 GB scratch at any time
+  Concurrent at 2,083 sandboxes:           2,083 x 200 MB = ~417 GB scratch at any time
 ```
 
 ### Compute Sizing
@@ -99,8 +106,12 @@ Concurrent sandboxes:
 Per-sandbox resource:  4 vCPU, 4 GB RAM, 50 GB ephemeral NVMe
 Fleet at 70% utilization target:
   2,083 / 0.70 = 2,976 sandbox slots
-  EC2 t3.xlarge (4 vCPU, 16 GB, runs 4 sandboxes): 2,976 / 4 = 744 instances
-  On-demand cost: 744 x $0.1664/hr x 24 = $2,975/day sandbox cost
+  Firecracker needs KVM: a bare-metal host, or an instance type with nested
+  virtualization (AWS lists the 7th and 8th generation Intel families, not t3)
+  EC2 m8i.2xlarge (8 vCPU, 32 GB) runs 7 sandboxes: 28 GB of guests, 4 GB for the host.
+  7 x 4 vCPU on 8 vCPU is 3.5:1 CPU overcommit; a sandbox mostly waits for the LLM
+  2,976 / 7 = ~426 instances
+  On-demand cost: 426 x $0.4234/hr x 24 = $4,328/day sandbox cost
 ```
 
 ---
@@ -203,7 +214,7 @@ import numpy as np
 @dataclass
 class FileRelevanceScore:
     file_path: str
-    bm25_score: float
+    bm25_score: float       # scaled to 0-1 by the top hit
     embedding_score: float
     lsp_score: float        # 1.0 if directly referenced by LSP symbol resolution
     combined: float = 0.0
@@ -258,6 +269,8 @@ class RepoContextBuilder:
         lsp_files = self._lsp_symbol_resolution(issue, repo_path)
         lsp_set = set(lsp_files)
         bm25_ranked = self._bm25_search(issue, repo_path)
+        top = max((s for _, s in bm25_ranked), default=0.0) or 1.0
+        bm25_ranked = [(fp, s / top) for fp, s in bm25_ranked]
         embedding_ranked = self._embedding_search(issue, repo_path)
         all_files: dict[str, FileRelevanceScore] = {}
         for fp, score in bm25_ranked[:50]:
@@ -319,7 +332,7 @@ class RepoContextBuilder:
 
 ### 4.2 Durable Agent Executor
 
-A 50-tool-call agent running 30 minutes wall-clock time has 50 potential failure points — network timeouts, spot preemption, sandbox OOM, LLM API rate limits. Without checkpointing, any failure restarts from scratch, costing $1.52 and 30 minutes.
+A 50-tool-call agent running 30 minutes wall-clock time has 50 potential failure points — network timeouts, spot preemption, sandbox OOM, LLM API rate limits. Without checkpointing, any failure restarts from scratch, costing $2.54 and 30 minutes.
 
 **BROKEN: naive in-memory state loses all progress on crash**
 
@@ -369,11 +382,13 @@ class ToolCall:
     output: str | None = None
     executed_at: float = field(default_factory=time.time)
     idempotency_key: str = ""
+    step: int = 0                  # a later test run with the same args must run again
 
     def __post_init__(self) -> None:
         if not self.idempotency_key:
             payload = json.dumps(
-                {"tool": self.tool_name, "args": self.input_args}, sort_keys=True
+                {"step": self.step, "tool": self.tool_name, "args": self.input_args},
+                sort_keys=True,
             )
             self.idempotency_key = hashlib.sha256(payload.encode()).hexdigest()[:16]
 
@@ -396,7 +411,8 @@ class DurableTaskRunner:
     Cost ceiling is checked before every LLM call; task is killed if exceeded.
     """
 
-    COST_PER_1K_TOKENS = 0.015     # frontier-tier blended input+output ($15/M)
+    # USD per 1M tokens; a blended rate would bill the resent context at full price
+    PRICE_PER_M = {"input": 4.00, "cache_write": 5.00, "cache_read": 0.20, "output": 20.00}
     COST_CEILING_USD = 20.00
 
     def __init__(self, db_conn: psycopg2.extensions.connection) -> None:
@@ -419,13 +435,17 @@ class DurableTaskRunner:
                     f"Task {task_id} exceeded ${self.COST_CEILING_USD:.2f} at step {step}"
                 )
             response = self._call_llm(checkpoint.messages)
-            checkpoint.cost_usd += response["usage"]["total_tokens"] * self.COST_PER_1K_TOKENS / 1000
+            checkpoint.cost_usd += sum(
+                response["usage"][kind] * price for kind, price in self.PRICE_PER_M.items()
+            ) / 1_000_000
             if response.get("finish_reason") == "stop":
                 break
-            tool_call = ToolCall(tool_name=response["tool_name"], input_args=response["tool_input"])
+            tool_call = ToolCall(tool_name=response["tool_name"],
+                                 input_args=response["tool_input"], step=step)
             # Idempotency: skip re-execution if already completed in a prior run
             if not self._already_executed(task_id, tool_call.idempotency_key):
                 tool_call.output = self._execute_tool(tool_call)
+                self._log_tool_call(task_id, tool_call)
                 checkpoint.tool_calls.append(tool_call)
             else:
                 tool_call.output = self._get_prior_output(task_id, tool_call.idempotency_key)
@@ -462,6 +482,14 @@ class DurableTaskRunner:
         )
         return cur.fetchone() is not None
 
+    def _log_tool_call(self, task_id: str, tc: ToolCall) -> None:
+        cur = self._db.cursor()
+        cur.execute(
+            "INSERT INTO tool_call_log (task_id, idempotency_key, output) VALUES (%s, %s, %s)",
+            (task_id, tc.idempotency_key, tc.output),
+        )
+        self._db.commit()
+
     def _get_prior_output(self, task_id: str, idempotency_key: str) -> str:
         cur = self._db.cursor()
         cur.execute(
@@ -478,7 +506,7 @@ class CostCeilingExceededError(RuntimeError):
     pass
 ```
 
-Checkpoint overhead is 5 ms per tool call (Postgres local write with synchronous commit). Over 50 tool calls this adds 250 ms total — well within the 30-minute task budget. The overhead is worthwhile: a crash at step 48 without checkpointing wastes $1.44 in LLM spend and 28.8 minutes; with checkpointing it resumes at step 48 in under 2 seconds. (48/50 of a 30-minute task is 28.8 minutes of wall-clock lost, not 24.)
+Checkpoint overhead is 5 ms per tool call (Postgres local write with synchronous commit). Over 50 tool calls this adds 250 ms total — well within the 30-minute task budget. The overhead is worthwhile: a crash at step 48 without checkpointing wastes $2.40 in LLM spend and 28.8 minutes; with checkpointing it resumes at step 48 in under 2 seconds. (48/50 of a 30-minute task is 28.8 minutes of wall-clock lost, not 24.)
 
 ### 4.3 Sandboxed Code Execution
 
@@ -632,7 +660,7 @@ class SelfCorrectionLoop:
                     final_test_output=result["output"], cost_incurred_usd=cost_so_far,
                     failure_reason="Could not parse test failures from output")
             patch_response = llm_client.complete(self._build_fix_prompt(failures, context))
-            cost_so_far += patch_response["tokens"] * 0.015 / 1000
+            cost_so_far += patch_response["cost_usd"]   # priced per token class as in 4.2
             patch = self._extract_patch(patch_response["text"])
             if patch:
                 apply_result = self._apply_patch(sandbox, patch)
@@ -646,13 +674,13 @@ class SelfCorrectionLoop:
             failure_reason=None if final["all_pass"] else "Max iterations exhausted")
 
     def _run_tests_with_flakiness_guard(self, sandbox: "Sandbox", test_cmd: str) -> dict:
-        """Run 3 times; classify as failing only if fail rate >= 66% (2/3 runs)."""
+        """Run 3 times; classify as failing only if 2 or more runs fail."""
         outcomes, outputs = [], []
         for _ in range(3):
             r = sandbox.run_command(test_cmd, timeout_s=300)
             outcomes.append(r.exit_code == 0)
             outputs.append(r.stdout + r.stderr)
-        all_pass = sum(outcomes) == 3
+        all_pass = sum(outcomes) >= 2   # one failure in 3 is a flake
         failing = [o for o, ok in zip(outputs, outcomes) if not ok]
         return {"all_pass": all_pass, "output": failing[0] if failing else outputs[-1]}
 
@@ -769,7 +797,7 @@ def _emit_eval_metrics(pass_rate: float, cost_per_resolved: float) -> None:
 | Decision | Chosen Approach | Alternative Considered | Rationale |
 |----------|----------------|----------------------|-----------|
 | Sandbox runtime | Firecracker microVM (125 ms boot) | Docker container (800 ms boot) | Firecracker provides kernel-level isolation; Docker shares host kernel making container escape more impactful; for arbitrary user code, VM isolation is non-negotiable |
-| Checkpoint granularity | Every tool call (5 ms overhead) | Every N=10 tool calls | Losing 10 calls on crash wastes ~6 minutes and $0.30; 5 ms overhead over 50 calls = 250 ms total; checkpoint-per-call is the correct tradeoff |
+| Checkpoint granularity | Every tool call (5 ms overhead) | Every N=10 tool calls | Losing 10 calls on crash wastes ~6 minutes and $0.50; 5 ms overhead over 50 calls = 250 ms total; checkpoint-per-call is the correct tradeoff |
 | Context strategy | Budget-split (60/20/10/10) + LSP + BM25 + embedding | Load full repo or top-N files by size | Full repo overflows 128K context window on any non-trivial codebase; top-N by size is noise-heavy; relevance scoring + budget allocation is the principled approach |
 | LLM backbone | Claude Opus 5.5 primary, gpt-6.2-sol fallback | Single-provider | Choose on SWE-bench Pro and the internal set, never on Verified (contaminated and no longer reported); dual-provider is a rate-limit and outage hedge, not a quality hedge |
 | Self-correction iterations | Max 5, bail at $5 correction spend | Unlimited or fixed 3 | Unlimited: pathological loops waste money; 3: insufficient for complex bugs with cascading failures; 5 iterations covers >90% of correctable cases on the internal task set |
@@ -815,6 +843,7 @@ internal task set run through this harness; use the table for price and limits.
 |-----------|-----------------|-------------------|------------------|
 | Role here | primary agent | cheaper primary for small repos | context summarization, log triage |
 | Cost per 1M input / output tokens | $4 / $20 | $2 / $10 | from $0.10 / $0.50 |
+| Cost per 1M cache-read tokens | $0.20 | $0.10 | from $0.01 |
 | Context window | 1M tokens | 1M tokens | 1M tokens |
 | Thinking | adaptive, always on | adaptive | adaptive |
 | Request constraints | no `temperature`, no forced `tool_choice`, no prefill (each returns 400) | check the model's docs | check the model's docs |
@@ -921,7 +950,7 @@ Symptom: tasks consistently failing at test execution step; sandbox CPU at 100%;
 
 Diagnosis: (1) Identify which repos trigger OOM — `SELECT repo, count(*) FROM task_failures WHERE reason='oom' GROUP BY repo ORDER BY count DESC LIMIT 10`. (2) Check if specific test commands allocate large datasets in memory (e.g., `pytest --forked` spawns N subprocesses). (3) Check sandbox RAM limit vs repo's test memory footprint.
 
-Mitigation (immediate): Reduce concurrent sandboxes per host from 4 to 2 (doubles available RAM per sandbox to 8 GB). Add `ulimit -v 3145728` (3 GB virtual memory cap) inside sandbox before test command to fail gracefully instead of OOM-killing the VM.
+Mitigation (immediate): Reduce concurrent sandboxes per host from 7 to 3 (leaves room for 8 GB per sandbox). Add `ulimit -v 3145728` (3 GB virtual memory cap) inside sandbox before test command to fail gracefully instead of OOM-killing the VM.
 
 Resolution: Add per-repo RAM profile: for repos whose test suite requires >3 GB, provision 8 GB sandboxes automatically based on repo metadata. Identify and skip pathological test cases (e.g., machine learning model training in test fixtures) via test file static analysis at context-build time.
 
@@ -959,15 +988,15 @@ Resolution: Add a test-timeout flag injection at the `run_command` level: inspec
 
 ## 9. Common Pitfalls & War Stories
 
-**Devin demo backlash (Cognition, March 2024)**: Early Devin demos showed cherry-picked successes on tasks the system was specifically trained and tested against. The published score of 13.86% (79 of 570 issues, a random 25% sample of the **full** SWE-bench test set — not Verified, which did not yet exist) was a genuine improvement over prior state of the art at the time, but far below the capability the demos implied. Non-durable execution left repos in inconsistent states on partial failure: a task that completed 40 of 50 tool calls before a network timeout left uncommitted file changes and a half-applied patch in the sandbox, with no recovery path. The PR that was eventually opened contained a broken diff. Impact: significant public trust damage; competitors published transparent SWE-bench scores with full trajectories, establishing score transparency as a competitive norm. OpenAI's August 2024 release of the human-validated 500-instance SWE-bench Verified split addressed a related credibility problem (unsolvable and under-specified tasks), and its 2026 retirement of that split over contamination repeated the lesson.
+**Devin demo backlash (Cognition, March 2024)**: Early Devin demos showed cherry-picked successes on tasks the system was specifically trained and tested against. The published score of 13.86% (79 of 570 issues, a random 25% sample of the **full** SWE-bench test set — not Verified, which did not yet exist) was a genuine improvement over prior state of the art at the time, but far below the capability the demos implied. Impact: significant public trust damage; competitors published transparent SWE-bench scores with full trajectories, establishing score transparency as a competitive norm. OpenAI's August 2024 release of the human-validated 500-instance SWE-bench Verified split addressed a related credibility problem (unsolvable and under-specified tasks), and its 2026 retirement of that split over contamination repeated the lesson.
 
 **Context window overflow on monorepo file listing**: An agent deployed against a 200,000-file monorepo used `ls -R /workspace/repo` as its first tool call, generating 4 MB of output. The truncation-at-50KB limit in `run_command` returned the first 50 KB of file paths (alphabetically sorted, all starting with `aaa_*`). The agent then concluded the entire repo consisted of files starting with `aaa_` and searched only that subtree. The task failed before writing any code. Fix: replace `ls -R` with a hierarchical tree walk capped at 2 levels deep for the initial survey; use embedding search for file discovery, not filesystem enumeration.
 
 **Double-commit from missing idempotency on retry**: A network timeout between the `git commit` tool call and the Postgres checkpoint write caused the orchestrator to re-execute the `git commit` tool call on restart. The second commit created a duplicate commit with an identical message but different SHA. CI lint rules requiring unique commit messages failed; the PR showed two identical commits confusing reviewers. Fix: SHA-256(diff content + commit message) as the idempotency key for all git write operations, checked against `tool_call_log` before execution. Git operations that have already been executed return the stored output without re-executing.
 
-**Flaky test false positives exhausting correction budget**: An async integration test in a Django project failed randomly at a rate of 40% due to a race condition in the test fixture (not in the code under test). The self-correction loop ran to its 5-iteration ceiling, burning the full $5.00 correction budget (plus the in-flight call that tripped it) attempting to fix the agent's own code changes, which were correct. Neither the flakiness guard nor the $5 bail described in Section 4.4 was deployed at the time. The guard starts correction after at least two failures in three runs. At a 40% independent failure rate, this test would still trigger correction 35.2% of the time. Deploy the guard; also add a per-repo flakiness database that tracks which tests have historically failed without code changes.
+**Flaky test false positives exhausting correction budget**: An async integration test in a Django project failed randomly at a rate of 40% due to a race condition in the test fixture (not in the code under test). The self-correction loop ran to its 5-iteration ceiling, spending about $4 (5 calls at ~$0.80) attempting to fix the agent's own code changes, which were correct. Neither the flakiness guard nor the $5 bail described in Section 4.4 was deployed at the time. The guard starts correction after at least two failures in three runs. At a 40% independent failure rate, this test would still trigger correction 35.2% of the time. Deploy the guard; also add a per-repo flakiness database that tracks which tests have historically failed without code changes.
 
-**LLM hallucinating library API signatures**: An agent generated code calling a PyGithub method with a keyword argument the library does not accept, raising `TypeError: ... got an unexpected keyword argument` at runtime in the sandbox. (A caution on the canonical version of this story: `repository.get_issue(number=123)` is often cited as the example, but PyGithub's real signature is `def get_issue(self, number: int) -> Issue`, so passing `number=` as a keyword is perfectly valid. Verify the signature before writing the postmortem — mis-attributing a hallucination to a call that actually works sends the fix in the wrong direction.) The self-correction loop was triggered; the LLM produced three more incorrect signatures before exhausting iterations. Fix: at the import analysis stage, extract `import github` and similar statements, then inject the actual library docstring for the relevant class into the context budget. 10 KB of targeted docstring prevents roughly 3 correction iterations (~$4.50 in LLM cost at $1.50 per iteration).
+**LLM hallucinating library API signatures**: An agent generated code calling a PyGithub method with a keyword argument the library does not accept, raising `TypeError: ... got an unexpected keyword argument` at runtime in the sandbox. (A caution on the canonical version of this story: `repository.get_issue(number=123)` is often cited as the example, but PyGithub's real signature is `def get_issue(self, number: int) -> Issue`, so passing `number=` as a keyword is perfectly valid. Verify the signature before writing the postmortem — mis-attributing a hallucination to a call that actually works sends the fix in the wrong direction.) The self-correction loop was triggered; the LLM produced three more incorrect signatures before exhausting iterations. Fix: at the import analysis stage, extract `import github` and similar statements, then inject the actual library docstring for the relevant class into the context budget. 10 KB of targeted docstring prevents roughly 3 correction iterations (~$2.40 in LLM cost at $0.80 per iteration).
 
 **Sandbox network egress leaking secrets**: An early implementation allowed unrestricted outbound HTTP from sandboxes. An agent working on a web scraping library generated test code that made an HTTP request to `https://httpbin.org/post` with the `GITHUB_TOKEN` environment variable as the request body — a plausible pattern for testing HTTP POST behavior that was also a credential exfiltration vector. The token appeared in the orchestrator's environment and was injected into the sandbox at startup. Impact: one compromised GitHub token with repo write access required immediate rotation and a 4-hour incident. Fix: (1) strict egress allowlist (PyPI, npm registry, GitHub API only, no arbitrary HTTP); (2) do not inject production credentials into sandboxes — use a short-lived, repo-scoped GitHub App token with the minimum permissions needed for the specific task; (3) add the `red_team_eval_harness.md` adversarial test suite targeting credential exfiltration. See [Red Team Eval Harness](./cross_cutting/red_team_eval_harness.md) for the full test matrix.
 
@@ -984,7 +1013,7 @@ provisioned_instances = concurrent_sandboxes / (sandboxes_per_instance x utiliza
 
 Where:
   sandboxes_per_instance:  depends on instance RAM / sandbox RAM limit
-                           t3.xlarge (16 GB) / 4 GB per sandbox = 4 sandboxes/instance
+                           m8i.2xlarge: (32 GB - 4 GB for the host) / 4 GB = 7 sandboxes
   utilization_target:      0.70 (leave 30% headroom for burst and startup time)
 ```
 
@@ -994,44 +1023,45 @@ Where:
 concurrent_sandboxes:
   100,000 tasks/day x 0.5 hr avg / 24 hr = 2,083 concurrent sandboxes
 
-Sandbox fleet (EC2 t3.xlarge, 4 vCPU, 16 GB):
-  4 sandboxes per instance, 70% utilization target:
-  2,083 / (4 x 0.70) = 744 instances
+Sandbox fleet (EC2 m8i.2xlarge, 8 vCPU, 32 GB, nested virtualization enabled):
+  7 sandboxes per instance, 70% utilization target:
+  2,083 / (7 x 0.70) = ~426 instances
 
 RAM check:
-  744 instances x 16 GB = 11,904 GB = 11.6 TB total RAM
+  426 instances x 28 GB for guests = 11,928 GB
   2,083 sandboxes x 4 GB = 8,332 GB in use (70% utilization confirmed)
 
 Storage check:
-  500 concurrent sandboxes x 50 GB NVMe = 25 TB scratch (peak)
+  2,083 concurrent sandboxes x 50 GB NVMe = 104 TB scratch (peak)
   Use gp3 EBS attached volumes at $0.08/GB-month:
-  25 TB x $0.08 = $2,000/month storage
+  104 TB x $0.08 = ~$8,300/month storage
 
 Daily cost breakdown at 100K tasks/day:
-  LLM cost:          100,000 x $1.50            = $150,000/day
-  Sandbox compute:   744 x $0.1664/hr x 24 hr   =  $2,975/day
-  Storage (prorated):$2,000/month / 30           =     $67/day
+  LLM cost:          100,000 x $2.50            = $250,000/day
+  Sandbox compute:   426 x $0.4234/hr x 24 hr   =  $4,328/day
+  Storage (prorated):$8,300/month / 30           =    $278/day
   Postgres (db.r6g.4xlarge): $2.016/hr x 24     =     $48/day
   Redis (cache.r6g.2xlarge): $0.714/hr x 24     =     $17/day
 
-  Total operational cost:                        ~$153,107/day
+  Total operational cost:                        ~$254,671/day
 
 Revenue at $5/task (100K tasks/day):             $500,000/day
-Gross margin at scale:                           69%
+Gross margin at scale:                           49%
 
 Break-even task volume (at $5/task pricing):
-  Fixed infra ~$3,100/day / ($5 - $1.52 variable cost) = 890 tasks/day
+  Infra held at this size ~$4,700/day / ($5 - $2.50 LLM cost) = ~1,900 tasks/day
 ```
 
 ### Scaling Inflection Points
 
 ```
-10K tasks/day   →  210 concurrent sandboxes → 75 t3.xlarge instances ($297/day sandbox)
-100K tasks/day  →  2,083 concurrent sandboxes → 744 t3.xlarge instances ($2,975/day)
-1M tasks/day    →  20,833 concurrent sandboxes → 7,440 instances → migrate to reserved
-                   instances (~40% cost reduction) + Graviton (~20% perf/$ improvement)
-                   On-demand baseline: 7,440 x $0.1664/hr x 24 = $29,713/day
-                   With both levers compounding: 29,713 x 0.60 x 0.80 = ~$14,300/day
+10K tasks/day   →  208 concurrent sandboxes → 43 m8i.2xlarge instances ($437/day sandbox)
+100K tasks/day  →  2,083 concurrent sandboxes → 426 m8i.2xlarge instances ($4,328/day)
+1M tasks/day    →  20,833 concurrent sandboxes → 4,252 instances → migrate to reserved
+                   instances (~40% cost reduction) + Graviton bare metal (~20% perf/$
+                   improvement; no Graviton type has nested virtualization)
+                   On-demand baseline: 4,252 x $0.4234/hr x 24 = $43,203/day
+                   With both levers compounding: 43,203 x 0.60 x 0.80 = ~$20,700/day
                    (~52% savings). A 93% reduction is not achievable from a 40%
                    discount and a 20% efficiency gain -- check this arithmetic
                    whenever a capacity plan claims one.
@@ -1052,14 +1082,14 @@ Use SWE-bench Pro and an internal set of the customer's own resolved issues. SWE
 Three independent layers, so that no single failure grants host access. (1) Firecracker microVM provides kernel-level isolation — each task runs in a dedicated Linux kernel; even a full VM escape only reaches the Firecracker process, which runs as an unprivileged user with seccomp-BPF filtering. (2) Network egress allowlist — outbound connections are restricted to PyPI, npm, and GitHub API via iptables rules enforced at the VMM layer, not inside the sandbox (agent-generated code cannot modify iptables). (3) Minimal credential injection — only a short-lived, scoped GitHub App token (read-only or repo-specific write) is injected, never a long-lived personal access token or AWS credentials. Defense in depth: if any one layer fails, the remaining two limit blast radius.
 
 **Q: Why checkpoint every tool call rather than every N=10 calls?**
-**Short:** At ~$0.03 and ~6 seconds per tool call, per-call checkpoints cost 250 ms per task, while N=10 wastes up to $0.27 and 5.4 minutes per crash.
+**Short:** At ~$0.05 and ~36 seconds per tool call, per-call checkpoints cost 250 ms per task, while N=10 wastes up to $0.45 and 5.4 minutes per crash.
 
-At 50 tool calls per task and $1.52 cost per task, each tool call costs ~$0.03. Checkpointing every N=10 means a crash at step 9 wastes $0.27 and 5.4 minutes. At 100,000 tasks/day with 1% crash rate, N=10 wastes $270/day and 54,000 minutes of latency. Per-call checkpointing adds 5 ms × 50 calls = 250 ms overhead per task — a correct tradeoff. Consider N>1 only for sub-1ms in-memory tools where checkpoint cost exceeds tool cost.
+At 50 tool calls per task and $2.54 cost per task, each tool call costs ~$0.05. Checkpointing every N=10 means a crash at step 9 wastes $0.45 and 5.4 minutes. At 100,000 tasks/day with 1% crash rate, N=10 wastes up to $450/day and 5,400 minutes of latency. Per-call checkpointing adds 5 ms × 50 calls = 250 ms overhead per task — a correct tradeoff. Consider N>1 only for sub-1ms in-memory tools where checkpoint cost exceeds tool cost.
 
 **Q: How does the self-correction loop know when to give up?**
 **Short:** It stops on any of three conditions: 5 iterations, $5 of correction spend, or a patch that git cannot apply; a flakiness guard ignores a test that fails only 1 of 3 runs.
 
-Three independent stopping conditions, any one of which terminates the loop. (1) max_iterations exceeded (hard limit of 5); (2) cost ceiling reached ($5 in correction spend, which is approximately 3.3 correction LLM calls at typical context size — if 3 full iterations have not resolved the issue, additional iterations are statistically unlikely to succeed based on SWE-bench empirical data); (3) patch apply failure (if `git apply` rejects the LLM's patch due to context mismatch, the loop cannot make progress and must fail immediately). The flakiness guard prevents the loop from entering at all if the test failure is not reproducible on 2 of 3 runs. Together these conditions ensure the loop terminates in bounded time and cost.
+Three independent stopping conditions, any one of which terminates the loop. (1) max_iterations exceeded (hard limit of 5); (2) cost ceiling reached ($5 in correction spend, a backstop for calls with very long output: a call that writes a full 128K context at $5/M and returns 8K tokens costs ~$0.80, so 5 iterations normally end first at ~$4); (3) patch apply failure (if `git apply` rejects the LLM's patch due to context mismatch, the loop cannot make progress and must fail immediately). The flakiness guard prevents the loop from entering at all if the test failure is not reproducible on 2 of 3 runs. Together these conditions ensure the loop terminates in bounded time and cost.
 
 **Q: What is the context budget allocation strategy for a 500,000-file monorepo?**
 **Short:** Split the window 60/20/10/10 and fill the 20% source budget greedily from a score that weights LSP 50%, embeddings 30% and BM25 20%.
@@ -1074,22 +1104,22 @@ The threat model is adversarial: agents execute arbitrary code derived from user
 **Q: How do you handle flaky tests in the self-correction loop to avoid wasting the correction budget?**
 **Short:** Run each failing suite 3 times, treat a test as failing only on 2 of 3, and keep a per-repo flaky-test database so known flakes never enter the loop.
 
-The flakiness guard runs each failing test suite 3 times. A test is only classified as "failing due to agent changes" if it fails on 2 or more of 3 runs (66%+ failure rate). A test that fails 1 of 3 times is classified as flaky and excluded from the correction prompt. This costs 2 additional test suite executions (typically 30-90 seconds each) but prevents the correction loop from spending $5 attempting to fix a test that is probabilistically broken independent of the agent's changes. Additionally, a per-repo flakiness database records historically flaky tests across all tasks; known-flaky tests are excluded from correction consideration without requiring the 3-run confirmation.
+The flakiness guard runs each failing test suite 3 times. A test is only classified as "failing due to agent changes" if it fails on 2 or more of 3 runs (66%+ failure rate). A test that fails 1 of 3 times is classified as flaky and excluded from the correction prompt. This costs 2 additional test suite executions (typically 30-90 seconds each) but prevents the correction loop from spending about $4 attempting to fix a test that is probabilistically broken independent of the agent's changes. Additionally, a per-repo flakiness database records historically flaky tests across all tasks; known-flaky tests are excluded from correction consideration without requiring the 3-run confirmation.
 
 **Q: What makes a system an "autonomous agent" versus an "assistant" in the coding context?**
 **Short:** An assistant leaves correctness to the human reviewer; an autonomous agent must be correct before it opens the PR, with humans only merging.
 
-An assistant (Cursor, Copilot) generates suggestions for a human to review and apply — the human is the correctness gatekeeper. An autonomous agent is required to be correct before the PR is opened, with no human review of intermediate steps. This distinction drives every architectural difference: the self-correction loop (agents must validate their own work), the $20 cost ceiling (agents must bound their resource consumption), durable checkpointing (agents run for 30 minutes unattended), and the draft PR gate (agents open a PR but humans merge — this is the autonomy boundary the system respects). The bar for "autonomous" is correctness-by-the-time-of-PR, not correctness-eventually-with-human-help.
+An assistant (Grok Build, Copilot) generates suggestions for a human to review and apply — the human is the correctness gatekeeper. An autonomous agent is required to be correct before the PR is opened, with no human review of intermediate steps. This distinction drives every architectural difference: the self-correction loop (agents must validate their own work), the $20 cost ceiling (agents must bound their resource consumption), durable checkpointing (agents run for 30 minutes unattended), and the draft PR gate (agents open a PR but humans merge — this is the autonomy boundary the system respects). The bar for "autonomous" is correctness-by-the-time-of-PR, not correctness-eventually-with-human-help.
 
 **Q: How do you enforce the $20 per task cost ceiling mid-execution?**
 **Short:** Check the accumulated cost before every LLM call, not after, and fail the task with a recorded reason once the ceiling is reached.
 
-The cost ceiling is enforced in the `DurableTaskRunner.run()` method before every LLM API call. The running cost accumulator `checkpoint.cost_usd` is updated after every tool call with the actual token count from the LLM response and the provider's current per-token price. Before the next LLM call, if `cost_usd >= COST_CEILING_USD`, the task status is set to `FAILED`, the checkpoint is written, and a `CostCeilingExceededError` is raised — the sandbox is destroyed and the task is marked failed in the API. The ceiling check occurs before the LLM call (not after) to avoid overshoot: a 50,000-token completion at $0.015/1K = $0.75 could push a $19.50 task over the ceiling if the check is post-call. Users see a `task.status=failed` with `failure_reason=cost_ceiling_exceeded` and the amount spent.
+The cost ceiling is enforced in the `DurableTaskRunner.run()` method before every LLM API call. The running cost accumulator `checkpoint.cost_usd` is updated after every tool call with the actual token counts from the LLM response (fresh input, cache writes, cache reads, output), each at its own current price. Before the next LLM call, if `cost_usd >= COST_CEILING_USD`, the task status is set to `FAILED`, the checkpoint is written, and a `CostCeilingExceededError` is raised — the sandbox is destroyed and the task is marked failed in the API. The ceiling check occurs before the LLM call (not after) to avoid overshoot: a 50,000-token completion at $20/M = $1.00 could push a $19.50 task over the ceiling if the check is post-call. Users see a `task.status=failed` with `failure_reason=cost_ceiling_exceeded` and the amount spent.
 
 **Q: What is the PR quality bar before the agent opens it?**
-**Short:** Four gates: tests pass 3 of 3 runs, the diff is at most 500 lines over 20 files, no new lint errors, and cost under $20; otherwise no PR.
+**Short:** Four gates: tests pass at least 2 of 3 runs, the diff is at most 500 lines over 20 files, no new lint errors, and cost under $20; otherwise no PR.
 
-Four gates must all pass, and a partial PR is never opened. (1) Full test suite passes with exit code 0 on 3 of 3 runs (flakiness-guarded); (2) `git diff --stat` confirms at most 500 lines changed across at most 20 files (diff size cap prevents runaway refactors); (3) linter exits clean with no new errors compared to the base commit (`git stash && lint → baseline errors; git stash pop && lint → current errors; delta must be 0`); (4) task cost is under $20 ceiling. If any gate fails and max correction iterations are exhausted, the task is marked failed and no PR is opened. A partial PR (failing tests, lint errors) is never opened — it would damage the agent's credibility with the repo maintainer and create noise in the PR queue.
+Four gates must all pass, and a partial PR is never opened. (1) Full test suite passes with exit code 0 on at least 2 of 3 runs (flakiness-guarded); (2) `git diff --stat` confirms at most 500 lines changed across at most 20 files (diff size cap prevents runaway refactors); (3) linter exits clean with no new errors compared to the base commit (`git stash && lint → baseline errors; git stash pop && lint → current errors; delta must be 0`); (4) task cost is under $20 ceiling. If any gate fails and max correction iterations are exhausted, the task is marked failed and no PR is opened. A partial PR (failing tests, lint errors) is never opened — it would damage the agent's credibility with the repo maintainer and create noise in the PR queue.
 
 **Q: How does the agent handle a repo it has never seen before with no pre-indexed embeddings?**
 **Short:** Fall back to inline BM25 and a cold LSP index (20-40 s of context build), and index embeddings in the background for later tasks.

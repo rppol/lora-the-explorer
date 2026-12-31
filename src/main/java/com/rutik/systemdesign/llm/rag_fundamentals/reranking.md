@@ -13,7 +13,7 @@ Initial retrieval via bi-encoders encodes queries and documents independently �
 
 **Mental model**: A bi-encoder encodes the query and each document separately into vectors, then compares vectors by cosine similarity. This is fast (compute once, compare with dot product) but misses fine-grained interaction — "What is the capital of France?" and a document saying "Paris is called the 'City of Light' and serves as France's political center" may have moderate cosine similarity even though the document perfectly answers the question. A cross-encoder concatenates query+document as a single input and produces a direct relevance score using full attention across both — it can detect that "political center" answers "capital" and score this document higher.
 
-**Why it matters**: Adding a cross-encoder reranker to an existing retrieval pipeline is usually the largest single precision win available — Section 14's case study moved precision@5 from 51% to 81% for a ~95ms latency cost. The starting point varies enormously by corpus, so measure your own baseline rather than assuming a headline range; the reranker is nonetheless the single highest-ROI addition to most production RAG pipelines.
+**Why it matters**: Adding a cross-encoder reranker to an existing retrieval pipeline is usually the largest single precision win available — Section 14's case study, which added hybrid retrieval and a reranker and passed top-10 on, moved precision@5 from 51% to 81%; the rerank step takes ~95ms. The starting point varies enormously by corpus, so measure your own baseline rather than assuming a headline range; the reranker is nonetheless the single highest-ROI addition to most production RAG pipelines.
 
 **Key insight**: The two-stage retrieval pipeline (bi-encoder for recall, cross-encoder for precision) is the correct separation of concerns — each component does what it's architecturally suited for.
 
@@ -40,7 +40,7 @@ latency, quality, and index size simultaneously.
 | Architecture | Query-document interaction | When the document is encoded | Latency (100 candidates) | Index cost |
 |--------------|---------------------------|------------------------------|--------------------------|------------|
 | Bi-encoder (first stage, no reranker) | None — two independent vectors, one dot product | Offline, at index time | ~0 ms (already paid) | One vector per chunk |
-| Late interaction (ColBERT) | Token-to-token MaxSim, no cross-attention | Offline, at index time (per token) | ~5 ms | Large — one 128-d vector per document token |
+| Late interaction (ColBERT) | Token-to-token MaxSim, no cross-attention | Offline, at index time (per token) | ~10x below a cross-encoder | Large — one 128-d vector per document token |
 | Cross-encoder, self-hosted (BGE-reranker-base/large) | Full self-attention over query and document jointly | At query time, per candidate | ~30 ms base / ~80 ms large | None beyond the first stage |
 | Cross-encoder, managed API (Cohere Rerank) | Full self-attention, vendor-hosted | At query time, per candidate | ~100 ms plus network | None |
 | A general LLM prompted to rank | Full attention plus generation | At query time | ~500 ms | None |

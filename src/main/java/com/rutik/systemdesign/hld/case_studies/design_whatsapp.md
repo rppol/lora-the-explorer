@@ -1002,7 +1002,7 @@ If the EU region is fully lost (rare — earthquake, cable cut, AWS-style region
 - After failover, presence resyncs from chat servers' connection tables within 60 seconds.
 - During the gap, contacts see "last seen unknown" (graceful degradation).
 
-**TTR**: 60–90 seconds, no message impact.
+**TTR**: 60 to 90 seconds. No message is lost; one sent in the gap to a device whose routing entry is not yet written again takes the offline path (queue and push) and arrives late.
 
 ---
 

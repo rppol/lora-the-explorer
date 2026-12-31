@@ -316,6 +316,8 @@ stateDiagram-v2
     COMPENSATED --> [*]
 ```
 
+The saga charges in one call, so authorize and capture happen together and the undo is a refund. A design with separate capture adds a capture step after order confirmation. A failure before that step then voids the authorization, which takes no money and loses no processing fee.
+
 `COMPENSATED` (not a reset back to `PENDING`) is the terminal failure state — like `COMPLETED`, it exits the lifecycle, so the crash-recovery job in §8 only ever resubmits commands for sagas still stuck in one of the non-terminal states in between.
 
 **Shared primitives.** Backend's `case_studies/` has no `cross_cutting/` directory; by the convention documented in [`../case_studies.md`](../case_studies.md), the shared primitives live as deep-dive modules in the section itself. This case study leans on nine of them:
@@ -561,7 +563,7 @@ t=2.60s  we record charge_id from attempt 2 only
 
 The saga now holds exactly one `charge_id`. Compensation, if it ever runs, refunds that one. The other authorization is **orphaned** — invisible to the orchestrator, invisible to the ledger, and visible to precisely one person: the cardholder looking at their statement. It surfaces as a support ticket or, worse, as a chargeback, and Visa's dispute clocks run for months: a card-absent fraud dispute (Dispute Condition 10.4) can be filed up to **120 days** from the transaction processing date, and other dispute conditions have their own limits (see [Disputes, Chargebacks and Refunds](../../../fintech/disputes_chargebacks_and_refunds/disputes_chargebacks_and_refunds.md)).
 
-**FIXED** — a deterministic, attempt-invariant idempotency key, plus a timeout policy that reads instead of re-posting:
+**FIXED** — a deterministic, attempt-invariant idempotency key, plus a timeout policy that repeats the request with that same key:
 
 ```java
 @Service
@@ -588,6 +590,7 @@ public class PspChargeClient {
             .amountMinor(saga.getAmountMinor())
             .currency(saga.getCurrency())
             .source(saga.getPaymentMethodToken())
+            .metadata(Map.of("saga_id", saga.getId().toString()))
             .build();
 
         RuntimeException last = null;
@@ -598,9 +601,7 @@ public class PspChargeClient {
                 return psp.createCharge(key, body, PSP_TIMEOUT);
 
             } catch (PspConflictException e) {
-                // 409: the original request is STILL EXECUTING. The PSP will not
-                // dedupe an in-flight duplicate, so backing off is the only safe move.
-                // Retrying immediately here re-creates the broken behaviour.
+                // 409: the original request is STILL EXECUTING. Back off, then repeat.
                 last = e;
                 sleepWithJitter(attempt);
 
@@ -610,12 +611,8 @@ public class PspChargeClient {
                 sleepWithJitter(attempt);
 
             } catch (SocketTimeoutException | ConnectException e) {
-                // The dangerous case: we do not know whether the charge happened.
-                // Do NOT blind-retry the POST. Ask the PSP what it did with this key.
-                Optional<ChargeResult> settled = psp.findChargeByIdempotencyKey(key);
-                if (settled.isPresent()) {
-                    return settled.get();      // it happened; adopt it, do not repeat it
-                }
+                // We do not know whether the charge happened. A repeat is safe only with the
+                // SAME key, and only while the PSP keeps it (Stripe: at least 24 hours).
                 last = new PspUnknownStateException(e);
                 sleepWithJitter(attempt);
             }
@@ -637,8 +634,8 @@ public class PspChargeClient {
 Three details carry the fix, and each one is a separate interview answer:
 
 - **The key is derived, not generated.** `"chg_" + saga.getId()` is recomputable after a process restart, which is what makes a retry *by a different pod, an hour later* still deduplicate. A `UUID.randomUUID()` inside the method is a new key on every attempt and buys nothing.
-- **Timeout is not failure.** A `SocketTimeoutException` means "unknown", and the only correct response to unknown is to *query*, then retry — never to assume either outcome. Marking the saga `FAILED` on a timeout is how you refund a charge that was never made, or fail to refund one that was.
-- **A 409 must back off, not spin.** Because the PSP explicitly does not dedupe a concurrent duplicate, a tight 409 retry loop is functionally the same bug wearing a helmet.
+- **Timeout is not failure.** A `SocketTimeoutException` means "unknown", and the correct response to unknown is to repeat the same request with the same key, never to assume either outcome. A key older than 24 hours may be gone, so then search the PSP for the saga id before you send anything. Marking the saga `FAILED` on a timeout is how you refund a charge that was never made, or fail to refund one that was.
+- **A 409 must back off, not spin.** The PSP does not start a second charge for a concurrent duplicate, but a tight loop wastes the rate limit.
 
 The corresponding fix on our side of the wire is that the ledger's `UNIQUE (transfer_type, external_ref)` makes even a successful double-adopt harmless: two `CAPTURE` transfers for the same `charge_id` cannot both exist.
 
@@ -684,12 +681,14 @@ public class OutboxRelay {
                FOR UPDATE SKIP LOCKED
             """, OUTBOX_MAPPER, BATCH);
 
+        List<CompletableFuture<?>> sends = new ArrayList<>();
         for (OutboxRow row : batch) {
             // Kafka key = sagaId keeps the commands of one saga on one partition. A forward step waits
             // for the reply to the step before it (4.5), so two workers cannot swap the forward steps.
-            kafka.send(topicFor(row.eventType()), row.aggregateId(), row.payload())
-                 .join();   // synchronous: the UPDATE below must not outrun the broker
+            sends.add(kafka.send(topicFor(row.eventType()), row.aggregateId(), row.payload()));
         }
+        // Wait for every ack before the UPDATE below. One wait per batch, not per row.
+        CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new)).join();
 
         if (!batch.isEmpty()) {
             jdbc.update("UPDATE outbox_events SET published_at = NOW() WHERE id = ANY(?)",
@@ -743,6 +742,8 @@ public class PaymentSagaOrchestrator {
     public void onInventoryReply(InventoryReplyEvent event) {
         PaymentSaga saga = sagaRepository.findById(event.getSagaId())
             .orElseThrow(() -> new SagaNotFoundException(event.getSagaId()));
+        // A repeated or late reply must not move the saga again.
+        if (saga.getStatus() != SagaStatus.INVENTORY_RESERVING) return;
         if (!event.isSuccess()) {
             startCompensation(saga, "Inventory reservation failed: " + event.getFailureReason());
             return;
@@ -761,6 +762,7 @@ public class PaymentSagaOrchestrator {
     @Transactional
     public void onPaymentGatewayReply(PaymentGatewayReplyEvent event) {
         PaymentSaga saga = sagaRepository.findById(event.getSagaId()).orElseThrow();
+        if (saga.getStatus() != SagaStatus.PAYMENT_CHARGING) return;
         if (!event.isSuccess()) {
             startCompensation(saga, "Payment charge failed: " + event.getFailureReason());
             return;
@@ -781,6 +783,7 @@ public class PaymentSagaOrchestrator {
     @Transactional
     public void onOrderReply(OrderReplyEvent event) {
         PaymentSaga saga = sagaRepository.findById(event.getSagaId()).orElseThrow();
+        if (saga.getStatus() != SagaStatus.ORDER_CONFIRMING) return;
         if (!event.isSuccess()) {
             startCompensation(saga, "Order confirmation failed: " + event.getFailureReason());
             return;
@@ -879,7 +882,7 @@ CREATE TABLE payment_audit_log (
 
 ### 4.6 The Reconciliation Engine
 
-Reconciliation is the only component that can tell you the rest of the system is wrong. It performs a **three-way match** each day: our ledger, the PSP's settlement file, and our bank statement.
+Reconciliation is the only component that can tell you the rest of the system is wrong. It performs a **three-way match** each day: our ledger, the PSP's settlement file, and our bank statement. The code below shows the first two.
 
 ```java
 public record ReconciliationBreak(
@@ -893,7 +896,8 @@ public record ReconciliationBreak(
         MISSING_IN_LEDGER,   // PSP charged; we have no transfer  <- the dangerous one
         MISSING_IN_PSP,      // we booked a capture the PSP never made
         AMOUNT_MISMATCH,     // both exist, amounts differ (usually FX or fee rounding)
-        DUPLICATE_IN_PSP     // two PSP charges map to one saga  <- the §4.3 bug, escaped
+        DUPLICATE_IN_PSP     // two PSP charges for one saga. Needs the saga id on each line;
+                             // the code below reports the second one as MISSING_IN_LEDGER
     }
 }
 
@@ -977,7 +981,7 @@ Record each break in `reconciliation_breaks` before resolving it. Record the rea
 | Publish latency added | About 25 ms mean idle poll wait, plus publish and backlog time | ~5 ms | 0 |
 | Operational surface | A `@Scheduled` method | A Kafka Connect cluster | None |
 | Table churn | 64.8M rows/day inserted + deleted | Same | None |
-| Ordering guarantee | `ORDER BY seq` | WAL order | Whatever the broker saw |
+| Ordering guarantee | Forward steps wait for each reply; `ORDER BY seq` covers one worker | WAL order | Whatever the broker saw |
 
 ---
 
@@ -1071,7 +1075,7 @@ Triage by state, because the states are not equally dangerous:
 | Stuck state | What it means | Action |
 |---|---|---|
 | `PENDING`, `INVENTORY_RESERVING` | No money has moved | Resubmit freely; after 3 attempts, compensate |
-| `PAYMENT_CHARGING` | **Unknown**: the card may or may not be charged | Never auto-fail. Query the PSP by idempotency key first, adopt the result, then advance |
+| `PAYMENT_CHARGING` | **Unknown**: the card may or may not be charged | Never auto-fail. Repeat the charge with the same key, or after 24 hours search the PSP for the saga id first, then advance |
 | `ORDER_CONFIRMING` | Money moved, order not confirmed | Resubmit; after 3 attempts compensate, which issues a refund |
 | `COMPENSATING` | A refund/release is outstanding | Resubmit indefinitely with backoff; escalate at 1 hour. Never abandon |
 
@@ -1102,8 +1106,8 @@ This is the runbook that separates a payments engineer from a distributed-system
 
 | Break | Likely cause | Procedure |
 |---|---|---|
-| `MISSING_IN_LEDGER` | The §4.3 retry bug, or a consumer that acked before committing | Do **not** refund reflexively. Look up the PSP charge's idempotency key: if it matches an existing `chg_<sagaId>` this is a duplicate authorization — refund the extra and file against §4.3. If it matches no saga, book a correcting transfer into `suspense:unidentified_receipts` so the ledger balances and the amount is *visible*, then investigate whether goods shipped |
-| `MISSING_IN_PSP` | A `PAYMENT_CHARGED` transition written from a timeout treated as success | Query the PSP by key to confirm the charge truly does not exist, then post a **reversing** transfer (never a delete). The order has almost certainly shipped; chasing or absorbing it is a business call, and the ledger's only job is to state the number correctly |
+| `MISSING_IN_LEDGER` | The §4.3 retry bug, or a consumer that acked before committing | Do **not** refund reflexively. Read the saga id in the PSP charge's metadata: if it matches an existing saga, this is a duplicate authorization — refund the extra and file against §4.3. If it matches no saga, book a correcting transfer into `suspense:unidentified_receipts` so the ledger balances and the amount is *visible*, then investigate whether goods shipped |
+| `MISSING_IN_PSP` | A `PAYMENT_CHARGED` transition written from a timeout treated as success | Search the PSP for the saga id to confirm the charge truly does not exist, then post a **reversing** transfer (never a delete). The order has almost certainly shipped; chasing or absorbing it is a business call, and the ledger's only job is to state the number correctly |
 | `DUPLICATE_IN_PSP` | The §4.3 bug, escaped to production | Refund the later charge, keep the earlier, treat the count as a P1 metric. One is an incident |
 | `AMOUNT_MISMATCH` beyond rounding | Currency-exponent bug before anything else | A JPY amount off by exactly 100x or a KWD amount off by 10x is §4.1's ISO 4217 trap, and it affects every transaction in that currency, not one |
 
@@ -1140,13 +1144,13 @@ The applicable rule for a payment processor is that the ledger cannot be migrate
 
 Three humans approving the same misleading screen is one review, not three. The design implication for any payout or refund path here is that the approval must display the *effect* — "debit merchant_payable:m_42 by 89,400,000,000 minor units (USD 894,000,000.00)" — not the input fields, and any payout above a threshold should require a second approver on a *differently rendered* confirmation. It is also the argument for the ledger's derived-balance model: a preview that recomputes the resulting balance from postings will show the operator an $894M hole before it exists.
 
-**5. Reconciliation drift — composite scenario, not a real company incident.** *The following is an illustrative composite built from the failure modes above, not a report of any specific organization's outage.* A processor adds a new PSP for a single European corridor. The new PSP reports settlement amounts **net of fees**; the existing one reports **gross**, with fees on separate lines. The reconciliation job, written against the gross format, classifies every new-corridor line as `AMOUNT_MISMATCH` — and because the deltas are small and fee-shaped, the auto-resolve rule from Runbook 1 quietly absorbs them. Three weeks later, at 4,000 transactions/day through the corridor with an average $1.40 fee, the merchant-payable balance is overstated by `21 x 4,000 x $1.40 = $117,600`, and the first anyone hears of it is a merchant disputing a payout. The specific defect is that an auto-resolve rule was allowed to apply to a *population* rather than to individually explainable cases. The fix is a guard: if auto-resolve fires on more than 0.1% of a day's lines, it stops auto-resolving and pages instead.
+**5. Reconciliation drift — composite scenario, not a real company incident.** *The following is an illustrative composite built from the failure modes above, not a report of any specific organization's outage.* A processor adds a new PSP for a single European corridor. The new PSP reports settlement amounts **net of fees**; the existing one reports **gross**, with fees on separate lines. The reconciliation job, written against the gross format, classifies every new-corridor line as `AMOUNT_MISMATCH` — and because the deltas are small and fee-shaped, the team's auto-resolve rule, looser than the one in Runbook 1, quietly absorbs them. Three weeks later, at 4,000 transactions/day through the corridor with an average $1.40 fee, the merchant-payable balance is overstated by `21 x 4,000 x $1.40 = $117,600`, and the first anyone hears of it is a merchant disputing a payout. The specific defect is that an auto-resolve rule was allowed to apply to a *population* rather than to individually explainable cases. The fix is a guard: if auto-resolve fires on more than 0.1% of a day's lines, it stops auto-resolving and pages instead.
 
 ### Pitfalls Without a War Story
 
 - **Marking a saga `FAILED` on a PSP timeout.** A timeout is "unknown". Recording it as failure is how you tell a customer their payment did not go through while their bank tells them it did.
 - **Storing money in a floating-point type.** `double` cannot represent `0.10`; sum a million of them and the ledger will not balance. `BIGINT` minor units or `NUMERIC` — never `float`/`double`/`REAL`.
-- **Retrying a `409` in a tight loop.** The PSP returns it precisely because the original is still executing; hammering it makes the window longer, not shorter.
+- **Retrying a `409` in a tight loop.** The PSP returns it because the original is still executing. A tight loop only burns the rate limit.
 - **Letting the idempotency key encode a timestamp or attempt number.** Then it is not the same key on retry and it deduplicates nothing.
 - **Storing the CVV "just for retries".** PCI DSS Requirement 3.3.1 prohibits storing sensitive authentication data after authorization — card verification code, PIN blocks, full magnetic-stripe data — with a narrow exception for issuers. There is no retry justification that survives an assessment.
 - **A `SELECT SUM(amount_minor)` balance query with no rollup.** Correct on day one, a 2.7 TB scan by month twelve. Materialize daily account snapshots and sum only the postings since the last snapshot.
@@ -1264,12 +1268,12 @@ That last line is the one to say out loud in an interview. In payments, correctn
 **Q: How do you prevent double-charging if the client retries?**
 **Short:** Use three layers: an API idempotency key with a primary key, a deterministic saga-derived PSP key, and a unique ledger constraint on the transfer.
 
-Three independent layers, because any one of them can be defeated. (1) At the API edge, a client-supplied `Idempotency-Key` with a `PRIMARY KEY` on it: the lookup handles a retry that arrives after the first request committed, and the unique constraint handles the harder case where two duplicates are in flight at once and both miss the lookup — the loser's insert is rejected and the whole request, saga row included, rolls back rather than starting a second saga. (2) At the PSP boundary, a deterministic key derived from the saga id, so a retry after a timeout replays the original response instead of authorizing again. (3) In the ledger, `UNIQUE (transfer_type, external_ref)`, so even if a duplicate charge somehow occurs, it cannot be booked twice. Then measure it: a `duplicate_charge_total` counter that pages at one. The layers are defence in depth precisely because each has a documented hole — the API key expires at 24 hours, the PSP explicitly does not dedupe a concurrent duplicate, and the ledger constraint only fires if the duplicate reaches it with the same external ref.
+Three independent layers, because any one of them can be defeated. (1) At the API edge, a client-supplied `Idempotency-Key` with a `PRIMARY KEY` on it: the lookup handles a retry that arrives after the first request committed, and the unique constraint handles the harder case where two duplicates are in flight at once and both miss the lookup — the loser's insert is rejected and the whole request, saga row included, rolls back rather than starting a second saga. (2) At the PSP boundary, a deterministic key derived from the saga id, so a retry after a timeout replays the original response instead of authorizing again. (3) In the ledger, `UNIQUE (transfer_type, external_ref)`, so even if a duplicate charge somehow occurs, it cannot be booked twice. Then measure it: a `duplicate_charge_total` counter that pages at one. The layers are defence in depth precisely because each has a documented hole — the API key expires at 24 hours, the PSP answers a concurrent duplicate with a 409 instead of a result, and the ledger constraint only fires if the duplicate reaches it with the same external ref.
 
 **Q: A charge request to the PSP times out. What is the correct next action, and what is the tempting wrong one?**
-**Short:** Query the PSP by the idempotency key you sent, adopt any result, retry with the same key, and never mark the saga failed on a timeout.
+**Short:** Repeat the request with the same idempotency key, check the PSP first if the key may have expired, and never mark the saga failed.
 
-The tempting wrong action is to retry the `POST`, and the second-most tempting is to mark the saga failed. Both are wrong for the same reason: a timeout tells you nothing about whether the card was charged. The correct sequence is (a) query the PSP for the charge by the idempotency key you sent, (b) if it exists, adopt that result and advance the saga, (c) if it does not, retry the same request with the same key and a jittered backoff, and (d) if attempts are exhausted, leave the saga in `PAYMENT_CHARGING` so the stuck-payment sweeper owns it — never transition it to a terminal state. The general principle is that "unknown" is a first-class outcome in payments and needs its own code path; systems that collapse it into either success or failure are the systems that double-charge or that silently ship goods for free.
+The tempting wrong action is to retry the `POST` with a new key, and the second-most tempting is to mark the saga failed. Both are wrong for the same reason: a timeout tells you nothing about whether the card was charged. The correct sequence is (a) repeat the same request with the same key and a jittered backoff, (b) adopt the result it returns and advance the saga, (c) if the key may be older than 24 hours, search the PSP for a charge with this saga id before you send anything, and (d) if attempts are exhausted, leave the saga in `PAYMENT_CHARGING` so the stuck-payment sweeper owns it — never transition it to a terminal state. The general principle is that "unknown" is a first-class outcome in payments and needs its own code path; systems that collapse it into either success or failure are the systems that double-charge or that silently ship goods for free.
 
 **Q: Why a double-entry ledger instead of a `balance` column you increment?**
 **Short:** Derived balances cannot drift from their history, and the per-transfer sum-to-zero check catches a money-creating bug at commit time.
@@ -1294,7 +1298,7 @@ Because the original transaction already committed at a party you do not control
 **Q: Your PSP has a documented 100 requests/second rate limit and you need 1,000 authorizations/second at peak. What do you do?**
 **Short:** Shard across PSP accounts, negotiate a higher limit, or route across PSPs, because draining a peak through the outbox lets authorizations expire.
 
-Acknowledge first that this invalidates the naive design — an interviewer asking this wants to see whether you noticed. Four options, in order of preference. (1) Shard across multiple PSP accounts or connected accounts and hash the merchant id to one, which multiplies the ceiling linearly; the constraint is that the idempotency key must then be namespaced per account. (2) Negotiate a raised limit, which is a real commercial lever at this volume. (3) Route across multiple PSPs, which additionally buys outage failover, at the cost of per-PSP reconciliation and per-PSP key namespaces. (4) Absorb the overflow in the outbox and drain at 100/sec — but do the arithmetic before offering it: a one-hour peak at 1,000/sec against a 100/sec drain leaves 3.24M queued authorizations and a nine-hour drain, and authorizations expire, so this is a safety valve, not a capacity plan. The general lesson is that a third party's rate limit is a hard architectural constraint, not an operational detail to discover in production.
+Acknowledge first that this invalidates the naive design — an interviewer asking this wants to see whether you noticed. Four options, in order of preference. (1) Shard across multiple PSP accounts or connected accounts and hash the merchant id to one, which multiplies the ceiling linearly; the constraint is that the idempotency key must then be namespaced per account. (2) Negotiate a raised limit, which is a real commercial lever at this volume. (3) Route across multiple PSPs, which additionally buys outage failover, at the cost of per-PSP reconciliation and per-PSP key namespaces. (4) Absorb the overflow in the outbox and drain at 100/sec — but do the arithmetic before offering it: a one-hour peak at 1,000/sec against a 100/sec drain leaves 3.24M queued authorizations, and the queue never empties afterwards because the 125/sec daily average alone is above 100/sec. Authorizations also expire, so this is a safety valve, not a capacity plan. The general lesson is that a third party's rate limit is a hard architectural constraint, not an operational detail to discover in production.
 
 **Q: How do you scale the orchestrator, and what limits it?**
 **Short:** The orchestrator is stateless and scales out, but the Kafka partition count caps parallelism and database connections set the second limit.
@@ -1307,9 +1311,9 @@ The orchestrator is stateless — all state is in the database — so instances 
 Three purposes: compliance evidence, dispute investigation, and latency analysis per saga step. The named obligation to cite is **PCI DSS Requirement 10**, which covers logging and monitoring all access to system components and cardholder data, and whose **10.5.1** requires at least 12 months of audit log history with the most recent 3 months immediately available for analysis. Be precise about scope, though: that is a logging-and-access obligation, not a "reconstruct every payment" one. An append-only transition log satisfies it and gives you the reconstruction for free. The 7-year figure people reach for is a *financial-record* retention driven by tax, accounting and acquirer contract — a different clock on different data. Beyond Requirement 10, what applies depends on the card schemes, the acquirer agreement and the jurisdiction, so set your period from your own obligations rather than copying one from a design document.
 
 **Q: Reconciliation says the PSP charged a customer $38 and your ledger has no record of it. Walk me through what you do.**
-**Short:** Read the PSP charge's idempotency key, refund only a confirmed duplicate, and book a correcting transfer to suspense instead of a backdated posting.
+**Short:** Read the saga id on the PSP charge, refund only a confirmed duplicate, and book a correcting transfer to suspense instead of a backdated posting.
 
-First, do not refund and do not insert a backdated posting; both destroy information. Establish the facts in order: pull the PSP charge and read its idempotency key. If the key matches an existing saga's `chg_<sagaId>`, this is a duplicate authorization from a retry — refund the extra, and file the incident against the retry path, because it will recur. If the key matches nothing, the request never reached durable orchestrator state, which usually means a consumer acknowledged before committing. Either way, immediately book a correcting transfer into a `suspense:unidentified_receipts` account, dated today with `effective_at` set to the original settlement date, so the ledger balances and the amount is visible rather than missing. Then determine whether the customer received goods, which is a business decision, not an engineering one. The invariant to state clearly: **the PSP is authoritative for what happened to the card, the ledger is authoritative for what we owe, and you never edit one to match the other** — you post a new transfer that explains the difference.
+First, do not refund and do not insert a backdated posting; both destroy information. Establish the facts in order: pull the PSP charge and read the saga id in its metadata. If it matches an existing saga, this is a duplicate authorization from a retry — refund the extra, and file the incident against the retry path, because it will recur. If it matches nothing, the request never reached durable orchestrator state, which usually means a consumer acknowledged before committing. Either way, immediately book a correcting transfer into a `suspense:unidentified_receipts` account, dated today with `effective_at` set to the original settlement date, so the ledger balances and the amount is visible rather than missing. Then determine whether the customer received goods, which is a business decision, not an engineering one. The invariant to state clearly: **the PSP is authoritative for what happened to the card, the ledger is authoritative for what we owe, and you never edit one to match the other** — you post a new transfer that explains the difference.
 
 **Q: Why store amounts as integer minor units rather than `DECIMAL(12,2)`?**
 **Short:** Integer minor units preserve each currency’s precision, including amounts such as 10.501 KWD.

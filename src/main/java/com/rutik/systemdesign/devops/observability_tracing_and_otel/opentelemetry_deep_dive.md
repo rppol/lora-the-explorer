@@ -330,7 +330,7 @@ stateDiagram-v2
     InFlight --> Done: 200 OK, or 200 with no partial_success
     InFlight --> PartialReject: 200 OK with partial_success populated
     PartialReject --> Done: log and count — MUST NOT retry
-    InFlight --> Retrying: retryable code — 429 502 503 504,<br/>or UNAVAILABLE ABORTED DEADLINE_EXCEEDED
+    InFlight --> Retrying: retryable code — 429 502 503 504,<br/>or UNAVAILABLE ABORTED<br/>DEADLINE_EXCEEDED CANCELLED<br/>OUT_OF_RANGE DATA_LOSS
     Retrying --> InFlight: backoff 5s then 10s then 20s, capped at 30s
     Retrying --> Dropped: max_elapsed_time 300s exhausted
     InFlight --> Dropped: permanent error — 400 401 403 404 413 422
@@ -1846,7 +1846,7 @@ Prometheus's default translation strategy is `UnderscoreEscapingWithSuffixes`. S
 An exemplar is a sample measurement stored alongside an aggregated point, carrying the `trace_id` and `span_id` that were current when it was recorded — the thing that turns "p99 is 1.4s" into a clickable 1.4s trace. Condition one is context: a synchronous instrument called inside a recording span can attach one, while an asynchronous instrument runs its callback on the reader's thread with no request context and therefore never can. That is a strong reason to prefer a `Histogram` over an `ObservableGauge` of "last latency". Condition two is transport: OTLP carries exemplars natively, Prometheus needs exemplar storage enabled and OpenMetrics exposition, and `prometheusremotewrite` forwards them only if the receiving store accepts them. The third, less obvious cause is sampling: the default exemplar filter is `trace_based`, so at 1% head sampling a bucket with few observations may have nothing to point at. `OTEL_METRICS_EXEMPLAR_FILTER=always_on` restores them, but only helps if something downstream keeps those traces.
 
 **Q: Which OTLP responses are retryable, and what message-size limits will you hit?**
-**Short:** Retry on 429, 502, 503 and 504 over HTTP or UNAVAILABLE, ABORTED and DEADLINE_EXCEEDED over gRPC; the trap is gRPC's 4 MiB default receive limit.
+**Short:** Retry HTTP 429, 502, 503, 504 and gRPC CANCELLED, DEADLINE_EXCEEDED, ABORTED, OUT_OF_RANGE, UNAVAILABLE, DATA_LOSS; the trap is gRPC's 4 MiB default receive limit.
 
 Over gRPC the retryable codes are `CANCELLED`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE`, `UNAVAILABLE`, `DATA_LOSS`, and `RESOURCE_EXHAUSTED` only when the server attaches `RetryInfo`. Over HTTP they are `429`, `502`, `503` and `504`. Everything else is permanent — drop it and count it. Throttling is explicit: a server returns `RetryInfo` with `retry_delay` over gRPC, or `Retry-After` with a 429 or 503 over HTTP, and a client that ignores it is how an observability pipeline amplifies an outage. On sizes, the gRPC server default is **4 MiB** per request while the spec recommends 64 MiB, and exceeding it yields `RESOURCE_EXHAUSTED` (HTTP `413`), which is permanent — the batch is dropped, not retried, and the only symptom is a counter. Raise `max_recv_msg_size_mib` on the receiver and cap the sender with `sending_queue.sizer: bytes` so the two agree. On the Collector, bound `retry_on_failure.max_elapsed_time`: setting it to 0 means retry forever, so a long outage fills the queue and new data is refused.
 

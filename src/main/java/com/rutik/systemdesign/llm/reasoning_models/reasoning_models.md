@@ -647,7 +647,7 @@ Both jumps buy the same 8.4 points. The second one costs twenty times more. Ever
 
 ```
     N     (1-p)^N with p=0.50     pass@N (perfect verifier)     with a 0.85-accurate verifier
-    1        0.500000                     50.0%                            42.5%
+    1        0.500000                     50.0%                            50.0%
     5        0.031250                     96.9%                            82.3%
    20        0.00000095                   99.999%                          85.0%
   100        ~0                          100.000%                          85.0%
@@ -990,7 +990,7 @@ A: Because a Monte-Carlo label is a value estimate, not a correctness judgement 
 
 ## 14. Case Study
 
-**Scenario:** A DevOps platform company serves 5,000 engineering teams. Their SRE assistant must automatically diagnose production incidents: given a stack trace, logs, and recent git diff, it must identify root cause, generate a fix, and write a regression test. Their current non-reasoning chat model solves 38% of incidents correctly on first attempt. SLA: correct root cause within 90 seconds for p90 of incidents, cost under $0.50/incident. Every number in this case study is an illustrative figure for this fictional deployment, not a published vendor or company benchmark.
+**Scenario:** A DevOps platform company serves 5,000 engineering teams. Their SRE assistant must automatically diagnose production incidents: given a stack trace, logs, and recent git diff, it must identify root cause, generate a fix, and write a regression test. Their current non-reasoning chat model solves 38% of incidents correctly on first attempt. SLA: correct root cause within 90 seconds for p90 of incidents, cost under $0.50/incident on average across severities. Every number in this case study is an illustrative figure for this fictional deployment, not a published vendor or company benchmark.
 
 **Architecture:**
 

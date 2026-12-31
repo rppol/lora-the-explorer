@@ -445,6 +445,11 @@ public class CacheManager {
         }
 
         void put(K key, V value, Duration ttl) {
+            put(key, value, ttl, null);
+        }
+
+        /** A non-null load stores only if no remove() dropped it from inFlight. */
+        private void put(K key, V value, Duration ttl, CompletableFuture<V> load) {
             if (key == null || value == null) {
                 throw new NullPointerException("null keys and values are not cached");
             }
@@ -452,6 +457,9 @@ public class CacheManager {
             List<Removal<K, V>> removed = new ArrayList<>(2);
             s.lock.lock();
             try {
+                if (load != null && inFlight.get(key) != load) {
+                    return;
+                }
                 long now = config.ticker.nanos();
                 long expiresAt = ttl == null ? Long.MAX_VALUE : now + ttl.toNanos();
                 long version = versions.incrementAndGet();
@@ -499,6 +507,7 @@ public class CacheManager {
             Removal<K, V> r;
             s.lock.lock();
             try {
+                inFlight.remove(key);   // a running load must not store the old value
                 r = s.unlink(key, RemovalCause.EXPLICIT);
             } finally {
                 s.lock.unlock();
@@ -550,7 +559,7 @@ public class CacheManager {
             }
             try {
                 V again = get(key);                  // another thread may have finished first
-                V value = again != null ? again : loadAndStore(key, loader);
+                V value = again != null ? again : loadAndStore(key, loader, mine);
                 mine.complete(value);
                 return value;
             } catch (RuntimeException e) {
@@ -561,10 +570,10 @@ public class CacheManager {
             }
         }
 
-        private V loadAndStore(K key, Function<K, V> loader) {
+        private V loadAndStore(K key, Function<K, V> loader, CompletableFuture<V> load) {
             loads.increment();
             V value = loader.apply(key);
-            put(key, value);
+            put(key, value, config.defaultTtl, load);
             return value;
         }
 

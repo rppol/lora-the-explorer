@@ -269,7 +269,7 @@ TOOL_RISK_MAP: dict[str, ToolRiskLevel] = {
     "check_refund_eligibility": ToolRiskLevel.READ,
     "update_preferences":     ToolRiskLevel.WRITE_REVERSIBLE,
     "schedule_callback":      ToolRiskLevel.WRITE_REVERSIBLE,
-    "initiate_refund":        ToolRiskLevel.WRITE_IRREVERSIBLE,
+    "process_refund":         ToolRiskLevel.WRITE_IRREVERSIBLE,
     "cancel_order":           ToolRiskLevel.WRITE_IRREVERSIBLE,
     "close_account":          ToolRiskLevel.WRITE_IRREVERSIBLE,
 }
@@ -281,7 +281,7 @@ class ToolResult:
     tool_name: str; success: bool; data: Any
     requires_undo_token: bool = False; undo_token: str | None = None
 
-# BROKEN: execute_broken() calls initiate_refund immediately when LLM decides to
+# BROKEN: execute_broken() calls process_refund immediately when LLM decides to
 # refund. Customer typed "can I get money back?" — $89.99 processed without confirmation.
 # FIX: confirmation gate below.
 class ToolExecutor:
@@ -291,11 +291,12 @@ class ToolExecutor:
         self.undo_store = undo_store
 
     def requires_confirmation(self, tool_name: str) -> bool:
-        return TOOL_RISK_MAP.get(tool_name) == ToolRiskLevel.WRITE_IRREVERSIBLE
+        risk = TOOL_RISK_MAP.get(tool_name, ToolRiskLevel.WRITE_IRREVERSIBLE)
+        return risk == ToolRiskLevel.WRITE_IRREVERSIBLE
 
     def execute(self, tool_name: str, params: dict, session: ConversationSession,
                 confirmed: bool = False) -> ToolResult:
-        risk = TOOL_RISK_MAP.get(tool_name, ToolRiskLevel.READ)
+        risk = TOOL_RISK_MAP.get(tool_name, ToolRiskLevel.WRITE_IRREVERSIBLE)  # fail closed
 
         if risk == ToolRiskLevel.WRITE_IRREVERSIBLE and not confirmed:
             # Return sentinel; response layer injects: "Please confirm you want
@@ -334,7 +335,7 @@ Types of escalation:
    - Confidence score < 0.6 (bot not sure it's right)
    - Issue unresolved after 3 turns on same topic
    - Customer explicitly asks for human
-   - Anger detected (sentiment score < -0.8)
+   - Anger detected (sentiment score < -0.4)
    - Issue type outside bot's scope (fraud, legal)
    - VIP customer dissatisfied
 
@@ -370,6 +371,7 @@ Benefit: human agent reads summary, not 20 turns of conversation.
 A stateless bot that processes each turn independently loses track of where the session is in its lifecycle. A customer escalated three turns ago should not receive a fresh RAG-generated answer — they should get a handoff message.
 
 ```python
+import re
 from enum import Enum, auto
 from dataclasses import dataclass, field
 from typing import Optional
@@ -397,6 +399,8 @@ class BotResponse:
     text: str; state_transition: ConversationState
     tool_calls_made: list[str] = field(default_factory=list); escalation_reason: Optional[str] = None
 
+INTENT_TOOLS = {"order_status": "get_order", "refund_request": "check_refund_eligibility"}
+
 # BROKEN: escalation check placed at the END of handle_turn — bot generates
 # a fresh LLM response for a customer already mid-handoff, confusing them.
 # FIX: check session.state at the very TOP (see below).
@@ -420,7 +424,7 @@ class SupportBot:
         # Escalation trigger evaluation (cheapest checks first)
         escalation_reason: Optional[str] = None
         lower = user_message.lower()
-        if any(kw in lower for kw in self.ESCALATION_KEYWORDS):
+        if self.ESCALATION_KEYWORDS & set(re.findall(r"[a-z]+", lower)):  # "issue" is not "sue"
             escalation_reason = "explicit_keyword"
         elif session.sentiment_score < self.ESCALATION_SENTIMENT_THRESHOLD:
             escalation_reason = f"sentiment={session.sentiment_score:.2f}"
@@ -444,10 +448,12 @@ class SupportBot:
 
         docs = retrieve_kb(user_message, intent=intent, language=session.language)
         tool_results, tool_names = [], []
-        if intent in TOOL_REQUIRED_INTENTS:
+        if intent in INTENT_TOOLS:
             session.state = ConversationState.AWAITING_TOOL_RESULT
-            tool_results.append(self.tool_executor.execute(intent, {}, session))
-            tool_names.append(intent)
+            tool_name = INTENT_TOOLS[intent]
+            params = extract_tool_params(tool_name, user_message, session)
+            tool_results.append(self.tool_executor.execute(tool_name, params, session))
+            tool_names.append(tool_name)
         session.state = ConversationState.ACTIVE
         return BotResponse(text=llm_generate(intent, docs, tool_results, session),
                            state_transition=ConversationState.ACTIVE,
@@ -524,7 +530,7 @@ flowchart TD
     IC -->|"high confidence intent"| PC
     PC -->|"intent in escalation_list: 'cancel account', 'I'm a lawyer', 'I'll sue'"| E2
     PC -->|"bot can handle"| SD
-    SD -->|"sentiment score < -0.7"| E3
+    SD -->|"sentiment score < -0.4"| E3
     SD -->|"neutral/positive"| AC
     AC -->|"resolution_attempts >= 3"| E4
     AC --> CONT
@@ -621,7 +627,7 @@ def compute_conversation_sentiment(
     return weighted_sum / sum(weights)
 
 # Example: first message neutral (0.1), second frustrated (-0.4), third very angry (-0.9)
-# Weighted sentiment: dominant by last message → escalation threshold -0.7 triggered
+# Weighted sentiment: -0.47, below the -0.4 threshold of 4.6, so the session escalates
 ```
 
 ### 4.10 Knowledge Base Freshness Pipeline
@@ -682,15 +688,15 @@ anonymizer = AnonymizerEngine()
 class PIIRedactor:
     def redact_before_logging(self, transcript: str) -> str:
         """
-        Input : "My name is John Smith and my card ending in 4242 was charged."
-        Output: "My name is [PERSON] and my card ending in [CREDIT_CARD] was charged."
+        Input : "My name is John Smith and my card 4242 4242 4242 4242 was charged."
+        Output: "My name is [PERSON] and my card [CREDIT_CARD] was charged."
         """
         results = analyzer.analyze(text=transcript, entities=ENTITIES_TO_REDACT, language="en")
         ops     = {e: OperatorConfig("replace", {"new_value": f"[{e}]"}) for e in ENTITIES_TO_REDACT}
         return anonymizer.anonymize(text=transcript, analyzer_results=results, operators=ops).text
 ```
 
-**Concrete numbers:** Presidio processes a 500-character transcript in 12ms on a 2-vCPU pod. This adds 12ms per turn to the logging path (async, not in the critical response path). At 50K concurrent sessions the logging workers run at ~6K events/second; a pool of 4 workers handles this comfortably with p99 logging latency under 80ms. A GDPR erasure request nulls transcript content per session (billing metadata stays), deletes the object-store copy, schedules a hard delete after 30 days, and writes an audit record of what was erased.
+**Concrete numbers:** Presidio processes a 500-character transcript in 12ms on a 2-vCPU pod. This adds 12ms per turn to the logging path (async, not in the critical response path). At the ~140 turns/second peak of Section 10, user and bot messages make ~280 events/second; a pool of 8 workers (~670 events/second) handles this with p99 logging latency under 80ms. A GDPR erasure request nulls transcript content per session (billing metadata stays), deletes the object-store copy, schedules a hard delete after 30 days, and writes an audit record of what was erased.
 
 ### 4.12 Multi-Language Support
 
@@ -704,7 +710,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    MSG(["User message<br/>40+ supported languages"])
+    MSG(["User message<br/>15 supported languages"])
     LD["Language Detection<br/>fastText langdetect, 3ms<br/>176 languages"]
     CLARIFY["Ask user to clarify<br/>language preference"]
     ROUTE["Route to language-specific<br/>KB index<br/>(EN, ES, FR, DE, JA, ZH, etc.)"]
@@ -866,7 +872,7 @@ See [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_for_llm_apps.md) 
 
 Symptom: Customer reports they did not request a refund; or payment team alerts on unexpected refund volume.
 
-1. Audit query: `SELECT * FROM tool_audit WHERE tool = 'initiate_refund' AND confirmed_by_user = false ORDER BY timestamp DESC LIMIT 50`.
+1. Audit query: `SELECT * FROM tool_audit WHERE tool = 'process_refund' AND confirmed_by_user = false ORDER BY timestamp DESC LIMIT 50`.
 2. For each unconfirmed row, pull the session transcript to determine whether the confirmation gate was bypassed or `confirmed=True` was passed without a valid confirmation token.
 3. Immediate reversal: call payment provider reversal API within 60 minutes (most providers allow same-day reversal at no fee).
 4. Root cause: check if a recent prompt change caused the LLM to emit `confirmed=True` without the customer's explicit confirmation. Roll back the prompt if confirmed.
@@ -879,7 +885,7 @@ Symptom: Escalation rate dashboard crosses 30% (normal baseline: 12-15%).
 
 1. KB freshness check: if `stale_count` or `changed_count` is elevated, a stale KB is causing no-match retrievals, pushing intent confidence below 0.60 and triggering escalation. Emergency re-index takes priority.
 2. Sentiment model drift: sample 500 recent messages; compare score distribution to 7-day baseline. If the distribution has shifted (external event), the -0.4 threshold fires too aggressively.
-3. Short-term relief: temporarily raise sentiment threshold to -0.3 and turn threshold to 10 while investigating.
+3. Short-term relief: temporarily lower the sentiment threshold to -0.5 and raise the turn threshold to 10 while investigating.
 4. Scale capacity: trigger on-call agent pool expansion (pre-negotiated: +50 agents within 2 hours).
 
 **Runbook 3 — PII leak to log store (Presidio miss)**
@@ -1018,7 +1024,8 @@ Total: ~$13,600/day = ~$408K/month
 
 Capacity:
   Peak 3x average = ~140 turns/s; at ~4 s per bot turn that is ~560 turns in flight
-  Human queue: 40% escalated = 400K conversations x 8 min = 53,000 agent-hours/day,
+  Human queue, worst case at the 60% resolution floor (4.6 measures 13% escalated):
+  40% = 400K conversations x 8 min = 53,000 agent-hours/day,
   ~6,700 agents on 8-hour shifts; a product-launch surge (Section 9) doubles it
 
 ROI:

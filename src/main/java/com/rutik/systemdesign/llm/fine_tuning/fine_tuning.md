@@ -119,7 +119,7 @@ The whole saving comes from the squeeze. A `d × k` matrix has `d × k` knobs; a
     r = 64, alpha = 128  ->  2.0
 ```
 
-Remove the `1/r` and raising the rank would silently raise the effective step size too — every rank change would demand a fresh learning-rate sweep. Dividing by `r` decouples the two knobs: `r` sets *capacity*, `α/r` sets *loudness*, and the `α = 2r` default is just "hold loudness fixed while I tune capacity."
+Remove the `1/r` and raising the rank would silently raise the effective step size too — every rank change would demand a fresh learning-rate sweep. Dividing by `r` decouples the two knobs: `r` sets *capacity*, `α/r` sets *loudness*, and the `α = 2r` default holds the multiplier at 2.0, so the raw sum can still grow with `r`.
 
 **Memory savings**: For a 7B model, LoRA with r=16 adds ~8M trainable parameters vs. 7B total — 0.1% of parameters trained.
 
@@ -137,7 +137,7 @@ Memory saving: 4x for base model weights
 LoRA adapters: still trained in BF16
 
 7B model memory:
-  Full fine-tune:  ~56GB (weights 14GB + grads 14GB + Adam states 28GB)
+  Full fine-tune:  ~56GB (weights 14GB + grads 14GB + bf16 Adam states 28GB; fp32 states double that)
   LoRA:            ~16GB (frozen 14GB + adapters ~0.03GB + adapter grads/optimizer
                           ~0.2GB + activations with gradient checkpointing)
   QLoRA:           ~6GB  (frozen 3.5GB in 4-bit + LoRA adapters ~0.1GB)
@@ -443,8 +443,11 @@ The training data format must match inference exactly:
 # LLaMA 3 chat format (must match exactly)
 def format_example(instruction, response):
     return f"""<|begin_of_text|><|start_header_id|>system<|end_header_id|>
+
 You are a helpful assistant.<|eot_id|><|start_header_id|>user<|end_header_id|>
+
 {instruction}<|eot_id|><|start_header_id|>assistant<|end_header_id|>
+
 {response}<|eot_id|>"""
 
 # Only compute loss on the response part (not the instruction)
@@ -602,7 +605,7 @@ A: Main PEFT methods: LoRA (low-rank decomposition, merges cleanly, default choi
 
 **Q: Why is the LoRA learning rate (1e-4 to 3e-4) about 10× higher than the full fine-tuning rate, and what happens if you mix them up?**
 **Short:** LoRA's from-scratch adapters need a roughly 10x higher learning rate than full fine-tuning's converged pre-trained weights, or they stay undertrained.
-A: LoRA adapters are trained from scratch (B starts at zero), so they tolerate — and need — a higher learning rate than pre-trained weights, which sit in a converged region where large steps destroy representations. Using the full-FT rate (1e-5) for LoRA leaves adapters undertrained after the usual 1-3 epochs; using the LoRA rate (2e-4) for full fine-tuning degrades the base model within a few hundred steps. Rule of thumb: LoRA 1e-4 to 3e-4, full fine-tuning 1e-5 to 5e-5, continued pre-training ~1e-5. Always sanity-check early validation loss against the unmodified base model to catch a mismatched rate before wasting the run.
+A: LoRA adapters are trained from scratch (B starts at zero), so they tolerate — and need — a higher learning rate than pre-trained weights, which sit in a converged region where large steps destroy representations. Using the full-FT rate (1e-5) for LoRA leaves adapters undertrained after the usual 1-3 epochs; using the LoRA rate (2e-4) for full fine-tuning degrades the base model within a few hundred steps. Rule of thumb: LoRA 1e-4 to 3e-4, full fine-tuning 1e-5 to 5e-5, continued pre-training 5e-5 to 1e-4. Always sanity-check early validation loss against the unmodified base model to catch a mismatched rate before wasting the run.
 
 **Q: What does LoRA alpha actually do, and why does sweeping rank without adjusting alpha give misleading results?**
 **Short:** Sweeping LoRA rank without fixing alpha shrinks the effective adapter scale, making higher rank look worse for a scaling reason, not a capacity one.
@@ -790,7 +793,7 @@ config = LoraConfig(
 # Trainable params: 33.5M (0.5% of 6.74B) → validation accuracy 78% (+17pp)
 ```
 
-**How do you decide between LoRA, QLoRA, and full fine-tuning?** Full fine-tuning updates all parameters — highest accuracy ceiling but requires multi-GPU (a 70B mixed-precision full fine-tune needs roughly 16 bytes/parameter once fp32 Adam moments and gradients are counted, i.e. >1TB of GPU memory). LoRA adds low-rank adapters (0.1-1% of params) — fits in 1-2 GPUs for 7B, minimal accuracy loss for knowledge tasks. QLoRA applies LoRA on a 4-bit quantized base model — enables 70B fine-tuning on a single A100 80GB, 1-3pp accuracy loss vs. LoRA. Rule of thumb: QLoRA for resource-constrained fine-tuning of large models; LoRA for medium models (7B-13B) with moderate data; full fine-tuning only when you have both data (1M+ examples) and compute, and need maximum task-specific accuracy.
+**How do you decide between LoRA, QLoRA, and full fine-tuning?** Full fine-tuning updates all parameters — highest accuracy ceiling but requires multi-GPU (a 70B mixed-precision full fine-tune needs roughly 16 bytes/parameter once fp32 Adam moments and gradients are counted, i.e. >1TB of GPU memory). LoRA adds low-rank adapters (0.1-1% of params) — fits in 1-2 GPUs for 7B, minimal accuracy loss for knowledge tasks. QLoRA applies LoRA on a 4-bit quantized base model — enables 70B fine-tuning on a single A100 80GB, and the QLoRA paper reports parity with 16-bit LoRA, so measure the gap on your task. Rule of thumb: QLoRA for resource-constrained fine-tuning of large models; LoRA for medium models (7B-13B) with moderate data; full fine-tuning only when you have both data (1M+ examples) and compute, and need maximum task-specific accuracy.
 
 **What is catastrophic forgetting in fine-tuning and how do you mitigate it?** Catastrophic forgetting occurs when a model fine-tuned on a narrow task loses general capabilities — a medical LLM stops being able to write code or follow general instructions. Mitigations: (1) mix general instruction data (5-10%) with domain-specific data during fine-tuning; (2) use LoRA/PEFT — adapters preserve base model weights, so forgetting is limited to adapter behavior; (3) evaluate on a held-out general benchmark (MMLU, HellaSwag) alongside the domain task after each epoch — stop when general performance drops > 2pp.
 

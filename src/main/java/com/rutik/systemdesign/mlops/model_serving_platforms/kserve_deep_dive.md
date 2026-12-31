@@ -1,12 +1,12 @@
 # KServe Deep Dive
 
-> **Version anchor (2026-11-25).** KServe v0.21.0 (2026-09-25), CNCF incubating since 2025-09-29;
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** KServe v0.21.0 (2026-09-25), CNCF incubating since 2025-09-29;
 > no later KServe release as of 2026-11-25. llm-d v1.0.0 (2026-10-20), CNCF Sandbox since 2026-03,
 > but KServe v0.21.0's default `LLMInferenceService` templates (`config/llmisvcconfig` at the tag,
 > checked 2026-11-25) still pin the llm-d v0.10.0 router images and the `llm-d-cuda:v0.9.0` engine
 > image. KEDA v2.21.1 (2026-11-15). Gateway API
 > Inference Extension v1.6.2 (2026-09-17); EPP, BBR, InferenceObjective and InferenceModelRewrite
-> moved to llm-d in v1.6.0. Kubernetes 1.37 (1.37.2 on 2026-10-13), with ImageVolume GA since 1.36.
+> moved to llm-d in v1.6.0. Kubernetes 1.38 (1.38.0 on 2026-12-16), with ImageVolume GA since 1.36.
 > Field names on this page were read from the KServe API types at the `v0.21.0` tag.
 
 ## 1. Concept Overview

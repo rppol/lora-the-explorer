@@ -147,6 +147,7 @@ sequenceDiagram
     alt values match
         M->>SB: setEnabled(true)
     else values differ
+        M->>SB: setEnabled(false)
         M->>SL: setText("Passwords don't match")
     end
 ```

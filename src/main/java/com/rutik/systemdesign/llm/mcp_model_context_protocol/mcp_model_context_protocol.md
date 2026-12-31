@@ -191,9 +191,14 @@ JSON-RPC Response (error):
 {
   "jsonrpc": "2.0",
   "id": 1,
-  "error": {
-    "code": -32603,
-    "message": "File not found: /home/user/project/main.py"
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "File not found: /home/user/project/main.py"
+      }
+    ],
+    "isError": true
   }
 }
 ```
@@ -455,9 +460,9 @@ Claude Desktop spawns each server as a subprocess, negotiates capabilities, and 
 
 Note on package names: the reference servers maintained in `modelcontextprotocol/servers` are **everything, fetch, filesystem, git, memory, sequential-thinking and time**. For anything vendor-specific — GitHub, Slack, Postgres, browser automation — use the vendor's own first-party server (for example `github/github-mcp-server` for GitHub, `@playwright/mcp` for the browser).
 
-### 7.2 IDE Integration (Cursor)
+### 7.2 IDE Integration (Grok Build (formerly Cursor))
 
-Cursor uses MCP to connect to code-specific servers: a language server adapter that exposes `go_to_definition`, `find_references`, and `get_diagnostics` as MCP tools; a Git server that exposes `git_diff`, `git_log`, and `create_commit`; and a test runner server that exposes `run_tests` and `get_coverage`. The IDE AI assistant can navigate code, understand errors, and commit changes without the IDE team writing custom integrations for each LLM provider.
+Grok Build uses MCP to connect to code-specific servers: a language server adapter that exposes `go_to_definition`, `find_references`, and `get_diagnostics` as MCP tools; a Git server that exposes `git_diff`, `git_log`, and `create_commit`; and a test runner server that exposes `run_tests` and `get_coverage`. The IDE AI assistant can navigate code, understand errors, and commit changes without the IDE team writing custom integrations for each LLM provider.
 
 ### 7.3 Text-to-SQL via PostgreSQL MCP Server
 
@@ -716,7 +721,7 @@ Seven reference servers are maintained in `modelcontextprotocol/servers`. Everyt
 | Claude apps (desktop, web) and Claude Code | GUI chat / CLI agent | Built-in; local servers plus remote "connectors" |
 | ChatGPT / OpenAI API | GUI chat / API | Built-in support for remote MCP servers |
 | Visual Studio Code | Code editor | Native MCP client in GitHub Copilot chat (no extension required) |
-| Cursor IDE | Code editor | Built-in MCP client |
+| Grok Build IDE | Code editor | Built-in MCP client |
 | Zed, Cline, Windsurf, JetBrains IDEs, MCPJam and others | Editors / tools | Built-in MCP clients |
 | Custom agents in any official SDK language | Application | Via official SDKs |
 
@@ -901,13 +906,13 @@ flowchart LR
 The filesystem and Git servers run as local subprocesses via stdio. They are scoped to the project directory and repository root via arguments passed at spawn time — the filesystem server is started as `server-filesystem /home/alice/project`, ensuring it cannot traverse outside that path. The PostgreSQL server also runs locally via stdio since the database is on localhost. The documentation server runs remotely (different host, shared across the team) via Streamable HTTP with TLS and Bearer token authentication.
 
 **Decision 2: Separate servers per capability.**
-Each concern is its own server rather than one monolithic server. This means the Git server can be updated (e.g., to add a `git_rebase` tool) without touching the filesystem or database servers. It also means capability scoping is enforced at the server boundary: if the user wants a read-only AI session, they launch the assistant without the `write_file` or `create_commit` servers in the configuration.
+Each concern is its own server rather than one monolithic server. This means the Git server can be updated (e.g., to add a `git_rebase` tool) without touching the filesystem or database servers. It also means capability scoping is enforced at the server boundary: if the user wants a read-only AI session, the client filters out the `write_file` and `create_commit` tools, because their servers also serve the read tools.
 
 **Decision 3: Read-only database connection.**
 The PostgreSQL MCP server connects using a database user with `SELECT` privileges only and sets `default_transaction_read_only = on` at the session level. Even if a prompt injection attack causes the model to attempt a destructive SQL query, the database rejects it at the connection level, not just the application level.
 
 **Decision 4: Tool descriptions tuned for coding context.**
-Each tool description explicitly addresses the coding assistant's use cases. The `search_content` tool in the filesystem server: "Search for a string or pattern across all source files in the project. Use when looking for where a function, class, or variable is defined or used. Faster than reading individual files." The `git_blame` tool: "Show which commit and author last modified each line of a file. Use when investigating when a bug was introduced or understanding the history of a specific function."
+Each tool description explicitly addresses the coding assistant's use cases. The `search_content` tool in the filesystem server: "Search for a string or pattern across all source files in the project. Use when looking for where a function, class, or variable is defined or used. Faster than reading individual files." The `git_log` tool: "Show recent commit history with messages, authors, and SHAs. Use when investigating when a change was made or who made it."
 
 #### Implementation
 
@@ -1026,7 +1031,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
 
     if (name === "search_content") {
-      const files = glob.sync(args.file_glob ?? "**/*.{java,py,ts,js}", { cwd: ROOT });
+      const files = glob.sync(args.file_glob ?? "**/*.{java,py,ts,js,go}", { cwd: ROOT });
       const results: string[] = [];
       const pattern = new RegExp(args.pattern, "gi");
 

@@ -88,7 +88,7 @@ XBRL lookup (PostgreSQL, fast path):
 ```
 Vector DB (Qdrant):
   261 GB vectors + 20% overhead = 315 GB RAM needed
-  4 x c6gn.8xlarge (64 GB RAM each) = 256 GB; use 5 nodes with replication
+  c6gn.8xlarge (64 GB RAM each): replication factor 2 needs 630 GB, so use 12 nodes (768 GB)
 
 PostgreSQL (XBRL facts, metadata):
   42.5M chunks x 200 bytes metadata = 8.5 GB
@@ -302,10 +302,10 @@ class FinancialDocumentParser:
         tables = []
         # Try lattice first (explicit grid lines), then stream (whitespace-based)
         for settings in (self._TABLE_SETTINGS_LATTICE, self._TABLE_SETTINGS_STREAM):
-            raw_tables = page.extract_tables(settings)
-            if raw_tables:
-                for raw in raw_tables:
-                    structured = self._structure_table(raw, filing_id, page_num, page)
+            found = page.find_tables(settings)
+            if found:
+                for t in found:
+                    structured = self._structure_table(t.extract(), filing_id, page_num, t.bbox)
                     if structured:
                         tables.append(structured)
                 break  # use whichever strategy found tables first
@@ -316,7 +316,7 @@ class FinancialDocumentParser:
         raw: list[list[Optional[str]]],
         filing_id: str,
         page_num: int,
-        page: pdfplumber.page.Page,
+        bbox: tuple[float, float, float, float],
     ) -> Optional[FinancialTable]:
         if not raw or len(raw) < 2:
             return None
@@ -342,9 +342,6 @@ class FinancialDocumentParser:
             " | ".join(str(cell) if cell else "" for cell in row_data)
             for row_data in raw
         )
-        # Approximate bounding box — pdfplumber can return exact coords with find_tables()
-        bbox = (0.0, 0.0, float(page.width), float(page.height))
-
         return FinancialTable(
             filing_id=filing_id,
             page_number=page_num,
@@ -393,9 +390,9 @@ SEC has required machine-readable XBRL tags alongside the filed HTML documents s
 ```python
 from __future__ import annotations
 
-import re
 import httpx
 from dataclasses import dataclass
+from datetime import date
 from typing import Optional
 
 
@@ -406,7 +403,6 @@ class XBRLFact:
     period: str         # "FY2023" | "Q3-2023"
     value: float
     unit: str           # "USD" | "shares"
-    decimals: int       # -6 means reported in millions
     filing_id: str
 
 
@@ -469,7 +465,6 @@ class XBRLFactExtractor:
                         period=period,
                         value=float(entry.get("val", 0)),
                         unit=unit_key,
-                        decimals=int(entry.get("decimals", 0)),
                         filing_id=entry.get("accn", ""),
                     ))
 
@@ -483,9 +478,15 @@ class XBRLFactExtractor:
         if not end:
             return None
         year = end[:4]
-        if "10-K" in form:
+        if entry.get("start"):
+            # A 10-Q also reports year-to-date sums that end on the same day: skip them
+            days = (date.fromisoformat(end) - date.fromisoformat(entry["start"])).days
+            annual, quarterly = days >= 350, 80 <= days <= 100
+        else:   # balance-sheet items have only an end date
+            annual, quarterly = "10-K" in form, "10-Q" in form
+        if annual:
             return f"FY{year}"
-        if "10-Q" in form:
+        if quarterly:
             # approximate quarter from end month
             month = int(end[5:7])
             quarter = (month - 1) // 3 + 1
@@ -497,7 +498,7 @@ class XBRLFactExtractor:
 
 ### 4c. CitationVerifier — Regulatory-Critical Number Gate
 
-Every numeric claim the LLM produces must be traceable to a source chunk or XBRL fact. Unverified numbers block the response from delivery.
+Every numeric claim the LLM produces must be traceable to a source chunk or XBRL fact. Unverified numbers block the response from delivery. The value alone is not enough: with hundreds of facts in the store, a wrong number is often within 1% of some unrelated fact. The LLM therefore returns a typed claim for each number, and the verifier compares it only with facts for the same company, metric, and period.
 
 ```python
 from __future__ import annotations
@@ -509,10 +510,20 @@ from typing import Optional
 
 
 class VerificationStatus(Enum):
-    XBRL_VERIFIED = "xbrl_verified"      # exact match in XBRL fact store
-    CHUNK_VERIFIED = "chunk_verified"    # found in retrieved source chunk
+    XBRL_VERIFIED = "xbrl_verified"      # match in XBRL fact store
+    CHUNK_VERIFIED = "chunk_verified"    # found in the cited source chunk
     APPROXIMATE = "approximate"          # within 1% after normalization (formatting diff)
-    UNVERIFIED = "unverified"            # not found anywhere — BLOCK this response
+    UNVERIFIED = "unverified"            # not found, BLOCK this response
+
+
+@dataclass
+class NumericClaim:
+    raw: str             # exactly as in the memo text: "$60.9B"
+    ticker: str          # "NVDA"
+    metric: str          # normalized name as in CONCEPT_MAP: "revenue"
+    label: str           # row label or phrase in the source: "Total revenue"
+    period: str          # same form as XBRLFact.period: "FY2024"
+    chunk_id: str        # the chunk that the LLM cites
 
 
 @dataclass
@@ -520,10 +531,10 @@ class CitationResult:
     raw_claim: str
     normalized_value: float
     status: VerificationStatus
-    source_chunk_id: Optional[str]
-    source_page: Optional[int]
-    source_filing_id: Optional[str]
-    source_filing_date: Optional[str]
+    source_chunk_id: Optional[str] = None
+    source_page: Optional[int] = None
+    source_filing_id: Optional[str] = None
+    source_filing_date: Optional[str] = None
 
 
 @dataclass
@@ -536,47 +547,43 @@ class VerificationReport:
 
 class CitationVerifier:
     """
-    Scans an LLM response for numeric claims, then verifies each one
-    against (1) XBRL facts, (2) retrieved source chunks.
-    Any unverified number triggers a block.
+    Checks each typed claim against (1) XBRL facts for the same ticker, metric
+    and period, (2) the source chunk that the claim cites.
+    A number in the text without a claim is unverified. Any unverified number
+    triggers a block.
     """
 
     # Matches: $1.23B, 1,234.5 million, 45.6%, $0.87
     _NUMBER_RE = re.compile(
-        r'\$?[\d,]+\.?\d*\s*(?:billion|million|thousand|[BMKTbmkt])?(?:\s*%)?'
+        r'\$?\d[\d,]*\.?\d*\s*(?:(?:billion|million|thousand|[BMKTbmkt])\b)?(?:\s*%)?'
+    )
+    # Not financial values: [citations], FY2024, Q3-2023, 2024, 10-K
+    _SKIP_RE = re.compile(
+        r'\[[^\]]*\]|\b(?:FY|C?Q[1-4][- ]?(?:FY)?)?(?:19|20)\d{2}\b|\bC?Q[1-4]\b|\b(?:10|8)-[KQ]\b'
     )
     _TOLERANCE = 0.01   # 1% relative tolerance for formatting differences
 
     def verify_response(
         self,
         response_text: str,
+        claims: list[NumericClaim],
         source_chunks: list[dict],
-        xbrl_facts: dict[str, list],  # {normalized_name: [XBRLFact]}
+        xbrl_facts: dict[str, dict[str, list]],  # {ticker: {normalized_name: [XBRLFact]}}
     ) -> VerificationReport:
-        raw_numbers = self._NUMBER_RE.findall(response_text)
-        results: list[CitationResult] = []
+        chunks_by_id = {c["chunk_id"]: c for c in source_chunks}
+        results = [
+            self._check_xbrl(claim, xbrl_facts)
+            or self._check_chunk(claim, chunks_by_id.get(claim.chunk_id))
+            or CitationResult(claim.raw, self._normalize(claim.raw), VerificationStatus.UNVERIFIED)
+            for claim in claims
+        ]
 
-        for raw in raw_numbers:
-            normalized = self._normalize(raw)
-            if normalized == 0.0:
-                continue   # skip pure percentages and ambiguous tokens
-
-            # 1. Check XBRL first (authoritative, sub-millisecond)
-            result = self._check_xbrl(raw, normalized, xbrl_facts)
-            if result is None:
-                # 2. Fall back to chunk scan
-                result = self._check_chunks(raw, normalized, source_chunks)
-            if result is None:
-                result = CitationResult(
-                    raw_claim=raw,
-                    normalized_value=normalized,
-                    status=VerificationStatus.UNVERIFIED,
-                    source_chunk_id=None,
-                    source_page=None,
-                    source_filing_id=None,
-                    source_filing_date=None,
-                )
-            results.append(result)
+        # A number that the LLM wrote without a claim has no source
+        claimed = {claim.raw.strip() for claim in claims}
+        for raw in self._NUMBER_RE.findall(self._SKIP_RE.sub(" ", response_text)):
+            if raw.strip() not in claimed:
+                results.append(CitationResult(
+                    raw.strip(), self._normalize(raw), VerificationStatus.UNVERIFIED))
 
         unverified = [r for r in results if r.status == VerificationStatus.UNVERIFIED]
         return VerificationReport(
@@ -606,45 +613,52 @@ class CitationVerifier:
             return 0.0
 
     def _check_xbrl(
-        self, raw: str, normalized: float, xbrl_facts: dict
+        self, claim: NumericClaim, xbrl_facts: dict[str, dict[str, list]]
     ) -> Optional[CitationResult]:
-        for _name, fact_list in xbrl_facts.items():
-            for fact in fact_list:
-                if self._close_enough(fact.value, normalized):
-                    return CitationResult(
-                        raw_claim=raw,
-                        normalized_value=normalized,
-                        status=VerificationStatus.XBRL_VERIFIED,
-                        source_chunk_id=None,
-                        source_page=None,
-                        source_filing_id=fact.filing_id,
-                        source_filing_date=None,
-                    )
+        value = self._normalize(claim.raw)
+        for fact in xbrl_facts.get(claim.ticker, {}).get(claim.metric, []):
+            if fact.period == claim.period and self._close_enough(fact.value, value):
+                return CitationResult(
+                    raw_claim=claim.raw,
+                    normalized_value=value,
+                    status=VerificationStatus.XBRL_VERIFIED,
+                    source_filing_id=fact.filing_id,
+                )
         return None
 
-    def _check_chunks(
-        self, raw: str, normalized: float, chunks: list[dict]
+    def _check_chunk(
+        self, claim: NumericClaim, chunk: Optional[dict]
     ) -> Optional[CitationResult]:
-        for chunk in chunks:
-            chunk_numbers = self._NUMBER_RE.findall(chunk.get("text", ""))
-            for cn in chunk_numbers:
-                cn_norm = self._normalize(cn)
-                if cn_norm != 0.0 and self._close_enough(cn_norm, normalized):
-                    status = (
-                        VerificationStatus.CHUNK_VERIFIED
-                        if cn.strip() == raw.strip()
-                        else VerificationStatus.APPROXIMATE
-                    )
-                    return CitationResult(
-                        raw_claim=raw,
-                        normalized_value=normalized,
-                        status=status,
-                        source_chunk_id=chunk.get("chunk_id"),
-                        source_page=chunk.get("page"),
-                        source_filing_id=chunk.get("filing_id"),
-                        source_filing_date=chunk.get("filing_date"),
-                    )
+        if chunk is None or chunk["ticker"] != claim.ticker:
+            return None
+        value = self._normalize(claim.raw)
+        for candidate in self._candidates(claim, chunk):
+            # "scale" is 1e6 for a table headed "in millions"; a percentage has no scale
+            scale = 1.0 if "%" in claim.raw else chunk.get("scale", 1.0)
+            if self._close_enough(self._normalize(candidate) * scale, value):
+                exact = candidate.strip() == claim.raw.strip()
+                return CitationResult(
+                    raw_claim=claim.raw,
+                    normalized_value=value,
+                    status=(VerificationStatus.CHUNK_VERIFIED if exact
+                            else VerificationStatus.APPROXIMATE),
+                    source_chunk_id=chunk["chunk_id"],
+                    source_page=chunk.get("page"),
+                    source_filing_id=chunk.get("filing_id"),
+                    source_filing_date=chunk.get("filing_date"),
+                )
         return None
+
+    def _candidates(self, claim: NumericClaim, chunk: dict) -> list[str]:
+        label = claim.label.lower()
+        if chunk.get("rows"):   # FinancialTable.rows: one cell per label and period
+            return [row[claim.period] for row in chunk["rows"]
+                    if row["label"].lower() == label and claim.period in row]
+        if chunk.get("period") != claim.period:
+            return []
+        sentences = re.split(r'(?<=[.!?])\s+', chunk["text"])
+        return [n for sent in sentences if label in sent.lower()
+                for n in self._NUMBER_RE.findall(self._SKIP_RE.sub(" ", sent))]
 
     def _close_enough(self, a: float, b: float) -> bool:
         denom = max(abs(a), abs(b), 1.0)
@@ -740,7 +754,7 @@ class MultiDocumentOrchestrator:
             rows.extend(extracted)
 
         # Sort by calendar quarter for aligned display
-        rows.sort(key=lambda r: r.period)
+        rows.sort(key=lambda r: (r.period[-4:], r.period[:3]))  # year, then quarter
         return rows
 
     async def _retrieve_for_ticker(
@@ -779,7 +793,7 @@ Context:
             model="gpt-6.2-sol",
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            temperature=0.0,
+            reasoning_effort="low",
         )
 
         import json
@@ -852,11 +866,11 @@ class PrivilegeAwareAccessController:
         reason: Optional[str] = None
 
         for chunk in chunks:
-            level = SensitivityLevel[chunk.get("sensitivity", "PUBLIC").upper()]
+            level = SensitivityLevel[chunk.get("sensitivity", "MNPI").upper()]  # fail closed
 
-            if query_scope == "external" and level.value >= SensitivityLevel.MNPI.value:
+            if query_scope == "external" and level.value >= SensitivityLevel.CONFIDENTIAL.value:
                 blocked.append(chunk["chunk_id"])
-                reason = "MNPI source excluded from external-scope query"
+                reason = "Confidential or MNPI source excluded from external-scope query"
                 continue
 
             if level == SensitivityLevel.MNPI and user_clearance not in ("partner", "compliance"):
@@ -1060,8 +1074,8 @@ long multi-document extraction jobs checkpoint per document as in [Agent Durabil
 XBRL is machine-readable, exact, and zero-hallucination-risk for the ~200 standard GAAP concepts that SEC requires companies to tag since 2009. LLM extraction of the same numbers from PDF text adds unnecessary risk: the model might misread a number, confuse adjacent rows in a table, or pick up a projected number rather than a reported one. The XBRL lookup takes 8ms and returns a typed float; LLM extraction takes 5-15s and requires citation verification afterward. XBRL-first is both faster and safer. Use LLM only for non-GAAP metrics, narrative explanation, and items that XBRL does not cover.
 
 **Q: How does the CitationVerifier prevent hallucinated numbers from reaching users?**
-**Short:** It extracts every number in the draft, matches each within 1% against XBRL facts or retrieved chunks, and blocks the whole response for human review if any fails.
-After the LLM produces a response, the verifier scans it for all numeric tokens using a regex that handles formatting variants (commas, currency symbols, magnitude suffixes). Each number is normalized to a float and compared against two sources: the XBRL fact store (sub-millisecond) and the retrieved source chunks (linear scan). If a number is within 1% of a value in either source, it is marked verified. Any number that cannot be matched is flagged as unverified, and the entire response is blocked from delivery — it enters a human review queue instead. This is a post-generation gate, not a hallucination prevention mechanism. Prevention happens through structured extraction prompts; the gate catches what slips through.
+**Short:** It checks each number against the XBRL fact or cited chunk for the same company, metric, and period, within 1%, and blocks the whole response for human review if any fails.
+The LLM returns its text plus one typed claim per number: ticker, metric, source label, period, and cited chunk. The verifier normalizes each number to a float (commas, currency symbols, magnitude suffixes) and compares it with two sources: the XBRL facts for that ticker, metric, and period (sub-millisecond), then the cited chunk, where the label and the period must match too. A match on the value alone would let a hallucinated revenue pass because it is close to some other company's cash balance. A regex scan of the text then finds numbers without a claim. Any number without a claim or a match is flagged as unverified, and the entire response is blocked from delivery — it enters a human review queue instead. This is a post-generation gate, not a hallucination prevention mechanism. Prevention happens through structured extraction prompts; the gate catches what slips through.
 
 **Q: Why is per-tenant Qdrant collection isolation non-negotiable for financial AI?**
 **Short:** A metadata filter is a software control that one bug can bypass; a per-tenant collection is a system boundary you can show an auditor holds no other firm's data.

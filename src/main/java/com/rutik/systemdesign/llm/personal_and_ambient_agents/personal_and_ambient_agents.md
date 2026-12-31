@@ -336,7 +336,7 @@ class Ingest:
         now = time.time()
         self.seen = {k: t for k, t in self.seen.items() if now - t < self.seen_ttl_s}
         if ev.dedupe_key in self.seen:
-            return None                       # provider retry or replay after restart
+            return None                       # provider retry or duplicate push
         self.seen[ev.dedupe_key] = now
         return ev
 ```
@@ -1006,7 +1006,7 @@ Simon Willison's lethal trifecta is private data, exposure to untrusted content 
 **Q: What is the Agents Rule of Two and how would you apply it to an email assistant?**
 **Short:** Within one session an agent should hold at most two of untrusted input, sensitive data access and external state change, otherwise a human must approve.
 
-Meta's Agents Rule of Two names the properties A (processes untrustworthy input), B (accesses sensitive systems or private data) and C (changes state or communicates externally). An email assistant naturally wants all three. Apply it by splitting sessions: a reader session has A but no tools, a summarizer with inbox access has A and B but no outbound channel, and the actor session that can send has B and C but sees only a typed digest. Where a path truly needs A, B and C in one context, require human-in-the-loop approval or another reliable validation. Meta's example variants are restricting inbound mail to trusted senders (BC), removing sensitive access (AC) or constraining recipients and requiring draft review (AB).
+Meta's Agents Rule of Two names the properties A (processes untrustworthy input), B (accesses sensitive systems or private data) and C (changes state or communicates externally). An email assistant naturally wants all three. Apply it by splitting sessions: a reader session has A but no tools, a summarizer with inbox access has A and B but no outbound channel, and the actor session that can send has B and C and sees only a typed digest. That digest is still untrusted, so the actor keeps a policy gate and human approval for risky sends. Where a path truly needs A, B and C in one context, require human-in-the-loop approval or another reliable validation. Meta's example variants are restricting inbound mail to trusted senders (BC), removing sensitive access (AC) or constraining recipients and requiring draft review (AB).
 
 **Q: How would you design the permission and confirmation model for an agent that can send email, accept invites and delete files?**
 **Short:** Tier actions by reversibility and blast radius, run low tiers silently, confirm visible ones with the exact payload, and hard-deny the irreversible or self-modifying ones.

@@ -675,7 +675,7 @@ A research agent with 50 steps and 50KB state per step (retrieved documents incl
     25 GB/day vs 60 MB/day  ->  417x less data written
 ```
 
-The two configurations differ in every factor, but the decisive one is `S`: dropping from 50KB to 4KB is what turns document text into a 40-byte S3 key plus a compressed remainder. Steps and tasks are dictated by the workload; bytes-per-step is a design choice, and it is a multiplicative one.
+The two configurations differ in every factor, and the largest is the task count (20x), then `S` (12.5x), then steps (1.7x). Steps and tasks are dictated by the workload; bytes-per-step is the design choice, made by turning document text into a 40-byte S3 key plus a compressed remainder, and it is a multiplicative one.
 
 **Why TTL is a separate lever.** `S x k x T` is a *rate* — GB per day. Storage cost tracks the standing total, which is that rate times the retention window. At 60MB/day a 7-day TTL means 420MB resident forever; the same rate with 90-day retention means 5.4GB. Compression reduces the bytes written. TTL limits how long they stay in storage.
 
@@ -749,7 +749,7 @@ Three-layer degradation: (1) immediate fallback within the same call — if `web
 
 **Q: How should you set step limits for a production agent?**
 **Short:** Set a soft step counter below LangGraph's hard recursion_limit, giving room for outliers before the kill switch fires.
-Step limits require two mechanisms: (1) LangGraph `recursion_limit` at compile time — this is a hard kill; set it to `expected_max_steps × 1.5`; (2) explicit step counter in state with logic to escalate before the hard limit is hit. Rule of thumb: if a task should take at most 10 steps in 95% of cases, set step limit to 15 and recursion_limit to 25. The gap gives room for legitimate outliers without hitting the hard stop. Monitor step count distribution in production; if P95 step count rises from 10 to 13 over two weeks, the agent is degrading and needs investigation, not just a higher limit.
+Step limits require two mechanisms: (1) LangGraph `recursion_limit` in the run config — this is a hard kill; set it well above the soft limit; (2) explicit step counter in state, set to about `expected_max_steps × 1.5`, with logic to escalate before the hard limit is hit. Rule of thumb: if a task should take at most 10 steps in 95% of cases, set step limit to 15 and recursion_limit to 25. The gap gives room for legitimate outliers without hitting the hard stop. Monitor step count distribution in production; if P95 step count rises from 10 to 13 over two weeks, the agent is degrading and needs investigation, not just a higher limit.
 
 **Q: What metrics should you track for agent reliability monitoring?**
 **Short:** Track task success rate, stuck rate, mean step count, per-tool error rate, and cost per task against a rolling baseline.
@@ -816,7 +816,7 @@ Tool calls:
   - Circuit breaker per tool: open after 5 consecutive failures, 60s cooldown
 
 Agent loop:
-  - Step limit: escalate at step 25, hard kill at step 35
+  - Step limit: escalate at step 45, hard kill at step 60
   - Dead-loop detector: window=8, duplicate threshold=2
   - Checkpoint: LangGraph PostgresSaver after every step
 
@@ -826,7 +826,7 @@ Fallback paths:
   - Earnings transcript API down: use news sources + press releases
 
 Human handoff triggers:
-  - Step 25 reached without completion
+  - Step 45 reached without completion
   - Possible loop (same tool and arguments twice in the window)
   - Circuit breaker for 2+ tools simultaneously open
   - Confidence score < 0.4 on final report generation step
@@ -856,7 +856,7 @@ class ResearchState(TypedDict):
 loop_detector = DeadLoopDetector(window=8, max_duplicates=2)
 
 async def research_agent_node(state: ResearchState) -> dict:
-    if state["step_count"] >= 25:
+    if state["step_count"] >= 45:
         human_input = interrupt({
             "reason": "approaching_step_limit",
             "completed_sections": list(state["report_sections"].keys()),

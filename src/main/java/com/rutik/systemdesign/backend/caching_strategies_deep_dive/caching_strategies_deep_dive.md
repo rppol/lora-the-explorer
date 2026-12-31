@@ -649,7 +649,7 @@ Sorted Set (ZSet) per user: each feed item's ID is the member, timestamp is the 
 **Q: Explain the difference between LRU and LFU eviction.**
 **Short:** LRU evicts the least recently accessed item, while LFU evicts the least frequently accessed one, better for skewed hot keys.
 
-LRU (Least Recently Used) evicts the item that was accessed least recently — it assumes recently accessed items will be accessed again. LFU (Least Frequently Used) evicts the item accessed least often — it handles cases where an item was accessed frequently historically but is now rarely needed. LFU is better for skewed access patterns where a small set of hot items dominate. LRU is better for temporal locality (recent items tend to be accessed again soon).
+LRU (Least Recently Used) evicts the item that was accessed least recently — it assumes recently accessed items will be accessed again. LFU (Least Frequently Used) evicts the item accessed least often. Its weak side is an item that was hot long ago: its high count keeps it in the cache, so Redis lowers the counter over time (`lfu-decay-time`). LFU is better for skewed access patterns where a small set of hot items dominate. LRU is better for temporal locality (recent items tend to be accessed again soon).
 
 **Q: How do you invalidate a cache when data changes?**
 **Short:** Invalidation options range from a simple TTL backstop to event-driven deletes, CDC-based invalidation, or write-through consistency.
@@ -737,11 +737,11 @@ Essentially nothing at the application layer, and that is the point. Valkey is t
 
 **Initial caching**: Added Redis cache-aside with 60-second TTL. Cache key: `recommendations:{userId}`. Results: DB queries dropped to ~500/s (10% miss rate). DB CPU dropped to 10%.
 
-**New problem at 3 AM**: Deployment of new recommendation model. Service restarted. Cold cache. 5,000 simultaneous cache misses. All hit DB. Database CPU hit 100%, 30% of queries timed out. Cascade failure.
+**New problem at 3 AM**: Deployment of new recommendation model. The release writes under a new key version, so no old entry is used. Cold cache. 5,000 simultaneous cache misses. All hit DB. Database CPU hit 100%, 30% of queries timed out. Cascade failure.
 
 **Solutions applied**:
 1. Cache warming: before taking traffic, pre-warm cache for top-1000 most active users.
-2. Stampede protection: mutex lock on cache miss. One request per cache key rebuilds while the rest wait and re-read, with a bounded fallback (see 6.3) so no request blocks indefinitely — the retry budget must exceed the p99 rebuild time or the fallback lets the herd through anyway.
+2. Stampede protection: mutex lock on cache miss. One request per cache key rebuilds while the rest wait and re-read, with a bounded fallback (see 6.3) so no request blocks indefinitely — the retry budget must exceed the p99 rebuild time or the fallback lets the herd through anyway. Different users have different keys, so this lock does not lower the number of misses on a cold cache. The warming and a limit on parallel rebuilds do that.
 3. Refresh-ahead: raise the TTL from 60 seconds to 5 minutes and refresh hot entries on a schedule. Requests can read the cached value until it expires.
 
 ```java

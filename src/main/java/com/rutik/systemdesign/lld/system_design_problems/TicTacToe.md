@@ -104,7 +104,7 @@ classDiagram
     }
 
     TicTacToeGame *-- Board : has-a
-    TicTacToeGame "1" o-- "2..*" Player : aggregates
+    TicTacToeGame "1" o-- "2" Player : aggregates
     Player <|-- HumanPlayer
     Player <|-- AIPlayer
     AIPlayer --> MoveStrategy : uses

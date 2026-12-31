@@ -329,7 +329,7 @@ quadrantChart
     "Gemini 3.5 Flash-Lite": [0.15, 0.47]
 ```
 
-The upper-left quadrant (high quality, low cost) is where self-hosted open-weight models sit — DeepSeek V4, Mistral Large 3 and Llama 4 buy most of the quality axis for infrastructure cost alone; frontier API models buy the top of that axis at 10-70x the cost per 1M tokens, and that multiple has not closed. quadrantChart normalizes positions to 0-1, so calibrate the cost axis with these anchors (input price per 1M tokens, matching the Section 6 table): far left = free/self-hosted (infra cost only), ~0.10 = $0.10 (gpt-6-luna, Claude Haiku 5.5 under 100K prompt tokens), ~0.15 = $0.20-$0.30 (gpt-5.4-nano, Gemini Flash-Lite), ~0.45 = $2 (Sonnet 5.5, gpt-6.2-sol, Gemini 4 Carbon and Argon at their rate through 2026-11-30), ~0.70 = $4 (Opus 5.5), ~0.88 = $8 (Fable 5.2, gpt-6.2-astra), far right = $10 (Fable 5.1, gpt-6-astra). Gemini 4 Carbon and Argon move to ~0.70 when their input price doubles to $4 on 2026-12-01.
+The upper-left quadrant (high quality, low cost) is where self-hosted open-weight models sit — DeepSeek V4, Mistral Large 3 and Llama 4 buy most of the quality axis for infrastructure cost alone; frontier API models buy the top of that axis at 10-70x the cost per 1M tokens, and that multiple has not closed. quadrantChart normalizes positions to 0-1, so calibrate the cost axis with these anchors (input price per 1M tokens, matching the Section 6 table): far left = free; self-hosted models sit at ~0.16-0.22 (infra cost spread over tokens), ~0.10 = $0.10 (gpt-6-luna, Claude Haiku 5.5 under 100K prompt tokens), ~0.15 = $0.20-$0.30 (gpt-5.4-nano, Gemini Flash-Lite), ~0.45 = $2 (Sonnet 5.5, gpt-6.2-sol, Gemini 4 Carbon and Argon at their rate through 2026-11-30), ~0.70 = $4 (Opus 5.5), ~0.88 = $8 (Fable 5.2, gpt-6.2-astra), far right = $10 (Fable 5.1, gpt-6-astra). Gemini 4 Carbon and Argon move to ~0.70 when their input price doubles to $4 on 2026-12-01.
 
 ### LLM Timeline (Key Milestones)
 
@@ -806,7 +806,7 @@ A model router classifies incoming queries by complexity and routes accordingly.
 
 **Q: What is the self-hosting break-even calculation for LLMs?**
 **Short:** Self-hosting breaks even when API cost at your volume exceeds GPU rental plus engineering overhead combined, and omitting engineering overhead is a common costing mistake.
-Break-even compares API cost at your volume to self-hosted infrastructure cost including hidden costs. Calculate: (1) API cost = monthly token volume * price per token; (2) GPU cost = number of GPUs * hourly rate * 720 hours; (3) Engineering overhead = SRE fraction * annual salary / 12; (4) Break-even: API cost >= GPU cost + engineering overhead. For Llama 3.1 70B on 2x H100 reserved instances at ~$2.35/hour each: $3,384/month GPU + $3,000/month engineering overhead = $6,384/month total. At serverless open-weight rates (~$0.88/1M output tokens), you need roughly 7.3B output tokens per month to break even. The engineering overhead term is frequently omitted and frequently determines the decision.
+Break-even compares API cost at your volume to self-hosted infrastructure cost including hidden costs. Calculate: (1) API cost = monthly token volume * price per token; (2) GPU cost = number of GPUs * hourly rate * 720 hours; (3) Engineering overhead = SRE fraction * annual salary / 12; (4) Break-even: API cost >= GPU cost + engineering overhead. For Llama 3.1 70B on 2x H100 reserved instances at ~$2.35/hour each: $3,384/month GPU + $3,000/month engineering overhead = $6,384/month total. At serverless open-weight rates (~$0.88/1M output tokens), you need roughly 7.3B output tokens per month to break even, which is more than the about 5.2B a month that pair can serve at full load (Section 6). The engineering overhead term is frequently omitted and frequently determines the decision.
 
 **Q: How do you evaluate whether a new model release (e.g., GPT-5) warrants migration?**
 **Short:** A new model release warrants migration only after shadow-mode testing against your domain eval set shows a meaningful improvement, not just a headline benchmark score.
@@ -985,6 +985,14 @@ from openai import OpenAI
 
 client = OpenAI()
 
+# USD per 1M input and output tokens (table above)
+PRICES = {
+    "gpt-6.2-astra": (8.00, 40.00),
+    "gpt-6-luna": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+
 def benchmark_model(
     model: str,
     test_prompts: list[dict],
@@ -1001,10 +1009,11 @@ def benchmark_model(
         )
         elapsed = time.monotonic() - start
         latencies.append(elapsed)
-        # Approximate cost (update pricing per provider)
+        # Approximate cost (update PRICES per provider)
         input_tokens = response.usage.prompt_tokens
         output_tokens = response.usage.completion_tokens
-        costs.append(input_tokens * 0.0000002 + output_tokens * 0.0000012)  # gpt-5.6-luna pricing
+        input_price, output_price = PRICES[model]
+        costs.append((input_tokens * input_price + output_tokens * output_price) / 1e6)
         quality_scores.append(quality_eval_fn(prompt_data, response.choices[0].message.content))
 
     return {
@@ -1025,7 +1034,7 @@ results = [benchmark_model(m, test_prompts, quality_eval_fn) for m in models]
 
 **How do you build a vendor-neutral model evaluation framework that works across OpenAI, Anthropic, and Google models?** Use a common interface that abstracts provider-specific APIs behind a unified `generate(messages, model_config) -> str` function. LiteLLM is the standard library for this — it provides an OpenAI-compatible interface over 100+ models. Evaluation metrics should be computed on model outputs, not via provider-specific APIs (avoid using OpenAI's moderation endpoint to evaluate Anthropic models). Maintain a shared test harness that: (1) runs the same prompts across all candidates; (2) uses a fixed random seed for reproducibility; (3) stores raw responses for human review; (4) computes quality scores with an independent judge model or human annotators.
 
-**What factors determine whether a startup should use an API model vs self-host an open-source model?** Use API models when: monthly token volume is below 50M tokens/day (self-hosting A100 costs ~$30K/month and breaks even only above this volume), team lacks ML ops expertise, model needs regular updates (API providers push updates automatically), or regulatory requirements allow cloud processing. Self-host when: data residency or privacy requirements prohibit cloud APIs, monthly API cost exceeds $30K (break-even for one A100), you need a fine-tuned model that providers don't offer, or you need <100ms P99 latency that even the fastest APIs can't deliver due to network overhead.
+**What factors determine whether a startup should use an API model vs self-host an open-source model?** Use API models when: monthly API spend is below about $2K (a 2x H100 reserved pair alone costs $3,384/month), team lacks ML ops expertise, model needs regular updates (API providers push updates automatically), or regulatory requirements allow cloud processing. Self-host when: data residency or privacy requirements prohibit cloud APIs, monthly API spend is above about $10K (price a fleet, Section 6), you need a fine-tuned model that providers don't offer, or you need <100ms P99 latency that even the fastest APIs can't deliver due to network overhead.
 
 **How should you handle model deprecation risk when building a production system on a specific model version?** Always pin to a specific snapshot rather than a floating alias where the provider offers one (e.g. a dated `gpt-5.x` snapshot rather than the bare family name); OpenAI's stated policy is a minimum of six months' notice before retiring a generally available model, and Anthropic publishes retirement dates per model ID. Store all production prompts in a version-controlled prompt registry so that when a model version is deprecated, you can re-evaluate all prompts against the replacement model. Build an abstraction layer that maps logical model names to current physical version strings — updating a single config file migrates all features simultaneously. Budget one engineering sprint per year for model migration as a recurring cost.
 

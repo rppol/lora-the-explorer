@@ -580,7 +580,7 @@ __device__ cuda::atomic<int, cuda::thread_scope_device> ready{0};
 __device__ int payload;
 
 __global__ void publishSubscribe() {
-    if (threadIdx.x == 0) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) {      // one writer for the whole grid
         payload = computeExpensiveValue();
         ready.store(1, cuda::memory_order_release);     // publish: payload write happens-before
     }                                                     //  this store, guaranteed
@@ -657,15 +657,18 @@ __global__ void asyncBarrierExample(const float* __restrict__ src,
 
     // Producer: an asynchronous bulk copy that signals `bar` itself when the
     // transfer lands -- no thread has to poll or block to report this arrival.
-    cuda::memcpy_async(tile, src + blockIdx.x * blockDim.x,
-                        sizeof(float) * blockDim.x, bar);
+    // One thread issues the copy; if all of them did, their copies would overlap.
+    if (threadIdx.x == 0) {
+        cuda::memcpy_async(tile, src + blockIdx.x * blockDim.x,
+                            sizeof(float) * blockDim.x, bar);
+    }
 
     // The split API: arrive() says "my part is issued," and hands back a TOKEN
     // tied to the barrier's current phase; wait() blocks until every arrival
     // for THAT token's phase has landed. Anything between the two calls runs
     // fully overlapped with the pending copy.
     auto token = bar.arrive();
-    float partial = precomputeSomethingIndependentOf(tile);   // overlaps the copy
+    float partial = independentWork(threadIdx.x);   // overlaps the copy, never reads tile
     bar.wait(std::move(token));       // now block until the whole phase completes
 
     dst[blockIdx.x * blockDim.x + threadIdx.x] = tile[threadIdx.x] + partial;
@@ -1277,8 +1280,8 @@ threads."
 
 The naive kernel has 256 addresses for 16,777,216 updates. Privatization does not reduce the
 updates — all 16,777,216 still happen — it multiplies the address count by the block count,
-turning 256 global addresses into `128 x 256 = 32,768` *effective* addresses, of which
-32,512 are cheap on-chip ones.
+turning 256 global addresses into `128 x 256 = 32,768` cheap on-chip ones, with the 256
+global bins taking only the final merge.
 
 | Symbol | What it is |
 |--------|------------|
@@ -1308,11 +1311,10 @@ turning 256 global addresses into `128 x 256 = 32,768` *effective* addresses, of
   Global atomic ops, all bins   : 16,777,216 -> 32,768   = 512x fewer
 ```
 
-Both ratios land on the same `512x` because `B = 128` divides both, which is the tidy part
-of this design: the reduction factor *is* the block count. Want 1,024x? Launch 256 blocks.
-The ceiling is not arithmetic but capacity — every block needs its own 256-entry `sBins`
-(1 KB of shared memory at 4 bytes per `unsigned int`), so the block count is bounded by
-shared memory per SM and by how much merge traffic you are willing to add back.
+Both ratios land on the same `512x` because both are `65,536 / 128`, the naive depth over the
+block count. Fewer blocks give a larger factor: want 1,024x? Launch 64 blocks. The limit is
+parallelism, since fewer blocks can keep fewer SMs busy. Each block needs its own 256-entry
+`sBins` (1 KB of shared memory at 4 bytes per `unsigned int`).
 
 **The idea behind it.** Note what the guard `if (sBins[b] > 0)` does to the `32,768` figure:
 it is an upper bound, not a count. A block only pays a global atomic for bins it actually
@@ -1320,8 +1322,8 @@ touched, so with 128 blocks × 1024 threads each grid-striding 128 elements, a s
 that only ever produces a handful of distinct byte values drives the real global-atomic
 count far below 32,768. The flip side is the pathological case in the discussion questions —
 if all 16M bytes are the *same* value, every block still funnels 131,072 shared updates onto
-one `sBins` slot, and privatization has moved the 65,536-deep queue on-chip without ever
-splitting it. Privatization multiplies addresses; it cannot create diversity the data does
+one `sBins` slot, and privatization has moved the queue on-chip, 131,072 deep per block,
+without ever splitting it. Privatization multiplies addresses; it cannot create diversity the data does
 not have.
 
 In a representative benchmark on a data-center GPU, the naive kernel is

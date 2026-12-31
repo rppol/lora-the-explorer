@@ -121,15 +121,16 @@ Tool Description Injection Attack
 sequenceDiagram
     participant C as Client
     participant U as User
-    participant S as Server
+    participant A as Authorization server
+    participant S as MCP server
 
     C->>U: redirect to /authorize? (PKCE)
-    U->>S: user logs in
-    S-->>U: consent screen
-    U->>S: approves scopes
+    U->>A: user logs in
+    A-->>U: consent screen
+    U->>A: approves scopes
     U-->>C: code via redirect
-    C->>S: POST /token (code, verifier)
-    S-->>C: access_token (short-lived) + refresh_token
+    C->>A: POST /token (code, verifier)
+    A-->>C: access_token (short-lived) + refresh_token
     C->>S: MCP calls with Bearer access_token
     S-->>C: results
 ```

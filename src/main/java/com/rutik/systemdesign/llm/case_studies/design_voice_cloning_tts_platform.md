@@ -19,7 +19,7 @@
 - Multi-language support: 29 languages, cross-lingual voice cloning (clone an English speaker, generate French)
 - SSML support: `<break>`, `<emphasis>`, `<prosody rate="slow">` tags parsed and applied
 - Professional voice marketplace: voice actors can list voices, receive revenue share per character generated
-- Consent verification: voice cloning requires a signed consent token proving the uploader owns the voice being cloned
+- Consent verification: voice cloning requires a signed consent token and proof that the uploader owns the voice being cloned
 
 ### Non-Functional Requirements
 - TTFB (Time To First Byte of Audio) < 200 ms at P95
@@ -74,8 +74,8 @@ unsaturated GPU. Do not mix the two regimes.
 5B chars/day / 86,400 s   = 57,870 chars/sec average throughput needed
 Average fleet:              57,870 / 3,000 = 20 A10Gs for average load
 Peak fleet (5x avg):        100 A10Gs
-With 2x redundancy + dev:   30 A10Gs running (average at 65% utilization)
-Peak burst headroom:        scale to 80 A10Gs via autoscaler (Karpenter, 60 s cold start)
+With redundancy + dev:      30 A10Gs running (average at 65% utilization)
+Peak burst headroom:        scale to 150 A10Gs via autoscaler (Karpenter, 60 s cold start)
 
 Speaker encoder (enrollment): ECAPA-TDNN 45 MB model, runs on CPU in 1.8 s
 Enrollment GPU needed:        CPU-only (trivially handled by 4-core instances)
@@ -258,6 +258,7 @@ class TTSStreamHandler:
         text: str,
         voice_id: str,
         output_format: str = "pcm_24000",
+        context_audio: bytes | None = None,   # tail of the audio before this text
     ) -> AsyncIterator[TTSChunkResult]:
         """
         Yields audio chunks as they are synthesized. First chunk arrives at ~177 ms.
@@ -287,7 +288,7 @@ class TTSStreamHandler:
 
         # Pre-launch synthesis of first chunk immediately
         first_chunk_task = asyncio.create_task(
-            self._synthesize_chunk(chunks[0], embedding, output_format, context_audio=None)
+            self._synthesize_chunk(chunks[0], embedding, output_format, context_audio=context_audio)
         )
 
         for i, chunk_text in enumerate(chunks):
@@ -346,7 +347,7 @@ class TTSStreamHandler:
 
 ### 4.2 Voice Cloning Enrollment Pipeline
 
-Consent-first, speed-second. The pipeline must reject any enrollment where the consenting user is not the voice owner, while completing under 10 s.
+Consent-first, speed-second. The pipeline must reject any enrollment where the consenting user is not the voice owner, while completing under 10 s. The token proves who uploads, not whose voice is on the recording. To check that, ask the user to read a random phrase live and compare its speaker embedding with the sample (not in the code below).
 
 ```python
 from __future__ import annotations
@@ -367,7 +368,6 @@ class EnrollmentResult:
     voice_id: str
     quality_score: float        # embedding self-consistency vs a held-out segment, 0.0-1.0
     enrollment_ms: float
-    warning: str | None         # e.g. "Low recording quality (SNR 18 dB). Clone may be poor."
 
 
 class ConsentVerifier:
@@ -377,6 +377,8 @@ class ConsentVerifier:
         self._redis = redis
 
     async def check(self, voice_id: str, requesting_user_id: str) -> bool:
+        if await self._redis.get(f"voice:{voice_id}:suspended"):
+            return False                                   # legal hold: the API answers 451
         raw = await self._redis.get(f"voice:{voice_id}:meta")
         if raw is None:
             return False                                   # unknown voice: deny
@@ -398,8 +400,8 @@ class VoiceEnrollment:
         t0 = time.monotonic()
         jti = await self._consume_consent(consent_token, user_id)       # < 50 ms
         _duration_s, snr_db = await self._check_audio(audio)             # 30-60 s required
-        warning = f"Low recording quality (SNR {snr_db:.1f} dB). Clone may be poor." \
-            if snr_db < self.MIN_SNR_DB else None
+        if snr_db < self.MIN_SNR_DB:
+            raise ValueError(f"recording too noisy: SNR {snr_db:.1f} dB")
         embedding = await self._encoder.extract_embedding(audio)
         quality = await self._encoder.compute_self_consistency_score(audio)
         voice_id = str(uuid.uuid4())
@@ -410,7 +412,7 @@ class VoiceEnrollment:
         await self._redis.set(f"voice:{voice_id}:meta", json.dumps(meta))
         await self._s3.put_object(Bucket="voice-samples",               # 90-day lifecycle rule
                                   Key=f"{user_id}/{voice_id}/sample.wav", Body=audio)
-        return EnrollmentResult(voice_id, quality, (time.monotonic() - t0) * 1000, warning)
+        return EnrollmentResult(voice_id, quality, (time.monotonic() - t0) * 1000)
 
     async def _consume_consent(self, token: str, user_id: str) -> str:
         claims = self._jwt.verify(token)                  # raises on bad signature or expiry
@@ -617,6 +619,7 @@ class ConversationTTSManager:
         self._previous_audio_tail: bytes | None = None   # last 2 s for prosody context
         self._synthesis_queue: asyncio.Queue[str] = asyncio.Queue()
         self._flush_task: asyncio.Task | None = None
+        self._llm_done = False
 
     async def on_llm_token(self, token: str) -> None:
         """Called for each token emitted by the LLM. Non-blocking."""
@@ -650,6 +653,7 @@ class ConversationTTSManager:
         if remaining:
             await self._enqueue_flush(remaining)
             self._token_buffer.clear()
+        self._llm_done = True
 
     async def _enqueue_flush(self, text: str) -> None:
         if text:
@@ -672,8 +676,11 @@ class ConversationTTSManager:
                 if partial:
                     self._token_buffer.clear()
                     text = partial
-                else:
+                elif self._llm_done and self._synthesis_queue.empty():
+                    self._llm_done = False
                     break   # LLM and buffer both exhausted
+                else:
+                    continue   # LLM is still working on its first words
 
             async for chunk in self._tts.stream(
                 text=text,
@@ -685,8 +692,6 @@ class ConversationTTSManager:
                 # 2 s at 24 kHz / 16-bit = 48,000 samples = 96,000 bytes
                 self._previous_audio_tail = audio[-96_000:]
                 yield audio
-
-            self._synthesis_queue.task_done()
 ```
 
 ### 4.5 Voice Similarity Evaluation
@@ -923,7 +928,7 @@ Diagnosis: (1) Test the stripping tool against a set of watermarked samples. (2)
 
 Mitigation (immediate): increase watermark redundancy — embed watermark in 128 frequency bins instead of 64; add an error-correcting code to the payload. Deploy updated watermark algorithm to all new generation within 24 h.
 
-Resolution: (1) Publish updated watermark version as `watermark_version="v2"` in OTel spans. (2) Report tool to C2PA working group and affected platform's trust and safety team. (3) For historically generated audio: detection will fail on stripped content — this is expected; document as a known limitation of blind spectral watermarking against active adversaries. (4) Add second layer: C2PA signed manifest (cryptographic proof of generation) is not removable by audio processing; stripping tools cannot forge the RSA signature on the C2PA manifest without the platform's private key.
+Resolution: (1) Publish updated watermark version as `watermark_version="v2"` in OTel spans. (2) Report tool to C2PA working group and affected platform's trust and safety team. (3) For historically generated audio: detection will fail on stripped content — this is expected; document as a known limitation of blind spectral watermarking against active adversaries. (4) Add second layer: C2PA signed manifest (cryptographic proof of generation) on a file that still carries it; re-encoding to a new container strips it, but stripping tools cannot forge the RSA signature on the C2PA manifest without the platform's private key.
 
 ---
 
@@ -969,8 +974,8 @@ first_chunk_synthesis_ms on A10G (Cartesia Sonic):
   first chunk = 80 chars (long sentence)  → 320 ms
   first chunk = 120 chars (max chunk)     → 430 ms
 
-Target: first chunk <= 60 chars → synthesis_ms <= 260 ms → total TTFB <= 270 ms
-At P95: allow first chunk up to 40 chars → synthesis_ms <= 200 ms → total TTFB <= 210 ms
+Unsplit: first chunk <= 60 chars → synthesis_ms <= 270 ms → total TTFB <= 280 ms (over 200 ms)
+At P95: allow first chunk up to 29 chars → synthesis_ms <= 188 ms → total TTFB <= 198 ms
 ```
 
 ### GPU Fleet Sizing
@@ -990,7 +995,7 @@ GPU requirement at peak:   289,350 / 2,400 = 121 A10Gs
 With autoscale headroom (25% buffer): 151 A10Gs
 
 Fleet design:
-  Baseline (always warm):  30 A10Gs  (handles average load + 2x buffer)
+  Baseline (always warm):  30 A10Gs  (1.24x the average load)
   Autoscale to:            150 A10Gs (covers 5x peak)
   Autoscale trigger:       GPU utilization > 70% for 60 s (Karpenter, 60 s cold start)
   Cost at baseline:        30 x $0.60/hr = $18/hr = $432/day
@@ -1008,9 +1013,9 @@ Current:     1M voices x 2 KB/embedding = 2 GB (Redis, single node, replicated 3
 At 10M:      20 GB (still fits in Redis r7g.xlarge, 26 GB RAM, $0.25/hr)
 At 100M:     200 GB (Redis r7g.16xlarge, 192 GB RAM or Redis Cluster with 4 shards)
 
-Enrollment rate: 100K new voices/day x 2 KB = 200 MB/day growth → 72 GB/year
-S3 audio sample storage: 100K/day x 5 MB avg = 500 GB/day (90-day TTL = 45 TB steady state)
-S3 cost at 45 TB: 45 TB x $0.023/GB = $1,035/month (S3 Standard)
+Enrollment rate: 10K new voices/day x 2 KB = 20 MB/day growth → 7.3 GB/year
+S3 audio sample storage: 10K/day x 5 MB avg = 50 GB/day (90-day TTL = 4.5 TB steady state)
+S3 cost at 4.5 TB: 4.5 TB x $0.023/GB = $103.50/month (S3 Standard)
 ```
 
 ---
@@ -1028,9 +1033,9 @@ TTFB is the time until the user hears the first sound; RTF is the ratio of synth
 Sentence boundaries give the TTS model a natural prosodic unit to generate — it can predict appropriate intonation for a complete thought. Word-level chunking gives TTFB of 50-100 ms (a 5-character word synthesizes in ~30 ms) but the model cannot predict prosody across word boundaries, producing a robotic staccato effect (23% perceptible artifact rate in listening tests). Paragraph-level chunking produces natural prosody for the full paragraph but TTFB of 400-800 ms. Sentence-level is the Pareto-optimal point: 150-200 ms TTFB with natural prosody. The residual prosody issue at sentence boundaries — abrupt pitch or tempo change — is addressed by passing the last 2 s of the previous chunk as conditioning context to the next chunk's synthesis call.
 
 **Q: How does consent verification work for voice cloning, and what prevents abuse?**
-**Short:** Verified identity before a consent token, a single-use token that cannot be replayed, and an ownership check on every generation; social engineering still needs human review.
+**Short:** Verified identity, a single-use consent token and an ownership check on every generation; a recording of another person still passes without a live voice match.
 
-Three layers: (1) Authentication: the user must be logged in with a verified email and phone number before receiving a consent token. (2) Single-use consent JWT: the token is invalidated in Redis on first use (NX SET), so capturing and replaying it is useless after the original user has enrolled. (3) Ownership enforcement at generation time: `ConsentVerifier.check(voice_id, requesting_user_id)` ensures that only the consenting user (or explicitly granted users) can generate audio using a voice. These layers prevent the most common attacks: unauthenticated enrollment (blocked by auth), replay attack on consent token (blocked by single-use Redis NX), and voice theft for generation (blocked by ownership check). What is not prevented: social engineering the legitimate user into enrolling someone else's voice. That requires human review workflows, which ElevenLabs added for Professional Voice Clones after the Biden incident.
+Three layers: (1) Authentication: the user must be logged in with a verified email and phone number before receiving a consent token. (2) Single-use consent JWT: the token is invalidated in Redis on first use (NX SET), so capturing and replaying it is useless after the original user has enrolled. (3) Ownership enforcement at generation time: `ConsentVerifier.check(voice_id, requesting_user_id)` ensures that only the consenting user (or explicitly granted users) can generate audio using a voice. These layers prevent the most common attacks: unauthenticated enrollment (blocked by auth), replay attack on consent token (blocked by single-use Redis NX), and voice theft for generation (blocked by ownership check). What is not prevented: a logged-in user who uploads a recording of another person. That needs a live random-phrase voice match or human review workflows, which ElevenLabs added for Professional Voice Clones after the Biden incident.
 
 **Q: Why does Cartesia's SSM (Mamba) architecture achieve lower TTFB than transformer-based TTS?**
 **Short:** An SSM carries a fixed-size state instead of a growing KV cache, so per-token latency stays constant and streaming is predictable even for long outputs.
@@ -1045,7 +1050,7 @@ Watermarking embeds a signal at generation time; detection later recovers it. It
 **Q: What do the C2PA metadata requirements mean in practice for a TTS platform?**
 **Short:** Attach a cryptographically signed provenance manifest that labels the audio as AI-generated, and pair it with a watermark because re-encoding strips container metadata.
 
-C2PA (Coalition for Content Provenance and Authenticity) defines a standard for embedding cryptographically signed provenance metadata in media files. For a TTS platform, EU AI Act Article 50 (applicable from August 2026) requires that synthetic audio be labeled as AI-generated. C2PA implementation: at audio generation time, create a C2PA manifest (JSON block containing: generation timestamp, AI system identifier, model version, generation_id) and sign it with the platform's RSA-2048 or ECDSA P-384 private key. Embed the signed manifest in the audio file container (ID3 tag for MP3, RIFF INFO chunk for WAV, metadata box for MP4 audio). Any C2PA-aware tool (browser, social media platform, CMS) can verify the signature against the platform's public certificate and display "AI-generated" to the user. The manifest cannot be stripped via audio processing — it is in the container metadata, not the audio stream — but re-encoding to a different format with a new container will strip it (a watermark does not depend on the container, but a low bitrate can break it).
+C2PA (Coalition for Content Provenance and Authenticity) defines a standard for embedding cryptographically signed provenance metadata in media files. For a TTS platform, EU AI Act Article 50 (applicable from August 2026) requires that synthetic audio be labeled as AI-generated. C2PA implementation: at audio generation time, create a C2PA manifest (JSON block containing: generation timestamp, AI system identifier, model version, generation_id) and sign it with the platform's RSA-2048 or ECDSA P-384 private key. Embed the signed manifest in the audio file container (ID3 tag for MP3, RIFF INFO chunk for WAV, metadata box for MP4 audio). Any C2PA-aware tool (browser, social media platform, CMS) can verify the signature against the platform's public certificate and display "AI-generated" to the user. Filters on the samples alone leave the manifest in place, because it is in the container metadata and not in the audio stream, but re-encoding to a different format with a new container will strip it (a watermark does not depend on the container, but a low bitrate can break it).
 
 **Q: How do you handle barge-in (user speaks while TTS is playing) in a voice agent?**
 **Short:** Use a bidirectional WebSocket so microphone audio flows up while TTS flows down; when speech is detected, finish the current chunk and drop all queued chunks.

@@ -154,7 +154,7 @@ The meta-learner trains on B-dimensional feature vectors (one per base model, pl
 - Level 2: meta-learner generates OOF predictions from level-1 OOF
 - Level 3: second meta-learner trains on level-2 OOF
 
-Diminishing returns: level-2 adds 0.5-2% AUC over level-1 stacking; level-3 adds 0.1-0.5% marginal gain. In practice, 2 levels is the economic maximum for production; 3 levels is only justified in competitions.
+Diminishing returns: level-1 stacking adds 0.5-2% AUC over the best single model; level-2 adds 0.1-0.5% more, and level-3 adds under 0.1%. In practice, 2 levels is the economic maximum for production; 3 levels is only justified in competitions.
 
 ### 4.4 Feature-Weighted Linear Stacking
 
@@ -604,9 +604,9 @@ result = minimize(
     neg_auc,
     initial_weights,
     args=(oof_train, y_train),
-    method="SLSQP",
+    method="Nelder-Mead",   # AUC is a step function, so gradient methods do not move
     bounds=[(0, 1)] * len(base_models),
-    options={"ftol": 1e-9, "maxiter": 1000},
+    options={"xatol": 1e-4, "maxiter": 1000},
 )
 
 optimal_weights = np.abs(result.x)
@@ -635,7 +635,7 @@ This is stacking with the meta-learner stripped down to `B` numbers. With only t
 | `-roc_auc_score(...)` | Negated because `minimize` descends; minimising `-AUC` maximises AUC |
 | `bounds=[(0, 1)]` | Keeps the optimiser inside the legal share range before normalisation |
 
-**Walk the normalisation and one blended row.** SLSQP returns raw numbers; the division turns them into shares:
+**Walk the normalisation and one blended row.** The optimiser returns raw numbers; the division turns them into shares:
 
 ```
   raw result.x         0.50    0.90    0.60         sum = 2.00
@@ -791,7 +791,7 @@ The `+ B` refit term is the one people forget, and dropping it does not save mon
 
 ### Pitfall 1: Data Leakage in Stacking (Most Damaging)
 
-Described in Section 3. An ML engineer at a retail company trained base models on all training data, then stacked. Offline AUC: 0.912. Online A/B test: no improvement over single model. Investigation revealed that XGBoost's OOF predictions on training data were essentially memorised (training AUC: 0.998), so the meta-learner learned "trust XGBoost's overfit confidence" — a signal that did not exist in production.
+Described in Section 3. An ML engineer at a retail company trained base models on all training data, then stacked. Offline AUC: 0.912. Online A/B test: no improvement over single model. Investigation revealed that XGBoost's in-sample predictions on training data were essentially memorised (training AUC: 0.998), so the meta-learner learned "trust XGBoost's overfit confidence" — a signal that did not exist in production.
 
 ```python
 # BROKEN: fit base models on ALL training data, then generate meta-features on same data
@@ -938,7 +938,7 @@ final_preds = meta_learner.predict_proba(test_meta_features)[:, 1]
 | mlxtend StackingClassifier | Extended stacking with use_probas, average_probas, verbose options |
 | mlxtend EnsembleVoteClassifier | Soft/hard voting with optional weights |
 | Optuna | Optimise blend weights or meta-learner hyperparameters |
-| scipy.optimize.minimize | Manual blend weight optimisation (SLSQP, L-BFGS-B) |
+| scipy.optimize.minimize | Manual blend weight optimisation (Nelder-Mead for AUC, SLSQP for smooth losses) |
 | MLflow | Track per-model and ensemble AUC; log meta-learner weights |
 
 ---
@@ -994,8 +994,8 @@ Yes — sklearn's StackingClassifier supports passthrough=True, which concatenat
 Typical gain: 0.5-2.0% AUC over the best single model. Factors that increase gain: (1) High diversity between base models — different algorithms, different modalities; (2) No single dominant model — if one model is already very strong and others are weak, stacking degrades toward that model; (3) Sufficient training data — at least 5000 samples for reliable OOF estimates; (4) Optimal meta-learner — using LightGBM instead of LogReg when nonlinear interactions exist. Factors that decrease gain: (1) High correlation between base models; (2) Small training data; (3) The problem is already at the theoretical performance ceiling (AUC > 0.98); (4) Label noise — stacking amplifies noise patterns as much as signal patterns.
 
 **Q: How do you prevent a single base model from dominating the meta-learner?**
-**Short:** A dominant base model is kept from overwhelming the meta-learner by excluding models more than about 2% AUC behind the best and by regularizing the meta-learner's weights toward equality.
-A dominant base model (much higher OOF AUC than others) will have its predictions assigned very high weight by the meta-learner, effectively ignoring the other models. Prevention strategies: (1) Only include base models within ~2% AUC of the best — drop clearly inferior models; (2) Use a strongly regularised meta-learner (C=0.01 for LogReg) that shrinks all weights toward equal; (3) Add interaction terms (OOF predictions × original features) to give weaker models domain-specific influence; (4) Weight base models in the meta-training by inverse-AUC-variance to account for uncertainty. In practice, a LogReg meta-learner with C=0.1 naturally handles dominance by regularising extreme weights.
+**Short:** A dominant base model is kept from overwhelming the meta-learner by excluding models more than about 2% AUC behind the best and by regularizing the meta-learner so that no weight grows large.
+A dominant base model (much higher OOF AUC than others) will have its predictions assigned very high weight by the meta-learner, effectively ignoring the other models. Prevention strategies: (1) Only include base models within ~2% AUC of the best — drop clearly inferior models; (2) Use a strongly regularised meta-learner (C=0.01 for LogReg) that shrinks all weights toward zero, so no weight grows large; (3) Add interaction terms (OOF predictions × original features) to give weaker models domain-specific influence; (4) Weight base models in the meta-training by inverse-AUC-variance to account for uncertainty. In practice, a LogReg meta-learner with C=0.1 naturally handles dominance by regularising extreme weights.
 
 **Q: How do you approach stacking in a time series prediction problem?**
 **Short:** Stacking for time series must replace random K-fold OOF generation with TimeSeriesSplit so no fold's training window includes data from after its validation period.
@@ -1003,7 +1003,7 @@ Standard K-fold CV leaks future information into the past for time series. For s
 
 **Q: What is the role of calibration in stacking, and when should you calibrate base models before stacking?**
 **Short:** Poorly calibrated base model probabilities, like Random Forest's votes pulled toward the middle, distort the meta-learner's inputs, so calibrating each base model's OOF predictions before stacking helps.
-Calibration refers to whether model probabilities accurately reflect true outcome frequencies — a probability of 0.8 should mean the event occurs 80% of the time. When base models are poorly calibrated (e.g., Random Forest probabilities are often too extreme near 0 and 1; naive Bayes can be very miscalibrated), the meta-learner receives distorted inputs. A LogReg meta-learner can partially compensate by learning the appropriate rescaling, but a badly calibrated model provides less information to the meta-learner. For stacking with a simple LogReg meta-learner, apply Platt scaling (sigmoid calibration) or isotonic regression to each base model's OOF predictions before training the meta-learner. This is especially important when combining models from different families (SVM + naive Bayes + tree models).
+Calibration refers to whether model probabilities accurately reflect true outcome frequencies — a probability of 0.8 should mean the event occurs 80% of the time. When base models are poorly calibrated (e.g., Random Forest probabilities are often pulled toward the middle of the range; naive Bayes can be very miscalibrated), the meta-learner receives distorted inputs. A LogReg meta-learner can partially compensate by learning the appropriate rescaling, but a badly calibrated model provides less information to the meta-learner. For stacking with a simple LogReg meta-learner, apply Platt scaling (sigmoid calibration) or isotonic regression to each base model's OOF predictions before training the meta-learner. This is especially important when combining models from different families (SVM + naive Bayes + tree models).
 
 **Q: How would you implement stacking in a production ML system with daily retraining?**
 **Short:** Production stacking with daily retraining must fit K times n_models training runs in the retraining window, version base and meta-learner atomically, and monitor each base model's AUC independently.
@@ -1033,8 +1033,8 @@ Stacking can be seen as an empirical approximation to Bayesian Model Averaging (
 2. Use the same fold splits for all base models — ensures meta-features are aligned (row i's RF OOF and XGBoost OOF both excluded row i's true label).
 3. Start with Logistic Regression (C=0.1) as the meta-learner — it rarely overfits and is interpretable via weights.
 4. Measure pairwise correlation of OOF predictions before adding a model to the stack — drop models with correlation > 0.95 to any existing model.
-5. Retrain all base models on the full training set for final test predictions; do not reuse fold-specific models.
-6. For test predictions, average across all K fold models rather than using only the final fold's model.
+5. For test predictions, refit each base model on the full training set, or average all K fold models.
+6. Never make test predictions with only the final fold's model.
 7. For time series data, use TimeSeriesSplit for OOF — random K-fold leaks future data.
 8. When using passthrough features, use a small, heavily regularised meta-learner (num_leaves=7, min_child_samples=50 for LightGBM).
 9. In production, track each base model's AUC independently — a drop in one base model hidden by the ensemble indicates silent drift.

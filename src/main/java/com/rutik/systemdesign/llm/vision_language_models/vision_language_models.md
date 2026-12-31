@@ -783,7 +783,7 @@ LLaVA-1.5 processes all images at 336x336 pixels. A high-resolution invoice, eng
 
 **3. Fine-tuning the ViT encoder without sufficient data**
 
-For domain adaptation (e.g., medical X-ray VQA), the instinct is to fine-tune all components including the ViT encoder. This requires 100K+ domain-specific image-text pairs to improve on ImageNet-pretrained ViT representations. With less data, tuning the ViT degrades performance by overwriting the general visual features without enough domain examples to replace them. Correct approach: freeze ViT, tune only the MLP projection and the LLM layers. The ViT's ImageNet/CLIP-learned features are remarkably general and transfer well even to medical images.
+For domain adaptation (e.g., medical X-ray VQA), the instinct is to fine-tune all components including the ViT encoder. This requires 100K+ domain-specific image-text pairs to improve on pretrained ViT representations. With less data, tuning the ViT degrades performance by overwriting the general visual features without enough domain examples to replace them. Correct approach: freeze ViT, tune only the MLP projection and the LLM layers. The ViT's CLIP-learned features are remarkably general and transfer well even to medical images.
 
 **4. Mixing CLIP and general-purpose text embedding spaces**
 
@@ -909,7 +909,7 @@ Visual grounding is predicting bounding box coordinates for objects described by
 
 **Q: How would you fine-tune LLaVA for a medical imaging use case? What do you freeze and why?**
 **Short:** Fine-tuning LLaVA for medical imaging freezes the CLIP ViT encoder since its features transfer well, training only the projection and LLM unless 100K-plus domain images exist.
-Freeze the ViT encoder completely — CLIP's ImageNet-pretrained features transfer well to medical images (edges, textures, shapes are universal). Optionally freeze the first N LLM layers to preserve general language capabilities. Train: the MLP projection (always), upper LLM layers, and ideally the full LLM if you have 10K+ medical image-instruction pairs. Do not unfreeze ViT without 100K+ domain-specific images — you will degrade general visual features without enough data to replace them. Use low-rank adaptation (LoRA) on LLM layers if GPU memory is limited.
+Freeze the ViT encoder completely — CLIP's web-pretrained features transfer well to medical images (edges, textures, shapes are universal). Optionally freeze the first N LLM layers to preserve general language capabilities. Train: the MLP projection (always), upper LLM layers, and ideally the full LLM if you have 10K+ medical image-instruction pairs. Do not unfreeze ViT without 100K+ domain-specific images — you will degrade general visual features without enough data to replace them. Use low-rank adaptation (LoRA) on LLM layers if GPU memory is limited.
 
 **Q: How does ViT patch embedding work for a 224x224 image with 16x16 patches? How many tokens does the LLM receive?**
 **Short:** A 224x224 image with 16x16 patches produces 196 patches, and with the prepended CLS token that's 197 ViT outputs, of which a patch-token VLM keeps the 196 patch tokens.
@@ -1021,9 +1021,9 @@ problem at 8x the catalog and 6x the QPS, with the full indexing and freshness p
 
 **Subtask 2 — Generate description of uploaded product**: Use **LLaVA-1.5-7B** (self-hosted), not CLIP.
 - CLIP cannot generate text. LLaVA-1.5-7B generates a natural language product description in ~800ms.
-- At 500K queries/day with ~800ms LLM latency, need ~5 concurrent A10G GPUs for description generation.
+- At 500K queries/day with ~800ms LLM latency, need ~5 concurrent A10G GPUs for description generation. This sizes the daily average of about 6 QPS. A 2K QPS peak needs about 50 A10Gs even with batches of 32 (40 images/sec each), or cached or skipped descriptions.
 - Alternative: GPT-4V API at ~$0.002/image = $1,000/day for 500K queries — exceeds budget.
-- Use LLaVA self-hosted. The cost model budgets about $2/day for five A10G spot GPUs.
+- Use LLaVA self-hosted. The cost model budgets about $60/day for five A10G GPUs.
 - Prompt: "Describe this product: material, color, style, category, notable features. Be concise."
 
 **Subtask 3 — Multi-modal ranking of top-10 results**: Combine CLIP visual similarity score with BM25/bi-encoder text relevance score.
@@ -1137,7 +1137,7 @@ Model upgrades (e.g., CLIP ViT-L/14 -> SigLIP SO400M for 8% better precision@10)
 
 5. Delete index_v1 after 2 weeks of stable v2 production
 
-6. Cost: ~$5 in GPU time for re-embedding 50M images
+6. Cost: ~$9 in GPU time for re-embedding 50M images
 ```
 
 ---
@@ -1185,16 +1185,16 @@ Recommended: (a) + (d) combination
 
 ```
 Infrastructure (daily):
-  CLIP embedding service: 2x A10G spot = ~$0.80/day
-  LLaVA description service: 5x A10G spot = ~$2.00/day
+  CLIP embedding service: 2x A10G spot = ~$24/day
+  LLaVA description service: 5x A10G spot = ~$60/day
   FAISS index server (64GB RAM, 50M embeddings in PQ): ~$3/day
   Vector DB managed service alternative: Milvus cloud ~$8/day
   Storage (S3, 50M images avg 200KB): ~$100/month = ~$3.30/day
   CDN egress: ~$2/day at 500K queries
-  Total: ~$11-20/day
+  Total: ~$92-97/day
 
 At GPT-4V for descriptions instead:
-  500K images/day x $0.002 = $1,000/day  <- 50-90x more expensive
+  500K images/day x $0.002 = $1,000/day  <- about 10x more expensive
 
 Self-hosted LLaVA is the correct choice at this scale.
 ```

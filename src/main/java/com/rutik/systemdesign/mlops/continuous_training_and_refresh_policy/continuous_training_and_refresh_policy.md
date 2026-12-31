@@ -403,7 +403,7 @@ def promote(name, chall_version, champ_hit, chall_hit, anchor_gap_pts,
 ```
 
 The second check is the one most pipelines lack. `anchor_gap_pts` is the champion's recall minus
-a frozen anchor model's recall on the same matured rows. Each promotion may lose up to 0.3 points
+a frozen anchor model's recall on the same matured rows. Each promotion can still hide a true loss of up to 0.3 points
 inside noise, but the sum over promotions may not exceed 1.0 point against the anchor. Without
 it, twelve promotions each "within noise" can walk recall down 3 to 4 points over a year.
 Serving loads `models:/fraud-scorer@champion`, and the threshold is a field of the same model

@@ -370,7 +370,6 @@ def call_llm(prompt, model="gpt-6.2-sol", temperature=0.1):
         cost = calculate_cost(model, usage.prompt_tokens, usage.completion_tokens)
         span.set_attribute("llm.cost_usd", cost)
         span.set_attribute("llm.latency_ms", latency_ms)
-        span.set_attribute("llm.ttft_ms", response.headers.get("x-ttft-ms", -1))
 
         return response.choices[0].message.content
 ```
@@ -682,13 +681,13 @@ Enterprise APM vendor's LLM offering (now surfaced as "Agent Observability"). Au
 
 ## 10. Common Pitfalls
 
-**1. Logging everything and drowning in storage costs.** A Series B startup logging all prompts and completions for their customer support chatbot generated 2.3TB of log data in the first month. At $23/TB/month on S3 plus $0.10/GB Datadog ingestion, their observability bill hit $40K/month -- nearly as much as their LLM inference costs. The fix: tier the logging strategy. Log 100% of metadata (tokens, latency, cost) at ~50 bytes per call. Log full prompt+response text for only 10% of calls. Log to S3 with lifecycle policies that move data to Glacier after 30 days. Reduced storage costs to $3K/month.
+**1. Logging everything and drowning in storage costs.** A Series B startup logging all prompts and completions for their customer support chatbot generated 2.3TB of log data in the first month. At $23/TB/month on S3 plus $0.10/GB Datadog ingestion, that month cost about $280 ($230 ingestion, $53 storage), and the bill grows with traffic and retention. The fix: tier the logging strategy. Log 100% of metadata (tokens, latency, cost) at ~50 bytes per call. Log full prompt+response text for only 10% of calls. Log to S3 with lifecycle policies that move data to Glacier after 30 days. This cuts the logged volume by close to 90%.
 
 **2. Alerting on latency but not quality -- missing silent quality degradation.** An e-commerce company's product recommendation chatbot showed stable latency and zero errors for 3 weeks after a prompt template update. Latency dashboards were green. But a customer complaint investigation revealed the hallucination rate had doubled from 4% to 8% -- the model was inventing product features. Nobody noticed because there was no quality scoring pipeline. The fix: implement async groundedness scoring on a 10% sample, with alerts on any 2-percentage-point increase sustained over 4 hours.
 
 **3. Not attributing costs to features, leading to invisible budget overruns.** A mid-size SaaS company shared a single OpenAI API key across 6 product features. Monthly bill: $45K. After instrumenting per-feature cost attribution, they discovered that an internal document summarization tool used by 12 people was consuming 60% ($27K) of the budget because it sent entire 50-page documents as context for every query. The fix: implement chunking for the summarization tool (reduced its cost to $4K/month) and set per-feature budget caps with alerts at 80% of cap.
 
-**4. Quality scoring pipeline that is slower than inference, causing queue backup.** A healthcare company ran synchronous LLM-as-judge evaluation on 100% of responses using GPT-6.1 Sol as the judge. Judge latency: 1.5-3 seconds. At 2K requests/hour, the scoring queue backed up within 2 hours and reached a 6-hour delay by end of day. Stale quality scores meant alerts fired on data that was half a day old. The fix: switch to async scoring with a small, cheap judge model, calibrated against the large judge on a held-out set before rollout, sample at 10%, and use a dedicated scoring worker pool that auto-scales based on queue depth.
+**4. Quality scoring pipeline that is slower than inference, causing queue backup.** A healthcare company ran LLM-as-judge evaluation on 100% of responses, one at a time in a single worker, with GPT-6.1 Sol as the judge. Judge latency: 1.5-3 seconds. At 2K requests/hour, the scoring queue backed up within 2 hours and reached a 6-hour delay by end of day. Stale quality scores meant alerts fired on data that was half a day old. The fix: switch to a small, cheap judge model, calibrated against the large judge on a held-out set before rollout, sample at 10%, and use a dedicated scoring worker pool that auto-scales based on queue depth.
 
 **5. Dashboard overload -- 50 metrics, nobody looks at any of them.** A platform team built a comprehensive Grafana dashboard with 50+ panels covering every conceivable LLM metric. Usage analytics showed the dashboard had 3 views per week, all from the person who built it. Nobody else could find the signal in the noise. The fix: create two focused dashboards. Ops dashboard: 6 panels (request volume, error rate, P95 latency, cost burn rate, active alerts, provider status). Product dashboard: 6 panels (quality score trend, user satisfaction, top failure modes, feature usage, cost per conversation, prompt version comparison). Total views jumped to 40+ per week.
 
@@ -854,7 +853,7 @@ flowchart TD
         Embed["Embedding API<br/>text-embedding-3-small"]
         VDB2[("Vector DB<br/>Pinecone")]
         Rerank2["Rerank API<br/>Cohere"]
-        LLMProv2["LLM Provider<br/>gpt-6-luna"]
+        LLMProv2["LLM Provider<br/>gpt-6.2-sol"]
     end
     Gateway --> SVC
     SVC -- telemetry --> TraceCollector["Trace Collector<br/>Langfuse - self-hosted"]
@@ -885,10 +884,10 @@ flowchart TD
 2. **Gateway-level instrumentation.** All LLM calls route through a thin Python gateway that adds trace context, counts tokens, calculates cost, and enforces a $12K/month hard budget cap. Gateway overhead: 3 ms per request, under the 5 ms budget.
 
 3. **Tiered quality evaluation:**
-   - 100% of responses: safety classifier (self-hosted Llama Guard 4 on a g5.xlarge GPU, $0.00003/eval, ~80ms)
+   - 100% of responses: safety classifier (self-hosted Llama Guard 4 on a g5.xlarge GPU, ~80ms)
    - 15% of responses: groundedness scoring via gpt-6-luna as judge (~$0.0002/eval, ~400ms async)
    - 100% of responses with user feedback: full rubric evaluation triggered by any thumbs-down
-   - Monthly cost of quality evaluation: ~$380
+   - Monthly cost of quality evaluation: ~$910
 
 4. **Prompt version tracking.** Three prompt templates (billing, features, troubleshooting) are stored in Langfuse's prompt registry. Each template is versioned (v2.4.1 format). The gateway tags every trace with the prompt version. A/B tests between prompt versions run for 48 hours before promoting.
 
@@ -927,7 +926,7 @@ flowchart TD
 - Identified and fixed a retrieval quality regression caused by stale Pinecone index (groundedness alert fired within 6 hours of regression start)
 - Discovered that 30% of conversations could use gpt-6-luna instead of gpt-6.2-sol (quality scores were equivalent for simple billing inquiries), saving $2,400/month
 - Caught a prompt injection attempt within 8 minutes via safety trigger spike alert
-- Total observability cost: $630/month (Langfuse infra $250 + GPU for safety classifier $200 + quality eval LLM calls $180), which is 7.9% of the $8K/month LLM spend
+- Total observability cost: $1,160/month (Langfuse infra $250 + GPU for safety classifier $730, one g5.xlarge on demand + quality eval LLM calls $180), which is 14.5% of the $8K/month LLM spend
 
 ---
 

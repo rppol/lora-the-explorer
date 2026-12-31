@@ -325,7 +325,7 @@ sequenceDiagram
     PG-->>DBZ: 5. Read outbox entry from WAL
     DBZ->>KFK: 6. Publish change event
     KFK->>ES: Consumer processes event
-    Note over PG,ES: Even if Kafka or Elasticsearch are down,<br/>the outbox entry persists and is<br/>processed once they recover
+    Note over PG,ES: Kafka down: the slot keeps the WAL.<br/>Elasticsearch down: Kafka keeps<br/>the event for the consumer.
 ```
 
 *The outbox row commits atomically with the business write, so delivery is guaranteed even through downstream outages.*
@@ -344,14 +344,14 @@ flowchart LR
 
     A(Debezium down) --> B(Outbox entries<br/>accumulate) --> C([Monitor slot lag,<br/>alert over 5 min])
     D(Elasticsearch consumer<br/>fails) --> E(Messages remain<br/>in Kafka) --> F([Retry, idempotent<br/>upsert by doc id])
-    G(Kafka down) --> H(Debezium blocks,<br/>buffers internally) --> I([Reconnect<br/>triggers replay])
+    G(Kafka down) --> H(Debezium blocks,<br/>slot keeps the WAL) --> I([Reconnect<br/>triggers replay])
 
     class A,D,G lossN
     class B,E,H mathOp
     class C,F,I train
 ```
 
-*Each failure mode is bounded by a concrete guardrail: WAL disk growth is capped with `max_slot_wal_keep_size`, Kafka retention absorbs consumer downtime, and Debezium's own buffer survives a Kafka outage.*
+*Each failure mode is bounded by a concrete guardrail: WAL disk growth is capped with `max_slot_wal_keep_size`, Kafka retention absorbs consumer downtime, and the replication slot keeps the changes through a Kafka outage.*
 
 ### Keeping PostgreSQL and Elasticsearch in Sync
 
@@ -398,7 +398,9 @@ curl -X POST /_reindex -d '{
   "dest":   {"index": "products_v2"}
 }'
 
-# 3. Swap alias (atomic operation)
+# 3. Writes made during the copy went to v1 only. Run a second indexer that reads
+#    the Kafka topic from before step 2 into products_v2, and keep it running
+# 4. Swap alias (atomic operation), after that indexer has caught up
 curl -X POST /_aliases -d '{
   "actions": [
     {"remove": {"index": "products_v1", "alias": "products"}},
@@ -406,8 +408,8 @@ curl -X POST /_aliases -d '{
   ]
 }'
 
-# 4. Application uses alias "products" — no code change needed for index version swap
-# 5. Delete old index after validation
+# 5. Application uses alias "products" — no code change needed for index version swap
+# 6. Delete old index after validation
 curl -X DELETE /products_v1
 ```
 
@@ -532,7 +534,7 @@ flowchart LR
 
 **Elasticsearch as primary store**: Team stores products in Elasticsearch (no PostgreSQL). Benefits: amazing search. Problems: no ACID transactions, document update is replace-and-reindex (high write latency for small updates), shard corruption events lead to data loss, no foreign keys or referential integrity. Fix: PostgreSQL is primary; Elasticsearch is a read model.
 
-**Debezium replication slot disk fill**: Elasticsearch consumer goes down for 4 hours during an incident. Debezium's replication slot accumulates 100GB of WAL on the PostgreSQL primary. Primary disk fills. PostgreSQL crashes. The fix for the incident (Elasticsearch down) cascades into a second incident (PostgreSQL down). Fix: `max_slot_wal_keep_size = 10GB` in PostgreSQL; monitor slot lag; alert at 5GB.
+**Debezium replication slot disk fill**: Kafka goes down for 4 hours during an incident. Debezium's replication slot accumulates 100GB of WAL on the PostgreSQL primary. Primary disk fills. PostgreSQL crashes. The first incident (Kafka down) cascades into a second incident (PostgreSQL down). Fix: `max_slot_wal_keep_size = 10GB` in PostgreSQL; monitor slot lag; alert at 5GB. A slot that passes the limit is lost, and the connector then needs a new snapshot.
 
 **Stale Elasticsearch causing customer support failures**: A product's price is updated in PostgreSQL. Debezium is 45 seconds behind (unusually high write load). Customer searches Elasticsearch and sees the old price. Customer calls support with the discrepancy. Fix: design the UI to fetch canonical price from PostgreSQL detail endpoint, using Elasticsearch only for discovery (list results). The detail page reads from the source of truth.
 
@@ -620,7 +622,7 @@ In GraphQL, resolvers execute independently per field. A query for 50 products, 
 **Q: How do you roll back a polyglot migration that went wrong?**
 **Short:** Rolling back a polyglot migration safely requires keeping dual-write active so read traffic can switch back to the original database instantly.
 
-Rollback readiness requires dual-write: while migrating from Database A to Database B, keep both databases in sync via dual-write (outbox pattern). Rollback procedure: (1) Switch read traffic back to Database A (feature flag → 0% to new system, 100% to old). (2) Disable writes to Database B. (3) Verify Database A is the current source of truth and has all recent data (it should, since writes went to both via outbox). (4) Investigate the failure in Database B without production impact. Rollback is only possible if dual-write is maintained. If dual-write was disabled before the incident, rollback requires replaying the WAL or events from Database A's CDC history to reconstruct Database B's state — time-consuming and risky. Lesson: maintain dual-write for at least 2–4 weeks after cutover before decommissioning the old system.
+Rollback readiness requires dual-write: while migrating from Database A to Database B, keep both databases in sync via dual-write (outbox pattern). Rollback procedure: (1) Switch read traffic back to Database A (feature flag → 0% to new system, 100% to old). (2) Disable writes to Database B. (3) Verify Database A is the current source of truth and has all recent data (it should, since writes went to both via outbox). (4) Investigate the failure in Database B without production impact. Rollback is only possible if dual-write is maintained. If dual-write was disabled before the incident, rollback requires replaying the change events from Database B into Database A to bring A up to date — time-consuming and risky. Lesson: maintain dual-write for at least 2–4 weeks after cutover before decommissioning the old system.
 
 **Q: How do you test a polyglot system for data consistency?**
 **Short:** Polyglot consistency is tested with continuous reconciliation queries, shadow reads, CDC-propagation integration tests, and chaos tests on the consumer.
@@ -706,7 +708,7 @@ GET /api/analytics/top-categories?date=2025-12-01
 
 **Consistency design**:
 - Search results: eventually consistent (1–5s lag from CDC). Acceptable: users tolerate slight search lag.
-- Product detail: Redis TTL=30min; cache miss → PostgreSQL (strongly consistent). Fresh price always available on detail page.
+- Product detail: Redis TTL=30min; cache miss → PostgreSQL (strongly consistent). A cached price can be up to 30 minutes old if an invalidation is missed.
 - Analytics: T+15min delay (ClickHouse receives CDC events; materialized views refresh every 15 minutes). Acceptable: analytics dashboard is not real-time.
 
 ```mermaid

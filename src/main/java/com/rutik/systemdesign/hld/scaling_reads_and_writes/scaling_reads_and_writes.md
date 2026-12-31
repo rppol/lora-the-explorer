@@ -352,7 +352,8 @@ sale. The assumptions are stated so an interviewer can change them:
 ```
 
 Three replicas are still worth running at 3,680 QPS — not for capacity but so that losing the
-cache does not send 92,000 QPS at one primary. That is the reading of R2 that interviewers
+cache does not send 92,000 QPS at one primary. Three replicas take at most 3 x 22,400 = 67,200 QPS,
+so the rest of a cold-cache load must be shed. That is the reading of R2 that interviewers
 probe: replicas are also the **cache-failure fallback**. Size them for the cold-cache case you
 can tolerate, then protect them from the full cold-cache load with request coalescing and a
 warm-up step (see [Caching §6](../caching/caching.md), cache avalanche).
@@ -990,7 +991,7 @@ aggregate before writing.
 ### Problem Statement
 
 A second-hand marketplace serves listing pages and records "watch" clicks and view counts on
-listings. Today: one PostgreSQL primary, 5,000 read QPS, 500 write QPS, p99 page latency 180 ms.
+listings. Today: one PostgreSQL primary, 2,000 read QPS, 500 write QPS, p99 page latency 180 ms.
 A national TV campaign is scheduled; the plan must handle 500,000 read QPS and 50,000 write
 events per second at peak (40,000 views and 10,000 watch clicks), with watch clicks bursting to
 100,000 per second for about two minutes after each advert. All numbers below are design
@@ -1109,8 +1110,8 @@ anonymous search, and never the watch or checkout endpoints.
 
 | Metric | Before | Campaign peak |
 |---|---|---|
-| Read requests at the edge | 5,000/s | 500,000/s |
-| Read requests reaching the database | 5,000/s | 5,340/s |
+| Read requests at the edge | 2,000/s | 500,000/s |
+| Read requests reaching the database | 2,000/s | 5,340/s |
 | Listing p99 | 180 ms | 140 ms |
 | Database row writes | 500/s | about 35,000/s in about 350 commits/s |
 | Watch clicks lost | n/a | 0 |

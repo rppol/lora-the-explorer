@@ -5,7 +5,7 @@
 
 **Key insight**: Four decisions carry the whole design, and none of them is a GoF pattern. (1) Money is a `long` count of minor units plus a currency, never a `double`. (2) Every money movement is a balanced pair of ledger postings, so "did money appear or vanish?" is one `SUM` that must equal zero. (3) A payment is a state machine whose enum owns its legal transitions, so `REFUNDED -> VOIDED` throws instead of silently corrupting state. (4) An idempotency key turns "the client retried" from a double charge into a replay of the first response, and the same key, passed down to the gateway, turns "the gateway timed out after charging" into a lookup instead of a second charge. The GoF patterns (State, Strategy, Command, Observer, Adapter) are the packaging around those four decisions.
 
-**Full runnable implementation:** [`PaymentProcessor.java`](PaymentProcessor.java) — 916 lines, one file, all types nested in one public class, `main()` at the bottom. It demonstrates a wallet payment and its idempotent replay, a same-key-different-body conflict, an insufficient-funds failure, a card payment that survives a timeout-after-processing and a 503 through capped exponential backoff with full jitter, a non-retried decline, an "outcome unknown" that the client resolves by retrying the same key, partial refunds as deduplicated `RefundCommand`s, an illegal transition, 8 threads racing one idempotency key (one execution), 2,000 opposing transfers that finish without deadlock, and a final check that the journal sums to zero.
+**Full runnable implementation:** [`PaymentProcessor.java`](PaymentProcessor.java) — 927 lines, one file, all types nested in one public class, `main()` at the bottom. It demonstrates a wallet payment and its idempotent replay, a same-key-different-body conflict, an insufficient-funds failure, a card payment that survives a timeout-after-processing and a 503 through capped exponential backoff with full jitter, a non-retried decline, an "outcome unknown" that the client resolves by retrying the same key, partial refunds as deduplicated `RefundCommand`s, an illegal transition, 8 threads racing one idempotency key (one execution), 2,000 opposing transfers that finish without deadlock, and a final check that the journal sums to zero.
 
 **Scope.** This page is the class design inside one process. The rail rules (authorization windows, decline-code retry limits, reversal deadlines), unknown-outcome resolution across rails and the accounting model belong to [`fintech/idempotency_and_exactly_once_money_movement`](../../fintech/idempotency_and_exactly_once_money_movement/idempotency_and_exactly_once_money_movement.md), [`fintech/double_entry_ledger_design`](../../fintech/double_entry_ledger_design/double_entry_ledger_design.md) and [`fintech/card_payments_lifecycle`](../../fintech/card_payments_lifecycle/card_payments_lifecycle.md). The service-level saga, outbox and PSP timeout handling belong to [`backend/case_studies/design_payment_processor`](../../backend/case_studies/design_payment_processor/design_payment_processor.md); the fleet view belongs to [`hld/case_studies/design_payment_system.md`](../../hld/case_studies/design_payment_system.md) and [`hld/case_studies/design_digital_wallet.md`](../../hld/case_studies/design_digital_wallet.md).
 
@@ -190,7 +190,9 @@ stateDiagram-v2
     FAILED --> [*]
 ```
 
-*Three terminal states, and no edge ever leads back to `CREATED`. "Outcome unknown" is deliberately not a state: the payment stays `CREATED`, the idempotency claim is released, and the client retry resumes the same `Payment` object.*
+*Three terminal states, and no edge ever leads back to `CREATED`. "Outcome unknown" is deliberately not a state: the payment keeps its status, the idempotency claim is released, and the client retry resumes the same `Payment` object.*
+
+The resume follows the status. A `capture` with an unknown outcome leaves the payment `AUTHORIZED`, so the retry skips `authorize` and captures. A released claim keeps its fingerprint, so the same key with another amount is still rejected.
 
 ---
 
@@ -455,7 +457,10 @@ PaymentResult pay(String key, PaymentRequest req) {
 ```sql
 INSERT INTO idempotency_keys (key, fingerprint, state, locked_until)
 VALUES ($1, $2, 'IN_PROGRESS', now() + interval '30 seconds')
-ON CONFLICT (key) DO NOTHING
+ON CONFLICT (key) DO UPDATE SET locked_until = now() + interval '30 seconds'
+    WHERE idempotency_keys.state = 'IN_PROGRESS'
+      AND idempotency_keys.locked_until < now()
+      AND idempotency_keys.fingerprint = excluded.fingerprint
 RETURNING key;            -- one row back: this caller executes; zero rows: read the existing row
 ```
 
@@ -491,7 +496,7 @@ In demo section 6 the gateway stays down past the retry budget, so `pay()` relea
 **Q: Why does a retry-exhausted gateway error not mark the payment `FAILED`?**
 **Short:** Because the money may have moved; `FAILED` invites the client to pay again with a new key and double charge.
 
-`FAILED` is a definite statement that no money moved, and clients act on it by trying again, often with a new key. After transport failures you do not know that. The design keeps the payment in `CREATED`, releases the claim so the same key can re-run, and tells the client to retry the same key; a reconciliation job can also query the gateway by key. Only definite business answers (a decline, insufficient funds) become `FAILED`, and those are stored and replayed like successes.
+`FAILED` is a definite statement that no money moved, and clients act on it by trying again, often with a new key. After transport failures you do not know that. The design keeps the payment in `CREATED` or `AUTHORIZED`, releases the claim so the same key can re-run, and tells the client to retry the same key; a reconciliation job can also query the gateway by key. Only definite business answers (a decline, insufficient funds) become `FAILED`, and those are stored and replayed like successes.
 
 **Q: How do you stop two opposing transfers from deadlocking?**
 **Short:** Always lock the two accounts in the same global order, by account id, regardless of transfer direction.

@@ -1,6 +1,6 @@
 # Model Storage, Loading and Cold Start
 
-> **Version anchor (2026-11-25).** vLLM v0.34.0 (2026-11-16); its `--load-format` values (read at
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** vLLM v0.34.0 (2026-11-16); its `--load-format` values (read at
 > the v0.34.0 tag) include `safetensors`, `fastsafetensors`, `instanttensor`, `runai_streamer`,
 > `runai_streamer_sharded`, `sharded_state`, `tensorizer`, `ipc_cache` and `modelexpress` (P2P
 > weight loading through NVIDIA's ModelExpress, which llm-d v1.0.0 integrates), and
@@ -10,8 +10,8 @@
 > the C API and a ring buffer that bounds host RAM; the repo is `dsx-ai-factory/model-streamer`
 > (`run-ai/runai-model-streamer` redirects to it) and the pip package is `runai-model-streamer`.
 > KServe v0.21.0 (2026-09-25), with `LocalModelCache`, `LocalModelNamespaceCache`,
-> `LocalModelNodeGroup` and `LocalModelNode` in `serving.kserve.io/v1alpha1`. Kubernetes 1.37
-> (1.37.2 on 2026-10-13); the OCI image volume source has been GA since 1.36. ModelPack
+> `LocalModelNodeGroup` and `LocalModelNode` in `serving.kserve.io/v1alpha1`. Kubernetes 1.38
+> (1.38.0 on 2026-12-16); the OCI image volume source has been GA since 1.36. ModelPack
 > model-spec v0.0.7 (git tag of 2025-07-21). Every version claim below is checked against this
 > anchor; versions of tools outside it (fastsafetensors, Dragonfly, Kraken, Modal) were fetched
 > from their release pages and docs on 2026-11-25 and are dated where they appear.
@@ -595,8 +595,8 @@ Cold start is 540 s. If the service sees 6 spikes a day and each cold-start wind
 2,000 requests that carry an SLA credit or lost conversion worth $0.10 each, misses cost $1,200 a
 day. The warm replica wins. Cut cold start to 54 s with the fixes above and the miss window shrinks
 tenfold, to about $120 a day; now the warm replica costs more than it saves, and the right answer is
-a warm node pool (GPUs on, no model loaded, or a cheaper GPU type kept warm for the image pull) plus
-fast weight load. The capacity side of this decision is in
+scale from zero with fast weight load. A warm node pool (GPUs on, no model loaded) helps here only
+when several services share it, because one held for this service alone costs the same $288 a day. The capacity side of this decision is in
 [Inference Autoscaling and Capacity Planning](../inference_autoscaling_and_capacity_planning/inference_autoscaling_and_capacity_planning.md),
 and the cost model is in
 [AI Cost Engineering and Unit Economics](../ai_cost_engineering_and_unit_economics/ai_cost_engineering_and_unit_economics.md).
@@ -776,7 +776,7 @@ record the parallel layout in the registry entry and build shard sets per layout
 | fastsafetensors | Batched safetensors loader | 0.5.0 (2026-10-17); GPUDirect Storage when available |
 | tensorizer | Tensor serialization and streaming | CoreWeave library; vLLM's `tensorizer` extra pins `tensorizer==2.10.1` at both v0.32.0 and v0.34.0 |
 | KServe | Model serving platform | v0.21.0; `LocalModelCache`, `LocalModelNamespaceCache`, `LocalModelNodeGroup` |
-| Kubernetes | Image volume source | GA since 1.36, pinned 1.37 |
+| Kubernetes | Image volume source | GA since 1.36, pinned 1.38 |
 | ModelPack | OCI model artifact spec | model-spec v0.0.7 |
 | Dragonfly | P2P distribution | v2.5.4 (2026-11-13); CNCF graduated; images, OCI artifacts, models |
 | Kraken | P2P registry | v0.1.37 (2026-11-16); built at Uber |
@@ -874,7 +874,7 @@ the release bundle with the engine, and alert when a pod logs a compile on a sup
 Price both sides. One 4-GPU replica at $3 per GPU-hour costs $288 a day idle. If six daily spikes each
 hit a 9-minute cold start and each window loses $200 of SLA credit or conversion, misses cost $1,200
 a day and the warm replica wins. Cut cold start to under a minute and the miss cost falls about
-tenfold, so a warm node pool without a loaded model, plus fast loading, becomes cheaper. Redo the
+tenfold, so fast loading, with a warm node pool only if services share it, becomes cheaper. Redo the
 math after every cold-start improvement.
 
 **Q: How does tensor parallelism change how much each node reads during load?**

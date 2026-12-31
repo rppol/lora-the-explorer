@@ -332,7 +332,7 @@ public class PaymentProcessor {
         }
     }
 
-    enum IdemState { IN_PROGRESS, COMPLETED }
+    enum IdemState { IN_PROGRESS, RELEASED, COMPLETED }
 
     static final class IdempotencyRecord {
         final String fingerprint;
@@ -349,12 +349,16 @@ public class PaymentProcessor {
 
         /** Returns null when the caller won the key and must execute; otherwise the prior record. */
         IdempotencyRecord claim(String key, String fingerprint) {
-            IdempotencyRecord prior = records.putIfAbsent(key, new IdempotencyRecord(fingerprint));
+            IdempotencyRecord fresh = new IdempotencyRecord(fingerprint);
+            IdempotencyRecord prior = records.putIfAbsent(key, fresh);
             if (prior == null) {
                 return null;
             }
             if (!prior.fingerprint.equals(fingerprint)) {
                 throw new IdempotencyConflictException(key);
+            }
+            if (prior.state == IdemState.RELEASED && records.replace(key, prior, fresh)) {
+                return null;
             }
             return prior;
         }
@@ -365,9 +369,9 @@ public class PaymentProcessor {
             r.state = IdemState.COMPLETED;
         }
 
-        /** Unknown outcome: drop the claim so the client may retry with the same key. */
+        /** Unknown outcome: free the claim for a retry, but keep the fingerprint. */
         void release(String key) {
-            records.remove(key);
+            records.get(key).state = IdemState.RELEASED;
         }
     }
 
@@ -703,7 +707,7 @@ public class PaymentProcessor {
         PaymentResult pay(String idempotencyKey, PaymentRequest req) {
             IdempotencyRecord prior = idempotency.claim(idempotencyKey, req.fingerprint());
             if (prior != null) {
-                if (prior.state == IdemState.IN_PROGRESS) {
+                if (prior.state != IdemState.COMPLETED) {
                     throw new RequestInProgressException(idempotencyKey);
                 }
                 return prior.result.asReplay();
@@ -716,11 +720,18 @@ public class PaymentProcessor {
             PaymentMethod m = method(req.method());
             PaymentResult result;
             try {
-                p.authRef = m.authorize(p);
-                move(p, PaymentStatus.AUTHORIZED);
-                m.capture(p, p.authRef);
-                move(p, PaymentStatus.CAPTURED);
-                result = new PaymentResult(p.id, PaymentStatus.CAPTURED, p.authRef, false);
+                synchronized (p) {
+                    // A retry resumes where the last attempt stopped.
+                    if (p.status() == PaymentStatus.CREATED) {
+                        p.authRef = m.authorize(p);
+                        move(p, PaymentStatus.AUTHORIZED);
+                    }
+                    if (p.status() == PaymentStatus.AUTHORIZED) {
+                        m.capture(p, p.authRef);
+                        move(p, PaymentStatus.CAPTURED);
+                    }
+                    result = new PaymentResult(p.id, p.status(), p.authRef, false);
+                }
             } catch (GatewayException e) {
                 if (e.retryable) {
                     idempotency.release(idempotencyKey);

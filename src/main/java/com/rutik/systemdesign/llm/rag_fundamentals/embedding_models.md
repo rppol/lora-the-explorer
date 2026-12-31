@@ -814,7 +814,7 @@ Product Catalog (8M SKUs)
     |   Max 256 tokens (optimized dimension for catalog search)
     |
     +-- Embedding Model: multilingual-e5-large
-    |   Dimension: 1024 → truncated to 512 via MRL
+    |   Dimension: 1024 → truncated to 512
     |   Batch size: 128 per GPU call
     |   GPU: 4× A10G; throughput: ~8M embeddings/hour
     |
@@ -856,7 +856,7 @@ User Query (any language)
 
 1. Model selection — multilingual-e5-large over alternatives: MTEB multilingual retrieval comparison showed multilingual-e5-large outperformed mDPR by 12% and multilingual-MiniLM by 18% on cross-lingual product retrieval. BAAI/bge-m3 was competitive (+1%) but slower at inference — rejected for throughput reasons.
 
-2. Dimension reduction via MRL: Full 1024-dim embeddings for 8M SKUs required 32GB for the HNSW index. Truncating to 512 dimensions reduced index to 16GB with only 2.3% recall@10 degradation on the eval set — acceptable. The MRL property of multilingual-e5 makes this truncation valid.
+2. Dimension reduction by truncation: Full 1024-dim embeddings for 8M SKUs required 32GB for the HNSW index. Truncating to 512 dimensions reduced index to 16GB with only 2.3% recall@10 degradation on the eval set — acceptable. multilingual-e5 is not MRL-trained, so only this measured result supports the truncation.
 
 3. Query prefix requirement: multilingual-e5 requires a "query: " prefix for queries and "passage: " prefix for documents during embedding. Missing this prefix degraded cross-lingual recall@10 by 7%. Both prefixes are injected automatically in the embedding service — encoding context (query vs. document) is a runtime parameter, not caller responsibility.
 
@@ -921,7 +921,7 @@ model.save_pretrained("multilingual-e5-ecommerce-v1")
 
 **Tradeoffs and Alternatives**
 
-- Self-hosting multilingual-e5-large requires 4× A10G GPUs for 8M-SKU re-indexing in under 1 hour. Alternative: use Cohere embed-multilingual-v3.0 API — no GPU infra, similar quality, but $0.10/M tokens × 8M SKUs × 256 tokens = ~$200 per full re-index. At weekly re-indexing, API cost becomes $800/month vs. GPU depreciation.
+- Self-hosting multilingual-e5-large requires 4× A10G GPUs for 8M-SKU re-indexing in under 1 hour. Alternative: use Cohere embed-multilingual-v3.0 API — no GPU infra, similar quality, but $0.10/M tokens × 8M SKUs × 256 tokens = ~$200 per full re-index. At monthly full re-indexing, API cost is about $200/month vs. GPU depreciation.
 - Translation-based approach (translate all queries to English, use monolingual model): achieves 58% cross-lingual recall@10 with text-embedding-3-large — lower than fine-tuned multilingual but simpler operationally. Adds 50-80ms DeepL translation latency per query.
 - Query language detection adds 5ms latency but enables per-language performance monitoring — a critical operational metric for identifying which languages need additional fine-tuning data.
 

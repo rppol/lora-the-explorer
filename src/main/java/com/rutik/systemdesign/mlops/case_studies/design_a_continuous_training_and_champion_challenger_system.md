@@ -247,7 +247,7 @@ stateDiagram-v2
     [*] --> Trained
     Trained --> Rejected: offline gate fails
     Trained --> Shadow: offline gate passes
-    Shadow --> Killed: early read at day 14 shows clear loss
+    Waiting --> Killed: early read at day 21 shows clear loss
     Shadow --> Waiting: 7 shadow days collected
     Waiting --> Gated: day 37, labels 90% complete
     Gated --> Rejected: matured IPW gate fails
@@ -538,8 +538,8 @@ fail ['recall lower bound -1.40 below -1.0']
   a reversal beyond the margin rolls the policy back (§8). It catches an advantage that comes
   from late-arriving fraud types.
 
-Sample size binds in the decline region. Frauds the challenger declines among champion approvals
-are labeled directly, about 37,000 in NA per shadow week. Frauds it lets through among champion
+Sample size binds in the decline region. Frauds among champion approvals, including those the
+challenger declines, are labeled directly, about 37,000 in NA per shadow week. Frauds it lets through among champion
 declines show only in explored rows: about 240 a week in NA, each weighted 200. If the models
 split on 1 in 10 of those, that term alone spans about plus or minus 1.6 points at 95%. So the gate
 replays the challenger on every matured explored row it never trained on, from its training
@@ -949,7 +949,7 @@ almost no labels, and the third-quarter model ranked the pattern lower. When the
 returned, the new champion let through about $380,000 in 9 days. Fix: explored rows in training
 (§4.2) and a "retired attack" slice of historical patterns in the offline gate.
 
-**Early read promoted.** Before the state machine was enforced, a strong day-14 read was used to
+**Early read promoted.** Before the state machine was enforced, a strong day-21 read was used to
 promote early "because the signal was obvious". At day 60 the gain had shrunk from +1.4 to +0.1
 points: the challenger caught early-reported card testing well and late-reported account
 takeover poorly. Fix: the early read can only kill (§3).
@@ -1044,11 +1044,11 @@ completeness. In the gate, both models are scored on the same rows, so missing l
 equally, unless the challenger's advantage sits in fraud types that arrive late. The 60-day
 recheck tests exactly that and rolls back on a reversal.
 
-**Q: What does the early read at day 14 do, and why can it not promote?**
+**Q: What does the early read at day 21 do, and why can it not promote?**
 **Short:** It kills a challenger that is clearly worse on 66%-complete labels and never promotes, because early labels over-represent fast-reported fraud types.
 
 Card testing is reported within days; account takeover and friendly fraud arrive weeks later.
-A challenger strong on the first and weak on the second looks best at day 14. Asymmetric use is
+A challenger strong on the first and weak on the second looks best at day 21. Asymmetric use is
 safe: killing a good challenger costs one cycle, promoting a bad one costs fraud loss for weeks.
 
 **Q: Why version the decision policy separately from the model, and then promote them together?**

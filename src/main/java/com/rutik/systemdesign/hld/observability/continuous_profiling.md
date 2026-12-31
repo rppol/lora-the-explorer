@@ -161,10 +161,10 @@ flowchart LR
 
   ┌────────┬─────┐                 ┌─────────┬─────────┐
   │Jackson │regex│                 │ Jackson │  regex  │
-  │  25%   │ 13% │                 │   26%   │   35%   │
+  │  25%   │ 13% │                 │   18%   │   36%   │
   ├────────┴─────┼────────────┐    ├─────────┴─────────┼───────┐
   │  compute..   │ charge...  │    │     compute...    │charge.│
-  │     38%      │    30%     │    │        61%        │  22%  │
+  │     38%      │    30%     │    │        54%        │  22%  │
   ├──────────────┴────────────┤    ├───────────────────┴───────┤
   │   handleCheckoutRequest   │    │   handleCheckoutRequest   │
   └───────────────────────────┘    └───────────────────────────┘
@@ -173,17 +173,17 @@ flowchart LR
 
   ┌────────┬─────┐
   │Jackson │regex│                <- the regression: regex validation alone
-  │flat +1 │ RED │                   accounts for nearly all the +23 growth
-  │        │ +22 │
+  │BLUE -7 │ RED │                   grew; Jackson only lost share
+  │        │ +23 │
   ├────────┴─────┼────────────┐
   │  compute..   │ charge...  │
-  │   RED +23    │  BLUE -8   │   <- BLUE: 30% -> 22%, smaller only because
+  │   RED +16    │  BLUE -8   │   <- BLUE: 30% -> 22%, smaller only because
   ├──────────────┴────────────┤      compute grew
   │   handleCheckoutRequest   │
   └───────────────────────────┘
 ```
 
-*Jackson deserialization rises from 25% to 26% of samples. The sibling regex validator grew from 13% to 35% of samples, a +22-point jump that accounts for almost the entire +23-point growth in its parent — the diff isolates the one function that actually changed, out of dozens that share the same call path.*
+*Jackson deserialization falls from 25% to 18% of samples although its own cost did not change. The sibling regex validator grew from 13% to 36% of samples, a +23-point jump that is larger than the +16-point growth of its parent — the diff isolates the one function that actually changed, out of dozens that share the same call path.*
 
 ---
 
@@ -346,9 +346,10 @@ deploy, or two time windows):
   for a node present ONLY in "before": entirely BLUE (removed code path)
 
 Worked from Diagram 5.3's numbers:
-  regex Validation:  13% (before) -> 35% (after) = +22 points -> RED,
+  regex Validation:  13% (before) -> 36% (after) = +23 points -> RED,
                       high intensity
-  Jackson#readValue: 25% (before) -> 26% (after) = +1 point  -> faint RED
+  Jackson#readValue: 25% (before) -> 18% (after) = -7 points -> BLUE,
+                      relative shift only, like chargePayment
   chargePayment:     30% (before) -> 22% (after) = -8 points -> BLUE,
                       but this is a RELATIVE shift caused by compute's
                       growth, not evidence chargePayment itself changed

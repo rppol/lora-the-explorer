@@ -48,7 +48,11 @@
 
 ```
 Daily active users:            5,000,000
-Generations per user per day:  10 (avg; power users generate 50-200)
+                               4.5M free + 0.5M paying (design assumption)
+Generations per day:
+  Free:   4.5M users x 5 (the daily cap)      = 22.5M
+  Paying: 0.5M users x 15 (power users: 50-200) = 7.5M
+  API callers                                  = 20M
 Total generations per day:     50,000,000
 Peak generations per second:   50M / 86,400 * 3x peak factor = ~1,736 peak gen/sec
                                 (Midjourney has never published throughput figures;
@@ -108,20 +112,20 @@ GPU costs (spot pricing):
   Total GPU: ~$59,280/day
 
 Revenue model:
-  Free tier: 5 gen/day, 5M free DAU = 25M free gen/day (no revenue)
-  Paid (10/month subscription, 10 gen/day included): ~$0.033/gen ARPU
-  API callers (pay-per-generation at $0.01-0.04/gen): ~25M api gen/day
-  Blended revenue: 25M paid gen * $0.02 avg = $500,000/day
-  Gross GPU margin: ($500K - $59K) / $500K = 88%
+  Free tier: 22.5M free gen/day (no revenue)
+  Paid ($10/month subscription): 500K users * $10 / 30 = ~$167,000/day (~$0.022/gen)
+  API callers (pay-per-generation at $0.01-0.04/gen): 20M gen * $0.02 avg = $400,000/day
+  Revenue: ~$567,000/day
+  Gross GPU margin: ($567K - $59K) / $567K = 90%
 
 Storage costs:
   50M images * 5 MB avg = 250 TB/day generated
-  Paid retention 1 year: 91 PB total → S3 IA at $0.01/GB = $910,000/month
-  Free retention 30 days: 7.5 PB → S3 IA = $75,000/month
-  Storage is the fastest-growing line, not yet the largest: $985K/month storage
-  vs $1.78M/month GPU. Storage accrues (every retained image is a permanent
-  monthly charge) while GPU cost is flat per generation, so the two cross over
-  in roughly 18 months at this retention policy unless tiering is applied.
+  27.5M images/day are paid and API traffic, 22.5M are free:
+  Paid retention 1 year: 50.2 PB total → S3 Standard-IA at $0.0125/GB = ~$627,000/month
+  Free retention 30 days: 3.4 PB → S3 Standard-IA = ~$42,000/month
+  Storage is the fastest-growing line, not the largest: it levels off near
+  $669K/month after one year vs $1.78M/month GPU. A longer retention policy
+  raises the storage line with every month kept.
 
 LoRA adapter storage:
   100,000 user adapters * 200 MB (FLUX rank-16) = 20 TB total on S3
@@ -190,7 +194,7 @@ flowchart TD
 
     REQ(["Request with lora_id='user_abc_portrait_v2'"])
     HBM{"LoRA Adapter Cache\nGPU HBM slot hit?"}
-    SLOT["Return slot index\n(80ms)"]
+    SLOT["Return slot index\n(under 1ms)"]
     NVME{"NVMe cache hit?"}
     NLOAD["Load from NVMe\n(180ms)"]
     s3f@{ icon: "logos:aws-s3", form: "square", label: "Fetch from S3<br/>(2.1s, 200MB)", pos: "b", h: 44 }
@@ -212,7 +216,7 @@ flowchart TD
     class DIFF base
 ```
 
-The three cache tiers set the latency profile: an HBM hit costs 80 ms, an NVMe hit 260 ms (180 ms read + 80 ms VRAM load), and an S3 cold miss ~2.2 s — the base model itself is never reloaded, only the 200 MB delta weights move.
+The three cache tiers set the latency profile: an HBM hit costs under 1 ms (slot lookup), an NVMe hit 260 ms (180 ms read + 80 ms VRAM load), and an S3 cold miss ~2.2 s — the base model itself is never reloaded, only the 200 MB delta weights move.
 
 See also: [GPU Pool Economics](./cross_cutting/gpu_pool_economics.md) for fleet cost modeling and spot-vs-on-demand blending analysis.
 
@@ -265,7 +269,7 @@ class LoRAAdapterCache:
     Base model stays resident in HBM. Only delta weights are evicted and loaded.
 
     Latency profile (FLUX rank-16, 200 MB adapter):
-      HBM hit:   80ms  (GPU load already done, apply delta in-place)
+      HBM hit:   <1ms  (adapter already loaded; slot lookup only)
       NVMe hit:  260ms (180ms NVMe read + 80ms GPU load)
       S3 miss:   2180ms (2100ms S3 download + 80ms GPU load; first access only)
     """
@@ -274,7 +278,7 @@ class LoRAAdapterCache:
         self,
         base_model: object,          # pre-loaded diffusion model (stays in HBM)
         gpu_id: int,
-        hbm_adapter_slots: int = 8,  # rank-16 FLUX: 200MB each; 8 slots = 1.6GB HBM
+        hbm_adapter_slots: int = 16,  # rank-16 FLUX: 200MB each; 16 slots = 3.2GB HBM
         nvme_capacity_gb: float = 40.0,
     ) -> None:
         self._base_model = base_model
@@ -351,7 +355,7 @@ class LoRAAdapterCache:
         raise NotImplementedError  # torch.load(rec.nvme_path) → .cuda(self._gpu_id)
 ```
 
-Key numbers: an H100 with FLUX.1-dev FP8 base (12 GB) + safety/VAE buffers (6 GB) has ~62 GB free for adapter slots and inference. At 200 MB per rank-16 adapter that is 310 slots on paper; in practice the in-flight generation workspaces claim most of it (see Section 10). With 8 active slots (simpler scheduling), the fleet of 700 H100s covers 700 × 8 = 5,600 simultaneous unique adapters — a small fraction of the 100K user adapters, which is fine because the access distribution is heavily long-tailed and most adapters are cold at any given time.
+Key numbers: an H100 with FLUX.1-dev FP8 base (12 GB) + safety/VAE buffers (8 GB) has ~60 GB free for adapter slots and inference. At 200 MB per rank-16 adapter that is 300 slots on paper; in practice the in-flight generation workspaces claim most of it (see Section 10). With 16 active slots (simpler scheduling), the fleet of 700 H100s covers 700 × 16 = 11,200 simultaneous unique adapters — a small fraction of the 100K user adapters, which is fine because the access distribution is heavily long-tailed and most adapters are cold at any given time.
 
 ### 4.2 Diffusion Pipeline with CFG Batching
 
@@ -614,7 +618,7 @@ class LoRATrainer:
 
 ### 4.5 Resolution-Aware GPU Routing
 
-Not all resolutions need the most expensive GPU. Routing lower-resolution generations to cheaper A10G instances saves ~$0.96M/month at the fleet described in Section 2.
+Not all resolutions need the most expensive GPU. Routing 512px generations to cheaper A10G instances saves ~$1.5M/month at the fleet described in Section 2.
 
 ```python
 from __future__ import annotations
@@ -637,24 +641,28 @@ class RoutingDecision:
 class ResolutionRouter:
     """
     Routes generation requests to the appropriate GPU tier based on resolution,
-    model choice, and estimated VRAM footprint.
+    model choice, and estimated VRAM footprint. Only 512px goes to an A10G:
+    1024px FLUX fits its VRAM, but the A10G has 600 GB/s of memory bandwidth
+    against 3.35 TB/s on an H100, so a 3 s job takes ~17 s and misses the 15 s P99
+    (estimate from the bandwidth ratio; benchmark it).
 
     FLUX.1-dev peak VRAM at inference (FP8 weights, single forward pass, no gradient;
     the bf16 checkpoint is ~24 GB of weights alone and does NOT fit an A10G):
       512x512:   14.8 GB (planning ceiling, same as 1024x1024)
-      1024x1024: 14.8 GB   → A10G eligible (fits in 24GB with margin)
-      1024x1024 with LoRA: 15.2 GB → A10G eligible
+      1024x1024: 14.8 GB   → H100 (fits in 24GB, too slow on an A10G)
+      1024x1024 with LoRA: 15.2 GB → H100
       2048x2048: 28.6 GB   → H100 required (exceeds A10G 24GB)
       2048x2048 with LoRA: 29.4 GB → H100 required
 
     SDXL peak VRAM (fp16, CFG batch=2):
       512x512:    5.8 GB   → A10G
-      1024x1024: 10.4 GB   → A10G
-      2048x2048: 19.8 GB   → A10G eligible (tight margin, H100 preferred)
+      1024x1024: 10.4 GB   → H100
+      2048x2048: 19.8 GB   → H100
     """
 
     A10G_VRAM_GB = 24.0
     A10G_SAFE_HEADROOM_GB = 2.0   # leave 2 GB free for driver overhead
+    A10G_MAX_SIDE_PX = 512        # above this an A10G misses the latency target
 
     # Peak VRAM estimates in GB include model weights.
     VRAM_TABLE: dict[tuple[str, int, int], float] = {
@@ -681,12 +689,12 @@ class ResolutionRouter:
         total_vram = base_vram + (self.LORA_OVERHEAD_GB if has_lora else 0.0)
 
         a10g_limit = self.A10G_VRAM_GB - self.A10G_SAFE_HEADROOM_GB
-        if total_vram <= a10g_limit:
+        if max(snapped) <= self.A10G_MAX_SIDE_PX and total_vram <= a10g_limit:
             return RoutingDecision(
-                GPUTier.A10G, f"vram={total_vram:.1f}GB fits A10G", total_vram
+                GPUTier.A10G, f"512px, vram={total_vram:.1f}GB fits A10G", total_vram
             )
         return RoutingDecision(
-            GPUTier.H100, f"vram={total_vram:.1f}GB requires H100", total_vram
+            GPUTier.H100, f"{max(snapped)}px, vram={total_vram:.1f}GB needs H100", total_vram
         )
 
     def _snap_resolution(self, w: int, h: int) -> tuple[int, int]:
@@ -696,7 +704,7 @@ class ResolutionRouter:
         return snap(w), snap(h)
 ```
 
-Cost impact: 60% of traffic at 512px-1024px routes to A10G at $0.60/hr. Redirecting that 60% from H100 ($2.50/hr) saves $1.90/hr per GPU-slot, before accounting for the A10G's lower throughput. At 700 A10G slots: $1.90 × 700 × 24 = $31,920/day = $957,600/month at 30 days.
+Cost impact: 60% of traffic is 512px and routes to A10G at $0.60/hr. Section 2 needs ~1,810 H100s without routing: 1,810 × $2.50 × 24 = $108,600/day. The mix of 700 H100s and 1,200 A10Gs costs $59,280/day, which saves $49,320/day, or ~$1.5M/month at 30 days.
 
 ---
 
@@ -708,7 +716,7 @@ Cost impact: 60% of traffic at 512px-1024px routes to A10G at $0.60/hr. Redirect
 | LoRA rank default | rank-16 (200MB adapter) | rank-4 (50MB) or rank-64 (800MB) | rank-4 too low expressiveness for face/style capture; rank-64 quadruples adapter size (800MB) with marginal quality gain; rank-16 is the Pareto point |
 | LoRA serving strategy | Shared base model + HBM adapter slots (S-LoRA) | Per-user dedicated model copy | Dedicated: 100K users × 12GB = 1.2PB of GPU HBM, i.e. ~15,000 dedicated H100s to serve 20TB of adapter weights. S-LoRA: 12GB base + 200MB hot adapters per GPU = tractable |
 | Generation delivery | Async + S3 presigned URL webhook | Synchronous HTTP response | Generation takes 3-15s; HTTP keep-alive timeouts at 30s are unreliable; mobile clients go to background; async with webhook/polling decouples latency from delivery |
-| CFG batching | Single forward pass, batch=2 | Two sequential forward passes | 35% wall-clock reduction; 2x peak VRAM increase; at 14.8GB base VRAM for FLUX 1024px, 2x = 29.6GB still fits H100 80GB |
+| CFG batching | Single forward pass, batch=2 | Two sequential forward passes | 35% wall-clock reduction; 2x peak VRAM increase; applies to SDXL only, since guidance-distilled FLUX.1-dev runs one pass per step |
 | Content safety | Pre + post generation dual layer | Post-generation only | Pre-generation blocks before GPU compute (saves the full ~$0.002 GPU cost of a blocked 1024px generation, and all of its storage and delivery cost); post-generation catches indirect NSFW not detectable from prompt text alone |
 | LoRA training hardware | 4x A10G multi-GPU DDP | Single H100 | 4x A10G ($0.60/hr × 4 = $2.40/hr) vs 1x H100 ($2.50/hr): similar cost, better GPU availability; A10G DDP at 4 GPUs trains ~3.5x faster than single A10G |
 
@@ -894,7 +902,7 @@ Diagnosis: (1) Check `gpu_vram_used_bytes` — was VRAM at 100% before crash? (2
 
 Mitigation (immediate): route all 2048px requests to dedicated H100 pool (not shared pool). Temporarily cap 2048px generation for free and basic tier users. Scale H100 pool by 10% via Karpenter.
 
-Resolution: add pre-admission VRAM budget check: reject 2048px + LoRA request if estimated VRAM (29.4GB) leaves less than 2GB headroom on candidate GPU. Reclassify 2048px as H100-only in ResolutionRouter; remove from A10G eligibility.
+Resolution: add pre-admission VRAM budget check: reject 2048px + LoRA request if estimated VRAM (29.4GB) leaves less than 2GB headroom on candidate GPU. Check that ResolutionRouter still sends every 2048px job to an H100.
 
 **Runbook 4 — CSAM detection triggered**
 
@@ -930,7 +938,7 @@ At 500K paying users generating an average of 15 images/day × 5MB = 75MB/user/d
 
 **A10G batch OOM under concurrent LoRA adapter loads**
 
-During a traffic spike at 14:00 UTC (US East Coast lunch break peak), 60 concurrent users with different LoRA adapters submitted 512px generation requests to the same A10G worker node. The node's LoRA cache had 8 HBM slots and 40GB NVMe. Normal operation: 8 adapters in HBM, 200 adapters on NVMe, rest fetched from S3. Under the spike, 60 simultaneous S3 fetches (200MB each, 12GB total) simultaneously competed for NVMe write bandwidth (3.5GB/s). NVMe write queue saturated; S3 fetch latency ballooned to 45 seconds (vs normal 2.1s). The async timeout (10s) fired, returning generation failures to 40 of the 60 users. Fix: (1) Limit concurrent S3→NVMe writes to 4 per node (semaphore). (2) Pre-warm NVMe cache proactively using hourly usage predictions. (3) For cache misses, route to a node that already has the adapter on NVMe (adapter-affinity routing, similar to KV-cache affinity in LLM platforms). Subsequent incidents reduced from 40 failures to 0 under equivalent load.
+During a traffic spike at 14:00 UTC (US East Coast lunch break peak), 60 concurrent users with different LoRA adapters submitted 512px generation requests to the same A10G worker node. The node's LoRA cache had 8 HBM slots and 40GB NVMe. Normal operation: 8 adapters in HBM, 200 adapters on NVMe, rest fetched from S3. Under the spike, 60 simultaneous S3 fetches (200MB each, 12GB total) simultaneously competed for NVMe write bandwidth (3.5GB/s). The NVMe write queue thrashed, throughput fell to ~0.27 GB/s, and S3 fetch latency ballooned to 45 seconds (vs normal 2.1s). The async timeout (10s) fired, returning generation failures to 40 of the 60 users. Fix: (1) Limit concurrent S3→NVMe writes to 4 per node (semaphore). (2) Pre-warm NVMe cache proactively using hourly usage predictions. (3) For cache misses, route to a node that already has the adapter on NVMe (adapter-affinity routing, similar to KV-cache affinity in LLM platforms). Subsequent incidents reduced from 40 failures to 0 under equivalent load.
 
 ---
 
@@ -974,7 +982,7 @@ width and eviction churn, not by HBM.
 
 NVMe warm cache (per node, 2TB dedicated to adapters):
   2000 GB / 0.2 GB per adapter = 10,000 adapters per node warm on NVMe
-  Across 90 H100 nodes (15 GPUs/node): 90 × 10,000 = 900,000 adapter slots
+  Across 90 H100 nodes (8 GPUs/node): 90 × 10,000 = 900,000 adapter slots
   → exceeds 100K adapters: entire adapter corpus fits on NVMe cluster-wide
 ```
 
@@ -1004,7 +1012,7 @@ Cost at peak sizing:
   1,085 A10G spot × $0.60/hr × 24hr = $15,624/day
   Total GPU: $59,004/day
 
-vs revenue: $500,000/day → 88% GPU gross margin
+vs revenue: ~$567,000/day → 90% GPU gross margin
 (consistent with Section 2's 700 H100 + 1,200 A10G fleet at $59,280/day)
 ```
 
@@ -1022,7 +1030,7 @@ Model quality is a solved problem: FLUX.1-dev and SDXL produce commercially viab
 **Q: What is CFG batching and why does it save 35% generation latency?**
 **Short:** It runs the conditional and unconditional passes as one batch of 2 instead of two sequential passes, cutting wall-clock time about 35% for roughly 2x peak VRAM.
 
-Classifier-free guidance requires two forward passes per denoising step: one with the prompt embedding (conditional) and one with a null embedding (unconditional). Sequential execution doubles the step time. The batching trick concatenates both embeddings into a single batch of size 2 and runs one forward pass, then splits the output predictions. A DiT or UNet forward pass is memory-bandwidth bound (not FLOP bound) at typical batch sizes, so batch_size=2 runs in ~1.35x the time of batch_size=1 (not 2x), yielding ~35% wall-clock savings. The tradeoff is 2x peak VRAM usage for the intermediate activation tensors. At FLUX.1-dev 1024px: conditional VRAM ~14.8GB, CFG batch VRAM ~18.2GB — still fits H100 80GB with room for LoRA adapters.
+Classifier-free guidance requires two forward passes per denoising step: one with the prompt embedding (conditional) and one with a null embedding (unconditional). Sequential execution doubles the step time. The batching trick concatenates both embeddings into a single batch of size 2 and runs one forward pass, then splits the output predictions. A DiT or UNet forward pass is memory-bandwidth bound (not FLOP bound) at typical batch sizes, so batch_size=2 runs in ~1.35x the time of batch_size=1 (not 2x), yielding ~35% wall-clock savings. The tradeoff is 2x peak VRAM usage for the intermediate activation tensors. This applies to SDXL, whose 1024px peak with batch=2 is ~10.4GB. FLUX.1-dev is guidance-distilled and runs one pass per step, so it has no CFG batch.
 
 **Q: How do you detect NSFW content in generated images when the original prompt passed the text classifier?**
 **Short:** Add a post-generation image classifier, because indirect prompts and NSFW-trained adapters produce unsafe images from text that passes the pre-generation filter.
@@ -1037,7 +1045,7 @@ UNet uses convolutional skip connections that encode spatial structure inductive
 **Q: How do you select LoRA rank for a production platform with varied user needs?**
 **Short:** Default to rank 16 (200MB) for faces and styles; use rank 4 for global style transfer and rank 64 only when a measured quality gain justifies 4x the size.
 
-Rank-4 (50MB adapter): sufficient for texture or style transfer where the change is global. Trains in 20-25 minutes on a single A10G. Poor for face capture (insufficient expressiveness). Rank-16 (200MB): good balance — captures faces, specific styles, and object classes. Trains in 30-45 minutes. Fits 16 slots per H100 with manageable HBM overhead. This is the default for consumer platforms. Rank-64 (800MB): near full fine-tune expressiveness, excellent for complex scene compositions. Trains in 45-70 minutes. Only 6 slots per H100. NVMe warm cache capacity drops 4x vs rank-16. Reserve rank-64 for enterprise customers paying for it explicitly — the operational cost (memory, load time, NVMe capacity) is 4x higher per adapter.
+Rank-4 (50MB adapter): sufficient for texture or style transfer where the change is global. Trains in 20-25 minutes on a single A10G. Poor for face capture (insufficient expressiveness). Rank-16 (200MB): good balance — captures faces, specific styles, and object classes. Trains in 30-45 minutes. Fits 16 slots per H100 with manageable HBM overhead. This is the default for consumer platforms. Rank-64 (800MB): near full fine-tune expressiveness, excellent for complex scene compositions. Trains in 45-70 minutes. Only 4 slots per H100 in the same 3.2GB. NVMe warm cache capacity drops 4x vs rank-16. Reserve rank-64 for enterprise customers paying for it explicitly — the operational cost (memory, load time, NVMe capacity) is 4x higher per adapter.
 
 **Q: How does Adobe Firefly's training data approach create competitive advantage beyond marketing?**
 **Short:** Licensed training data lets Adobe offer IP indemnification that enterprise legal teams require, which web-scraped models cannot match.
@@ -1050,9 +1058,9 @@ The competitive advantage is enterprise B2B sales. Large media companies (Disney
 CSAM detection is mandatory at three points, not one. First: PhotoDNA scan all training images at upload time before the LoRA training job starts. Second: during LoRA training, generate probe images at each 250-step checkpoint and PhotoDNA-scan the outputs — this catches adapters that learn CSAM generation from non-CSAM training images through adversarial prompt-adapter combinations. Third: post-generation PhotoDNA scan of every generated image before delivery, regardless of prompt or adapter. Omitting any of the three layers creates a bypass vector. Detection triggers mandatory NCMEC CyberTipline reporting under 18 U.S.C. § 2258A, which applies to any "electronic communication service" or "remote computing service" provider — image generation platforms qualify — and requires a report "as soon as reasonably possible"; the 1-hour target here is an internal SLA, not the statutory wording. Note also that PhotoDNA only matches *known* material, so layer two and three must include a CSAM classifier, not just hash lookups. This is a legal obligation, not an optional feature.
 
 **Q: How does resolution-aware GPU routing reduce fleet costs?**
-**Short:** It sends 512-1024px jobs that fit in 24GB to A10Gs at $0.60/hr and keeps 2048px jobs on H100s at $2.50/hr, which cuts the blended cost per image.
+**Short:** It sends 512px jobs to A10Gs at $0.60/hr and keeps 1024px and 2048px jobs on H100s at $2.50/hr, which cuts the blended cost per image.
 
-A10G GPUs cost $0.60/hr spot vs H100 at $2.50/hr — a 4.2x cost difference. 512px and 1024px FLUX.1-dev generations fit in 24GB A10G VRAM (14.8GB peak with CFG batching, leaving 9GB margin). 2048px generation requires 28.6GB (exceeds A10G 24GB, requires H100). Routing 60% of traffic (512px-1024px) to A10G and 40% (2048px or high-throughput) to H100 reduces the blended GPU cost per generation by roughly 25% (A10G at $0.60/hr and 1.2 s per 512px job costs ~$0.0002/generation vs ~$0.0021 for a 3 s H100 FLUX job). The router must also account for LoRA adapter overhead (+400MB) and check whether the candidate GPU has the adapter hot-cached (adapter-affinity routing reduces cache-miss latency from 2.1s to 260ms for 80% of requests).
+A10G GPUs cost $0.60/hr spot vs H100 at $2.50/hr — a 4.2x cost difference. 512px and 1024px FLUX.1-dev generations fit in 24GB A10G VRAM (14.8GB peak in a single forward pass, leaving 9GB margin), but a 1024px 28-step job takes an estimated ~17 s there (benchmark it) and misses the 15 s P99, so 1024px stays on H100. 2048px generation requires 28.6GB (exceeds A10G 24GB, requires H100). Routing 60% of traffic (512px) to A10G and 40% (1024px and 2048px) to H100 cuts the daily GPU cost by roughly 45% ($59,280 against $108,600 for an all-H100 fleet; A10G at $0.60/hr and 1.2 s per 512px job costs ~$0.0002/generation vs ~$0.0021 for a 3 s H100 FLUX job). The router must also account for LoRA adapter overhead (+400MB) and check whether the candidate GPU has the adapter hot-cached (adapter-affinity routing reduces cache-miss latency from 2.1s to 260ms for 80% of requests).
 
 **Q: What is the async generation UX pattern and why is it mandatory above 4-second generation times?**
 **Short:** Return a job ID and deliver by webhook or polling, because mobile backgrounding and 60 s proxy timeouts break connections held open for 3-15 s generations.
@@ -1062,7 +1070,7 @@ Synchronous HTTP requires the client to hold an open connection for the entire g
 **Q: How do you prevent the NVMe thundering herd problem when many users simultaneously request adapters not in cache?**
 **Short:** Cap concurrent S3-to-NVMe downloads per node, route requests to nodes that already cache the adapter, and pre-warm the top 1,000 adapters during the nightly low-traffic window.
 
-The thundering herd occurs when 60+ users simultaneously request different LoRA adapters not cached on NVMe: 60 × 200MB = 12GB of concurrent S3 downloads saturate the 3.5GB/s NVMe write bandwidth, causing all downloads to take 45s instead of 2.1s. Three mitigations work together: (1) Semaphore limiting concurrent S3→NVMe downloads to 4 per node (others wait in queue). (2) Adapter-affinity routing: check which nodes already have an adapter on NVMe before assigning the request to any node (router queries a Redis hash of `adapter_id → [node_ids with nvme_cache_hit]`). (3) Predictive pre-warming: hourly batch job analyzes the last 7 days of adapter usage patterns and pre-fetches the top-1,000 adapters (by hourly access count) onto all nodes during the 02:00-06:00 UTC low-traffic window. After these mitigations, the 45-second spike dropped to under 1 second in 97% of adapter load scenarios.
+The thundering herd occurs when 60+ users simultaneously request different LoRA adapters not cached on NVMe: 60 × 200MB = 12GB of concurrent S3 downloads thrash the NVMe write queue, throughput falls far below the rated 3.5GB/s (to ~0.27GB/s), and downloads take 45s instead of 2.1s. Three mitigations work together: (1) Semaphore limiting concurrent S3→NVMe downloads to 4 per node (others wait in queue). (2) Adapter-affinity routing: check which nodes already have an adapter on NVMe before assigning the request to any node (router queries a Redis hash of `adapter_id → [node_ids with nvme_cache_hit]`). (3) Predictive pre-warming: hourly batch job analyzes the last 7 days of adapter usage patterns and pre-fetches the top-1,000 adapters (by hourly access count) onto all nodes during the 02:00-06:00 UTC low-traffic window. After these mitigations, the 45-second spike dropped to under 1 second in 97% of adapter load scenarios.
 
 **Q: What storage architecture supports petabyte-scale image retention at reasonable cost?**
 **Short:** Tiered lifecycle rules plus WebP conversion, because 250TB/day on S3 Standard compounds to about $2.1M/month after one year of unbounded retention.

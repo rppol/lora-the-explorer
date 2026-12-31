@@ -1029,5 +1029,5 @@ The 800 cancellations count all proposals that users declined. The single wrong 
 **Tradeoffs and Alternatives**:
 
 - Single monolithic `travel_action` tool with an `action_type` parameter was considered — rejected because description quality degrades with many action types in one tool; separate tools give the model cleaner signals.
-- Removing the approval gate for trusted users was considered — rejected because booking irreversibility makes the 200ms HITL overhead worthwhile at any trust level.
+- Removing the approval gate for trusted users was considered — rejected because booking irreversibility makes the seconds a person takes to approve worthwhile at any trust level.
 - Using `tool_choice="required"` for all calls was rejected — it forces a tool call even for pure conversational turns; `"auto"` is correct here.

@@ -154,6 +154,7 @@ flowchart LR
     web --> bil("billing")
     ord -->|"api call"| cat
     ord -->|"api call"| inv("inventory")
+    ord -->|"api call"| bil
     bil -->|"api call"| cust("customers")
     ord -.->|"OrderPlaced event"| bil
     ord -.->|"OrderPlaced event"| ntf("notifications")
@@ -241,14 +242,15 @@ One module, one top-level package. Only the `api` package is visible to other mo
 ```
 com.acme.shop
 ├── orders
-│   ├── api            <- public: OrderApi, OrderSummary, OrderPlaced (event record)
+│   ├── api            <- public: OrderApi, OrderSummary
 │   └── internal       <- private: Order entity, OrderRepository, pricing logic
 ├── billing
-│   ├── api            <- public: BillingApi, InvoiceView, InvoicePaid
+│   ├── api            <- public: BillingApi, InvoiceView
 │   └── internal
 ├── catalog
 │   ├── api
 │   └── internal
+├── events             <- public: OrderPlaced, InvoicePaid (event records; imports no module)
 └── shared             <- value types only: Money, CustomerId, OrderId
 ```
 
@@ -453,8 +455,8 @@ When a concrete force appears, extract one module at a time:
 1. **Confirm the force.** Write it down as a number: "search needs 32 GB of heap per node and the monolith runs on 4 GB pods", "payments must be in a PCI-scoped network segment", "the data team wants to ship 15 times a day and the monolith ships twice".
 2. **Confirm the module is already clean.** Zero ArchUnit violations, own schema, no cross-module joins, idempotent commands, outbox-backed events. If not, finish that work in-process first; it is cheaper there.
 3. **Introduce the remote adapter behind the same interface.** `BillingApi` gets a second implementation, `HttpBillingApi`, with timeouts, retries on idempotent calls, and a circuit breaker (see [Fault Tolerance Patterns](../fault_tolerance_patterns/fault_tolerance_patterns.md)). A feature flag chooses the implementation.
-4. **Deploy the new service reading the same schema.** Still one database; the service holds the schema's only write role.
-5. **Shadow, then switch.** Send a copy of traffic to the remote path and compare results; then route 1%, 10%, 100% through it. The flag is the rollback.
+4. **Deploy the new service reading the same schema.** Still one database; until step 5 reaches 100%, both the monolith and the service can write the schema.
+5. **Shadow, then switch.** Send a copy of traffic to the remote path and compare results; then route 1%, 10%, 100% through it. The flag is the rollback. After 100%, give the service the schema's only write role.
 6. **Move the data.** Copy the schema to its own database with logical replication or CDC, cut writes over, then remove the old grants.
 7. **Delete the in-process implementation** once the remote path has run a full business cycle (a month-end, a peak).
 
@@ -682,9 +684,9 @@ A backend for frontend exists because one client needs a different response shap
 If only `billing` writes `billing.*`, extracting billing means moving a schema and changing who connects to it. If three modules write `billing.invoice`, you must first discover every writer, redesign their flows around an API or events, and then perform a data split under live traffic. Enforce the rule early with one database role per module and grants only on its schema, so the database rejects a stray `UPDATE` in testing.
 
 **Q: Can modules in a modular monolith share a database transaction?**
-**Short:** They can, but treat it as a deliberate exception, because a cross-module transaction is a seam you cannot extract without a saga.
+**Short:** Only when both writes use one connection, so treat it as a deliberate exception that needs a saga once a module is extracted.
 
-One process and one database make it possible to commit changes in two modules atomically, and occasionally that is the right call, for example during an early phase when the boundary is still moving. Every such transaction, however, is a hidden contract: extracting either module turns it into a saga with compensation. Prefer a single-module transaction plus an outbox-backed event to the other module, and list the remaining cross-module transactions as known debt.
+One process and one database make it possible to commit changes in two modules atomically, but only when both writes use one connection. The separate role and pool for each module in section 6.3 remove this choice. A shared connection is occasionally the right call, for example during an early phase when the boundary is still moving. Every such transaction, however, is a hidden contract: extracting either module turns it into a saga with compensation. Prefer a single-module transaction plus an outbox-backed event to the other module, and list the remaining cross-module transactions as known debt.
 
 **Q: How do in-process module events differ from broker messages, and how do you make them extraction-ready?**
 **Short:** They skip the network, but they need the same after-commit dispatch, durable publication and idempotent listeners to survive a crash.
@@ -785,7 +787,7 @@ public interface EntitlementApi {                    // in billing.api
 
 **What they did instead (12 months).**
 
-1. **Modules, not services.** The 25 planned services were merged into 9 modules wherever co-change exceeded 30%. Each module got a package, a Gradle API subproject and an owning team.
+1. **Modules, not services.** The 25 planned services became 9 modules, one per business capability, and each pair with co-change above 30% went into the same module. Each module got a package, a Gradle API subproject and an owning team.
 2. **Enforcement with a frozen baseline.** ArchUnit rules from section 6.2 started with 4,212 recorded violations. Each team got a monthly target. After 9 months the count was 380.
 3. **Schema per module.** Tables moved into 9 schemas with one role each. The 61 multi-writer tables were resolved by assigning one owner and replacing the other writers with API calls or events; this took the longest (5 months).
 4. **Report rewrite.** A five-way nightly join became an event-fed reporting read model owned by the analytics team.

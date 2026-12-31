@@ -360,7 +360,7 @@ Three 10.2-era changes catch scripts written for older versions. `-d` in profile
 
 A BF16 GEMM of 8192 x 8192 x 8192 performs 2 x 8192^3 = 1.10e12 FLOPs and, with perfect reuse, moves three 8192 x 8192 BF16 matrices = 3 x 134 MB = 403 MB. Its intensity is about 2,730 FLOP/byte, far right of the ridge: compute-bound, judged by MFMA utilization. A decode-time GEMV against the same weight matrix does 2 x 8192^2 = 134 MFLOPs over 134 MB of weights, 1 FLOP/byte: memory-bound, judged only by bytes per second against the empirical HBM roof.
 
-The empirical roof is lower than the datasheet. The ROCm Compute Profiler documentation's sample run measured 4,705 GB/s HBM on a 304-CU gfx942 device; a kernel at 4.2 TB/s on that machine is at about 89% of what the hardware actually delivers, which is a very different statement from "79% of 5.3 TB/s". Always plot against the measured roof for the machine you are on. See [roofline_and_arithmetic_intensity](../case_studies/cross_cutting/roofline_and_arithmetic_intensity.md).
+The empirical roof is lower than the datasheet. The ROCm Compute Profiler documentation's sample run measured 4,705 GB/s HBM on an MI325X (304-CU gfx942), whose datasheet peak is 6.0 TB/s; a kernel at 4.2 TB/s on that machine is at about 89% of what the hardware actually delivers, which is a very different statement from "70% of 6.0 TB/s". Always plot against the measured roof for the machine you are on. See [roofline_and_arithmetic_intensity](../case_studies/cross_cutting/roofline_and_arithmetic_intensity.md).
 
 ### 6.7 PC sampling and thread trace
 
@@ -587,7 +587,7 @@ In PyTorch the equivalent rule is `torch.cuda.synchronize()` before reading a ti
 
 **6. Measuring compilation.** The first call to an AITER op, a MIOpen convolution, a Triton kernel or a hipBLASLt shape can include JIT compilation, kernel-cache misses or catalog decompression. Use `--kernel-iteration-range` or a warm-up loop to skip them.
 
-**7. Datasheet-roof despair.** A memory-bound kernel at 4.2 TB/s on MI300X looks like 79% of 5.3 TB/s and invites weeks of tuning. Against an empirical roof near 4.7 TB/s it is at about 89%, close to done. Run the roofline micro-benchmarks on the machine.
+**7. Datasheet-roof despair.** A memory-bound kernel at 4.2 TB/s on MI325X looks like 70% of 6.0 TB/s and invites weeks of tuning. Against an empirical roof near 4.7 TB/s it is at about 89%, close to done. Run the roofline micro-benchmarks on the machine.
 
 **8. Debugging with the caching allocator on.** An out-of-bounds write inside PyTorch's pooled allocation often corrupts a neighbouring tensor without faulting, so the crash appears later in an unrelated kernel. Disable the HIP caching allocator and the HSA fragment allocator while hunting it.
 
@@ -632,7 +632,7 @@ On CDNA every vector instruction issues across a 64-lane wavefront. A CUDA kerne
 **Q: Why is the empirical roofline in rocprof-compute more useful than the datasheet numbers?**
 **Short:** It measures the bandwidth and compute rates your machine actually reaches, so efficiency is judged against an attainable roof instead of a theoretical peak no kernel hits.
 
-The tool runs micro-benchmarks for HBM, MALL, L2, L1 and LDS bandwidth and peak MFMA and VALU rates, then plots kernels against those values. The docs' sample run on a 304-CU gfx942 measured 4,705 GB/s HBM, while the MI300X datasheet peak is 5.3 TB/s. A kernel at 4.2 TB/s is about 89% of the measured roof but 79% of the datasheet, and that difference decides whether more tuning is worth it.
+The tool runs micro-benchmarks for HBM, MALL, L2, L1 and LDS bandwidth and peak MFMA and VALU rates, then plots kernels against those values. The docs' sample run on a 304-CU gfx942 measured 4,705 GB/s HBM, while the MI325X datasheet peak is 6.0 TB/s. A kernel at 4.2 TB/s is about 89% of the measured roof but 70% of the datasheet, and that difference decides whether more tuning is worth it.
 
 **Q: Your rocprofv3 counter ratios look inconsistent across runs. What is a likely cause?**
 **Short:** Each --pmc group is collected in a separate application replay, so a non-deterministic workload gives each counter group a different set of kernels and inputs.

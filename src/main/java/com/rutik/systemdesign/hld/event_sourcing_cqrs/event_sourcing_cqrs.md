@@ -63,7 +63,7 @@ Limitation: rebuilding aggregate state for every read is expensive. Snapshots mi
 
 ### 4.2 CQRS Alone (without Event Sourcing)
 
-Separate read and write databases — for example, PostgreSQL for writes and Elasticsearch for reads. No event log. The read model is synchronized via Change Data Capture (CDC) or dual-write.
+Separate read and write databases — for example, PostgreSQL for writes and Elasticsearch for reads. No event log. The read model is synchronized via Change Data Capture (CDC) or an outbox.
 
 Simpler consistency model: no event stream to manage. But no time-travel capability — you cannot replay to an arbitrary point in the past. Loses the audit log benefits of Event Sourcing.
 
@@ -524,7 +524,7 @@ Event Sourcing stores every state change as an immutable event in an append-only
 **Q: What is CQRS and when should you use it WITHOUT Event Sourcing?**
 **Short:** CQRS separates write and read models, useful alone when read/write asymmetry is high but audit history isn't needed.
 
-CQRS separates the write model from the read model, allowing each to be independently scaled and optimized. Without Event Sourcing, you use separate write and read databases synchronized via CDC or dual-write — simpler to operate and without eventual consistency complexity of event streams. Use CQRS alone when read/write asymmetry is high but full audit history and time-travel are not requirements.
+CQRS separates the write model from the read model, allowing each to be independently scaled and optimized. Without Event Sourcing, you use separate write and read databases synchronized via CDC or an outbox. This is simpler to operate than event streams, but the read store still lags. Use CQRS alone when read/write asymmetry is high but full audit history and time-travel are not requirements.
 
 **Q: What is an aggregate in Event Sourcing and what are its responsibilities?**
 **Short:** An aggregate is a consistency boundary that validates commands, emits events, and applies them to its own state.

@@ -490,7 +490,7 @@ CREATE INDEX idx_orders_customer_id ON orders (customer_id);
 ```
 
 **Pitfall 3: Storing amounts in FLOAT/DOUBLE**
-A payments system stored `amount DOUBLE PRECISION`. Over 3 years, rounding errors accumulated in financial reconciliation. $0.01 discrepancies per transaction × 100M transactions = $1M unreconciled difference. Fix: migrate to `amount_cents BIGINT` (integer cents). Never use floating-point for money.
+A payments system stored `amount DOUBLE PRECISION`, and its code rounded the float values to cents. Over 3 years, the rounding faults added up in financial reconciliation. $0.01 discrepancies per transaction × 100M transactions = $1M unreconciled difference. Fix: migrate to `amount_cents BIGINT` (integer cents). Never use floating-point for money.
 
 **What it means.** "A binary float cannot represent most decimal cents exactly, so every amount you store is silently off by a fraction — and fractions compound across a ledger." The bug is not in the addition; it is in the storage, before any arithmetic happens.
 
@@ -501,12 +501,12 @@ A payments system stored `amount DOUBLE PRECISION`. Over 3 years, rounding error
 | `NUMERIC(12,2)` | Exact base-10 decimal: 12 total digits, 2 after the point. Slower, never wrong |
 | `amount_cents BIGINT` | Integer minor units. Exact by construction — there is no fraction to lose |
 
-**Walk one example.** The drift this pitfall describes, made arithmetic:
+**Walk one example.** The loss this pitfall describes, made arithmetic:
 
 ```
   0.1::float8 + 0.2::float8               ->   0.30000000000000004     (not 0.3)
 
-  worst-case drift per transaction                     $0.01
+  one cent lost to a rounding fault, per transaction   $0.01
   transactions accumulated over three years      100,000,000
                                                  -----------
   unreconciled difference                           $1,000,000
@@ -516,8 +516,8 @@ A payments system stored `amount DOUBLE PRECISION`. Over 3 years, rounding error
 
 Note where the money went: nobody lost a million dollars, but a million dollars became unexplainable, which for an audited ledger is the same problem and a far more expensive one to fix retroactively. The choice between `NUMERIC` and integer cents is then a performance question rather than a correctness one — both are exact, and integer arithmetic is simply faster.
 
-**Pitfall 4: Unique constraint bypassed by soft delete**
-Users can re-register with a deleted account's email because `UNIQUE (email)` doesn't distinguish deleted from active users. Fix: `CREATE UNIQUE INDEX ON users (email) WHERE deleted_at IS NULL`.
+**Pitfall 4: Unique constraint blocks re-registration after soft delete**
+Users cannot re-register with a deleted account's email because `UNIQUE (email)` doesn't distinguish deleted from active users. Fix: `CREATE UNIQUE INDEX ON users (email) WHERE deleted_at IS NULL`.
 
 **Pitfall 5: schema-per-tenant approach with 10,000 tenants**
 Each schema needed its own connection pool (min 2 connections per pool = 20,000 connections to PostgreSQL, well above `max_connections=500`). Fix: shared schema with RLS, or PgBouncer with schema-level pool sharing.
@@ -576,7 +576,7 @@ Bi-temporal data tracks two independent time dimensions: valid time (when the fa
 **Q: What are the tradeoffs of schema-per-tenant vs shared schema in a SaaS product?**
 **Short:** Shared schema with row-level security suits most tenants; schema-per-tenant fits large enterprise isolation needs.
 
-Schema-per-tenant: each tenant has a separate PostgreSQL schema (`search_path` isolation). Advantages: complete data isolation (no cross-tenant query risk), simple tenant deletion (DROP SCHEMA), per-tenant indexes. Disadvantages: connection pool complexity (different schemas need different connections), PostgreSQL handles 10,000+ schemas but planning overhead grows, cross-tenant reporting requires UNION ALL. Shared schema with tenant_id: simpler connections, but cross-tenant data risk if WHERE tenant_id is forgotten. Mitigate with RLS. Cross-tenant reports are single queries. Tenant deletion requires DELETE WHERE tenant_id=X (risk of missing tables). Recommendation: shared schema + RLS for < 10,000 tenants. Schema-per-tenant for large enterprise tenants with strict isolation requirements.
+Schema-per-tenant: each tenant has a separate PostgreSQL schema (`search_path` isolation). Advantages: complete data isolation (no cross-tenant query risk), simple tenant deletion (DROP SCHEMA), per-tenant indexes. Disadvantages: connection pool complexity (different schemas need different connections), PostgreSQL handles 10,000+ schemas but planning overhead grows, cross-tenant reporting requires UNION ALL. Shared schema with tenant_id: simpler connections, but cross-tenant data risk if WHERE tenant_id is forgotten. Mitigate with RLS. Cross-tenant reports are single queries. Tenant deletion requires DELETE WHERE tenant_id=X (risk of missing tables). Recommendation: shared schema + RLS by default, and always at about 10,000 tenants (Pitfall 5). Schema-per-tenant for large enterprise tenants with strict isolation requirements.
 
 **Q: Why is EAV an anti-pattern, and what would you use instead?**
 **Short:** EAV loses type safety and constraints, forcing slow multi-join queries instead of typed columns or JSONB.
@@ -616,7 +616,7 @@ Regular view: logical alias for a query, always recomputed on access. Performs w
 **Q: How do you handle schema changes (adding columns, changing types) in a multi-tenant shared schema?**
 **Short:** Adding a column with a non-volatile default is instant metadata; a volatile default rewrites the whole table.
 
-Add columns: PostgreSQL stores a non-volatile DEFAULT in the catalog rather than rewriting the heap, so `ALTER TABLE orders ADD COLUMN priority INTEGER NOT NULL DEFAULT 0` returns in milliseconds on a table of any size. The deciding property is the default's *volatility*, not the column's nullability — a nullable `DEFAULT 7` is equally instant, while `DEFAULT random()` or `DEFAULT now()` must materialise a distinct value per row and rewrites the whole table. Change column type: requires table rewrite unless it's a compatible upcast (e.g., VARCHAR(50) → VARCHAR(100) is instant metadata change, while narrowing to VARCHAR(60) rewrites). For incompatible type changes, use the expand-contract pattern. Drop columns: mark as unused in application first (deploy code that ignores column), then drop in a later release. This ensures rollback safety — you can revert the code without schema incompatibility.
+Add columns: PostgreSQL stores a non-volatile DEFAULT in the catalog rather than rewriting the heap, so `ALTER TABLE orders ADD COLUMN priority INTEGER NOT NULL DEFAULT 0` returns in milliseconds on a table of any size. The deciding property is the default's *volatility*, not the column's nullability — a nullable `DEFAULT 7` is equally instant, while a volatile default such as `DEFAULT random()` must materialise a distinct value per row and rewrites the whole table. Change column type: requires table rewrite unless it's a compatible upcast (e.g., VARCHAR(50) → VARCHAR(100) is instant metadata change, while narrowing to VARCHAR(60) rewrites). For incompatible type changes, use the expand-contract pattern. Drop columns: mark as unused in application first (deploy code that ignores column), then drop in a later release. This ensures rollback safety — you can revert the code without schema incompatibility.
 
 **Q: What is the purpose of CHECK constraints and when do you use them vs application-level validation?**
 **Short:** CHECK constraints enforce invariants at the database level that application code alone could bypass.
@@ -695,7 +695,7 @@ ALTER TABLE tasks ADD COLUMN org_id BIGINT NOT NULL REFERENCES organizations(id)
 
 -- Covering index:
 CREATE INDEX idx_tasks_assignee_status ON tasks (assignee_id, status)
-INCLUDE (id, title, project_id) WHERE status = 'open';
+INCLUDE (id, title, project_id, org_id) WHERE status = 'open';
 
 -- Separate query for project_name (eliminate from hot path):
 -- Application caches project names locally (they change rarely)

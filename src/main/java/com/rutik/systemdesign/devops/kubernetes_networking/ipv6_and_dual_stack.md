@@ -90,8 +90,8 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     vpc(["VPC<br/>2001:db8:1234:1a00::/56<br/>256 x /64"]) --> az1(["AZ a<br/>public /64<br/>...1a00::/64"])
-    vpc --> az2(["AZ a<br/>private /64<br/>...1a01::/64"])
-    vpc --> az3(["AZ b<br/>private /64<br/>...1a02::/64"])
+    vpc --> az2(["AZ a<br/>private /64<br/>...1a10::/64"])
+    vpc --> az3(["AZ b<br/>private /64<br/>...1a11::/64"])
     az2 --> node(["Node primary ENI<br/>/80 prefix<br/>2^48 addresses"])
     node --> pod(["Pod<br/>one /128 each"])
 
@@ -140,7 +140,7 @@ sequenceDiagram
   IPv4 for comparison: a /16 VPC holds 65,536 addresses in total.
 ```
 
-A /56 is the VPC-level unit on AWS, so a multi-Region plan usually reserves a /48 or a set of /56s per Region from IPAM and hands one /56 to each VPC. Inside the VPC, give each subnet a /64 and encode the purpose in the subnet nibbles (`...1a00` public, `...1a01` private app, `...1a02` private data), so a route or firewall rule can match a whole tier with one prefix.
+A /56 is the VPC-level unit on AWS, so a multi-Region plan usually reserves a /48 or a set of /56s per Region from IPAM and hands one /56 to each VPC. Inside the VPC, give each subnet a /64 and give each tier its own block of 16 subnets by the first subnet digit (`...1a00::/60` public, `...1a10::/60` private app, `...1a20::/60` private data). A route or firewall rule can then match a whole tier with one prefix.
 
 ### A dual-stack VPC in Terraform
 
@@ -154,7 +154,7 @@ resource "aws_subnet" "private_a" {
   vpc_id                          = aws_vpc.main.id
   availability_zone               = "us-east-1a"
   cidr_block                      = "10.40.16.0/20"
-  ipv6_cidr_block                 = cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, 1)   # /56 + 8 = /64
+  ipv6_cidr_block                 = cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, 16)  # /56 + 8 = /64, ...10
   assign_ipv6_address_on_creation = true
   enable_dns64                    = true              # synthesize AAAA for IPv4-only names
 }
@@ -366,7 +366,7 @@ In an EKS IPv6 cluster a host-local CNI plugin, chained with the VPC CNI, gives 
 
 **Q: Why should IPv6 subnets be /64, and why plan prefixes on 4-bit boundaries?**
 **Short:** A /64 is the standard host subnet (and AWS's smallest IPv6 subnet), and 4-bit steps align with hex digits, so prefixes stay readable and summarise cleanly.
-IPv6 hosts and SLAAC assume a 64-bit interface identifier, so a subnet is a /64; AWS allows IPv6 subnets only from /44 to /64 in /4 steps, which makes /64 the smallest. Planning on nibble boundaries (/48, /52, /56, /60, /64) means each level of the hierarchy is exactly one hex digit, so `2001:db8:1234:1a01::/64` can be read as "VPC 1a, subnet 01" and a whole tier can be matched by one shorter prefix. Off-nibble prefixes work but turn every route and firewall review into binary arithmetic.
+IPv6 hosts and SLAAC assume a 64-bit interface identifier, so a subnet is a /64; AWS allows IPv6 subnets only from /44 to /64 in /4 steps, which makes /64 the smallest. Planning on nibble boundaries (/48, /52, /56, /60, /64) means each level of the hierarchy is exactly one hex digit, so `2001:db8:1234:1a10::/64` can be read as "VPC 1a, tier 1, subnet 0" and a whole tier can be matched by one shorter prefix. Off-nibble prefixes work but turn every route and firewall review into binary arithmetic.
 
 **Q: When is dual-stack the right migration strategy, and when is a new IPv6 cluster better?**
 **Short:** Dual-stack suits platforms that support it and clients of both families during a gradual move; a new IPv6 cluster suits providers like EKS that fix the family at creation.

@@ -156,7 +156,7 @@ runs continuous batching by default and sets `--parallel` to auto. Ollama listen
 - `--tools-runtime docker:<image>`, `podman:<image>`, an existing container, or `ssh:<target>`
   runs those tools outside the host process.
 - `--mcp-servers-config PATH` or `--mcp-servers-json JSON` declares MCP servers in the
-  Cursor-compatible format. Only the stdio transport is supported, each server is spawned on
+  Grok Build (formerly Cursor)-compatible format. Only the stdio transport is supported, each server is spawned on
   demand with the server's own privileges, and its tools appear as `<server>_<tool>`.
 - Enabling tools or MCP servers limits `--cors-origins` to `localhost` by default.
 - On a non-loopback address, tools, MCP servers and the MCP proxy require an API key unless
@@ -530,15 +530,34 @@ SECRET_PATTERNS = [
 
 def redact(messages: list[dict[str, Any]], allowed_roles: frozenset[str]) -> list[dict[str, Any]]:
     """Drop roles that may not leave the machine, mask secrets in what remains."""
-    out: list[dict[str, Any]] = []
-    for m in messages:
-        if m["role"] not in allowed_roles:
-            out.append({"role": m["role"], "content": "[withheld by policy]"})
-            continue
-        text = m.get("content") or ""
+    def mask(text: str) -> str:
         for pat in SECRET_PATTERNS:
             text = pat.sub("[redacted]", text)
-        out.append({**m, "content": text})
+        return text
+
+    def mask_arguments(raw: str) -> str:
+        masked = mask(raw)
+        try:
+            json.loads(masked)
+            return masked
+        except json.JSONDecodeError:
+            return json.dumps({"withheld": "secret in arguments"})
+
+    out: list[dict[str, Any]] = []
+    for m in messages:
+        if m["role"] in allowed_roles:
+            safe = {**m, "content": mask(m.get("content") or "")}
+        else:
+            # keep the call id, or the API rejects a tool message
+            safe = {k: m[k] for k in ("role", "tool_call_id") if k in m}
+            safe["content"] = "[withheld by policy]"
+        if m.get("tool_calls"):
+            safe["tool_calls"] = [
+                {**c, "function": {**c["function"],
+                                   "arguments": mask_arguments(c["function"]["arguments"])}}
+                for c in m["tool_calls"]
+            ]
+        out.append(safe)
     return out
 
 
@@ -657,7 +676,8 @@ def system_prompt() -> str:
     status = subprocess.run(["git", "status", "--short"], capture_output=True, text=True).stdout
     return f"Now: {datetime.datetime.now().isoformat()}\nRepo status:\n{status}\n{SYSTEM_PROMPT}"
 
-tools = list({read_file_spec, grep_spec, edit_spec})   # set order varies between processes
+by_name = {"read_file": read_file_spec, "grep_search": grep_spec, "edit_file": edit_spec}
+tools = [by_name[n] for n in set(by_name)]   # set order varies between processes
 # Effect: the first ~40 tokens differ on every turn, so every turn re-reads the whole session.
 ```
 
@@ -979,7 +999,7 @@ still differs between engines is how each renders tools into the chat template a
 context it actually allocated, so run a smoke test per engine before trusting it.
 
 **Q: How small can a model be and still drive multi-step tool use?**
-**Short:** Single calls work at 4-8B, but multi-turn tool use collapses there; BFCL V4 shows Qwen3-4B at 22.1% multi-turn, so agents start at 25-35B MoE.
+**Short:** Single calls work at 4-8B, but multi-turn tool use is weak there, with BFCL V4 showing Qwen3-4B at 22.1% multi-turn, so agents start at 25-35B MoE.
 
 BFCL V4 (last updated 2026-04-12) has Qwen3-8B at 42.6% overall and 41.8% multi-turn,
 Qwen3-4B-Instruct-2507 at 35.7% overall but 22.1% multi-turn, and Llama-3.2-3B at 22.0%, against

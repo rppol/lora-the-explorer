@@ -484,6 +484,11 @@ class RideSharingSystem {
 
     /** Completes the ride, calculates the fare, and frees the driver. */
     public double completeRide(Ride ride) {
+        // Guard before the fare, so a rejected call leaves the ride unchanged.
+        if (!ride.getState().canTransitionTo(RideState.COMPLETED)) {
+            throw new IllegalStateException(
+                    "Cannot complete ride " + ride.getId() + " from " + ride.getState() + ".");
+        }
         // Calculate fare BEFORE the COMPLETED transition so the single
         // notifyObservers() call fired by requestTransition() already
         // has the correct fare to print (RiderNotifier reads ride.getFare()).

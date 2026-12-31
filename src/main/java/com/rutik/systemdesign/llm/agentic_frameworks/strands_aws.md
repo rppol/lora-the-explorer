@@ -6,7 +6,7 @@
 
 AWS Strands Agents (Apache 2.0, 2025) is AWS's open-source agent SDK with first-class Bedrock integration, designed for production deployment on AWS infrastructure. The framework's core abstraction is the `@tool` decorator — any Python function becomes an agent tool. Agents are configured with a model, a tool set, and an optional system prompt, then run via `agent("user input")`. The minimal API surface (few classes, few primitives) makes it easy to learn but expressive enough for production multi-agent systems.
 
-Strands distinguishes itself with: (a) deep Bedrock integration (Claude, Nova, Titan, Llama via Bedrock with no extra setup), (b) `agent_as_tool` pattern for multi-agent composition, (c) built-in observability via OpenTelemetry to CloudWatch/X-Ray/Honeycomb, (d) zero framework cost (you pay only Bedrock API). For teams already on AWS, Strands is the path of least resistance.
+Strands distinguishes itself with: (a) deep Bedrock integration (Claude, Nova, Titan, Llama via Bedrock with no extra setup), (b) `agent.as_tool()` pattern for multi-agent composition, (c) built-in observability via OpenTelemetry to CloudWatch/X-Ray/Honeycomb, (d) zero framework cost (you pay only Bedrock API). For teams already on AWS, Strands is the path of least resistance.
 
 **Current version**: strands-agents 1.66.0 (PyPI, checked 2026-11-25).
 
@@ -16,11 +16,11 @@ Strands distinguishes itself with: (a) deep Bedrock integration (Claude, Nova, T
 
 **One-line analogy**: Strands is to AWS what the OpenAI Agents SDK is to OpenAI — opinionated production agents, tightly integrated with the host cloud, low friction to deploy.
 
-**Mental model**: Define tools as decorated functions. Create an `Agent(model=BedrockModel("claude-sonnet-5"), tools=[...])`. Call `agent("user input")` and get a response. Multi-agent: wrap one agent as a tool with `agent_as_tool(specialist_agent)` and give it to an orchestrator agent.
+**Mental model**: Define tools as decorated functions. Create an `Agent(model=BedrockModel(model_id="us.anthropic.claude-sonnet-5"), tools=[...])`. Call `agent("user input")` and get a response. Multi-agent: wrap one agent as a tool with `specialist_agent.as_tool()` and give it to an orchestrator agent.
 
 **Why it matters**: AWS-heavy organizations face friction integrating non-AWS agent frameworks (auth, networking, observability all need glue code). Strands eliminates that — IAM-based auth, VPC-friendly, CloudWatch metrics built-in. Time from "concept" to "running in our AWS account" is measured in hours, not weeks.
 
-**Key insight**: Strands isn't trying to outcompete LangGraph on features — it's optimizing for the "we're already on AWS and need agents now" workflow. The framework cost is zero; you pay Bedrock prices, which are typically 5-10% above direct Anthropic/Meta pricing.
+**Key insight**: Strands isn't trying to outcompete LangGraph on features — it's optimizing for the "we're already on AWS and need agents now" workflow. The framework cost is zero; you pay Bedrock prices. For Claude, a regional endpoint such as `us.` costs 10% more than a global endpoint.
 
 ---
 
@@ -29,7 +29,7 @@ Strands distinguishes itself with: (a) deep Bedrock integration (Claude, Nova, T
 - **Tool-first**: any decorated Python function is a tool; no class hierarchy required.
 - **Bedrock-native**: Claude, Nova, Titan, Llama, Mistral via unified BedrockModel.
 - **Multi-model**: LiteLLMModel adapter for non-Bedrock providers.
-- **Composable**: `agent_as_tool` for multi-agent without separate orchestration framework.
+- **Composable**: `agent.as_tool()` for multi-agent without separate orchestration framework.
 - **Observable**: OpenTelemetry traces to CloudWatch/X-Ray/Datadog/Honeycomb.
 - **VPC-friendly**: works inside private VPCs; Bedrock VPC endpoints supported.
 - **IAM-integrated**: agents use IAM role for Bedrock auth, no API keys to manage.
@@ -42,9 +42,9 @@ Strands distinguishes itself with: (a) deep Bedrock integration (Claude, Nova, T
 
 `Agent(model, tools)` — one agent, multiple tools, runs to completion.
 
-### 4.2 Multi-Agent via agent_as_tool
+### 4.2 Multi-Agent via agent.as_tool()
 
-Wrap specialist agents as tools for an orchestrator agent. Sequential delegation.
+Wrap specialist agents as tools for an orchestrator agent. The orchestrator delegates to them.
 
 ### 4.3 Streaming
 
@@ -58,7 +58,7 @@ Yields events as the agent runs — tool calls, text deltas, completion.
 
 ## 5. Architecture Diagrams
 
-**Strands Agent Execution** — `agent = Agent(model=BedrockModel("us.anthropic.claude-sonnet-5"), tools=[search, lookup, write_file])`, then `response = agent("user query")` drives one runtime pass:
+**Strands Agent Execution** — `agent = Agent(model=BedrockModel(model_id="us.anthropic.claude-sonnet-5"), tools=[search, lookup, write_file])`, then `response = agent("user query")` drives one runtime pass:
 
 ```mermaid
 flowchart LR
@@ -90,8 +90,8 @@ flowchart LR
     orch = Agent(
         model,
         tools=[
-            agent_as_tool(research_agent, name="research"),
-            agent_as_tool(coding_agent, name="code"),
+            research_agent.as_tool(name="research"),
+            coding_agent.as_tool(name="code"),
         ],
     )
 
@@ -126,7 +126,9 @@ flowchart LR
 ## 6. How It Works — Detailed Mechanics
 
 ```python
-from strands import Agent, tool, agent_as_tool
+import asyncio
+
+from strands import Agent, tool
 from strands.models import BedrockModel
 import boto3
 
@@ -181,11 +183,15 @@ print(response.message)
 
 
 # Streaming
-for event in agent.stream("Same query"):
-    if event.type == "tool_call":
-        print(f"[Tool: {event.tool_name}({event.tool_input})]")
-    elif event.type == "text_delta":
-        print(event.delta, end="", flush=True)
+async def show_stream():
+    async for event in agent.stream_async("Same query"):
+        if "current_tool_use" in event:  # repeats while the tool input streams in
+            tool_use = event["current_tool_use"]
+            print(f"[Tool: {tool_use.get('name')}({tool_use.get('input')})]")
+        elif "data" in event:
+            print(event["data"], end="", flush=True)
+
+asyncio.run(show_stream())
 
 
 # Multi-agent
@@ -195,8 +201,8 @@ writer = Agent(model=model, tools=[write_report])
 orchestrator = Agent(
     model=model,
     tools=[
-        agent_as_tool(research, name="research", description="Research a topic and return findings"),
-        agent_as_tool(writer, name="write", description="Write a report given findings"),
+        research.as_tool(name="research", description="Research a topic and return findings"),
+        writer.as_tool(name="write", description="Write a report given findings"),
     ],
     system_prompt="Plan: first research, then write the report.",
 )
@@ -228,7 +234,7 @@ backup_agent = Agent(model=fallback_model, tools=[...])
 |---|---|---|---|---|
 | AWS integration | Native | Manual | Manual | Manual |
 | Multi-provider | Yes (LiteLLM) | Yes | OpenAI-leaning | Single provider |
-| Multi-agent | agent_as_tool | Subgraphs | handoff() | Custom |
+| Multi-agent | agent.as_tool() | Subgraphs | handoff() | Custom |
 | Observability | OTEL → AWS native | LangSmith (paid) | OpenAI native | Manual |
 | Maturity | 1.0 since Jul 2025 | Mature | Newer | N/A |
 | Learning curve | Low | Steep | Low | Low |
@@ -268,17 +274,18 @@ model = BedrockModel(model_id="us.anthropic.claude-sonnet-5")
 # No API key; IAM role auth; CloudWatch metrics on requests
 ```
 
-### Pitfall 2: Synchronous tool blocking event loop
+### Pitfall 2: Blocking call in an async tool
 
 ```python
-# BROKEN: sync tool blocks parallel execution
+# BROKEN: blocking call inside async def stops the event loop
+# (a plain def tool is safe: Strands runs it in a thread)
 @tool
-def fetch_url(url: str) -> str:
+async def fetch_url(url: str) -> str:
     return requests.get(url, timeout=10).text  # Blocking
 ```
 
 ```python
-# FIXED: async tool
+# FIXED: non-blocking call
 @tool
 async def fetch_url(url: str) -> str:
     async with httpx.AsyncClient() as c:
@@ -298,7 +305,7 @@ async def fetch_url(url: str) -> str:
 | `BedrockModel` | Bedrock client |
 | `LiteLLMModel` | Non-Bedrock providers |
 | `@tool` decorator | Tool definition |
-| `agent_as_tool` | Multi-agent composition |
+| `Agent.as_tool()` | Multi-agent composition |
 | AWS CloudWatch | Metrics dashboard |
 | AWS X-Ray | Distributed tracing |
 | Bedrock Knowledge Base | Managed RAG |
@@ -317,8 +324,8 @@ The `Agent(model, tools)` class is the core. `model` is a `BedrockModel` or `Lit
 Strands is AWS-centric — Bedrock as primary backend, IAM-based auth, OTEL traces flowing into CloudWatch/X-Ray. OpenAI Agents SDK is OpenAI-centric with similar abstractions. Native Anthropic API is provider-direct, lower-level. Pick based on your cloud and primary provider.
 
 **Q: How is multi-agent composition done in Strands?**
-**Short:** Wrap a specialist agent as a callable tool with `agent_as_tool()` so an orchestrator can delegate to it, limited to sequential calls.
-Wrap a specialist agent as a tool with `agent_as_tool(specialist, name="...", description="...")`. The orchestrator agent gets this as a callable tool. When the orchestrator calls it, the specialist agent runs end-to-end and returns its result. Simpler than separate orchestration frameworks but limited to sequential delegation.
+**Short:** Wrap a specialist agent as a callable tool with `agent.as_tool()` so an orchestrator agent can delegate to it.
+Wrap a specialist agent as a tool with `specialist.as_tool(name="...", description="...")`. The orchestrator agent gets this as a callable tool. When the orchestrator calls it, the specialist agent runs end-to-end and returns its result. Simpler than separate orchestration frameworks, but the orchestrator model decides the order of delegation.
 
 **Q: What models does BedrockModel support?**
 **Short:** Any Bedrock-hosted model -- Claude, Nova, Llama, Mistral, Cohere, AI21 -- with function-calling quality varying by model.
@@ -333,8 +340,8 @@ Because many newer Bedrock models can only be invoked through a cross-region inf
 Built-in OpenTelemetry instrumentation. Out-of-the-box exporters for CloudWatch, X-Ray, Honeycomb, Datadog, Jaeger. Each agent run produces a trace with spans for: LLM calls, tool executions, multi-agent delegations.
 
 **Q: What's the cost difference between Bedrock and direct Anthropic API?**
-**Short:** Bedrock typically adds a 5-15% markup over direct provider pricing for the same underlying model.
-Bedrock typically prices 5-15% above direct provider pricing for the same model (Anthropic Claude on Bedrock vs claude.ai/api). You pay for AWS's integration value (IAM, VPC, CloudWatch). For high-volume workloads, the markup adds up — evaluate vs direct Anthropic if cost is paramount.
+**Short:** For Claude on Bedrock, regional endpoints cost 10% more than global endpoints, so check both against the direct API price.
+AWS sets the Bedrock price list. For Claude 4.5 and later models, a regional endpoint (a `us.` or `eu.` inference profile) costs 10% more than a global endpoint. You pay for AWS's integration value (IAM, VPC, CloudWatch). For high-volume workloads, compare the Bedrock list with direct Anthropic prices.
 
 **Q: Can Strands agents run in Lambda?**
 **Short:** Yes, typically behind API Gateway for synchronous calls or Step Functions for longer agent runs.
@@ -361,8 +368,8 @@ Yes via `MCPClient` from `strands.tools.mcp`. Connect to MCP server, get tools, 
 The loop terminates when the model returns a final text response with no tool-use blocks (stop reason `end_turn`) instead of requesting another tool call. Each iteration sends the conversation plus accumulated tool results back to Bedrock, so a poorly designed tool that returns unhelpful output can drive many extra iterations before the model gives up. Guard with an iteration cap and a per-run cost budget, and log tool-call counts per run — a runaway loop should show up in your metrics before it shows up on the Bedrock bill.
 
 **Q: What's the streaming event model?**
-**Short:** `agent.stream()` yields `tool_call`, `tool_result`, `text_delta`, and `done` events for UI integration.
-`agent.stream(query)` yields events: `tool_call`, `tool_result`, `text_delta`, `done`. Useful for UI integration. Bedrock streaming latency is similar to direct Anthropic streaming.
+**Short:** `agent.stream_async()` yields dict events such as `data`, `current_tool_use`, `message`, and `result` for UI integration.
+`agent.stream_async(query)` yields dict events: `data` (text), `current_tool_use` (tool call), `message` (full messages, including tool results), and `result`. Useful for UI integration. Bedrock streaming latency is similar to direct Anthropic streaming.
 
 **Q: How do you handle Bedrock throttling?**
 **Short:** `BedrockModel` retries `ThrottlingException` with exponential backoff, or use Provisioned Throughput or multi-region routing at scale.
@@ -381,11 +388,11 @@ Yes. AWS announced Strands Agents 1.0 as production-ready on July 15, 2025, toge
 ## 13. Best Practices
 
 1. Use BedrockModel with IAM role auth in production — no API keys.
-2. Make tools async with `async def` to enable parallel tool execution.
+2. Tools run in parallel by default; inside an `async def` tool use only non-blocking calls.
 3. Enable OpenTelemetry exporter on day 1 — debugging without traces is painful.
 4. Use VPC endpoints for Bedrock in private networks.
 5. Set CloudWatch alarms on per-agent cost (via Bedrock usage metrics).
-6. For multi-agent, prefer `agent_as_tool` over rolling your own orchestration.
+6. For multi-agent, prefer `agent.as_tool()` over rolling your own orchestration.
 7. Test with smaller Bedrock models (Haiku, Nova Lite) during dev to save cost.
 8. Use Bedrock Guardrails for content filtering rather than DIY input/output validation.
 9. Lazy-import heavy modules (boto3, pandas) in tools for Lambda cold-start performance.
@@ -402,7 +409,7 @@ Yes. AWS announced Strands Agents 1.0 as production-ready on July 15, 2025, toge
 **Architecture**:
 - Strands Agent on Lambda (triggered by EventBridge on alarm)
 - Tools: `query_cloudwatch_logs`, `get_metric_data`, `list_recent_deployments`, `find_related_alarms`, `post_to_slack` (with approval gate for "restart" actions)
-- Model: BedrockModel("us.anthropic.claude-sonnet-5")
+- Model: BedrockModel(model_id="us.anthropic.claude-sonnet-5")
 - OTEL → X-Ray for tracing
 
 **Flow**:
@@ -464,6 +471,6 @@ metric that should gate any move to a cheaper model.
 
 **Lessons**:
 1. BedrockModel + IAM removed all secret management — no key rotation, no Vault integration needed.
-2. agent_as_tool let us split "log triage" and "metric analysis" into specialist subagents, improving accuracy.
+2. `agent.as_tool()` let us split "log triage" and "metric analysis" into specialist subagents, improving accuracy.
 3. CloudWatch dashboards for agent latency/cost were built-in via OTEL exporter.
 4. Approval gates on `restart_*` actions caught 4 false-positive restart suggestions in month 1.

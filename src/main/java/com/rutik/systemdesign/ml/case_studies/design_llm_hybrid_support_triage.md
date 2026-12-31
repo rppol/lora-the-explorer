@@ -37,7 +37,7 @@ The queue a ticket lands in — one of 40 head categories or ~300 tail categorie
 - **Throughput:** 2,000,000 tickets/month, with a 5x peak multiplier during incident-driven spikes.
 - **Accuracy:** blended routing accuracy above 90%, where "correct" means the agent who opens it does not re-route it. Per-category precision on the 40 head categories above 90%.
 - **Availability:** 99.9% on the routing decision. Critically, this SLO must hold *through an LLM provider outage* — see §8.
-- **Cost:** under $20k/year all-in for the routing system. This is a support-ops budget line, not an ML-platform budget line.
+- **Cost:** under $20k/year to run the routing system, not counting the one-off year-1 labelling and training. This is a support-ops budget line, not an ML-platform budget line.
 
 **Constraints worth surfacing in an interview**
 - **PII.** Ticket bodies contain names, order numbers, sometimes payment context. Sending them to a hosted LLM requires a data-processing agreement and a redaction pass. This is a real gate on the design, not a footnote: if the answer is "we cannot send ticket text off-premises", the entire fallback tier becomes a self-hosted open-weight model and §5's cost table changes.
@@ -102,20 +102,20 @@ A fallback call carries the ticket text plus the tail taxonomy. With prompt cach
     cached  input :   6,000 x $0.10 / 1e6    = $0.00060   (cache hit rate ~99%, taxonomy is static)
     output        :      60 x $5  / 1e6      = $0.00030
   ------------------------------------------------------------
-  per call, without caching the taxonomy     ~ $0.0007
-  per call, with the taxonomy cached          ~ $0.0013 -> $0.0007 once amortised over the hit rate
+  per call, without caching the taxonomy     ~ $0.0067
+  per call, with the taxonomy cached         ~ $0.0013
 ```
 
-Prices verified against the [Claude pricing page](https://platform.claude.com/docs/en/about-claude/pricing) (Haiku 4.5 at $1/MTok input, $5/MTok output, cache hits at 0.1x input). Anthropic's own worked example puts a full 10,000-ticket support *conversation* workload at ~$37 — about $0.0037/ticket for multi-turn conversation, which is 5x our per-call number precisely because classification is one short turn, not a conversation. **Use $0.0007/call** throughout. Re-derive it whenever the model or the prompt changes; the number is an input to every table below, not a constant.
+Prices verified against the [Claude pricing page](https://platform.claude.com/docs/en/about-claude/pricing) (Haiku 4.5 at $1/MTok input, $5/MTok output, cache hits at 0.1x input). Anthropic's own worked example puts a full 10,000-ticket support *conversation* workload at ~$37 — about $0.0037/ticket for multi-turn conversation, which is about 3x our per-call number precisely because classification is one short turn, not a conversation. **Use $0.0013/call** throughout. Re-derive it whenever the model or the prompt changes; the number is an input to every table below, not a constant.
 
 **The three cost curves**
 
 ```
-  ALL-LLM        : 2,000,000/mo x $0.0007          = $1,400/mo   = $16,800/year
-  ALL-CLASSICAL  : 1 x g5.xlarge on-demand, 24x7
-                   $1.006/hr x 730 hr/mo           =   $734/mo   =  $8,700/year
+  ALL-LLM        : 2,000,000/mo x $0.0013          = $2,600/mo   = $31,200/year
+  ALL-CLASSICAL  : 2 x g5.xlarge, 24x7, 1-year no-upfront reserved
+                   2 x $0.634/hr x 730 hr/mo       =   $926/mo   = $11,100/year
                    + year-1 training/labelling                    = +$40,000 one-time
-  HYBRID         : $8,700 GPU + fallback + review                = see §5
+  HYBRID         : $11,100 GPU + fallback + review                = see §5
 ```
 
 **Fallback volume — the number the hybrid's economics hang on**
@@ -128,7 +128,7 @@ Prices verified against the [Claude pricing page](https://platform.claude.com/do
   --------------------------------------------------------------------
   total LLM fallback volume                               ~ 304,000/mo
                                                           = 15.2% of traffic
-  cost: 304,000 x $0.0007                                 = $213/mo = $2,554/year
+  cost: 304,000 x $0.0013                                 = $395/mo = $4,742/year
 ```
 
 **Storage**
@@ -359,8 +359,8 @@ def route_ticket(text: str, student, scaler, tau: float = 0.75) -> dict:
 
     # Ship a provisional assignment NOW; correct it asynchronously.
     enqueue_llm_fallback(text)                          # returns immediately; SQS put ~2ms
-    return {"queue": "pending_review", "confidence": conf.item(),
-            "path": "student", "provisional": True}
+    return {"queue": "pending_review", "provisional_label": student.labels[idx],
+            "confidence": conf.item(), "path": "student", "provisional": True}
 ```
 
 **Conformal abstention is the principled alternative to a hand-tuned `tau`.** Temperature scaling makes the score honest; it does not tell you where to cut. Split conformal prediction does, with a *distribution-free finite-sample guarantee*: pick a target error rate `alpha`, compute the empirical quantile of nonconformity scores on a calibration set, and every prediction set built from that quantile covers the true label with probability at least `1 - alpha`. Abstain — route to the LLM — whenever the set is not a singleton.
@@ -420,9 +420,8 @@ Work the latency arithmetic and the failure is arithmetic, not bad luck. Let `p 
                  ~=  15ms + ~900ms
                  ~=  915ms          against a 200ms budget -> 4.6x over
 
-  Even at p = 0.005 (half a percent!) the p99 would still land in the LLM branch
-  for the top 0.5% of traffic. There is no fallback rate small enough to make a
-  synchronous 900ms call safe under a 200ms p99. The fix is structural, not a tuning.
+  Even at p = 0.02 (two percent) the p99 still lands in the LLM branch. Only
+  below 1% does it fall in the fast branch, and this design sends about 15%. The fix is structural, not a tuning.
 ```
 
 The fix is `route_ticket` in §4.2: ship a provisional label immediately, correct asynchronously. It is not an optimisation layered on the design — it is the mechanism that makes the SLO achievable at all. A synchronous fallback silently inherits the provider's entire latency distribution for its slice, no matter how small the slice is.
@@ -526,7 +525,8 @@ Three things this gets right that a naive version does not.
 The async correction path is where distributed-systems bugs enter what otherwise looks like an ML problem. Three properties are load-bearing.
 
 ```python
-def apply_correction(ticket_id: str, corrected: str, teacher_run_id: str, store) -> bool:
+def apply_correction(ticket_id: str, corrected: str, teacher_run_id: str,
+                     enqueue_seq: int, store) -> bool:
     """Idempotent, ordered, and safe against a human who already acted."""
     tk = store.get(ticket_id)
 
@@ -536,7 +536,7 @@ def apply_correction(ticket_id: str, corrected: str, teacher_run_id: str, store)
 
     # 2. Ordering: a retry can deliver an older correction after a newer one.
     #    Sequence on the enqueue time, not on arrival.
-    if tk.last_correction_seq is not None and tk.enqueue_seq <= tk.last_correction_seq:
+    if tk.last_correction_seq is not None and enqueue_seq <= tk.last_correction_seq:
         return False
 
     # 3. Human wins. If an agent has already re-routed this ticket, the model
@@ -548,7 +548,7 @@ def apply_correction(ticket_id: str, corrected: str, teacher_run_id: str, store)
 
     store.update(ticket_id, queue=corrected, provisional=False,
                  applied_runs=tk.applied_runs | {teacher_run_id},
-                 last_correction_seq=tk.enqueue_seq)
+                 last_correction_seq=enqueue_seq)
     return True
 ```
 
@@ -562,11 +562,13 @@ The third branch is the one worth arguing for in an interview. Agent overrides a
 
 | Path | Year-1 cost | Year-2+ cost | Meets 200ms p99? | Blended routing accuracy |
 |------|------------|---------------|:---:|:---:|
-| All-LLM (Claude Haiku 4.5, every ticket) | ~$16,800 | ~$16,800 | **No** — 300-1200ms per call | High on both head and tail, but disqualified on latency |
-| All-classical (DistilBERT, head only, no tail labels) | ~$48,700 | ~$8,700 | Yes — 5-15ms | ~80% (every tail ticket misrouted) |
-| **Hybrid (student + calibrated router + LLM fallback)** | **~$55,450** | **~$12,750** | **Yes** — the synchronous path is always the student's | **~91%** |
+| All-LLM (Claude Haiku 4.5, every ticket) | ~$31,200 | ~$31,200 | **No** — 300-1200ms per call | High on both head and tail, but disqualified on latency |
+| All-classical (DistilBERT, head only, no tail labels) | ~$51,100 | ~$11,100 | Yes — 5-15ms | ~80% (every tail ticket misrouted) |
+| **Hybrid (student + calibrated router + LLM fallback)** | **~$60,050** | **~$17,350** | **Yes** — the synchronous path is always the student's | **~91%** |
 
-Steady state for the hybrid is `$8,700 (GPU) + $2,554 (fallback at ~15% of traffic) + ~$1,500 (ongoing review sampling)`. That is **24% cheaper than routing every ticket through the LLM** ($12,750 vs $16,800/year) while being the *only* option that clears the latency SLO, and it buys about **eleven points of routing accuracy** over the all-classical path for roughly $4,050/year more than the cheapest option. The year-1 premium over all-classical (~$6,750: a $4,200 LLM-assisted tail-labelling bootstrap plus the first year of fallback traffic) buys tail coverage that pure classical structurally cannot have, because pure classical never had labels for those 300 categories.
+Steady state for the hybrid is `$11,100 (GPU) + $4,742 (fallback at ~15% of traffic) + ~$1,500 (ongoing review sampling)`. That is **44% cheaper than routing every ticket through the LLM** ($17,350 vs $31,200/year) while being the *only* option that clears the latency SLO, and it buys about **eleven points of routing accuracy** over the all-classical path for roughly $6,250/year more than the cheapest option. The year-1 premium over all-classical (~$8,950: a $4,200 LLM-assisted tail-labelling bootstrap plus the first year of fallback traffic) buys tail coverage that pure classical structurally cannot have, because pure classical never had labels for those 300 categories.
+
+These figures price two g5.xlarge instances, for availability (§10), on a 1-year no-upfront reservation at $0.634/hr each (AWS price list, us-east-1). The reservation is part of the design: on demand ($1.006/hr) the two instances cost about $17,600 a year and take the hybrid to about $23,900, over the $20k budget.
 
 **Verifying the 91% blended-accuracy figure** — asserted numbers are worthless in a design round, so walk it:
 
@@ -590,9 +592,9 @@ The threshold is a calibration exercise, not a guess. Build a held-out set of st
 
 | `tau` | Precision on the confident bucket | Share of traffic kept synchronous | Monthly fallback cost |
 |-------|-----------------------------------|-----------------------------------|-----------------------|
-| 0.60 | 88% | 94% | ~$84 |
-| **0.75** | **95%** | **85%** | **~$213** |
-| 0.90 | 99% | 61% | ~$546 |
+| 0.60 | 88% | 94% | ~$156 |
+| **0.75** | **95%** | **85%** | **~$395** |
+| 0.90 | 99% | 61% | ~$1,014 |
 
 A lower `tau` keeps more traffic on the fast, cheap path but accepts more silent misroutes. A higher `tau` catches more errors but pushes more volume through the LLM, which costs more per ticket even off the latency-critical path. `0.75` is where this team accepted "precise enough to auto-route without a human check, without sending the majority of traffic through the LLM" — a business tradeoff tuned against the misroute rate they are willing to own, not a constant the framework hands you.
 
@@ -600,7 +602,7 @@ A lower `tau` keeps more traffic on the fast, cheap path but accepts more silent
 
 | Decision | Chosen | Alternative | Why chosen | What flips it |
 |---|---|---|---|---|
-| Head model | Distilled DistilBERT, 40 classes | Prompted LLM for everything | 15ms vs 900ms; $0.0000004 vs $0.0007 per ticket | Head volume collapsing below ~200k/mo, where the GPU never amortises |
+| Head model | Distilled DistilBERT, 40 classes | Prompted LLM for everything | 15ms vs 900ms; $0.0000004 vs $0.0013 per ticket | Head volume collapsing below ~950k/mo, where two GPUs never amortise |
 | Router threshold | Hand-tuned `tau` | Split-conformal abstention | `tau` pins the abstention rate to the fallback budget | A regulatory or contractual coverage guarantee — conformal gives one, `tau` does not |
 | Fallback tier | Hosted LLM API | Self-hosted open-weight model | No GPU fleet, no eval-harness for a model you own, taxonomy changes are a prompt edit | PII rules forbidding off-premises text, or fallback volume above ~2M calls/month where a self-hosted 8B model wins on unit cost |
 | Fallback timing | Async, after a provisional label | Synchronous | §4.3 — the p99 arithmetic makes sync structurally impossible | An SLO above ~2s, at which point sync is simpler and simpler wins |
@@ -659,11 +661,11 @@ Ship this in phases that each roll back to the previous one without a code chang
 
 **Phase 1 — classical only, LLM in shadow.** The head-only router serves all traffic. The LLM is called on every low-confidence ticket but its answer is *logged and discarded*. This measures the true tail-misroute rate against live traffic instead of an offline estimate, and it exercises the fallback queue under real load before anything depends on it. Run for two weeks minimum.
 
-**Phase 2 — fallback live, conservative `tau`.** Turn on the correction path with `tau = 0.90`, which keeps fallback volume low (~39% of traffic per §5.2's sweep — deliberately generous while the async pipeline is being validated end to end). Watch correction latency, queue depth and the rate of corrections that arrive *after* an agent already opened the ticket.
+**Phase 2 — fallback live, conservative `tau`.** Turn on the correction path with `tau = 0.90`, which raises fallback volume to ~39% of traffic per §5.2's sweep, deliberately high while the async pipeline is validated end to end, so expect the 25% fallback alert to fire. Watch correction latency, queue depth and the rate of corrections that arrive *after* an agent already opened the ticket.
 
 **Phase 3 — tune `tau` down to 0.75.** Step it in increments, watching the fallback-rate dashboard at each step.
 
-Rollback is trivial by construction: **phase 2 rolls back to phase 1 by pinning `tau = 1.0`** (every ticket goes provisional, correction still async) or `tau = 0.0` (nothing ever falls back). Neither requires a model change or a deploy — `tau` is config.
+Rollback is trivial by construction: **phase 2 rolls back to phase 1 by a flag that logs the fallback answer and discards it**, and `tau = 0.0` stops fallback calls altogether. Neither requires a model change or a deploy — `tau` is config.
 
 ### 8.2 Runbook: the LLM provider is down
 
@@ -678,7 +680,7 @@ This is the runbook the whole architecture was designed to make boring.
 5. **On recovery**, drain the backlog at a rate that respects the provider's rate limits. Do not blast 1,700 calls at once into a service that just came back.
 6. **Communicate the degradation honestly:** "tail tickets are routing slower" — not "routing is down".
 
-If the outage exceeds ~24 hours, the escalation is to raise `tau` toward 0 (send everything to the student, accept head-only accuracy) so `pending_review` stops growing, and to staff manual triage for the tail.
+If the outage exceeds ~24 hours, the escalation is to lower `tau` toward 0 (send everything to the student, accept head-only accuracy) so `pending_review` stops growing, and to staff manual triage for the tail.
 
 ### 8.3 Runbook: fallback rate spiked
 
@@ -689,7 +691,7 @@ Two causes, and they demand opposite responses, so diagnose before acting.
 - **A genuinely new ticket type appeared** — a product incident, a new integration, a pricing change. The router is doing exactly its job: it recognised that it does not recognise these. Confirm by grouping the low-confidence tickets by the LLM's returned category; a spike concentrated in one or two categories is this case. Action: none on the model. Add the category to the taxonomy if it is new, and let graduation handle it.
 - **The student drifted.** Confirm by checking accuracy on the frozen golden set and by comparing the calibrated-confidence distribution against last week's. A spike *spread evenly across categories* with degraded golden-set accuracy is this case. Action: retrain, and investigate why nightly retraining did not catch it.
 
-The cost consequence is worth alerting on independently: the design's "24% cheaper than all-LLM" conclusion was sized on a 10-20% fallback rate. At 40% the arithmetic reverses and the split needs re-costing, not just re-monitoring.
+The cost consequence is worth alerting on independently: the design's "44% cheaper than all-LLM" conclusion was sized on a 10-20% fallback rate. At about 60% the arithmetic reverses and the split needs re-costing, not just re-monitoring.
 
 ### 8.4 Runbook: the student drifted
 
@@ -722,7 +724,7 @@ One screen, six numbers, in this order:
 | Fallback rate | The economics *and* the drift signal | > 25% or < 5% for 1 hr |
 | Graduation rate (categories/quarter) | Whether the flywheel is turning | 0 for two quarters |
 | Per-category precision, worst 5 | Where an aggregate number hides a failure | any category < 60% |
-| Cost per ticket | The budget line, computed not estimated | > $0.0004 blended |
+| Cost per ticket | The budget line, computed not estimated | > $0.0009 blended (steady ~$0.0007) |
 | Correction lag p95 | Whether "async" is still fast enough to be invisible | > 60s |
 
 The fallback rate deserves a *two-sided* alert. Too high means drift or a new ticket type. Too low usually means the fallback path is silently broken — an expired API key, a queue consumer that died — and the system is quietly serving head-only accuracy while every dashboard except this one looks healthy.
@@ -731,17 +733,17 @@ The fallback rate deserves a *two-sided* alert. Too high means drift or a new ti
 
 ## 9. Common Pitfalls & War Stories
 
-**Pitfall 1 — The synchronous fallback that passed every test.** The first implementation blocked on the LLM whenever confidence was low (§4.3). It passed load tests at 10% of production traffic because the test harness measured mean latency, not p99. In production the routing p99 sat at 915ms against a 200ms SLO from day one, and the SLO breach was attributed to "the vendor being slow" for three weeks before anyone worked the arithmetic. **Quantified impact:** 4.6x SLO breach on 100% of traffic for 21 days; ~1.4M tickets routed outside SLO. **Fix:** provisional label synchronously, correction asynchronously. **Prevention:** load-test on percentiles, and always compute what fraction of traffic the slow branch carries against the percentile you are defending.
+**Pitfall 1 — The synchronous fallback that passed every test.** The first implementation blocked on the LLM whenever confidence was low (§4.3). It passed load tests at 10% of production traffic because the test harness measured mean latency, not p99. In production the routing p99 sat at 915ms against a 200ms SLO from day one, and the SLO breach was attributed to "the vendor being slow" for three weeks before anyone worked the arithmetic. **Quantified impact:** 4.6x p99 SLO breach for 21 days; ~210k of ~1.4M tickets (15%) took the 900ms path. **Fix:** provisional label synchronously, correction asynchronously. **Prevention:** load-test on percentiles, and always compute what fraction of traffic the slow branch carries against the percentile you are defending.
 
-**Pitfall 2 — Per-call cost modelled at list price, blown by retries.** Budget said $213/month for fallback. The first month billed $511. Root cause: a naive retry policy retried on every non-200, including the 400s returned for malformed JSON output, and each retry was a fully-billed call. 41% of spend was retries of requests that could never succeed. **Quantified impact:** 2.4x cost overrun. **Fix:** retry only on 429 and 5xx, with exponential backoff and a cap of 2 attempts; treat a 400 as a permanent failure that routes to human triage. **Prevention:** model cost from *billed calls*, not from logical calls, and put billed-call count on the dashboard next to cost.
+**Pitfall 2 — Per-call cost modelled at list price, blown by retries.** Budget said $395/month for fallback. The first month billed $948. Root cause: a naive retry policy retried on every non-200, including the 400s returned for malformed JSON output, and each retry was a fully-billed call. 41% of spend was retries of requests that could never succeed. **Quantified impact:** 2.4x cost overrun. **Fix:** retry only on 429 and 5xx, with exponential backoff and a cap of 2 attempts; treat a 400 as a permanent failure that routes to human triage. **Prevention:** model cost from *billed calls*, not from logical calls, and put billed-call count on the dashboard next to cost.
 
-**Pitfall 3 — The prototype that became production because nobody budgeted the distillation.** An all-LLM prototype shipped in a week to "prove the concept". It worked, support ops loved it, and the distillation work — the thing that would make it fast and cheap — was scheduled for "next quarter" three quarters running. Two years later the system was still all-LLM, still breaching the latency SLO, and the migration was now a rewrite because the taxonomy had grown around the LLM's flexibility in ways a 40-class encoder could not absorb. **Quantified impact:** ~$34,000 of avoidable spend over two years, plus a migration that grew from 4 weeks to 4 months. **Fix:** treat the distillation as part of the first release, not a follow-up; a prototype that cannot meet the SLO is not a prototype of this system. **Prevention:** make the SLO a release gate on the prototype itself.
+**Pitfall 3 — The prototype that became production because nobody budgeted the distillation.** An all-LLM prototype shipped in a week to "prove the concept". It worked, support ops loved it, and the distillation work — the thing that would make it fast and cheap — was scheduled for "next quarter" three quarters running. Two years later the system was still all-LLM, still breaching the latency SLO, and the migration was now a rewrite because the taxonomy had grown around the LLM's flexibility in ways a 40-class encoder could not absorb. **Quantified impact:** ~$28,000 of avoidable spend over two years, plus a migration that grew from 4 weeks to 4 months. **Fix:** treat the distillation as part of the first release, not a follow-up; a prototype that cannot meet the SLO is not a prototype of this system. **Prevention:** make the SLO a release gate on the prototype itself.
 
 **Pitfall 4 — An LLM in a path with an adverse-action requirement.** A later iteration extended this router to also flag tickets for a fraud-review queue, which fed an account-restriction decision. That decision is regulated: the customer is entitled to a reason. The LLM tier could produce a fluent rationale but not a stable, auditable, reproducible one — the same ticket re-scored the next day could produce a different sentence. **Quantified impact:** the feature was pulled two weeks after launch during a compliance review; six weeks of engineering discarded. **Fix:** any path feeding a regulated decision uses the classical model only, with SHAP-based reason codes, and abstains to a human rather than to the LLM. **Prevention:** ask "does anything downstream of this queue require an explanation?" in requirements, not in review. See [responsible_ai_fairness_and_explainability](cross_cutting/responsible_ai_fairness_and_explainability.md).
 
-**Pitfall 5 — Evaluation by vibes, because there were never labels.** For the first six months the tail had no golden set. Quality was assessed by a manager spot-reading tickets and saying it "seemed good". When the team finally built the frozen 500-ticket golden set, measured tail accuracy was 71%, not the 85% everyone had been quoting from the original vendor demo. Every cost and accuracy table built on 85% had been wrong for six months. **Quantified impact:** the blended accuracy figure reported to leadership was overstated by roughly four points; two roadmap decisions were made on it. **Fix:** build the golden set before the first production release, from reviewer-confirmed labels, and freeze it. **Prevention:** no unlabelled tier ships without a labelled evaluation set. The absence of training labels is not an excuse for the absence of *evaluation* labels — 500 examples is a week of one person's time.
+**Pitfall 5 — Evaluation by vibes, because there were never labels.** For the first six months the tail had no golden set. Quality was assessed by a manager spot-reading tickets and saying it "seemed good". When the team finally built the frozen 500-ticket golden set, measured tail accuracy was 71%, not the 85% everyone had been quoting from the original vendor demo. Every cost and accuracy table built on 85% had been wrong for six months. **Quantified impact:** the blended accuracy figure reported to leadership was overstated by roughly two points; two roadmap decisions were made on it. **Fix:** build the golden set before the first production release, from reviewer-confirmed labels, and freeze it. **Prevention:** no unlabelled tier ships without a labelled evaluation set. The absence of training labels is not an excuse for the absence of *evaluation* labels — 500 examples is a week of one person's time.
 
-**Pitfall 6 — `tau` tuned once, never re-tuned after the taxonomy grew.** The threshold was swept against a 40-category student. Eighteen months and twelve graduations later the student had 52 classes, its confidence distribution had shifted (more classes means lower peak softmax, mechanically), and `tau = 0.75` now flagged 31% of traffic instead of 15%. Cost had doubled and nobody had changed anything. **Quantified impact:** fallback spend from $213 to $441/month, undetected for five months. **Fix:** re-run the `tau` sweep and refit temperature scaling as a mandatory step in every retrain that changes the label space. **Prevention:** the two-sided fallback-rate alert in §8.6 would have caught this in a day.
+**Pitfall 6 — `tau` tuned once, never re-tuned after the taxonomy grew.** The threshold was swept against a 40-category student. Eighteen months and twelve graduations later the student had 52 classes, its confidence distribution had shifted (more classes means lower peak softmax, mechanically), and `tau = 0.75` now flagged 31% of traffic instead of 15%. Cost had doubled and nobody had changed anything. **Quantified impact:** fallback spend from $395 to $806/month, undetected for five months. **Fix:** re-run the `tau` sweep and refit temperature scaling as a mandatory step in every retrain that changes the label space. **Prevention:** the two-sided fallback-rate alert in §8.6 would have caught this in a day.
 
 **Pitfall 7 — Provisional labels that agents could see and act on.** The `pending_review` queue was rendered with the provisional label visible and no indication it was provisional. Agents worked from it, and when the correction arrived 800ms later the ticket vanished from one queue and appeared in another — mid-read. **Quantified impact:** an internal-tooling bug report every week for a month, and agents learning to distrust the routing. **Fix:** render provisional assignments with an explicit state, and suppress the reassignment animation if the ticket is currently open. **Prevention:** async correction is a *product* decision as much as an architectural one — walk the UI consequence before shipping it.
 
@@ -809,12 +811,12 @@ Two consumers, not one — the same availability argument as the GPU. The queue 
 
 | Volume | Student tier | Fallback cost/yr | All-LLM cost/yr | Still the right design? |
 |---|---|---|---|---|
-| 2M/mo (today) | 1 g5.xlarge + 1 for HA | ~$2,554 | ~$16,800 | Yes — 24% cheaper, only option meeting SLO |
-| 5M/mo | same 2 instances (30 req/s peak, still 5x headroom) | ~$6,400 | ~$42,000 | Yes, and the margin widens: GPU cost is flat |
-| 20M/mo | 3-4 instances, or move to an inference-optimised instance family | ~$25,500 | ~$168,000 | Yes — this is where the hybrid's flat GPU cost dominates decisively |
-| 200k/mo | 1 instance, badly amortised | ~$255 | ~$1,680 | **No** — at this volume the GPU costs 5x the all-LLM bill. Serve on CPU, or go all-LLM and accept the SLO |
+| 2M/mo (today) | 1 g5.xlarge + 1 for HA | ~$4,742 | ~$31,200 | Yes — 44% cheaper, only option meeting SLO |
+| 5M/mo | same 2 instances (30 req/s peak, still 5x headroom) | ~$11,900 | ~$78,000 | Yes, and the margin widens: GPU cost is flat |
+| 20M/mo | 3-4 instances, or move to an inference-optimised instance family | ~$47,400 | ~$312,000 | Yes — this is where the hybrid's flat GPU cost dominates decisively |
+| 200k/mo | 1 instance, badly amortised | ~$474 | ~$3,120 | **No** — at this volume even one reserved GPU (~$5,550/yr) costs nearly 1.8x the all-LLM bill. Serve on CPU, or go all-LLM and accept the SLO |
 
-The shape to internalise: **the classical tier's cost is flat in volume, the LLM tier's is linear.** Every doubling of traffic makes the hybrid look better, and every halving makes it look worse. The crossover for this system sits somewhere near 400k tickets/month; below it, the honest answer in an interview is "I would not build this — I would call the API and negotiate the SLO."
+The shape to internalise: **the classical tier's cost is flat in volume, the LLM tier's is linear.** Every doubling of traffic makes the hybrid look better, and every halving makes it look worse. The crossover for this system sits near 530k tickets/month with one reserved instance, and near 950k with two; below it, the honest answer in an interview is "I would not build this — I would call the API and negotiate the SLO."
 
 Storage and the label store scale linearly and remain negligible at every point on this table (§2). See [latency_and_throughput_optimization](../ml_system_design/latency_and_throughput_optimization.md) for the serving-side levers if the student's p99 ever becomes the constraint.
 
@@ -825,7 +827,7 @@ Storage and the label store scale linearly and remain negligible at every point 
 **Q: Why not just use the LLM for everything, given it is accurate on both head and tail?**
 **Short:** Latency vetoes it: a 900ms call on 15% of traffic puts the overall p99 entirely inside the LLM branch, 4.6x over a 200ms budget.
 
-Cost is not the disqualifying factor here — $16,800/year is inside the budget. Latency is. The p99 is measured across all traffic, so any branch carrying more than 1% of requests determines it; at 15% the overall p99 is the LLM's p93, roughly 915ms against a 200ms SLO. There is no fallback rate small enough to make a synchronous 900ms call safe under this SLO, which is why the fix is structural (async correction) rather than a tuning. Lead with the latency arithmetic, not the cost table — an interviewer wants to see you identify the *binding* constraint, and the cost saving is a second-order benefit that follows from the same decision.
+Cost is not the disqualifying factor here — $31,200/year also breaks the $20k budget, but latency is the harder veto. It is. The p99 is measured across all traffic, so any branch carrying more than 1% of requests determines it; at 15% the overall p99 is the LLM's p93, roughly 915ms against a 200ms SLO. No realistic fallback rate, nothing above 1%, makes a synchronous 900ms call safe under this SLO, which is why the fix is structural (async correction) rather than a tuning. Lead with the latency arithmetic, not the cost table — an interviewer wants to see you identify the *binding* constraint, and the cost saving is a second-order benefit that follows from the same decision.
 
 **Q: Why not just use the classical model for everything and skip the LLM?**
 **Short:** It has no tail classes in its output space at all, so all 300k tail tickets per month are misrouted — blended accuracy lands near 80%.
@@ -868,9 +870,9 @@ Once a tail category accumulates a few hundred confirmed examples at an acceptab
 Count alone measures volume, not reliability. Promoting a high-override category moves the teacher's confusion into the student, where the router will be confident about it and no review sample will ever see it again. The gate is two-sided by design: at least 300 reviewer-confirmed examples *and* an override rate under 15%. A category failing the second test is a signal to fix its prompt or split it, not to train on it.
 
 **Q: How would you decide between a hosted API and a self-hosted open-weight model for the fallback tier?**
-**Short:** Volume and data residency decide it: below a few million fallback calls a month the hosted API wins on total cost, but PII constraints can veto it outright.
+**Short:** Volume and data residency decide it: below about a million fallback calls a month the hosted API wins on total cost, but PII constraints can veto it outright.
 
-At 304k calls/month the hosted API costs $213/month and requires no GPU fleet, no serving stack, no eval harness for a model you own, and no capacity planning — taxonomy changes are a prompt edit. A self-hosted 8B model has a near-zero marginal cost per call but a fixed floor of instance cost and operational burden, so it wins only once volume amortises that floor, somewhere above a couple of million calls a month at this prompt size. The constraint that overrides the arithmetic entirely is data handling: if ticket text cannot leave your infrastructure, self-hosting is not a cost decision, it is the only option.
+At 304k calls/month the hosted API costs $395/month and requires no GPU fleet, no serving stack, no eval harness for a model you own, and no capacity planning — taxonomy changes are a prompt edit. A self-hosted 8B model has a near-zero marginal cost per call but a fixed floor of instance cost and operational burden, so it wins only once volume amortises that floor, somewhere above about a million calls a month at this prompt size. The constraint that overrides the arithmetic entirely is data handling: if ticket text cannot leave your infrastructure, self-hosting is not a cost decision, it is the only option.
 
 **Q: The fallback rate dropped from 15% to 3% overnight and nobody deployed. Is that good?**
 **Short:** Almost certainly not — a silent drop usually means the fallback path is broken, and the system is quietly serving head-only accuracy.
@@ -880,7 +882,7 @@ An expired API key, a dead queue consumer, or a misconfigured `tau` all produce 
 **Q: Support ops adds a new tail category this morning. What has to happen before it routes correctly?**
 **Short:** One line in the taxonomy JSON and a prompt-cache invalidation — no retraining, because the LLM tier reads the taxonomy rather than having learned it.
 
-That property is the reason the tail is served by an LLM at all, and it is worth naming explicitly: with ~300 categories churning monthly, any design requiring a retrain per category change is structurally wrong for this slice. The new category is immediately routable through the fallback path; it accumulates reviewer-confirmed labels over the following weeks; and once it clears the graduation gate it moves into the student. The only operational caution is that adding a category invalidates the cached taxonomy block, so the first calls after the change pay the full uncached input price — irrelevant at 304k calls/month, but worth knowing before you edit the taxonomy hourly.
+That property is the reason the tail is served by an LLM at all, and it is worth naming explicitly: with ~300 categories churning monthly, any design requiring a retrain per category change is structurally wrong for this slice. The new category is immediately routable through the fallback path; it accumulates reviewer-confirmed labels over the following months, if it has the volume; and once it clears the graduation gate it moves into the student. The only operational caution is that adding a category invalidates the cached taxonomy block, so the first calls after the change pay the full uncached input price — irrelevant at 304k calls/month, but worth knowing before you edit the taxonomy hourly.
 
 **Q: How do you A/B test a change to this system when part of the answer arrives asynchronously?**
 **Short:** Randomise at ticket level and measure the agent's re-route rate, not the model's offline accuracy — the corrected label is the one that matters.
@@ -888,9 +890,9 @@ That property is the reason the tail is served by an LLM at all, and it is worth
 Offline accuracy on a golden set gates a release; it does not measure the product. The business metric is whether the agent who opens the ticket re-routes it, which naturally accounts for the async correction because the correction lands long before an agent gets there. Two traps: correction lag must be in the experiment's guardrail metrics (a variant that is more accurate but corrects in 5 minutes is worse), and the two arms must not share the graduation loop, or the treatment arm's confirmed labels leak into the control arm's next retrain. See [experimentation_and_online_evaluation](cross_cutting/experimentation_and_online_evaluation.md).
 
 **Q: At what volume would you not build this at all?**
-**Short:** Below roughly 400k tickets/month the GPU never amortises — the classical tier's cost is flat while the LLM's is linear, so the crossover runs the other way.
+**Short:** Below roughly 950k tickets/month two GPUs never amortise: the classical tier's cost is flat while the LLM's is linear, so the crossover runs the other way.
 
-At 200k tickets/month a dedicated GPU costs about $8,700/year against an all-LLM bill of $1,680, and the hybrid is five times more expensive than the thing it was supposed to beat. The honest answer at that scale is to call the API, serve the student on CPU if the SLO permits, or renegotiate the SLO. The shape to carry into any hybrid design: **flat cost versus linear cost means every doubling of traffic favours the classical tier and every halving favours the API** — so the first question about a hybrid is always "at what volume?", never "which model is better?".
+At 200k tickets/month even one reserved GPU costs about $5,550/year against an all-LLM bill of $3,120, and the hybrid is about twice as expensive as the thing it was supposed to beat. The honest answer at that scale is to call the API, serve the student on CPU if the SLO permits, or renegotiate the SLO. The shape to carry into any hybrid design: **flat cost versus linear cost means every doubling of traffic favours the classical tier and every halving favours the API** — so the first question about a hybrid is always "at what volume?", never "which model is better?".
 
 **Q: What is the single decision in this design you would defend hardest?**
 **Short:** Serving a provisional label synchronously and correcting asynchronously — it is what makes the SLO, the cost budget and the tail's accuracy simultaneously achievable.

@@ -24,7 +24,7 @@ Cross-region latency is not negligible. us-east-1 to eu-west-1 is approximately 
 
 **Mental model**: Think in two layers. The routing layer is global and cheap: it makes the "which region?" and "which pod?" decisions based on geography, health, and session affinity. The serving layer is local and expensive: it runs GPU inference, manages KV cache, and streams tokens. The routing layer must preserve GPU-level stickiness across its global view; the serving layer must never care about geography. These two concerns must not bleed into each other.
 
-Multi-region LLM serving affects regional availability, response time, and where customer data is processed. Section 14 applies the design to ChatGPT-style chat, code completion, an LLM gateway, real-time translation, and a GPU inference platform.
+Multi-region LLM serving affects regional availability, response time, and where customer data is processed. Section 14 applies the design to ChatGPT-style chat, an LLM gateway, real-time translation, and a GPU inference platform.
 
 **Key insight**: For LLM apps, "session affinity" is not a nicety — it is a performance primitive. A system that ignores KV cache locality and routes purely by load will burn 3–10× more GPU compute than necessary. GPU compute at $2–8/hour/H100 makes this a direct cost multiplier, not a theoretical concern.
 
@@ -52,7 +52,7 @@ One GPU cluster (us-east-1 or the highest-capacity region). All inference happen
 
 ### Strategy 2 — Active-Active with Anycast Routing
 
-GPU clusters in 3+ regions. Anycast BGP or Cloudflare Load Balancing routes requests to the nearest healthy region. Session affinity (consistent hashing on session_id at the routing layer) ensures KV cache locality. All regions actively serve traffic. Failover is automatic: when a region's health probes fail, the anycast network re-routes to the next closest region within one BGP convergence interval (typically 30–90 seconds for managed anycast like Cloudflare, faster with AWS Global Accelerator).
+GPU clusters in 3+ regions. Anycast BGP or Cloudflare Load Balancing routes requests to the nearest healthy region. Session affinity (consistent hashing on session_id at the routing layer) ensures KV cache locality. All regions actively serve traffic. Failover is automatic: when a region's health probes fail, the anycast network re-routes to the next closest region within one BGP convergence interval (10-30 seconds with AWS Global Accelerator).
 
 ### Strategy 3 — Active-Passive with DNS Failover
 
@@ -67,7 +67,7 @@ EU users are permanently assigned to EU regions; US users to US regions. This is
 | Strategy | RTO | RPO | Cost Multiplier | Complexity | GPU Utilization | Data Residency |
 |----------|-----|-----|-----------------|------------|-----------------|----------------|
 | Single region + CDN | >10 min (region failure) | Depends on the history store | 1.0× | Low | ~90% | None |
-| Active-active anycast | 30-90 s | Async replication lag | 2–3× | High | ~50% | Configurable |
+| Active-active anycast | 10-30 s | Async replication lag | 2–3× | High | ~50% | Configurable |
 | Active-passive DNS | 60-120 s | Async replication lag | 1.33× for a 33% standby | Medium | ~75% | Configurable |
 | Regional sharding | 30-90 s (within region) | Depends on the history store | 1.5–2× | High | ~70% | Hard guarantee |
 
@@ -232,10 +232,10 @@ static_resources:
                             hash_policy:
                               - header:
                                   header_name: X-Session-ID
+                                terminal: true
                               # Fallback: hash on source IP if no session header
                               - connection_properties:
                                   source_ip: true
-                                terminal: true
 ```
 
 ### Python RegionRouter — Geo + Health + Capacity Selection
@@ -537,9 +537,8 @@ residency guarantee rather than for speed.
 **Use active-active multi-region when:**
 - SLA commitment is 99.99% or higher — single-region cannot achieve this
 - EU and US users constitute significant traffic fractions (>20% each) and TTFT SLA is under 500 ms
-- GDPR or data sovereignty regulations prohibit cross-border data transfer, making regional isolation mandatory
 - User base exceeds 10 million DAU — at this scale, a regional outage affects millions of users simultaneously
-- GPU cost budget exceeds $100,000/month — below this, the 2× multiplier from active-active is often cheaper than the engineering cost of maintaining the topology
+- GPU cost budget exceeds $100,000/month — below this, the extra GPUs and the engineering work of active-active are hard to justify
 
 **Use active-passive with DNS failover when:**
 - SLA commitment is 99.9%–99.95% — 60–120 second RTO is acceptable
@@ -618,7 +617,7 @@ Round-robin distributes requests evenly across pods but ignores KV cache localit
 User_id is too coarse: one user may have 5 concurrent chat sessions that should be distributed across pods for load balance; hashing on user_id forces all 5 to the same pod, creating hotspots. IP address is unreliable: corporate NAT gateways share one IP across thousands of users; conversely, mobile users change IPs across WiFi/LTE transitions, breaking affinity mid-conversation. Session_id is the right granularity — it is unique per conversation, stable for the conversation's lifetime, and provides even hash distribution across the pod ring. Always include the session_id in the JWT or as a dedicated header (X-Session-ID) and validate it before routing.
 
 **Q: What is the trade-off between active-active and active-passive multi-region?**
-Active-active provides lower RTO (30–90 seconds vs 60–120 seconds), lower latency for geographically distributed users (requests served from local region vs all requests to primary), and higher availability SLA (99.99% vs 99.95%). The cost is 2–3× the GPU fleet because each region must handle 100% of peak traffic as a failover target, plus the engineering complexity of coordinating model deployments, session state replication, and GDPR routing enforcement globally. Active-passive is cheaper (1.4–1.6× multiplier) and simpler to operate, but the 60–120 second RTO is unacceptable for 99.99% SLA commitments and distant users always suffer the cross-region latency penalty.
+Active-active provides lower RTO (10-30 seconds vs 60-120 seconds), lower latency for geographically distributed users (requests served from local region vs all requests to primary), and higher availability SLA (99.99% vs 99.95%). The cost is 2–3× the GPU fleet because each region must handle 100% of peak traffic as a failover target, plus the engineering complexity of coordinating model deployments, session state replication, and GDPR routing enforcement globally. Active-passive is cheaper (1.4–1.6× multiplier) and simpler to operate, but the 60–120 second RTO is unacceptable for 99.99% SLA commitments and distant users always suffer the cross-region latency penalty.
 
 **Q: What is the RTO for a streaming LLM response when a region fails mid-stream?**
 RTO for in-flight streaming responses is 15–35 seconds in a well-designed active-active setup: approximately 5 seconds for the health probe to detect the failure, 10 seconds for anycast re-routing to propagate, and 5–20 seconds for the client to retry, reach the new region, load conversation history and the saved generated prefix from cross-region Redis, recompute the KV cache, and resume generation (or restart it if the prefix was not saved). The KV cache cold start on the new region adds 100–500 ms per 1,000 tokens of conversation history. For active-passive with DNS failover, the RTO is 60–180 seconds. The in-flight response is always lost at the network layer — resume needs the exact generated prefix and its token offset. Otherwise the new pod restarts the answer.
@@ -630,7 +629,7 @@ Mint a JWT at authentication time that includes a `data_residency` claim (e.g., 
 Use S3 Cross-Region Replication with Replication Time Control (RTC), which guarantees 99.99% of objects replicate within 15 minutes. For base model weights (140 GB for a 70B model), replicate once during cluster bootstrap before any traffic is served. For LoRA adapters (50–300 MB), trigger replication immediately on write and wait for confirmation before serving requests with the new adapter in the destination region. Use a deployment lock (DynamoDB conditional write) to prevent serving requests with the new adapter until replication is confirmed. Never hot-swap weights under active inference load: use blue-green deployment with a staging pod group that loads new weights while the current group continues serving.
 
 **Q: How does GPU regional availability affect capacity planning?**
-Accelerator availability is regionally lopsided, so equal-sized regional clusters are almost always the wrong plan. No cloud publishes per-region GPU inventory, but the newest generations reliably land first and deepest in a few US regions, with narrower selection and tighter quotas elsewhere — so an active-active topology built on identical clusters over-provisions the capacity-constrained regions relative to their demand while under-provisioning the dense ones. Size each region from its own traffic share plus failover headroom, and derive the headroom explicitly: a region carrying 15% of normal traffic that must absorb 33% when the other two fail needs 33/15 = 2.2x its steady-state capacity. Then check that number against the quota you can actually obtain in that region — the answer often requires a capacity reservation or a multi-month commitment, and that constraint, not the arithmetic, is what decides the topology.
+Accelerator availability is regionally lopsided, so equal-sized regional clusters are almost always the wrong plan. No cloud publishes per-region GPU inventory, but the newest generations reliably land first and deepest in a few US regions, with narrower selection and tighter quotas elsewhere — so an active-active topology built on identical clusters over-provisions the capacity-constrained regions relative to their demand while under-provisioning the dense ones. Size each region from its own traffic share plus failover headroom, and derive the headroom explicitly: a region carrying 15% of normal traffic that must absorb 100% when the other two fail needs 100/15 = 6.7x its steady-state capacity. Then check that number against the quota you can actually obtain in that region — the answer often requires a capacity reservation or a multi-month commitment, and that constraint, not the arithmetic, is what decides the topology.
 
 **Q: What happens to a user's conversation if the pod serving it crashes mid-generation?**
 Reconnect with the same session ID. The replacement pod loads saved conversation history and rebuilds the KV cache. To resume the answer, the pod also needs the generated prefix through the last acknowledged token. With only conversation history and a token index, restart generation.
@@ -690,7 +689,7 @@ The ChatGPT architecture (see [design_chatgpt.md](../design_chatgpt.md)) operate
 
 OpenAI does not publish its routing architecture, so the topology below is the design the workload forces rather than a description of theirs. A conversation must carry a stable identifier from creation — ChatGPT's URLs expose a conversation id, which is the natural affinity key and is exactly the session_id pattern described in this document. A global anycast or edge-routing tier picks the nearest healthy region; within the region, a proxy layer consistent-hashes on that conversation id to select the specific inference pod holding its KV cache. Do not attribute a specific vendor product (Azure Front Door, Envoy) or a specific incident root cause to OpenAI on the strength of this section — the distributed-auth lesson in Section 10's Pitfall 1 stands on its own merits as a failure mode, not as a reported post-mortem.
 
-The conversation stickiness design means that during a phased rollout of a new GPT-4 version, ChatGPT must simultaneously coordinate weight deployment across all active regions before shifting traffic. This is why GPT-4 version transitions are visible to users as sudden global changes rather than gradual A/B rollouts — the globally coordinated deployment gate prevents the model version skew described in Section 10's Pitfall 4.
+In this design, a phased rollout of a new model version loads the weights in all active regions before any traffic shifts. The globally coordinated deployment gate prevents the model version skew described in Section 10's Pitfall 4.
 
 ### LLM Gateway — Cross-Region Provider Routing
 

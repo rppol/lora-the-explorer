@@ -109,15 +109,15 @@ Vector collections (per-matter isolation):
 
 ```
 Q&A queries: 200,000/day / 86,400s = 2.3 QPS average; 23 QPS peak (10x spike)
-Per query: 10 vector lookups (top-10 chunks retrieved)
-Vector search QPS: 23 QPS × 10 lookups = 230 lookups/sec peak
+Per query: 1 vector search (returns the top-10 chunks)
+Vector search QPS: 23 searches/sec peak
 
 Qdrant node capacity: low thousands of QPS for HNSW search on 1536-dim vectors
   (benchmark on your own data — throughput is dominated by ef_search and payload size)
-→ 1 Qdrant node sufficient for search throughput at 230 lookups/sec
-→ 16 Qdrant nodes needed for HNSW index memory:
-    50,000 collections × 5MB RAM avg for HNSW graph = 250GB RAM
-    16 nodes × 32GB each = 512GB available (2x headroom)
+→ 1 Qdrant node sufficient for search throughput at 23 searches/sec
+→ HNSW index memory: 50,000 collections × 5MB RAM avg = 250GB RAM
+→ Node count comes from the 1,000-collection cap: ~50 clusters, at least 1 node each
+    50 nodes × 32GB each = 1.6TB available
 ```
 
 ---
@@ -254,7 +254,8 @@ class NaiveMatterRetriever:
 from __future__ import annotations
 from dataclasses import dataclass
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, VectorParams, PointStruct
+from qdrant_client.models import (
+    Distance, VectorParams, PointStruct, Filter, FieldCondition, MatchAny)
 
 
 @dataclass
@@ -338,13 +339,14 @@ class MatterVectorStore:
         results = self._client.query_points(
             collection_name=name,
             query=query_embedding,
+            query_filter=Filter(must_not=[FieldCondition(
+                key="privilege_level", match=MatchAny(any=exclude_privilege_levels))])
+                if exclude_privilege_levels else None,
             limit=top_k,
             with_payload=True,
         ).points
         output = []
         for r in results:
-            if exclude_privilege_levels and r.payload.get("privilege_level") in exclude_privilege_levels:
-                continue
             doc = LegalDocument(
                 chunk_id=str(r.id),
                 matter_id=matter_id,
@@ -414,7 +416,7 @@ class CitationVerifier:
         self._westlaw_key = westlaw_api_key
 
     def verify(self, claim: str, cited_source_text: str, citation_reference: str) -> CitationResult:
-        """Run both stages in parallel; return CitationResult with status and flagged_reason."""
+        """Run the two stages in turn; return CitationResult with status and flagged_reason."""
         # Stage 1: NLI entailment (80 ms) — does source text actually support the claim?
         score = self._nli_entailment(claim, cited_source_text)
         # Stage 2: External validation (200 ms) — does the citation exist at all?
@@ -965,20 +967,20 @@ Total Qdrant storage:
 HNSW index RAM (m=16, ef_construction=200, approx 5MB RAM per 10K vectors):
   10,000 docs/collection x 50,000 collections = 500M vectors total
   500M vectors x 0.5 KB RAM/vector (HNSW graph) = 250 GB RAM needed
-  → 16 Qdrant nodes x 32 GB each = 512 GB available (2x headroom)
-  → Qdrant cluster: 16 nodes, 32-core CPU, 32 GB RAM, 1 TB NVMe each
+  → 1,000 collections per cluster → ~50 clusters, at least 1 node each
+  → Qdrant fleet: 50 nodes, 32-core CPU, 32 GB RAM, 1 TB NVMe each
 ```
 
 ### Query Throughput Sizing
 
 ```
 Q&A peak QPS: 200,000 queries/day x 10x peak factor / 86,400s = 23 QPS average peak
-Per query: 10 Qdrant lookups (top-10 retrieval)
-Qdrant lookups/sec at peak: 23 x 10 = 230 lookups/sec
+Per query: 1 Qdrant search (top-10 retrieval)
+Qdrant searches/sec at peak: 23
 
 Single Qdrant node capacity: ~10,000 QPS HNSW search
-→ 1 node sufficient for throughput; 16 nodes needed for RAM
-→ Reads distributed across 16 nodes: 230 / 16 = 14.4 QPS per node (well within capacity)
+→ 1 node sufficient for throughput; 50 nodes come from the collection cap
+→ Reads spread across 50 nodes: 23 / 50 = 0.5 QPS per node (well within capacity)
 ```
 
 ### LLM Inference Sizing
@@ -987,9 +989,9 @@ Single Qdrant node capacity: ~10,000 QPS HNSW search
 Document review:
   50,000 reviews/day / 86,400 s = 0.58 reviews/sec average
   Each review: 60 s LLM wall time, 55K tokens
-  Concurrent reviews: 0.58 x 60 = 35 concurrent reviews at peak
+  Concurrent reviews: 0.58 x 60 = 35 on average (a 10x peak would be ~350)
   Provider limits are expressed as requests/min and tokens/min, not a concurrency
-  cap; 35 concurrent 55K-token reviews is ~1.9M input tokens/min, which needs an
+  cap; 35 concurrent 55K-token reviews is ~1.9M input tokens/min on average, which needs an
   enterprise-tier TPM allocation but is not close to a hard ceiling
 
 Q&A queries:
@@ -1025,9 +1027,9 @@ Qdrant sharding (from launch, not Year 2):
   Alternative: Qdrant tiered multitenancy (v1.16+) — dedicated shards for the
   largest firms plus a shared shard for the long tail, ~1,000 dedicated shards
   per cluster recommended, which cuts cluster count by an order of magnitude
-  Cross-shard queries: conflict check only (reads multiple firms' matter indices)
-  → Conflict checker queries all 4 shards in parallel; 4x latency increase mitigated by
-     partitioned PostgreSQL party index (SQL query, not vector search, for conflict check)
+  Cross-cluster queries: none
+  → Conflict checker reads the partitioned PostgreSQL party index (SQL query,
+     not vector search), so it never fans out across clusters
 ```
 
 ---

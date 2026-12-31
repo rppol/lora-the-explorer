@@ -37,7 +37,7 @@
 ### Inventory Footprint
 - **500,000 hotels/properties** globally (a Booking.com/Expedia-scale aggregator), averaging **80 rooms/property** across **3 room types** (e.g., standard, deluxe, suite) -> roughly **40 million physical rooms**.
 - Inventory is tracked per (hotel_id, room_type, date) — call this an **inventory row**. For a rolling **2-year (730-day) booking horizon**: `500,000 hotels x 3 room types x 730 days` ~= **~1.1 billion inventory rows**.
-- Each inventory row is small — `(hotel_id, room_type, date, total_rooms, available_rooms, rate_cents, version)` ~= **~40 bytes** -> 1.1B x 40 bytes ~= **~44 GB** for the entire 2-year global inventory table — large, but well within reach of a sharded relational store (§4.5).
+- Each inventory row is small — `(hotel_id, room_type, date, total_rooms, available_rooms, rate_cents, version)` ~= **~40 bytes** of column data, before row headers and indexes -> 1.1B x 40 bytes ~= **~44 GB** for the entire 2-year global inventory table — large, but well within reach of a sharded relational store (§4.5).
 
 ### Search (Read) Traffic
 - **200 million searches/day** globally (a search is "show me hotels in Paris, these dates").
@@ -47,7 +47,7 @@
 ### Booking (Write) Traffic
 - **2 million confirmed bookings/day** -> 2,000,000 / 86,400 ~= **~23 bookings/sec average**, peaking at **~150-200 bookings/sec** during flash sales or major events.
 - **Read:write ratio**: ~2,300 : 23 ~= **~100:1** at average load — directionally identical to the URL shortener's classic 100:1 split (cross-ref [`./design_url_shortener.md`](./design_url_shortener.md)), which is the headline justification for treating search and booking as architecturally separate paths with very different consistency models.
-- Each booking touches `room_type_count x nights` inventory rows — for a 3-night stay, **3 inventory-row decrements per booking**, all of which must succeed or none must (§4.2) -> ~23 bookings/sec x 3 rows ~= **~70 inventory-row writes/sec average**, ~500-600/sec at peak. This is a tiny absolute number compared to the read volume, but each write carries a correctness obligation the reads don't.
+- Each booking touches `room_type_count x nights` inventory rows — for a 3-night stay, **3 inventory-row decrements per booking**, all of which must succeed or none must (§4.2). The decrement happens at hold time, so the writes follow the hold rate below: ~93 holds/sec x 3 rows ~= **~280 inventory-row writes/sec average**, ~1,200-1,500/sec at peak, plus ~210/sec average when unused holds give rooms back. This is a tiny absolute number compared to the read volume, but each write carries a correctness obligation the reads don't.
 
 ### Hold Volume
 - Not every search-to-hold conversion becomes a booking — checkout abandonment means more holds are created than bookings completed. Assume an illustrative **3-5x hold-to-booking ratio** (the real number is product-specific and not published by any operator; treat it as a modelling input to size the hold store, not a cited industry figure). At 2M bookings/day and a conservative 4x ratio: **~8 million holds/day** -> ~93 holds/sec average, ~400-500/sec peak.
@@ -99,7 +99,7 @@ Clients hit the API Gateway, which forks into the two architecturally-separate p
 2. **Hold**: when the user selects a room, the **Booking Service** calls the **Inventory Service** to atomically decrement `available_rooms` for every (hotel_id, room_type, date) row in the stay's date range and create a `hold` row with a TTL (§4.2). This is the first point where the request touches the strongly-consistent source of truth, not the cache.
 3. **Payment**: the Booking Service calls the **Payment Service** (cross-ref [`./design_payment_system.md`](./design_payment_system.md)) with the held reservation's total and an idempotency key. The Payment Service's own guarantees (exactly-once charge, double-entry ledger) are reused as-is — this design does not re-implement them.
 4. **Confirm or release**: on payment success, the hold is converted into a confirmed `booking` row (the decrement becomes permanent); on payment failure or hold-TTL expiry, the **Hold-Expiry Worker** (or the booking flow itself, on failure) increments `available_rooms` back, releasing the inventory for other searchers.
-5. **Inventory updates from hoteliers**: independent of guest traffic, hotels (or their channel-manager/PMS integrations, §6) push updates to `total_rooms`, rates, and restrictions into the Inventory Service — these writes invalidate the relevant Search Cache entries (§4.4) so that rate/availability changes propagate to search results within the cache's short TTL.
+5. **Inventory updates from hoteliers**: independent of guest traffic, hotels (or their channel-manager/PMS integrations, §6) push updates to `total_rooms`, rates, and restrictions into the Inventory Service — the Search Cache picks up these rate and availability changes when its entries reach their short TTL (§4.4).
 
 ---
 
@@ -160,7 +160,7 @@ CREATE TABLE holds (
     check_in     DATE        NOT NULL,
     check_out    DATE        NOT NULL,   -- exclusive; nights = check_out - check_in
     user_id      BIGINT      NOT NULL,
-    status       VARCHAR(20) NOT NULL,   -- ACTIVE | CONFIRMED | RELEASED | EXPIRED
+    status       VARCHAR(20) NOT NULL,   -- ACTIVE | CONFIRMED | RELEASED
     expires_at   TIMESTAMPTZ NOT NULL,   -- created_at + TTL (10-15 min)
     idempotency_key VARCHAR(64) NOT NULL UNIQUE,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -288,7 +288,7 @@ public class InventoryService {
         }
 
         List<Boolean> expired = jdbc.query("""
-            SELECT status = 'EXPIRED' OR (status = 'ACTIVE' AND expires_at <= now())
+            SELECT status <> 'CONFIRMED' AND expires_at <= now()
             FROM holds WHERE hold_id = ?
             """, (rs, row) -> rs.getBoolean(1), holdId);
         if (expired.contains(true)) {
@@ -494,7 +494,7 @@ All four rate plans reference the same physical pool (§4.6) — `reserveRoom()`
 
 A search result's "price" for a given `(hotel, room_type, dates)` is therefore computed by joining the **availability** from `inventory` (§4.1, "is there a room at all") with the **cheapest applicable** `rate_plan_overrides` row that satisfies the requested dates' restrictions (`min_stay_nights`, `closed_to_arrival`). Crucially, **the hold step (§4.2) still decrements `inventory.available_rooms`**, regardless of which rate plan the guest chose — the rate plan only determined the *price* and the *cancellation terms*, not which physical pool was decremented. This is why §4.2's `reserveRoom` signature takes `(hotelId, roomTypeId, ...)` rather than `(rate_plan_id, ...)`: a price-locking implementation saves the chosen plan, quoted price, and cancellation terms at hold time. The sample only reserves inventory.
 
-**Restrictions and search filtering**: `min_stay_nights` and `closed_to_arrival` are evaluated **during search**, not at hold time — a search for a 1-night stay starting on a date with `min_stay_nights = 2` for a given rate plan simply excludes that rate plan from the results (it may still surface a *different* rate plan on the same room type that has no such restriction, or omit the room type from results entirely if no rate plan qualifies). This keeps restriction logic out of the hold/booking path entirely — by the time a hold is requested, the rate plan has already been validated as eligible for the requested dates, so `reserveRoom` (§4.2) only needs to worry about the atomic-decrement correctness problem, not restriction validation.
+**Restrictions and search filtering**: `min_stay_nights` and `closed_to_arrival` are evaluated **during search**, not at hold time — a search for a 1-night stay starting on a date with `min_stay_nights = 2` for a given rate plan simply excludes that rate plan from the results (it may still surface a *different* rate plan on the same room type that has no such restriction, or omit the room type from results entirely if no rate plan qualifies). The hold step must check the minimum stay, the closed date and the price again, because search reads a cache that can be old and a client can call `POST /holds` directly. The sample `reserveRoom` (§4.2) does not do this check.
 
 **Cancellation as the inverse of `confirmHold`**: canceling a confirmed booking — subject to the rate plan's `cancellation_policy` — runs the inverse of §4.2's `confirmHold`: a new operation (call it `cancelBooking`) marks the `bookings` row `CANCELED` and increments `inventory.available_rooms` back for every night of the stay, exactly like `releaseHold`. Whether the guest receives a refund depends on the rate plan's `cancellation_policy` and the cancellation's timing relative to check-in — that determination is a Payment Service concern (a refund, cross-ref [`./design_payment_system.md`](./design_payment_system.md) §11's partial-refund discussion), entirely separate from the inventory-side increment. The two operations (inventory increment, refund decision) are independent and can both be triggered from the same `cancelBooking` call without being coupled into one transaction — if the refund call fails, the inventory increment should still proceed (the room genuinely becomes available again regardless of the refund's outcome), following the same outbox-driven decoupling as [`./design_payment_system.md`](./design_payment_system.md) §4.4.
 
@@ -515,7 +515,7 @@ An outbox relay (identical in shape to [`./design_payment_system.md`](./design_p
 
 - **Notification Service**: sends the guest-facing confirmation email/push/SMS — at-least-once delivery means a guest could occasionally receive a duplicate confirmation email, which is a minor annoyance, not a correctness issue (the same "downstream consumers must be idempotent on `(aggregate_id, event_type)`" principle from [`./design_payment_system.md`](./design_payment_system.md) §4.4 applies — the Notification Service dedupes on `booking_id` before sending).
 - **PMS Sync Service**: pushes the new reservation into the hotel's PMS (or the channel-manager intermediary, §6) so front-desk and housekeeping systems reflect it — this is the *reverse* direction of the inventory-update flow in §3's "out-of-band" box, and is similarly tolerant of a few seconds to low-minutes of propagation delay (a guest checking in 5 minutes after booking online is a vanishingly rare edge case, and most PMS integrations have an explicit "check PMS for any reservations made in the last N minutes that haven't synced yet" reconciliation step for exactly this reason).
-- **Audit/Analytics pipeline**: every `BookingConfirmed` (and `BookingCanceled`, `HoldReleased`, `HoldExpired`) event feeds an append-only audit log — this is the data source for the §8 accounting-invariant checks and for finance/ops answering "why does our occupancy report show 41 rooms sold when we have 40" (§1's auditability NFR). Because the outbox already captures every state transition as an event, the audit trail is a natural byproduct of the saga (§4.3) rather than a separately-maintained log that could drift from the source of truth.
+- **Audit/Analytics pipeline**: every `BookingConfirmed` (and `BookingCanceled`, `HoldReleased`, `HoldExpired`) event feeds an append-only audit log — this is the data source for the §8 accounting-invariant checks and for finance/ops answering "why does our occupancy report show 41 rooms sold when we have 40" (§1's auditability NFR). When every state transition writes its outbox row in its own transaction (the sample writes only `BookingConfirmed`), the audit trail is a natural byproduct of the saga (§4.3) rather than a separately-maintained log that could drift from the source of truth.
 
 The unifying point: **the inventory decrement (§4.2) is synchronous and in the critical path because it's the correctness-critical operation; everything in §4.7 is asynchronous and off the critical path because none of it can cause an overbooking if delayed by a few seconds** — the same "match update latency to blast radius" principle articulated in [`./design_google_maps.md`](./design_google_maps.md) §9's four-speed map-data pipeline, applied here to the booking confirmation's fan-out instead of a map-data diff's fan-out.
 
@@ -549,7 +549,7 @@ The unifying point: **the inventory decrement (§4.2) is synchronous and in the 
 | Dimension | Shard by `hotel_id` (this design) | Shard by region | Shard by date |
 |---|---|---|---|
 | Hold decrement (§4.2) locality | Always single-shard | Always single-shard (region implies a set of hotel_ids) | **Cross-shard** — a 3-night stay spanning a shard boundary requires a cross-shard atomic decrement |
-| Search scatter-gather fan-out | Many shards per multi-city search; few shards per single-destination search | Few shards per single-destination search (best locality) | Every search touches every date-shard in range — high fan-out regardless of destination |
+| Search scatter-gather fan-out | Many shards per search, limited to the region's shards by placement (§4.5) | Few shards per single-destination search (best locality) | Every search touches every date-shard in range — high fan-out regardless of destination |
 | Resharding triggers | New large/popular hotel added (rare) | A region's hotel count grows unevenly | The booking horizon rolling forward continuously (constant resharding) |
 | Verdict | **Primary** — keeps the correctness-critical operation single-shard | A reasonable *placement* strategy layered on top of hotel_id sharding (§4.5), not a replacement for it | Rejected — breaks the all-or-nothing multi-night decrement (§4.1, §4.2) |
 
@@ -727,13 +727,13 @@ The deeper lesson: a cache TTL is implicitly a bet about **how fast the underlyi
 ### Search Service and Cache Fleet
 
 - Peak search load: **~8,000-9,000 requests/sec** (§2).
-- At a >90% cache hit rate target (§8) and each search fanning out to 50-200 candidate hotels (§2), a single search can generate **tens to low-hundreds of Redis lookups** (one per `(hotel_id, room_type_id, date)` combination in range, often batched via pipelining/`MGET`). Budgeting ~100 Redis ops/search at 8,500 searches/sec peak -> **~850,000 Redis ops/sec** at peak — within range for a sharded Redis cluster (commodity nodes handle 100K+ ops/sec each), implying roughly **8-10 cache shard-nodes** at peak with headroom, before replication factor.
-- At a 10% miss rate, 850,000 cache key lookups/sec yield up to about 85,000 misses/sec before batching. Those misses reach read replicas (§4.5).
+- At a >90% cache hit rate target (§8) and each search fanning out to 50-200 candidate hotels (§2), a single search can generate **150 to 600 Redis lookups** (one per `(hotel_id, room_type_id, date_range)` key of §4.4, often batched via pipelining/`MGET`). Budgeting ~400 Redis ops/search at 8,500 searches/sec peak -> **~3.4 million Redis ops/sec** at peak — within range for a sharded Redis cluster (commodity nodes handle 100K+ ops/sec each), implying roughly **40 cache shard-nodes** at peak with headroom, before replication factor.
+- At a 10% miss rate, 3.4 million cache key lookups/sec yield up to about 340,000 misses/sec before batching. Those misses reach read replicas (§4.5).
 
 ### Booking Service Fleet
 
-- Peak booking-related writes: ~500-600 inventory-row decrements/sec (§2, from ~150-200 bookings/sec x ~3 nights/booking), plus a comparable volume of hold-creation and (separately) hold-release/expiry operations.
-- Each `reserveRoom` call (§4.2) is a single multi-statement transaction touching 1-3 inventory rows plus one `holds` insert — at low-single-digit-millisecond transaction times typical for a small, well-indexed relational transaction, a single shard's primary can sustain **hundreds to low-thousands of such transactions/sec**, comfortably covering the ~500-600/sec peak per the *global* total, let alone per-shard after the §4.5 sharding split.
+- Peak booking-related writes: ~1,200-1,500 inventory-row decrements/sec (§2, from ~400-500 holds/sec x ~3 nights/booking), plus the hold-release/expiry operations.
+- Each `reserveRoom` call (§4.2) is a single multi-statement transaction touching 1-3 inventory rows plus one `holds` insert — at low-single-digit-millisecond transaction times typical for a small, well-indexed relational transaction, a single shard's primary can sustain **hundreds to low-thousands of such transactions/sec**, comfortably covering the ~400-500 holds/sec peak of the *global* total, let alone per-shard after the §4.5 sharding split.
 - Following this repo's HikariCP convention of a default pool size of 10 per service instance (cross-ref [`./design_payment_system.md`](./design_payment_system.md) §10): a modest fleet of **10-20 Booking Service instances**, each with a connection pool sized to its shard-routing fan-out, covers peak booking volume with headroom for retries and the idempotency-key lookup (§4.2) on every request.
 
 ### Hold-Expiry Worker Sizing
@@ -747,9 +747,9 @@ The deeper lesson: a cache TTL is implicitly a bet about **how fast the underlyi
 |---|---|---|
 | Inventory store (sharded) | 1.1B rows x ~40 bytes, ~50-100 shards | ~44GB total, ~590MB/shard |
 | Holds table | ~200-300K concurrent holds at peak x ~150 bytes | ~30-45MB at peak |
-| Search Cache (Redis) | ~13.5M hot rows x ~40 bytes, >90% hit rate at ~850K ops/sec peak | ~540MB hot working set, ~8-10 cache shard-nodes |
+| Search Cache (Redis) | ~13.5M hot rows x ~40 bytes, >90% hit rate at ~3.4M ops/sec peak | ~540MB hot working set, ~40 cache shard-nodes (set by ops/sec, not by memory) |
 | Search Service fleet | ~8-9K searches/sec peak | Sized for read-replica fan-out per shard, region-local placement |
-| Booking Service fleet | ~500-600 inventory writes/sec peak | ~10-20 instances |
+| Booking Service fleet | ~1,200-1,500 inventory writes/sec peak | ~10-20 instances |
 | Hold-Expiry Worker | ~300-400 expirations/sec peak | 2-3 partitioned worker instances |
 
 ### Cold-Start: Onboarding a New Hotel Chain

@@ -119,10 +119,11 @@ place order (one transaction, 2.4 lines on average):
   total                                                                      ~ 18 WRU/order
 
 status transition (one transaction: header + summary + event):
-  WRU      = 3 x 2 = 6 WRU, plus GSI2 add/remove on PAID and SHIPPED
-  per order lifetime = 5 transitions x 6 + 2                                  = 32 WRU
+  WRU      = 3 x 2 = 6 WRU, plus on PAID the payment lookup put (2), plus GSI2 add/remove
+             on PAID and SHIPPED (2)
+  per order lifetime = 4 transitions x 6 + 2 + 2                              = 28 WRU
 
-average:  347 orders/s x (18 + 32)       = 17,350 WRU/s
+average:  347 orders/s x (18 + 28)       = 15,962 WRU/s
 peak:     6,000 orders/s x 18            = 108,000 WRU/s for placement alone
 ```
 
@@ -156,7 +157,7 @@ per day    = 30M x 4.6 KB                                                       
 ```
 
 At 10 GB per partition, storage alone spreads the table over more than 5,500 partitions, far more
-than throughput needs (17,350 / 1,000 = 18 partitions' worth of average writes). That is good news
+than throughput needs (15,962 / 1,000 = 16 partitions' worth of average writes). That is good news
 for even load and bad news for anyone tempted to `Scan`.
 
 ### Cost
@@ -164,7 +165,7 @@ for even load and bad news for anyone tempted to `Scan`.
 The unit counts above are the input to the price model in
 [DynamoDB Deep Dive](../../dynamodb_deep_dive/dynamodb_deep_dive.md) §6.10, which compares
 on-demand and provisioned capacity for an order service. The design choice that follows from the
-numbers is in §5: provisioned capacity with autoscaling for the steady 17,350 WRU/s, and a
+numbers is in §5: provisioned capacity with autoscaling for the steady 15,962 WRU/s, and a
 planned switch to on-demand (or a scheduled capacity raise) around sales.
 
 ---
@@ -335,7 +336,7 @@ def place_order(customer_id: str, idem_key: str, lines: list[dict], now: float) 
     created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     total = sum(l["qty"] * l["price"] for l in lines)
 
-    for attempt in range(3):
+    for attempt in range(BUCKETS):
         items = [
             {"Put": {"TableName": TABLE, "Item": {
                 "PK": {"S": f"IDEMP#{customer_id}#{idem_key}"}, "SK": {"S": "META"},
@@ -494,9 +495,12 @@ ALLOWED = {
 }
 
 def transition(order_id: str, customer_id: str, summary_sk: str, frm: str, to: str,
-               version: int, warehouse: str, now_iso: str, seq: int) -> None:
+               version: int, warehouse: str, now_iso: str, seq: int,
+               payment_id: str | None = None) -> None:
     if to not in ALLOWED.get(frm, set()):
         raise ValueError(f"{frm} -> {to} is not a legal transition")
+    if to == "PAID" and not payment_id:
+        raise ValueError("PAID needs a payment id")
     set_expr = "SET #s = :to, version = version + :one, updated_at = :now"
     remove = []
     values = {":to": {"S": to}, ":from": {"S": frm}, ":v": {"N": str(version)},
@@ -508,7 +512,7 @@ def transition(order_id: str, customer_id: str, summary_sk: str, frm: str, to: s
     if to in ("SHIPPED", "CANCELLED"):
         remove += ["GSI2PK", "GSI3PK"]                          # leave both queues
     update = set_expr + (" REMOVE " + ", ".join(remove) if remove else "")
-    client.transact_write_items(TransactItems=[
+    items = [
         {"Update": {"TableName": TABLE,
             "Key": {"PK": {"S": f"ORDER#{order_id}"}, "SK": {"S": "META"}},
             "UpdateExpression": update,
@@ -524,12 +528,19 @@ def transition(order_id: str, customer_id: str, summary_sk: str, frm: str, to: s
             "PK": {"S": f"ORDER#{order_id}"}, "SK": {"S": f"EVENT#{now_iso}#{seq}"},
             "from": {"S": frm}, "to": {"S": to}},
             "ConditionExpression": "attribute_not_exists(PK)"}},
-    ])
+    ]
+    if to == "PAID":                                            # one order per payment id
+        items.append({"Put": {"TableName": TABLE, "Item": {
+            "PK": {"S": f"PAYMENT#{payment_id}"}, "SK": {"S": "META"},
+            "order_id": {"S": order_id}},
+            "ConditionExpression": "attribute_not_exists(PK)"}})
+    client.transact_write_items(TransactItems=items)
 ```
 
 `status` is a DynamoDB reserved word, hence the `#s` placeholder. A payment webhook that arrives
 twice fails the second time on `#s = :from`, and the handler treats that failure as success if the
-current status is already `PAID`. Cancellation from `PLACED` or `PAID` releases inventory by adding
+current status is already `PAID`. A second order that claims the same payment id fails the
+condition on the `PAYMENT#` item. Cancellation from `PLACED` or `PAID` releases inventory by adding
 the quantity back to a bucket in the same transaction (omitted above for length), so a cancelled
 order never holds stock.
 
@@ -841,7 +852,7 @@ finance close.
 
 | Component | Steady state | Flash-sale peak | Notes |
 |---|---|---|---|
-| Base table writes | 17,350 WRU/s | ~120,000 WRU/s | Placement 108,000 plus transitions |
+| Base table writes | 15,962 WRU/s | ~120,000 WRU/s | Placement 108,000 plus transitions |
 | Base table reads | 36,500 RRU/s | ~90,000 RRU/s | History and tracking spike with the sale |
 | GSI1 writes | 830 WRU/s | 14,400 WRU/s | 2.4 lines per order; seller-sharded |
 | GSI1 reads | 4,000 RRU/s | 10,000 RRU/s | Sellers refresh dashboards during sales |
@@ -863,10 +874,10 @@ finance close.
 
 ```
 placement               18 WRU
-status transitions      32 WRU
+status transitions      28 WRU
 reads per order         ~ 10 RRU (history views, detail, tracking, amortized)
 storage                 4.6 KB x 400 days
-cost per order          = 50 x price_per_WRU + 10 x price_per_RRU + storage_share
+cost per order          = 46 x price_per_WRU + 10 x price_per_RRU + storage_share
 ```
 
 Multiplying those units by the current price sheet, as in the deep dive's §6.10 model, gives finance a

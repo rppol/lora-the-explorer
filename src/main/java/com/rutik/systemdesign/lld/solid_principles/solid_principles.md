@@ -237,7 +237,7 @@ InvoiceService service = new InvoiceService(
 
 | Principle | Change made | Effect on tests | Effect on the next feature |
 |---|---|---|---|
-| SRP | Tax rule moved to `TaxPolicy` | The tax test is one line with no doubles. Before, it needed MySQL and an SMTP server | A rate change edits one 5-line class |
+| SRP | Tax rule moved to `TaxPolicy` | The tax test is one line with no doubles. Before, it needed MySQL and an SMTP server | A rate change edits one line in the composition root |
 | OCP | `if` on channel replaced by a `Map<Channel, InvoiceNotifier>` | Each notifier is tested alone | A push channel is one new class and one map entry, with zero edits to `InvoiceService` |
 | LSP | `cancelScheduled()` moved off the base interface | No test needs to expect `UnsupportedOperationException` | Code that holds an `InvoiceNotifier` can call every method on it |
 | ISP | `Notifier` split into `InvoiceNotifier` and `ScheduledNotifier` | A fake notifier implements one method, not three | SMS never has to stub scheduling |

@@ -120,7 +120,7 @@ flowchart LR
     schemaV -->|"partial binds<br/>strict"| strictV{"strict_user_validator<br/>(value), called with a record"}
     strictV -->|"valid"| trueN(["True"])
     strictV -->|"invalid"| falseN(["False"])
-    strictV -->|"unexpected keys"| errN(["raise<br/>ValidationError"])
+    strictV -->|"unexpected keys"| errN(["raise<br/>ValueError"])
 
     class baseV base
     class schemaV,strictV mathOp
@@ -756,7 +756,7 @@ def fetch_records(config: QueryConfig) -> list[dict]:
 
 - The problem involves heavy stateful iteration with complex branching — a `for` loop with `if/elif/else` and mutation is clearer.
 - The team is unfamiliar with FP idioms — `toolz.compose(f, g, h)` is confusing to those who have not seen it before.
-- You need to break early from a loop — generators and `map` do not support `break` (use `itertools.takewhile` or a plain loop).
+- You need to stop early on a condition: a plain `for` loop with `break` is often clearer than `itertools.takewhile`.
 - The pipeline involves I/O at each stage — lazy pipelines hide I/O errors deep in the chain, making tracebacks harder to read.
 - Performance-critical inner loops where CPython overhead matters — a NumPy vectorized operation outperforms any Python-level functional pipeline by 10-100x.
 
@@ -777,6 +777,7 @@ _multiplier: int = 2
 def scale(value: int) -> int:
     return value * _multiplier  # reads global — NOT pure
 
+scale(5)         # 10
 _multiplier = 3
 scale(5)  # returns 10 (cached from first call), not 15 — silent bug
 ```
@@ -971,12 +972,12 @@ A pure function always returns the same output for the same input and has no sid
 **Q3: When would you choose `functools.partial` over a lambda?**
 **Short:** functools.partial is preferable to a lambda whenever you are only freezing arguments, since it stays picklable and introspectable.
 
-Prefer `partial` whenever you are only freezing arguments rather than adding behaviour, because it stays introspectable and picklable where a lambda is neither. Three concrete reasons: `partial.func`, `partial.args` and `partial.keywords` reveal exactly what was frozen; the result carries the original function's identity, so it survives `multiprocessing` and task-queue serialisation that would reject a lambda; and it is a C type, so on a trivial target it costs about 35 ns per call against 60 ns for an equivalent Python closure. Use a lambda when the transformation has no reuse value, or when you need to rearrange argument order — `partial` can only fill leading positional arguments and keywords, so reordering needs a lambda or a named function.
+Prefer `partial` whenever you are only freezing arguments rather than adding behaviour, because it stays introspectable and picklable where a lambda is neither. Three concrete reasons: `partial.func`, `partial.args` and `partial.keywords` reveal exactly what was frozen; the result pickles whenever the wrapped function and its arguments do, so it survives `multiprocessing` and task-queue serialisation that would reject a lambda; and it is a C type, so on a trivial target it costs about 35 ns per call against 60 ns for an equivalent Python closure. Use a lambda when the transformation has no reuse value, or when you need to rearrange argument order — `partial` fills positional arguments and keywords, and `functools.Placeholder` [3.14] can leave a positional gap, but it cannot reorder arguments.
 
 **Q4: What does `functools.singledispatch` do, and how does dispatch work for subclasses?**
 **Short:** functools.singledispatch dispatches on the first argument's type, falling back to the nearest registered ancestor in its MRO.
 
-`@singledispatch` registers a generic function that routes to type-specific implementations based on the type of its first argument, stored in a dispatch dictionary keyed by type. When you call `serialize(obj)`, it looks up `type(obj)` in the registry. If not found, it walks the MRO of `type(obj)` and uses the first registered ancestor — so if you register `list` and call with a `deque`, it will use the `list` implementation if `deque` is not separately registered. This gives you method-overloading semantics without class hierarchies.
+`@singledispatch` registers a generic function that routes to type-specific implementations based on the type of its first argument, stored in a dispatch dictionary keyed by type. When you call `serialize(obj)`, it looks up `type(obj)` in the registry. If not found, it walks the MRO of `type(obj)` and uses the first registered ancestor — so if you register `dict` and call with an `OrderedDict`, it will use the `dict` implementation if `OrderedDict` is not separately registered. This gives you method-overloading semantics without class hierarchies.
 
 **Q5: What is the memory difference between a list comprehension and a generator expression for 1 million elements?**
 **Short:** A generator expression is a fixed ~200 bytes regardless of length, versus roughly 40 MB for a million-element list.
@@ -1014,9 +1015,9 @@ A `tuple` is hashable if and only if all its elements are hashable. For custom o
 When an exception is raised inside a stage of a `toolz.pipe` call, the traceback shows the anonymous lambda or the inner stage function, not the pipeline structure, making it harder to identify which stage failed. Additionally, lazy generators inside a pipe delay exceptions until iteration, which can be far from the pipeline definition. Mitigation strategies: name each stage function (avoid anonymous lambdas inside `pipe`), add a `tap`/`do` stage that logs intermediate values, and prefer `cytoolz.pipe` with named functions so tracebacks include meaningful function names.
 
 **Q12: How does `functools.cache` differ from `functools.lru_cache(maxsize=None)`?**
-**Short:** functools.cache is lru_cache(maxsize=None) without the LRU bookkeeping, trading eviction for a slightly faster unbounded cache.
+**Short:** functools.cache is exactly lru_cache(maxsize=None): an unbounded cache with no eviction and no recency bookkeeping.
 
-In Python 3.9+, `functools.cache` is equivalent to `lru_cache(maxsize=None)` but is implemented without the LRU overhead (no doubly-linked list maintenance, no lock per access in CPython). This makes `cache` slightly faster per call for pure memoization when you do not need eviction. The tradeoff is unbounded memory growth — `cache` never evicts entries. Use `cache` for functions with a small, finite input space (e.g., a few dozen distinct values); use `lru_cache(maxsize=N)` when the input space is large and you need to bound memory usage.
+In Python 3.9+, `functools.cache(f)` returns `lru_cache(maxsize=None)(f)`, so the two behave and perform the same. With no size limit there is no recency list to maintain, which makes it slightly faster per call than a bounded `lru_cache`. The tradeoff is unbounded memory growth — `cache` never evicts entries. Use `cache` for functions with a small, finite input space (e.g., a few dozen distinct values); use `lru_cache(maxsize=N)` when the input space is large and you need to bound memory usage.
 
 **Q13: Does wrapping a function with `functools.partial` avoid the mutable-default-argument trap?**
 **Short:** functools.partial does not fix the mutable-default-argument trap, since it shares whatever default object the wrapped function has.
@@ -1073,7 +1074,7 @@ Because the first argument of a method is `self`, so `@singledispatch` would dis
 
 ### Building a Functional Data Transformation Pipeline for an ETL Job
 
-**Context**: A FastAPI background task receives a raw CSV upload of customer records (up to 500,000 rows per file). It must clean, validate, enrich, and write to a database — without loading the entire file into memory. The initial implementation uses an imperative loop with shared mutable state.
+**Context**: A FastAPI background task receives a raw CSV upload of customer records (up to 500,000 rows per file). It must clean, validate, enrich, and write to a database, without building an intermediate list at each stage. The initial implementation uses an imperative loop with shared mutable state.
 
 #### Imperative baseline (the before picture)
 
@@ -1186,7 +1187,7 @@ app = FastAPI()
 async def run_etl(content: bytes) -> None:
     raw_csv = content.decode("utf-8")
     # build_pipeline is a pure function: safe to call from any thread/task
-    records = build_pipeline(raw_csv)
+    records = await asyncio.to_thread(build_pipeline, raw_csv)  # keeps the event loop free
     # write records to DB (I/O isolated here, not in the pure pipeline)
     await write_to_db(records)
 
@@ -1215,4 +1216,4 @@ async def write_to_db(records: list[dict]) -> None:
 | Debuggability | Side effects hard to trace | Named stages; traceback shows stage name |
 | Calling twice | Doubles entries in `cleaned` | Returns fresh result, idempotent |
 
-The functional pipeline is 100 lines shorter than the equivalent imperative version with equivalent correctness guarantees, and it is the correct approach for processing large CSV uploads in a FastAPI async context where background workers must not share mutable state.
+The functional pipeline has stages that you can test one by one and no shared state, and it is the correct approach for processing large CSV uploads in a FastAPI async context where background workers must not share mutable state.

@@ -514,9 +514,9 @@ The handler uses a single autocommit statement. It returns 200 after the insert 
 
 ## 10. Common Pitfalls
 
-**A slow subscriber blocked every other subscriber for 40 minutes.** A shared worker pool with no per-endpoint concurrency cap let one customer's misconfigured load balancer (30-second connect timeouts on every request) occupy every dispatcher thread. Every other customer's events queued behind it. Fix: cap in-flight requests per destination endpoint (§5.2, §6's dispatcher), independent of total worker pool size — see the full incident writeup in §14.
+**A slow subscriber blocked every other subscriber for 40 minutes.** A shared worker pool with no per-endpoint concurrency cap let one customer's misconfigured load balancer (30-second response timeouts on every request) occupy every dispatcher thread. Every other customer's events queued behind it. Fix: cap in-flight requests per destination endpoint (§5.2, §6's dispatcher), independent of total worker pool size — see the full incident writeup in §14.
 
-**Secret rotation with no overlap window broke every customer at once.** Rotating an endpoint's signing secret and immediately retiring the old one means every in-flight and queued delivery signed with the old secret fails verification the instant the new secret goes live — and every customer's receiver starts rejecting requests simultaneously. Fix: accept signatures under *both* the old and new secret for an overlap window (the `webhook-signature` header supports multiple space-separated `v1,<sig>` values specifically for this), and only retire the old secret after the overlap window has fully drained the retry ladder.
+**Secret rotation with no overlap window broke every customer at once.** Rotating an endpoint's signing secret and immediately retiring the old one means every delivery sent from then on, retries included, is signed with a secret the receiver does not hold yet, and every customer's receiver starts rejecting requests at the same moment. Fix: sign with *both* the old and new secret for an overlap window (the `webhook-signature` header supports multiple space-separated `v1,<sig>` values specifically for this), and retire the old secret only after receivers have had time to load the new one.
 
 <!-- clip both-signatures-while-the-secret-changes -->
 
@@ -561,9 +561,9 @@ A naive `String.equals` or `==` byte comparison returns as soon as it finds the 
 The root cause is architectural, not a bug in any one delivery attempt: without a limit on how many concurrent requests may be in flight to a single destination, a hung or extremely slow endpoint can occupy every worker in a shared pool, starving every other subscriber that happens to share it. The fix is a concurrency limiter keyed by destination (endpoint id or URL), not merely a global pool size — each destination gets its own small slice (2-5 concurrent) regardless of how many workers exist overall.
 
 **Q: You rotated a webhook signing secret and every customer's verification broke simultaneously. What went wrong?**
-**Short:** The old secret was retired before the retry ladder drained, so in-flight deliveries signed under it failed verification everywhere at once.
+**Short:** The sender switched secrets with no overlap, so every new send and retry failed at receivers that still held the old secret.
 
-Every event already queued or mid-retry was signed with the old secret at send time; if the receiver's copy of the secret is swapped the instant the new one is generated, every one of those in-flight signatures now fails verification, and it fails for every customer at the same moment because the cutover is global. The fix is an overlap window: accept signatures under both the old and new secret for a period at least as long as the retry ladder's total span, and only retire the old secret after that window fully drains.
+The sender signs each attempt when it sends it, because the receiver rejects a timestamp older than 5 minutes. So from the moment of the switch, every new delivery and every retry is signed with the new secret only, while every receiver still holds the old one. It fails for every customer at the same moment because the cutover is global. The fix is an overlap window: sign each attempt with both secrets, keep the window long enough for receivers to load the new one, and only then retire the old secret.
 
 **Q: A customer registered an internal IP address as their webhook URL. What's the risk and how do you defend against it?**
 **Short:** SSRF — the dispatcher becomes an attacker-controlled proxy into private infrastructure; pin resolved IPs and deny private ranges.
@@ -655,14 +655,14 @@ The cap should be large enough that a healthy, fast-responding endpoint isn't ar
 - Expose a customer-visible delivery log with per-attempt status and a self-service redrive action that atomically requeues only dead-lettered jobs.
 - Version event payloads explicitly (a `type` field like `order.paid.v2`, or a schema version attribute) so consumers can migrate deliberately instead of breaking on an unannounced shape change.
 - Never put secrets, internal ids, or PII beyond what the subscriber is entitled to see inside the payload — the payload crosses an organisational boundary the moment it leaves your network.
-- Overlap signing secrets during rotation; never retire the old secret before the retry ladder's full span has drained.
+- Overlap signing secrets during rotation; never retire the old secret before receivers have had time to load the new one.
 - Treat every subscriber-supplied URL as untrusted input and defend against SSRF at the network layer, not just with a URL-format check.
 
 ---
 
 ## 14. Case Study
 
-**Problem.** A B2B SaaS platform's webhook fleet delivered order and shipment events to roughly 4,000 customer endpoints through a single shared worker pool with no per-endpoint limits. One customer's endpoint — behind a misconfigured load balancer with a 30-second connect timeout instead of the customer's intended 3 seconds — began accepting TCP connections but never responding. Every dispatcher worker that picked up an event for that customer blocked for the full 30 seconds before timing out, and because the pool had no concept of "this destination is unhealthy, stop sending it more work," the pool filled with workers stuck on that one endpoint within about four minutes. Every other customer's events queued behind the backlog. Global delivery latency, normally under 2 seconds p99, climbed past 40 minutes before an on-call engineer identified and manually blacklisted the offending endpoint.
+**Problem.** A B2B SaaS platform's webhook fleet delivered order and shipment events to roughly 4,000 customer endpoints through a single shared worker pool with no per-endpoint limits. One customer's endpoint — behind a misconfigured load balancer with a 30-second response timeout instead of the intended 3 seconds — began accepting TCP connections but never responding. Every dispatcher worker that picked up an event for that customer blocked for the full 30 seconds before timing out, and because the pool had no concept of "this destination is unhealthy, stop sending it more work," the pool filled with workers stuck on that one endpoint within about four minutes. Every other customer's events queued behind the backlog. Global delivery latency, normally under 2 seconds p99, climbed past 40 minutes before an on-call engineer identified and manually blacklisted the offending endpoint.
 
 **Fix.** The dispatcher was rebuilt around the pattern in §5.2 and §6.4: a concurrency limiter keyed by destination endpoint, capping each endpoint at 3 in-flight requests regardless of total pool size, combined with the auto-disable state machine from §6.4 so a consistently-failing endpoint stops being handed new work automatically instead of requiring a human to notice and intervene. A per-request connect timeout of 5 seconds and a total request timeout of 10 seconds were also enforced dispatcher-side, independent of anything the customer's server claimed to support.
 

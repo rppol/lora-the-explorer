@@ -12,7 +12,7 @@ This module covers that whole toolchain: how `nvcc` invokes the two-pass compile
 
 > **One-line analogy**: `nvcc` is a translator working for a diplomat who will speak at a conference next year in a city that hasn't finished building its convention center. PTX is the speech written in a formal, unambiguous language that any interpreter can work from; SASS is the same speech already translated into the specific dialect of whichever city ends up hosting. Ship both: the specific translation for the cities you know today, and the formal script so a local interpreter can produce a fresh translation for whatever city (GPU) shows up next.
 
-**Mental model**: Nothing about CUDA compilation is a single pass. `nvcc` is an *orchestrator*, not a compiler itself — it splits `.cu` source into a host path (compiled by your system's C++ compiler) and a device path (compiled by NVIDIA's own NVVM/LLVM front end into PTX, then assembled by `ptxas` into SASS). PTX is deliberately a **virtual** ISA: it is stable across GPU generations the way Java bytecode is stable across JVM versions, so one PTX file can be JIT-compiled by the driver on a GPU that did not exist when the PTX was generated. SASS is the opposite: it is tied to one exact `sm_XX` and will not run, and often will not even assemble, against a different one. Compiling for the field means picking a set of `sm_XX` targets you know about today (embedded as ready-to-run SASS) and always keeping one `compute_XX` PTX around as a forward-compatible fallback the driver can JIT at load time.
+**Mental model**: Nothing about CUDA compilation is a single pass. `nvcc` is an *orchestrator*, not a compiler itself — it splits `.cu` source into a host path (compiled by your system's C++ compiler) and a device path (compiled by NVIDIA's own NVVM/LLVM front end into PTX, then assembled by `ptxas` into SASS). PTX is deliberately a **virtual** ISA: it is stable across GPU generations the way Java bytecode is stable across JVM versions, so one PTX file can be JIT-compiled by the driver on a GPU that did not exist when the PTX was generated. SASS is the opposite: it is tied to one compute-capability major version and runs only on an equal or higher minor version within it, so an `sm_80` cubin runs on `sm_86` and `sm_89` but not on `sm_90`. Compiling for the field means picking a set of `sm_XX` targets you know about today (embedded as ready-to-run SASS) and always keeping one `compute_XX` PTX around as a forward-compatible fallback the driver can JIT at load time.
 
 **Why it matters**: An engineer who ships a CUDA binary or library into the field — a `.so`, a wheel, an inference SDK — cannot assume every user's GPU is the one in the CI machine. Get the `-gencode` list wrong and the *exact same binary* runs perfectly on an A100 and crashes with `cudaErrorNoKernelImageForDevice` on an H100, because there was no matching SASS and no PTX to fall back on. This is one of the most common "works on my machine" bugs in GPU software, and it is entirely a build-configuration problem, not a code problem.
 
@@ -136,7 +136,7 @@ code=compute_XX     virtual (PTX,       embeds PTX itself (not SASS) in      yes
                      embedded)          the fatbinary for JIT fallback       the forward-compat slot
 
 Example: -gencode arch=compute_80,code=sm_80
-  -> use Ampere-level PTX features, assemble real Ampere SASS. Fast, but sm_80-only.
+  -> use Ampere-level PTX features, assemble real Ampere SASS. Fast, but 8.x only.
 
 Example: -gencode arch=compute_90,code=compute_90
   -> use Hopper-level PTX features, embed as PTX (no SASS at all).
@@ -894,8 +894,8 @@ nvcc -gencode arch=compute_80,code=sm_80 \
 The launch fails at runtime with `cudaErrorNoKernelImageForDevice` ("no kernel image is available for execution on the device"). The driver found no SASS matching `sm_100` in the fatbinary and no PTX to JIT-compile as a fallback, even though the build itself succeeded and any testing on `sm_80` hardware passed cleanly.
 
 **Q: What is the difference between PTX and SASS?**
-**Short:** PTX is NVIDIA's stable, architecture-independent virtual instruction set that the driver can JIT to newer GPUs, while SASS is real machine code tied to one exact architecture.
-PTX (Parallel Thread Execution) is NVIDIA's stable, architecture-independent virtual instruction set; SASS (Streaming Assembly) is the real machine code for one specific `sm_XX` GPU generation. PTX can be JIT-compiled by the driver to run on GPU generations that postdate it, while SASS is tied to the exact architecture `ptxas` assembled it for.
+**Short:** PTX is NVIDIA's stable, architecture-independent virtual instruction set that the driver can JIT to newer GPUs, while SASS is real machine code tied to one architecture family.
+PTX (Parallel Thread Execution) is NVIDIA's stable, architecture-independent virtual instruction set; SASS (Streaming Assembly) is the real machine code for one specific `sm_XX` GPU generation. PTX can be JIT-compiled by the driver to run on GPU generations that postdate it, while SASS runs only within the major version `ptxas` assembled it for, on an equal or higher minor version.
 
 **Q: What is a fatbinary, and why would you want SASS for multiple architectures inside one?**
 **Short:** A fatbinary bundles SASS cubins for several sm_XX targets plus optional PTX in one binary, avoiding JIT overhead on validated GPUs while PTX still covers newer ones.
@@ -1119,7 +1119,7 @@ Without the on-disk cache the fallback strategy would be indefensible for anythi
     cache misses over a machine's life   =  1
     total JIT cost                       =  1 x 450 ms   =    450 ms
     amortized over 1,000 process starts  =  450 / 1,000  =   0.45 ms per run
-    as a share of one 1-hour server run  =  0.450 / 3,600 s  =  0.0125%
+    full 450 ms in one 1-hour server run =  0.450 s / 3,600 s =  0.0125%
 
   UNCACHED (if ComputeCache were disabled or wiped each run):
     total JIT cost over 1,000 starts     =  1,000 x 450 ms  =  450 s  =  7.5 min

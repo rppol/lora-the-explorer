@@ -1,9 +1,9 @@
 # AI Governance and Model Risk Operations
 
-> **Version anchor (2026-11-25).** Tools appear as examples at the mlops pin-table versions:
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Tools appear as examples at the mlops pin-table versions:
 > MLflow 3.18.0 (2026-11-04) for registered models, aliases and version tags; Kubeflow Hub
 > v0.3.18 (2026-10-22), renamed from Kubeflow Model Registry at v0.3.9, with MCP and Agents
-> catalogs added in v0.3.14 and v0.3.16; Kubernetes 1.37 (1.37.2 2026-10-13) for admission;
+> catalogs added in v0.3.14 and v0.3.16; Kubernetes 1.38 (1.38.0 2026-12-16) for admission;
 > OpenSSF Model Signing (`sigstore/model-transparency`) v1.1.1 (2025-10-10) for signed approvals.
 >
 > **Guidance anchor (fetched 2026-11-25).** SR 26-2 "Revised Guidance on Model Risk Management"

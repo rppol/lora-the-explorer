@@ -183,12 +183,18 @@ public final class IngestFailoverMonitor {
     private final Duration heartbeatInterval = Duration.ofMillis(500);
     private volatile Instant lastPrimaryFrameAt = Instant.now();
     private volatile IngestPath activePath = IngestPath.PRIMARY;
+    private static final Duration HEALTHY_BEFORE_SWITCH_BACK = Duration.ofSeconds(10);
+    private volatile Instant primaryHealthySince = Instant.now();
 
     /** Called by the ingest edge on every frame received from either path. */
     public void onFrame(IngestPath path, Instant receivedAt) {
         if (path == IngestPath.PRIMARY) {
+            if (Duration.between(lastPrimaryFrameAt, receivedAt).compareTo(heartbeatInterval) > 0) {
+                primaryHealthySince = receivedAt; // a gap restarts the healthy period
+            }
             lastPrimaryFrameAt = receivedAt;
-            if (activePath == IngestPath.BACKUP) {
+            if (activePath == IngestPath.BACKUP && Duration.between(primaryHealthySince, receivedAt)
+                    .compareTo(HEALTHY_BEFORE_SWITCH_BACK) >= 0) {
                 activePath = IngestPath.PRIMARY; // primary recovered -- switch back
             }
         }
@@ -240,13 +246,14 @@ public final class LiveTranscodeWorker {
     private static final Duration MAX_STALENESS = Duration.ofMillis(1500); // hard deadline budget
     private final BlockingQueue<Frame> queue = new ArrayBlockingQueue<>(60); // ~1s of buffer at 60fps
     private final RenditionShedder renditionShedder;
+    private final LongAdder droppedFrames = new LongAdder();
 
     public void onFrameCaptured(Frame frame) {
         if (!queue.offer(frame)) {
-            // Queue is full -- the encoder cannot keep up at the current ladder width.
-            // Shed the most expensive rendition first (1080p60 before 480p30), never
-            // silently let every rendition drift together.
-            renditionShedder.dropLowestPriorityRendition();
+            // Queue is full: this frame is lost for every rendition, so count it.
+            // Then narrow the ladder, most expensive rendition first (1080p60 before 480p30).
+            droppedFrames.increment();
+            renditionShedder.dropMostExpensiveRendition();
         }
     }
 
@@ -284,11 +291,12 @@ Both low-latency protocols solve the same problem the same way: shrink the unit 
 
 | Stage | Illustrative budget | Where the time goes |
 |---|---|---|
+| Ingest, camera to platform | ~200ms-1s | SRT or WHIP (§4.a). RTMP's ~1-3s can push the total well past 3s |
 | Encode + first-part packaging | ~500ms-1s | Bounded by the part duration itself (§4.b's shedding keeps this from growing) |
 | CMAF chunk transfer to origin | ~100-300ms | Network + the chunked-transfer publish, not a full-segment wait |
 | Origin -> CDN edge propagation | ~100-300ms | With request collapsing (§4.d) rather than a cache-fill round-trip per viewer |
 | Player buffer (jitter protection) | ~500ms-1s | LL-HLS commonly targets a player buffer of roughly 3 part durations |
-| **Total, illustrative** | **~1.2-2.6s** | Sum of the illustrative stage budgets |
+| **Total, illustrative** | **~1.4-3.6s** | Sum of the stage budgets. The top of the range misses the sub-3s target (§1) |
 
 **Sliding playlist-window bookkeeping** — the packager's core job is maintaining a media playlist that always reflects the live edge, with just enough history behind it for the DVR window (§4.e):
 
@@ -300,7 +308,7 @@ class LivePlaylistWindow:
     """LL-HLS media playlist state: the live edge's partial segments plus
     a bounded run of full segments behind it for DVR rewind (§4.e)."""
 
-    DVR_SECONDS = 4 * 3600      # 4-hour rewind window, tunable per stream
+    DVR_SECONDS = 30 * 60       # 30-minute rewind window, tunable per stream (§10)
     SEGMENT_SECONDS = 2
     PART_SECONDS = 0.33         # roughly 3 parts per second, so 6 in a 2 s segment
 
@@ -320,16 +328,21 @@ class LivePlaylistWindow:
         while self.segments and self.segments[0].published_at < cutoff:
             self.segments.pop(0)  # drops from the live playlist / CDN cache -- not from cold archive
 
-    def render_playlist(self) -> str:
+    def render_playlist(self, skip: bool = False) -> str:  # skip: client sent _HLS_skip=YES
         lines = [
             "#EXTM3U",
+            "#EXT-X-VERSION:9",  # the lowest version that allows EXT-X-SKIP
             f"#EXT-X-TARGETDURATION:{self.SEGMENT_SECONDS}",
             f"#EXT-X-PART-INF:PART-TARGET={self.PART_SECONDS}",
             f"#EXT-X-MEDIA-SEQUENCE:{self.segments[0].msn if self.segments else 0}",
             # PART-HOLD-BACK is REQUIRED once EXT-X-PART-INF appears; 3x the part target
-            f"#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,PART-HOLD-BACK={3 * self.PART_SECONDS:.3f}",
+            f"#EXT-X-SERVER-CONTROL:CAN-BLOCK-RELOAD=YES,CAN-SKIP-UNTIL={6 * self.SEGMENT_SECONDS},PART-HOLD-BACK={3 * self.PART_SECONDS:.3f}",
         ]
-        for seg in self.segments:               # whole DVR window; only a client _HLS_skip=YES request may trim it via EXT-X-SKIP
+        listed = self.segments                  # whole DVR window
+        if skip and len(listed) > 6:            # send only the last 6 segments (CAN-SKIP-UNTIL)
+            lines.append(f"#EXT-X-SKIP:SKIPPED-SEGMENTS={len(listed) - 6}")
+            listed = listed[-6:]
+        for seg in listed:
             lines.append(seg.to_extinf())
         for part in self.current_parts:
             lines.append(part.to_ext_x_part())
@@ -431,7 +444,7 @@ The architecture reuses two primitives already covered elsewhere in this section
 - **Fan-out transport**: a pub/sub bus (per [`../message_queues/message_queues.md`](../message_queues/message_queues.md) and [`../../backend/kafka_deep_dive/kafka_deep_dive.md`](../../backend/kafka_deep_dive/kafka_deep_dive.md)), one topic per active stream, that every gateway instance serving that stream's viewers subscribes to — the same shape as [`./design_notification_system.md`](./design_notification_system.md)'s per-channel fan-out topics, applied to one stream's chat instead of one user's notification channels.
 
 What's specific to live-chat scale is the mitigation layered on top once naive fan-out stops being affordable, following the [`../realtime_updates/realtime_updates.md`](../realtime_updates/realtime_updates.md) framing of trading strict real-time delivery for fan-out cost at extreme connection counts:
-- **Client-side batching**: the gateway coalesces messages arriving within a short window (commonly ~100-250ms) into one delivery frame per viewer connection instead of one frame per message, cutting the number of discrete pushes by the coalescing factor without meaningfully changing perceived latency for a chat feed.
+- **Delivery batching**: the gateway coalesces messages arriving within a short window (commonly ~100-250ms) into one delivery frame per viewer connection instead of one frame per message, cutting the number of discrete pushes by the coalescing factor without meaningfully changing perceived latency for a chat feed.
 - **Sampling under extreme burst**: at rates where every viewer receiving every message is not the product goal anyway (a fast-scrolling firehose no human reads message-by-message past a few thousand concurrent senders), the gateway can sample or rate-cap the visible stream per viewer rather than guarantee delivery of every message to every connection — an explicit, product-level tradeoff, not a silent drop, and one video's segment path never has to make because every viewer genuinely needs every video frame.
 - **Moderation in the write path, not the fan-out path**: a message is checked against moderation rules once, at ingest into the topic, so the cost of moderation does not multiply by viewer count the way naive per-delivery moderation would.
 
@@ -442,8 +455,8 @@ What's specific to live-chat scale is the mitigation layered on top once naive f
 | Signal | Grace period | Behavior |
 |---|---|---|
 | Ingest heartbeat missed once | 0 -- no action | Single missed heartbeat is expected jitter, not a signal |
-| Ingest heartbeat missed 2-3 consecutive intervals | A few seconds | Transcode farm holds the last good frame (repeats it, does not freeze the player mid-frame) rather than ending the stream |
-| Heartbeat still missing past the grace period | Stream marked degraded | Failover to backup ingest path (§4.a) if configured; otherwise stream is marked "reconnecting" to viewers, not ended |
+| Ingest heartbeat missed 2-3 consecutive intervals | A few seconds | Transcode farm holds the last good frame (repeats it, does not freeze the player mid-frame) rather than ending the stream. With a backup path, the switch of §4.a happens at the third missed beat |
+| Heartbeat still missing past the grace period | Stream marked degraded | With no working backup path, stream is marked "reconnecting" to viewers, not ended |
 | No frames for a platform-configured maximum (commonly 30-60s) | Stream ends | Beyond this point, holding viewers on a frozen frame does more harm than an explicit "stream ended" state |
 
 **On the viewer side**, the player applies its own independent recovery ladder, layered on top of ABR's ordinary quality-switching (§4 of the Netflix design covers the quality-switching mechanism itself, not re-derived here): a player experiencing repeated stalls first drops rendition (the ordinary ABR response), then — if LL-HLS's tighter buffer tolerance (§4.c) is itself the problem on a degraded network, not the bitrate — falls back to standard (non-low-latency) HLS with a larger buffer, trading the sub-3-second budget for playback stability. This fallback is why the packager (§4.c) publishes a standard-HLS-compatible playlist alongside the LL-HLS one from the same underlying segments, rather than requiring a separate encode: the same CMAF chunks satisfy both a low-latency player and a large-buffer fallback player.
@@ -511,7 +524,7 @@ quadrantChart
 ### LL-HLS/LL-DASH vs. WebRTC for the Playback Path
 - **Choice**: LL-HLS/LL-DASH for viewer-facing playback at platform scale; WebRTC reserved for ingest (WHIP) and for narrow interactive use cases, not general viewer delivery.
 - **Reason**: HTTP-chunked delivery is **cacheable by an ordinary CDN** the same way any HTTP object is (§4.d's collapsing works because it's still HTTP GETs); WebRTC's peer-connection-per-viewer model has no equivalent CDN cacheability story and does not scale to tens of millions of simultaneous viewers on commodity CDN infrastructure the way HLS/DASH does.
-- **Trade-off**: the illustrative LL-HLS/LL-DASH budget is 1.2-2.6s (§4.c) versus WebRTC's sub-second floor — this design accepts a few hundred milliseconds to a couple of seconds of extra latency in exchange for CDN-scale fan-out, which is the correct trade for a broadcast audience and the wrong trade for a two-way call.
+- **Trade-off**: the illustrative LL-HLS/LL-DASH budget is 1.4-3.6s (§4.c) versus WebRTC's sub-second floor — this design accepts a few hundred milliseconds to a couple of seconds of extra latency in exchange for CDN-scale fan-out, which is the correct trade for a broadcast audience and the wrong trade for a two-way call.
 
 ### Per-Stream Transcode Isolation vs. a Shared Transcode Pool
 - **Choice**: isolate a mega-event's transcode farm from the platform's general-purpose pool (§3), while letting the long tail of small streams share a common pool.
@@ -580,7 +593,7 @@ Applying [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md)'
 4. **T-0 to T+15min**: the highest-risk window — viewer ramp is steepest here, and any latent capacity gap in the CDN or origin-shield tier surfaces within the first few segment-boundary cycles (§4.d), not gradually.
 
 ### Ingest Failover Runbook
-1. Primary ingest path's health check (frame-arrival heartbeat) fails for **more than 2-3 consecutive intervals**.
+1. Primary ingest path's health check (frame-arrival heartbeat) fails for **3 consecutive intervals**.
 2. Transcode farm automatically switches its subscription to the backup ingest path (§4.a) — no human decision required for the switch itself, matching [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §11's framing that a pre-agreed, mechanical trigger beats a real-time judgment call under time pressure.
 3. On-call is paged **after** the switch, to investigate the primary path's failure — troubleshooting happens off the critical path, not gating it.
 4. If both primary and backup are down simultaneously, this is the one scenario this design cannot route around — §1's "a dropped ingest is unrecoverable" is the honest framing for what happens next: the frames during that gap are gone, and the operational response is entirely about minimizing time-to-recovery for the *remaining* broadcast, not about recovering what was lost.
@@ -590,7 +603,7 @@ Applying [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md)'
 | Metric | Threshold | Why |
 |---|---|---|
 | Glass-to-glass p50/p99 latency | p99 > 5s sustained 30s | Direct violation of the §1 headline target |
-| Ingest frame-arrival gap | > 2-3 heartbeat intervals | Triggers the failover runbook above |
+| Ingest frame-arrival gap | 3 heartbeat intervals | Triggers the failover runbook above |
 | Origin-shield collapse ratio | < 100:1 during a known mega-event | A falling collapse ratio means §4.d's mitigation is losing ground to the herd before the origin does |
 | Rebuffer ratio | > 1% of active sessions | Live's tolerance for rebuffering is tighter than VOD's — a live rebuffer means the viewer misses something that will never repeat |
 | Chat delivery lag (p99) | > 2s | Chat feeling "behind" the video breaks the live-interaction product promise, even though chat isn't on the glass-to-glass critical path itself |
@@ -601,7 +614,7 @@ A single-CDN dependency means a single CDN's regional capacity limit or transien
 ### On-Call Runbook: Origin-Shield Saturation at a Segment Boundary
 1. Check the collapse ratio (requests reaching origin / total edge requests) — a healthy value should be orders of magnitude below 1:1 during a mega-event.
 2. If the ratio is degrading, check whether a recent deployment changed cache-key construction (a cache key that accidentally includes a per-viewer parameter defeats collapsing outright — §9 War Story 3).
-3. If the origin itself is saturated despite healthy collapsing, add origin-shield capacity or shorten the segment/part duration temporarily (smaller, more frequent objects spread the same total load more evenly, at a small latency cost) rather than accepting an outright origin outage.
+3. If the origin itself is saturated despite healthy collapsing, add origin-shield capacity, lengthen the part and segment duration, or turn the low-latency playlist off for a while (fewer requests reach the origin, at a latency cost) rather than accepting an outright origin outage.
 
 ### Dashboard Ownership During a Mega-Event
 Following the same second-level-observability discipline [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §11 argues for its own T+0 window: the metrics in the alerting table above are displayed on a single shared dashboard for the duration of the pre-scaling window through the post-event wind-down, not scattered across each tier's own default view. Glass-to-glass latency (§4.c), the origin-shield collapse ratio (§4.d, §9), ingest heartbeat health (§4.a, §4.g), and chat delivery lag (§4.f) are watched together specifically because a genuine incident during a mega-event rarely shows up in only one of them — an origin-shield saturation event, for instance, typically shows a degrading collapse ratio a few seconds before rebuffer ratio and glass-to-glass latency both move, and the dashboard's job is making that lead time visible to on-call rather than requiring someone to notice it by switching between four separate views.
@@ -689,7 +702,7 @@ Both incidents involve genuinely large, resourced organizations — the lesson f
 - Redundant (primary + backup) ingest paths (§4.a, §8) roughly double the ingest tier's connection count relative to a single-path design — a deliberate, bounded cost accepted because the alternative is unrecoverable data loss on any primary-path failure (§1).
 
 ### Sizing the Transcode Farm
-- Using Twitch's own published figure of **~4-6 CPU cores per 1080p60 stream** for a full ABR ladder (§6): a platform running 70,000 concurrent streams at a conservative average (most streams below 1080p60, so well under the peak-per-stream figure) implies a transcode fleet sized in the tens of thousands of CPU cores at any given moment — an always-on cost that scales with **active stream count**, unlike Netflix's transcode farm (§10, Netflix design), which is a bursty, schedule-driven cost against new-title arrival rate.
+- Using Twitch's own published figure of **~4-6 CPU cores per 1080p60 stream** for a full ABR ladder (§6): a platform running 70,000 concurrent streams at a conservative average (most streams below 1080p60, so well under the peak-per-stream figure) implies a transcode fleet of hundreds of thousands of CPU cores at any given moment (70,000 x 4-6 is 280,000-420,000, and lower-resolution streams pull it down) — an always-on cost that scales with **active stream count**, unlike Netflix's transcode farm (§10, Netflix design), which is a bursty, schedule-driven cost against new-title arrival rate.
 - A single isolated mega-event's transcode farm (§3, §5) is sized against that one broadcast's ladder width and redundancy requirement — small in absolute compute relative to the platform-wide long-tail total above, but provisioned with headroom and isolation specifically because its failure mode (§4.b, §9) affects tens of millions of viewers simultaneously rather than one small stream's audience.
 
 ### Sizing the CDN and Origin-Shield Tier
@@ -777,8 +790,8 @@ The mechanism (§4.e's eviction against `LivePlaylistWindow`) doesn't change wit
 RTMP is genuinely obsolete as a *delivery* protocol — no modern player speaks it, which is exactly why this design's playback path is LL-HLS/LL-DASH (§4.c), not RTMP. But on the *ingest* side, the overwhelming majority of existing encoder software already speaks RTMP, and Enhanced RTMP (backed by Adobe, YouTube, and Twitch through the Veovera organization) extends the wire format with modern codec support without breaking that installed base — supporting it costs one ingest code path in exchange for not forcing every broadcaster to re-tool their encoder.
 
 **Q: The design claims a sub-3-second glass-to-glass budget — where exactly does that number come from, and how confident should you be defending it in an interview?**
-**Short:** The illustrative stage budgets add up to 1.2 to 2.6 seconds.
-The 1.2 to 2.6 second range is the sum of the illustrative budgets for encoding and packaging, CMAF transfer, edge propagation, and player buffering (§4.c). The vendor examples give separate latency figures.
+**Short:** The illustrative stage budgets add up to 1.4 to 3.6 seconds.
+The 1.4 to 3.6 second range is the sum of the illustrative budgets for ingest, encoding and packaging, CMAF transfer, edge propagation, and player buffering (§4.c). The vendor examples give separate latency figures.
 
 **Q: What's the actual difference between LL-HLS's blocking playlist reload and a player that just polls the playlist on a fast fixed interval?**
 **Short:** Blocking reload responds the instant new content exists; polling wastes a round-trip either way.
@@ -822,7 +835,7 @@ A mega-event's egress cost is enormous precisely because tens of millions of vie
 
 **Q: Why does the ingest failover monitor in §4.a switch back to the primary path automatically once it recovers, instead of staying on the backup for the rest of the broadcast?**
 **Short:** Staying on backup indefinitely treats a redundant path as if it were an equally-provisioned primary.
-The backup path exists specifically to absorb a transient primary failure, not to serve as a permanent equal-capacity alternative — many real deployments size the backup path more conservatively than the primary, on the assumption that failover is rare and short. Switching back once the primary's heartbeat resumes (§4.a's code) keeps the system in its normal, fully-provisioned operating mode as much as possible, rather than quietly running the rest of a multi-hour mega-event on a path that was only ever sized to bridge a gap.
+The backup path exists specifically to absorb a transient primary failure, not to serve as a permanent equal-capacity alternative — many real deployments size the backup path more conservatively than the primary, on the assumption that failover is rare and short. Switching back once the primary has stayed healthy for a while (10 seconds in §4.a's code) keeps the system in its normal, fully-provisioned operating mode as much as possible, rather than quietly running the rest of a multi-hour mega-event on a path that was only ever sized to bridge a gap.
 
 **Q: How would you extend this design to support a broadcaster who wants to simultaneously restream to multiple platforms (this one plus others) from a single encoder?**
 **Short:** It changes nothing on this platform's ingest side — it looks like one ordinary ingest connection.

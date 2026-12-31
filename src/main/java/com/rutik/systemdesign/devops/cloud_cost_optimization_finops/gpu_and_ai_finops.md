@@ -1,6 +1,6 @@
 # GPU and AI FinOps
 
-> **Version anchor (2026-11-25).** **FOCUS 1.4** was ratified **2026-06-04**, adding the Invoice Detail and Billing Period datasets (47 columns, 6 attributes) that bridge usage to invoice reconciliation; **1.5 is in development**. **FOCUS 1.3** (2025-12-05) added split and shared cost allocation, contract commitments, and recency/completeness fields. **AWS Data Exports supports FOCUS 1.2 and 1.0** (its table dictionary, checked 2026-11-25; 1.2 GA 2025-11-19) and has not yet shipped 1.3 or 1.4 — the gap between the spec and what AWS actually exports is a live planning constraint. The **2026 FinOps Framework** keeps four domains and adds an **Executive Strategy Alignment** capability; **AI is a dedicated Technology Category** alongside Public Cloud, SaaS, Data Center and Data Cloud Platforms. **AWS's Customer Carbon Footprint Tool was retired on 2026-06-30**, replaced by the standalone **AWS Sustainability console** launched March 2026. **OpenCost is CNCF Incubating** (since October 2024) and **v1.121.0 (2026-08-05) added Kubernetes inference cost tracking** tied to the vLLM token stream; the current patch is **v1.121.4** (2026-11-10). **Kepler remains CNCF Sandbox.**
+> **Version anchor (2026-11-25).** **FOCUS 1.4** was ratified **2026-06-04**, adding the Invoice Detail and Billing Period datasets (47 columns, 6 attributes) that bridge usage to invoice reconciliation; **1.5 is in development**. **FOCUS 1.3** (2025-12-05) added split and shared cost allocation, contract commitments, and recency/completeness fields. **AWS Data Exports supports FOCUS 1.2 and 1.0** (its table dictionary, checked 2026-11-25; 1.2 GA 2025-11-19) and has not yet shipped 1.3 or 1.4 — the gap between the spec and what AWS actually exports is a live planning constraint. The **2026 FinOps Framework** keeps four domains and adds an **Executive Strategy Alignment** capability; **AI is a dedicated Technology Category** alongside Public Cloud, SaaS, Data Center and Data Cloud Platforms. **AWS's Customer Carbon Footprint Tool is deprecated since 2026-06-30**, replaced by the standalone **AWS Sustainability console** launched March 2026. **OpenCost is CNCF Incubating** (since October 2024) and **v1.121.0 (2026-08-05) added Kubernetes inference cost tracking** tied to the vLLM token stream; the current patch is **v1.121.4** (2026-11-10). **Kepler remains CNCF Sandbox.**
 
 > **Pricing anchor (checked 2026-08-26).** On-Demand, `us-east-1`, Linux, shared tenancy, pulled from **AWS's own Price List Bulk API** (`pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-1/index.json`, publication timestamp 2026-08-25T21:32:33Z) rather than any reseller: **`p5.48xlarge` $55.0400/hr**, **`p6-b200.48xlarge` $113.9328/hr**, **`g6e.xlarge` $1.8610/hr**, **`g6e.12xlarge` $10.49264/hr**, **`inf2.48xlarge` $12.98127/hr**. **`trn2.48xlarge` has no On-Demand SKU in `us-east-1` at all** — it exists only in `us-east-2`, and there only through Capacity Blocks. Every figure below derives from these; if you refresh one, recompute the tables rather than editing them individually.
 
@@ -272,7 +272,7 @@ The practical reading: **Compute Optimizer finds abandoned GPUs; the Prometheus 
 
 - **OpenCost v1.121.0** (2026-08-05) shipped first-of-a-kind Kubernetes **inference cost tracking**, tying infrastructure cost to the vLLM token stream — the exact join that was previously hand-built in every organisation running LLM serving on Kubernetes. OpenCost has been **CNCF Incubating since October 2024**.
 - **Kubecost** was acquired by **IBM in September 2024**; Kubecost 3.0 now ships under IBM Apptio, built on OpenCost's allocation engine with multi-cluster federation and Turbonomic integration.
-- **The AWS Customer Carbon Footprint Tool is being retired on 2026-06-30**, superseded by the standalone **AWS Sustainability console** (March 2026). CCFT had grown to report Scope 1, 2 and 3 on both location-based and market-based methods, with Scope 3 added in October 2025. Any carbon dashboard built on CCFT needs migrating.
+- **The AWS Customer Carbon Footprint Tool has been deprecated since 2026-06-30**, superseded by the standalone **AWS Sustainability console** (March 2026). CCFT had grown to report Scope 1, 2 and 3 on both location-based and market-based methods, with Scope 3 added in October 2025. Move any carbon dashboard built on CCFT.
 - **The Green Software Foundation's SCI specification is now an ISO standard — ISO/IEC 21031:2024**, published March 2024. That matters for procurement and reporting: a software carbon intensity claim can now reference a standard rather than a project.
 - **Kepler remains CNCF Sandbox** (accepted 2023-05-17), and underwent a ground-up rearchitecture starting at v0.10.0 in 2026. Useful, but not yet the foundation for a compliance-grade number.
 - **The 2026 FinOps Framework** keeps four domains — Optimize Usage & Cost, Manage the FinOps Practice, Understand Usage & Cost, Quantify Business Value — adds **Executive Strategy Alignment**, and renames Cloud Sustainability to **Sustainability** and Workload Optimization to **Usage Optimization**. **AI is a Technology Category in its own right**, justified by a roughly 15x GPU-to-CPU cost differential.
@@ -305,7 +305,7 @@ The practical reading: **Compute Optimizer finds abandoned GPUs; the Prometheus 
 
 **Self-host inference when** utilization is sustainably high and predictable. **Use managed per-token inference when** traffic is spiky, when the workload is early enough that utilization is unknown, or when the operational cost of running an inference platform exceeds the margin — which for small volumes it usually does.
 
-**Do not build carbon reporting on CCFT** — it retires 2026-06-30. **Do not build a compliance-grade carbon number on Kepler** — it is still CNCF Sandbox and was recently rearchitected.
+**Do not build carbon reporting on CCFT**: AWS deprecated it on 2026-06-30. **Do not build a compliance-grade carbon number on Kepler** — it is still CNCF Sandbox and was recently rearchitected.
 
 ---
 
@@ -340,7 +340,7 @@ avg(DCGM_FI_DEV_GPU_UTIL_RATIO)      # shown only for contrast
 
 **7. Trusting Compute Optimizer to find under-used GPUs.** Its idle classification requires GPU inactivity for **more than 99% of a 14-day window** with memory below 5%. That finds abandoned instances and nothing else. The much larger population running at 20% is invisible to it and requires the Prometheus reconciliation.
 
-**8. Leaving carbon reporting on CCFT.** It retires **2026-06-30**. The replacement is the AWS Sustainability console, launched March 2026.
+**8. Leaving carbon reporting on CCFT.** AWS deprecated it on **2026-06-30**. The replacement is the AWS Sustainability console, launched March 2026.
 
 **9. Citing an unsourced GPU-utilization industry statistic.** Numbers of the form "the average GPU runs at X%" circulate widely with no traceable primary report behind them. Measure your own fleet — the reconciliation query above takes an afternoon and produces a number you can defend, which an industry average never is.
 
@@ -359,7 +359,7 @@ avg(DCGM_FI_DEV_GPU_UTIL_RATIO)      # shown only for contrast
 | **Compute Optimizer** | Rightsizing | GPU idle and under-utilization classification | Idle threshold is >99% inactive over 14 days |
 | **Cost Optimization Hub** | Rightsizing | Consolidated, commitment-aware estimates | Pairs with Compute Optimizer |
 | **EC2 Capacity Blocks** | Capacity | Per-accelerator-hour reservation | P6-B200 $14.208/GPU-hr in us-east-1, read 2026-10-18 |
-| **AWS Sustainability console** | Carbon | Replaces CCFT | CCFT retires **2026-06-30** |
+| **AWS Sustainability console** | Carbon | Replaces CCFT | CCFT deprecated **2026-06-30** |
 | **GSF SCI** | Carbon standard | Software carbon intensity | **ISO/IEC 21031:2024** |
 | **Kepler** | Carbon telemetry | Per-workload energy attribution | CNCF **Sandbox**; rearchitected in 2026 |
 | **Cloud Carbon Footprint** | Carbon | Multi-cloud estimation | Thoughtworks OSS, actively maintained |
@@ -419,9 +419,9 @@ AWS Compute Optimizer does support GPU rightsizing, using `GPUUtilization`, `GPU
 The verified list price is the only input that is a fact; everything else is measurement. Take the GPU-hourly rate from the provider's own price list — $14.2416 for a B200 at current us-east-1 On-Demand — and divide by throughput measured from `rate(vllm:generation_tokens_total[30m])` over the GPUs actually allocated, which gives cost per million output tokens as (rate ÷ 3600) ÷ T × 1e6. The reason to derive T from production rather than a benchmark harness is that throughput varies by an order of magnitude with context length, batch size and quantisation, and production traffic is the only distribution that matches what you actually bill for. Publish the conditions with the number — model, quantisation, mean context length, time window — because a cost-per-token figure without them cannot be compared to anything, including its own value next quarter.
 
 **Q: What changed for AWS carbon reporting, and what would you build on now?**
-**Short:** The Customer Carbon Footprint Tool retires 2026-06-30, replaced by the standalone AWS Sustainability console launched March 2026.
+**Short:** The Customer Carbon Footprint Tool is deprecated since 2026-06-30, replaced by the standalone AWS Sustainability console launched March 2026.
 
-CCFT had matured considerably, reporting Scope 1, 2 and 3 emissions on both location-based and market-based methods, filterable by region, service and scope, with Scope 3 added in October 2025. It is nonetheless being retired on 2026-06-30 in favour of the AWS Sustainability console, so any dashboard, report or automated pull built against CCFT needs migrating on that deadline. For a standard to anchor claims against, the Green Software Foundation's Software Carbon Intensity specification is now **ISO/IEC 21031:2024**, which makes an SCI figure citable in procurement and reporting contexts. For per-workload attribution inside Kubernetes, Kepler is the obvious candidate but remains **CNCF Sandbox** and was rearchitected during 2026 — useful for engineering insight, not yet a foundation for a compliance-grade number.
+CCFT had matured considerably, reporting Scope 1, 2 and 3 emissions on both location-based and market-based methods, filterable by region, service and scope, with Scope 3 added in October 2025. AWS deprecated it on 2026-06-30 in favour of the AWS Sustainability console, so move any dashboard, report or automated pull built against CCFT to the console. For a standard to anchor claims against, the Green Software Foundation's Software Carbon Intensity specification is now **ISO/IEC 21031:2024**, which makes an SCI figure citable in procurement and reporting contexts. For per-workload attribution inside Kubernetes, Kepler is the obvious candidate but remains **CNCF Sandbox** and was rearchitected during 2026 — useful for engineering insight, not yet a foundation for a compliance-grade number.
 
 **Q: Where does GPU FinOps sit in the 2026 FinOps Framework?**
 **Short:** AI is a Technology Category in its own right, alongside Public Cloud, SaaS, Data Center and Data Cloud Platforms, justified by a roughly 15x GPU-to-CPU cost differential.
@@ -457,7 +457,7 @@ Everything else follows from the shape of those three numbers, and the gaps loca
 - **Use batch inference and prompt caching before negotiating anything.** Both are larger than most compute discounts and need no commitment.
 - **Allocate shared GPU cost in Kubernetes, not in the billing export**, until AWS ships FOCUS 1.3.
 - **Check which FOCUS version your provider exports**, not which version the spec has reached.
-- **Migrate carbon reporting off CCFT before 2026-06-30.**
+- **Move carbon reporting off CCFT**, which AWS deprecated on 2026-06-30.
 - **Measure your own fleet rather than citing an industry utilization average.** Yours is defensible; the average is not.
 
 ---
@@ -558,7 +558,7 @@ A Pod that is `Succeeded` or `Failed` holds no GPU, so `ttlSecondsAfterFinished`
     1. reap idle                   128 -> 107 cards needed
     2. MIG the small tenants       107 ->  85
     3. fix batching on 2 services   85 ->  71   (SM-active 23% -> 54%)
-    4. THEN size the commitment on 72 cards, not 128
+    4. THEN size the commitment on the new 72-card fleet, not 128
 ```
 
 The ordering is the entire lesson. A Savings Plan on 128 cards would have been a three-year commitment to waste, and it would have been extremely difficult to unwind — the discount would have made the marginal cost of the idle cards look small, which is precisely how inefficiency becomes permanent.

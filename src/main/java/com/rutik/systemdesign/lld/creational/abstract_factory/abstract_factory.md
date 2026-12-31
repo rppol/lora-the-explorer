@@ -231,26 +231,26 @@ sequenceDiagram
     alt Windows deployment
         App->>UIM: setLookAndFeel("WindowsLookAndFeel")
         UIM->>WLF: select as ConcreteFactory
-        App->>WLF: createUI(JButton)
-        WLF-->>App: WindowsButtonUI
-        App->>WLF: createUI(JTextField)
-        WLF-->>App: WinTextFieldUI
-        App->>WLF: createUI(JScrollBar)
-        WLF-->>App: WinScrollBarUI
+        App->>UIM: getUI(button)
+        UIM-->>App: WindowsButtonUI
+        App->>UIM: getUI(textField)
+        UIM-->>App: WinTextFieldUI
+        App->>UIM: getUI(scrollBar)
+        UIM-->>App: WinScrollBarUI
         Note over App,WLF: All components guaranteed from the Windows family
     else macOS deployment (same App code, different factory)
         App->>UIM: setLookAndFeel("AquaLookAndFeel")
         UIM->>ALF: select as ConcreteFactory
-        App->>ALF: createUI(JButton)
-        ALF-->>App: AquaButtonUI
-        App->>ALF: createUI(JTextField)
-        ALF-->>App: AquaTextFieldUI
-        App->>ALF: createUI(JScrollBar)
-        ALF-->>App: AquaScrollBarUI
+        App->>UIM: getUI(button)
+        UIM-->>App: AquaButtonUI
+        App->>UIM: getUI(textField)
+        UIM-->>App: AquaTextFieldUI
+        App->>UIM: getUI(scrollBar)
+        UIM-->>App: AquaScrollBarUI
     end
 ```
 
-Swapping the `setLookAndFeel()` call is the only change between the two deployments — every subsequent `createUI()` call is guaranteed to return a component from that one family; reaching across families (e.g. an `AquaButtonUI` inside a Windows-family render) risks visual inconsistency and a `ClassCastException`.
+Swapping the `setLookAndFeel()` call is the only change between the two deployments — every subsequent `getUI()` call is guaranteed to return a component from that one family; reaching across families (e.g. an `AquaButtonUI` inside a Windows-family render) risks visual inconsistency and a `ClassCastException`.
 
 ### Famous Codebase Usages
 
@@ -474,6 +474,7 @@ public class AwsStorageFactory implements CloudStorageFactory {
     @Override public AuditSink      createAuditSink()      { return new CloudTrailAuditSink(); }
 }
 // All products use SigV4 auth, AWS error codes, and the same region.
+// The two writes are still not atomic: a failed metadata write leaves an object with no row.
 ```
 
 ### Anti-Pattern 3: Adding a New Product Type to the Abstract Factory Interface
@@ -514,7 +515,7 @@ public interface NotificationFactory {
 AWS SDK v2 exposes the transport abstraction as `SdkHttpClient.Builder<T>` (and
 `SdkAsyncHttpClient.Builder<T>` for the async path). `ApacheHttpClient`,
 `UrlConnectionHttpClient`, and `NettyNioAsyncHttpClient` supply the concrete builders. Each
-produces a consistent family: HTTP request executor, connection manager, response parser, retry handler.
+produces an `SdkHttpClient` that executes requests and manages connections. The SDK client above it parses responses and retries.
 
 ```java
 // Java 25 LTS, AWS SDK v2 (2.x) — selecting the HTTP transport factory
@@ -523,7 +524,7 @@ import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
-// Production: Apache HttpClient — connection pooling, keep-alive, retry interceptors
+// Production: Apache HttpClient — connection pooling, keep-alive
 S3Client s3WithApache = S3Client.builder()
     .httpClientBuilder(ApacheHttpClient.builder()
         .maxConnections(200)                   // 200 pooled connections
@@ -718,4 +719,4 @@ A: They answer different questions and nest cleanly. Abstract Factory answers "w
 | `java.util.ServiceLoader` | Discovery of concrete factories from `META-INF/services` or `provides ... with` in a module descriptor | Families shipped as independent plugins |
 | Testcontainers | A per-backend family of container, connection URL, and client for integration tests | Verifying that every concrete family actually works, not just the default one |
 
-The consistency guarantee is the whole point, and it is what to say when asked why not just use several factory methods: an Abstract Factory makes it impossible to pair a PostgreSQL connection with a MySQL dialect, because both come from the same factory instance. The cost is equally concrete — each new **product type** adds one method to the abstract factory and forces an implementation in every concrete factory, so a 3-family, 4-product design is 12 concrete product classes plus 3 concrete factories before any business logic exists.
+The consistency guarantee is the whole point, and it is what to say when asked why not just use several factory methods: an Abstract Factory keeps a PostgreSQL connection with a PostgreSQL dialect as long as the client takes both from the same factory instance. The cost is equally concrete — each new **product type** adds one method to the abstract factory and forces an implementation in every concrete factory, so a 3-family, 4-product design is 12 concrete product classes plus 3 concrete factories before any business logic exists.

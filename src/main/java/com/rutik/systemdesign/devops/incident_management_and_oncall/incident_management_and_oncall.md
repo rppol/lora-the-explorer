@@ -107,7 +107,8 @@ flowchart LR
 
     start(["Problem<br/>starts"]) -->|"MTTD"| detected("Detected<br/>/ paged")
     detected -->|"MTTA"| acked("Acknowledged")
-    acked -->|"MTTR"| resolved("Resolved")
+    acked --> resolved("Resolved")
+    detected -->|"MTTR"| resolved
     resolved -.->|"MTBF"| nextIncident(["Next<br/>incident"])
 
     class start io
@@ -214,7 +215,7 @@ flowchart LR
     class manager req
 ```
 
-*A missed acknowledgement inside the 10-minute window bumps the page up a tier — primary to secondary to manager — so an unanswered page is never silently dropped.*
+*A missed acknowledgement inside the 10-minute window bumps the page up a tier — primary to secondary to manager. If no tier acknowledges, the policy runs out, so set it to repeat.*
 
 **Roles in a SEV1 (nobody steps on anyone)**
 
@@ -607,8 +608,8 @@ Auto-remediation trades human oversight for speed, while human-in-the-loop trade
 Tools such as AWS DevOps Agent (GA March 2026) pull alerts, metrics, logs, recent deploys, and code changes together and propose a ranked list of likely causes within minutes, which is often the slowest part of the first half hour for a human on-call engineer. In ICS terms that is evidence gathering for the Operations SMEs plus a first draft of the Scribe's timeline. It does not replace the Incident Commander, because the IC role is about decisions with business context: severity, who to page, what to tell customers, and whether a risky mitigation is worth it. Keep three rules. The agent's output is a hypothesis that an SME confirms against the dashboards before acting. Any mitigation it suggests (rollback, scale-out, failover) goes through the same human approval or pre-approved runbook automation as a human's suggestion. Its findings go into the incident channel so the timeline shows what it proposed and who accepted it. The failure mode to watch is anchoring: a confident wrong hypothesis can send the whole room down one path, so the IC should still ask "what else could it be?".
 
 **Q: Why are MTTD, MTTA, MTTR, and MTBF described as segments of one continuous timeline rather than four independent numbers?**
-**Short:** They chain end-to-end on one incident's timeline, so a fast segment can't compensate for a slow one, and each points to a different fix to watch.
-They chain end-to-end across a single incident's life span, so each metric's endpoint is the next metric's starting point. MTTD ends when the page fires, MTTA ends when it's acknowledged, MTTR ends at resolution, and MTBF is the gap from that resolution until the next incident starts. Because the segments are sequential, a fast one can't compensate for a slow one — a 2-minute MTTA followed by a 90-minute MTTR still means 90-plus minutes of user impact, which is why teams track all four instead of a single blended "time to fix" number. Watch whichever segment is trending worst rather than an average, since each points at a different fix: alerting for MTTD, paging reliability for MTTA, runbooks for MTTR, and postmortem hardening for MTBF.
+**Short:** They mark points on one incident's timeline, so a fast segment can't compensate for a slow one, and each points to a different fix to watch.
+They mark points on a single incident's life span. MTTD ends when the page fires, where both MTTA and MTTR start: MTTA ends when the page is acknowledged and MTTR ends at resolution. MTBF is the gap from that resolution until the next incident starts. Because MTTD and MTTR run one after the other, a fast one can't compensate for a slow one: a 2-minute MTTD followed by a 90-minute MTTR still means 92 minutes of user impact, which is why teams track all four instead of a single blended "time to fix" number. Watch whichever segment is trending worst rather than an average, since each points at a different fix: alerting for MTTD, paging reliability for MTTA, runbooks for MTTR, and postmortem hardening for MTBF.
 
 ---
 
@@ -629,7 +630,7 @@ They chain end-to-end across a single incident's life span, so each metric's end
 
 ### Scenario: A SEV1 outage drags for two hours because of chaos, blame, and no runbook
 
-A SaaS company ships `payments v2.7.0`. Minutes later, checkout starts failing. The alert is a vague `HighErrorRate` page with no runbook link. The first on-call engineer starts reading logs to understand the bug. Two more engineers jump in and independently restart pods and tweak config — stepping on each other. No one declares an incident or assigns an IC; the status page stays green while customers complain on Twitter. After 90 minutes someone finally correlates the deploy and rolls back. In the retro, a director asks "who pushed this?" and the engineer is reprimanded. MTTD was 12 minutes, MTTR was ~2 hours, and the same class of bug recurs a month later.
+A SaaS company ships `payments v2.5.0`. Minutes later, checkout starts failing. The alert is a vague `HighErrorRate` page with no runbook link. The first on-call engineer starts reading logs to understand the bug. Two more engineers jump in and independently restart pods and tweak config — stepping on each other. No one declares an incident or assigns an IC; the status page stays green while customers complain on Twitter. After 90 minutes someone finally correlates the deploy and rolls back. In the retro, a director asks "who pushed this?" and the engineer is reprimanded. MTTD was 12 minutes, MTTR was ~2 hours, and the same class of bug recurs a month later.
 
 ```
 # BROKEN: no structure, diagnose-first, blameful.
@@ -658,7 +659,7 @@ kubectl rollout undo deployment/payments          # ~30s to restore, before root
 
 ```markdown
 # FIX 3: blameless postmortem with tracked action items.
-Contributing factors (systemic): canary ran at off-peak load, so v2.7.0's connection-pool
+Contributing factors (systemic): canary ran at off-peak load, so v2.5.0's connection-pool
   exhaustion never triggered before full rollout; no pool-saturation SLI; no auto-rollback.
   (NOT "engineer X pushed a bad deploy.")
 Action items (owner, due, tracked):

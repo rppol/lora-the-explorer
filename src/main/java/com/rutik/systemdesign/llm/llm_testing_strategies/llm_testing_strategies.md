@@ -121,7 +121,7 @@ flowchart TD
     PASS{"Passes\nbaseline?"}
     FAIL["Fail PR\nshow diff vs. baseline"]
     MERGE["Merge to main"]
-    NIGHTLY["Full Eval Suite (nightly)\n1 000 examples + 5x flakiness reruns\n~2 250 runs · 30 min, ~$20"]
+    NIGHTLY["Full Eval Suite (weekly)\n1 000 examples + 5x flakiness reruns\n~2 250 runs · 30 min, ~$20"]
     DASH["Dashboard Update\nquality trends · alerts"]
 
     PR --> STATIC --> UNIT --> REG --> PASS
@@ -171,6 +171,9 @@ SYSTEM RESPONSE:
 
 REFERENCE ANSWER (for comparison only):
 {reference_answer}
+
+CRITERIA FOR THIS EXAMPLE:
+{criteria}
 
 EVALUATION DIMENSIONS:
 
@@ -297,6 +300,8 @@ def qa_chain():
 @pytest.fixture(scope="session")
 def judge_model():
     from langchain_anthropic import ChatAnthropic
+    # A Claude judge suits a non-Claude system. To test a Claude system (Section 14), use
+    # a judge from another family.
     # Pin a specific snapshot ID, never a floating alias, or the grader moves under you.
     # NOTE: temperature=0 is valid on Claude Opus 4.6 and earlier. Anthropic removed the
     # sampling parameters from Claude Opus 4.7 onward (including Opus 4.8, Opus 5, Sonnet 5
@@ -309,7 +314,8 @@ def evaluate_response(judge, question, context, response, reference, criteria) -
     from langchain_core.messages import HumanMessage
     judge_input = JUDGE_PROMPT.format(
         question=question, context=context,
-        system_response=response, reference_answer=reference or "N/A"
+        system_response=response, reference_answer=reference or "N/A",
+        criteria=json.dumps(criteria)
     )
     result = judge.invoke([HumanMessage(content=judge_input)])
     return json.loads(result.content)
@@ -569,10 +575,9 @@ Then at suite level: 200 golden examples run 5 times each, 9 of them not unanimo
 `9 / 200 = 0.045` — a 4.5% flakiness rate, just inside the 5% target.
 
 **Why the flaky set must be excluded from the gate, not just noted.** Variance adds. With 40 flaky
-examples at sigma 0.15 sitting in a 200-example suite, the aggregate's own standard error is
-inflated enough to hide a genuine 15% drop on 20 stable examples — the exact production incident
-described in Pitfall 4. Keeping flaky examples in the gate does not make it stricter, it makes it
-blind. Quarantine them into a "volatile" set, gate only on the stable set, and treat the volatile
+examples at sigma 0.15 sitting in a 200-example suite, the aggregate gets noisier. A 15% drop on
+20 stable examples moves the mean of 200 by only 1.5 points, under a 5% gate, so the noise hides
+it — the incident in Pitfall 4. Keeping flaky examples in the gate does not make it stricter. Quarantine them into a "volatile" set, gate only on the stable set, and treat the volatile
 count as a prompt-quality bug list rather than regression data.
 
 **Establishing the noise floor before you pick any threshold.** Same idea, one level up: evaluate
@@ -672,7 +677,7 @@ edits, not its direction.
   remove_last_sentence  0.792   -0.048   0.048/0.84 = 5.7%  watch
   reorder_sentences     0.710   -0.130   0.130/0.84 = 15.5% FRAGILE
 
-  cost: 4 mutations x 200 examples x $0.004 = $3.20 per prompt
+  cost: 4 mutations x 200 examples x $0.01 = $8 per prompt
 ```
 
 The reorder result is the finding. Nothing was added or removed — the same instructions in a
@@ -817,7 +822,7 @@ A team iteratively improved their chain by running the golden dataset, finding f
 Using one model as both the production model and the judge means the judge scores its own family's outputs higher than human raters do. This is not folklore: Zheng et al. named and measured it as *self-enhancement bias* in the MT-Bench paper (arXiv 2306.05685). Fix: use a judge from a different model family than the model being evaluated — if production runs on GPT, judge with Claude, and vice versa. Run a calibration check: correlate judge scores with human labels on 50 examples; if Spearman correlation < 0.7, the judge is not reliable for your use case.
 
 **Pitfall 4: Flaky tests masking real regressions**
-A team had 40 flaky test cases in their golden dataset (high score variance due to ambiguous prompts). When a model upgrade degraded performance on 20 stable examples by 15%, the overall score change was masked by flaky test variance. Fix: separate golden examples into "stable" and "volatile" sets. Run regression checks only on stable examples. Treat volatile examples as a signal to fix the prompts, not as regression data.
+A team had 40 flaky test cases in their golden dataset (high score variance due to ambiguous prompts). When a model upgrade degraded performance on 20 stable examples by 15%, the overall score moved only about 1.5 points, under the gate, and flaky test variance made it look like noise. Fix: separate golden examples into "stable" and "volatile" sets. Run regression checks only on stable examples, per example and not only on the mean. Treat volatile examples as a signal to fix the prompts, not as regression data.
 
 **Pitfall 5: Testing the happy path only**
 A RAG system was tested on 200 examples where the relevant document was always in the index. In production, 30% of queries had no relevant document. The system hallucinated answers for these cases (inventing plausible but incorrect answers instead of saying "I don't know"). Fix: explicitly include "no-answer" cases in the golden dataset — inputs where the correct output is to acknowledge ignorance. Evaluate refusal quality separately from answer quality.
@@ -858,7 +863,7 @@ loop — is billed on top and usually dominates, which is why the case study in 
 and 14 all price an E2E run at **~$0.01 per example** for the Section 14 RAG scenario. Judge calls are
 ~$0.0003 of that, so nearly all of it is the cost of running retrieval and generation on that example. Every
 figure in this module is that rate times a run count, so they stay consistent: a 200-example
-regression eval is `200 x $0.01 = ~$2`; the nightly suite is 1 000 examples *plus* 5x flakiness
+regression eval is `200 x $0.01 = ~$2`; the weekly suite is 1 000 examples *plus* 5x flakiness
 reruns on a ~250-example subset, so ~2 250 model runs, `~2 250 x $0.01 = ~$20`. This is an
 illustrative rate for one RAG workload, not a universal constant — an agent loop with 20 tool
 calls per example is an order of magnitude more, and a single-shot classifier an order less.
@@ -913,8 +918,8 @@ Evaluate [RAG](../rag_fundamentals/rag_fundamentals.md) in two separate stages: 
 Flakiness measures how consistently a prompt produces quality outputs. Detection: run the same input 5 times under the exact production sampling configuration, compute the standard deviation of LLM-as-judge scores. Flag examples where stdev > 0.15 as flaky. Root causes: (1) ambiguous instructions — the model interprets the prompt differently each time; fix: add explicit format instructions, examples, or constraints; (2) sampling set too loose — lower the temperature where the model still exposes it (Claude Opus 4.7 and later do not, so tighten the prompt instead); (3) underdetermined output — the task genuinely has multiple valid outputs; add a preference statement ("prefer concise answers over comprehensive ones"); (4) context-sensitive behavior — output quality depends on which chunks are retrieved; fix: improve retrieval consistency. High flakiness means unpredictable user experience; address before production deployment.
 
 **Q: How do you integrate LLM evaluation into CI/CD?**
-**Short:** CI/CD for LLM evaluation tiers fast mocked unit tests on every commit, a golden-dataset regression gate on prompt PRs, and a nightly full adversarial suite.
-Run a tiered evaluation pipeline: (1) on every commit — unit tests with mocked LLM (format, schema, refusal checks); runs in <30 seconds at near-zero cost; (2) on PRs affecting prompts/chains/model configs — regression eval against 200-example golden dataset; runs in 5-10 minutes, costs ~$1; fails PR if primary metric drops >5%; posts score comparison as PR comment; (3) nightly — full evaluation suite (1000 examples, adversarial, flakiness detection); alerts on trends; (4) weekly — human review of 50 sampled production traces from LangSmith; catch issues automated evaluation misses. The key is gates: only PRs that touch evaluation-relevant code run the eval step; others skip it for speed.
+**Short:** CI/CD for LLM evaluation tiers fast mocked unit tests on every commit, a golden-dataset regression gate on prompt PRs, and a weekly full adversarial suite.
+Run a tiered evaluation pipeline: (1) on every commit — unit tests with mocked LLM (format, schema, refusal checks); runs in <30 seconds at near-zero cost; (2) on PRs affecting prompts/chains/model configs — regression eval against 200-example golden dataset; runs in 5-10 minutes, costs ~$2; fails PR if primary metric drops >5%; posts score comparison as PR comment; (3) weekly — full evaluation suite (1000 examples, adversarial, flakiness detection); alerts on trends; (4) weekly — human review of 50 sampled production traces from LangSmith; catch issues automated evaluation misses. The key is gates: only PRs that touch evaluation-relevant code run the eval step; others skip it for speed.
 
 **Q: What is prompt mutation testing and when should you use it?**
 **Short:** Prompt mutation testing varies wording, order, and irrelevant additions to check whether scores swing more than 15%, flagging a fragile prompt needing hardening.

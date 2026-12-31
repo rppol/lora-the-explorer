@@ -19,7 +19,7 @@
 ### Functional Requirements
 
 - **Upload a post** of 1 to 10 photos (a carousel), with a caption, location tag and audience (public or followers-only). A photo retry resends the resized master. Video uploads resume from completed parts.
-- **View** posts in a feed, on a profile grid, and on a single-post page. Every view needs the right rendition for the device: a 150-pixel grid thumbnail, a 640-pixel feed image on a small phone, a 1080-pixel image on a large one.
+- **View** posts in a feed, on a profile grid, and on a single-post page. Every view needs the right rendition for the device: a small grid thumbnail (150 to 320 pixels), a 640-pixel feed image on a small phone, a 1080-pixel image on a large one.
 - **Fast first paint**: a placeholder (dominant colour or a tiny blurred preview) appears immediately; the full image follows.
 - **Edit** caption and tags; **delete** a post; **archive** a post (hidden from others, kept for the owner).
 - **Private accounts**: only approved followers may fetch the images, even if a URL is copied out of the app.
@@ -246,6 +246,7 @@ stateDiagram-v2
     Processing --> Failed : decode error
     Ready --> Deleted : owner deletes
     Quarantined --> Deleted : review confirms
+    Quarantined --> Ready : review clears
     Abandoned --> [*]
     Failed --> [*]
     Deleted --> [*]
@@ -315,7 +316,7 @@ Two details make it correct. The compare-and-set on `PENDING -> PUBLISHED` means
 
 ### 4.3 The Rendition Ladder and Format Negotiation
 
-A phone showing a 3-column profile grid needs nine 150-pixel thumbnails, not nine 1080-pixel images. Serving the right size is worth more bandwidth than any codec choice:
+A phone showing a 3-column profile grid needs nine small thumbnails, not nine 1080-pixel images. Serving the right size is worth more bandwidth than any codec choice:
 
 ```
 Bytes delivered for one profile-grid screen (9 tiles), by rendition chosen
@@ -326,7 +327,7 @@ Bytes delivered for one profile-grid screen (9 tiles), by rendition chosen
   150 px AVIF   |#                                                 | 9 x   5 KB =    45 KB
 ```
 
-Caption: choosing the 150-pixel AVIF thumbnail instead of the full image cuts a grid screen from about 1.6 MB to about 45 KB, a 36x reduction (illustrative byte sizes from §2's table). Size selection comes first; format choice is the second, smaller multiplier.
+Caption: a 3x phone takes the 320-pixel AVIF tile (§4.7), which cuts a grid screen from about 1.6 MB to about 135 KB, a 12x reduction. A low-density screen can take the 150-pixel tile, 45 KB and 36x (illustrative byte sizes from §2's table). Size selection comes first; format choice is the second, smaller multiplier.
 
 **Pre-generate or resize on demand?** Two models exist:
 
@@ -366,7 +367,7 @@ Steps 2-4 run in a sandboxed worker pool with per-task memory and CPU limits, be
 At this design's scale the lesson still holds even on a modern object store: billions of individual small objects stress the store's metadata layer, not its disks. Practical consequences for this design:
 
 - Renditions are written as separate objects for simplicity on the hot tier, where the object store absorbs the metadata cost.
-- The warm tier packs a photo's whole rendition set (and many photos) into large immutable segments with an in-memory or SSD-resident index of `(media_id, rendition) -> (segment, offset, length)`, the Haystack layout.
+- The warm tier packs a photo's whole rendition set (and many photos) into large immutable segments with an in-memory or SSD-resident index of `(media_id, rendition, format, content_hash) -> (segment, offset, length)`, the Haystack layout.
 
 **Hot and warm tiers.** Access to a photo decays steeply with age: most views happen in the first days after posting. Facebook's f4 paper (OSDI 2014) describes splitting BLOBs into temperature zones and moving warm BLOBs from Haystack to f4, reporting **over 65 PB** of logical BLOBs in f4 and an **effective replication factor reduced from 3.6 to either 2.8 or 2.1**.
 
@@ -402,7 +403,7 @@ flowchart LR
 
 The savings are large enough to justify the complexity. A year of this design's photos is about 46 PB logical (§2). At 3 replicas that is about 139 PB raw; at an effective 2.1 it is about 97 PB, saving roughly **42 PB of raw disk per year of uploads**, every year, for as long as the photos are kept.
 
-**Tiering is a metadata operation.** Moving a photo changes where its bytes live, not its URL. The origin resolves `(media_id, rendition)` through the metadata row's `tier` field, so CDN URLs issued years ago keep working.
+**Tiering is a metadata operation.** Moving a photo changes where its bytes live, not its URL. The origin resolves `(media_id, rendition, format, content_hash)` through the metadata row's `tier` field, so CDN URLs issued years ago still get their old bytes.
 
 **Do not tier on age alone.** An old photo can become hot again (a profile picture, a post that resurfaces). The tiering job uses age *and* the recent read rate reported by the origin, and the origin promotes a warm photo's renditions back to the hot tier when its read rate crosses a threshold.
 
@@ -712,7 +713,7 @@ The war stories are **composite, illustrative incidents** built from common fail
 
 **Broken**: processing workers decoded uploads with no dimension check, trusting the client-side resize.
 
-**Impact**: a scripted client uploaded a few hundred PNGs of about 10 KB each, declaring 40,000 x 40,000 pixels of a single colour. Each decode tried to allocate about 6.4 GB. Workers were killed by the out-of-memory killer, the scheduler retried the poisoned events on other workers, and within 15 minutes about 60% of the worker fleet was crash-looping. Time to `READY` for legitimate uploads rose to 14 minutes for about 40 minutes.
+**Impact**: a scripted client uploaded a few hundred PNG files of about 10 KB each: a header that declares 40,000 x 40,000 pixels, then the start of one-colour pixel data, cut off. Each decode tried to allocate about 6.4 GB. Workers were killed by the out-of-memory killer, the scheduler retried the poisoned events on other workers, and within 15 minutes about 60% of the worker fleet was crash-looping. Time to `READY` for legitimate uploads rose to 14 minutes for about 40 minutes.
 
 **Fixed**: a header-only dimension check against a 40-megapixel budget before decode (§4.4); per-task memory limits in the sandbox; a poison-event rule that moves an event to a dead-letter queue after 2 task crashes instead of retrying it forever.
 

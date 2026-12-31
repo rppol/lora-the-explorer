@@ -14,7 +14,7 @@ the same computation.
 
 The second insight is that "double-entry" is not accounting folklore, it is a built-in integrity
 check. Every transaction produces at least one debit row and one credit row whose amounts sum to
-zero. That single invariant — enforceable with a `CHECK` constraint and a post-write assertion —
+zero. That single invariant — enforceable with a post-write assertion or a deferred trigger —
 is what lets you prove, mechanically, that money was never created or destroyed by a bug.
 Everything else in this design (SERIALIZABLE isolation, append-only storage, idempotency keys,
 synchronous replication) exists to protect that one invariant under concurrency, retries, and
@@ -241,8 +241,8 @@ sequenceDiagram
     A->>R: Check idempotency key
     R-->>A: Not found (new request)
     A->>D: BEGIN SERIALIZABLE
-    A->>D: Debit source (verify balance)
-    A->>D: Credit destination
+    A->>D: SELECT transaction by idempotency key
+    A->>D: Lock both accounts, check source balance
     A->>D: INSERT ledger_entries (debit + credit)
     A->>D: INSERT outbox event
     A->>D: COMMIT
@@ -335,7 +335,6 @@ CREATE TABLE outbox (
 
 -- Indexes
 CREATE INDEX idx_ledger_account_date ON ledger_entries (account_id, created_at DESC);
-CREATE INDEX idx_transactions_idempotency ON transactions (idempotency_key);
 CREATE INDEX idx_transactions_source ON transactions (source_account, created_at DESC);
 CREATE UNIQUE INDEX idx_outbox_pending ON outbox (id) WHERE status = 'PENDING';
 ```
@@ -488,7 +487,7 @@ CREATE TABLE balance_checkpoints (
     account_id  UUID NOT NULL,
     currency    CHAR(3) NOT NULL,
     balance     DECIMAL(19, 4) NOT NULL,
-    as_of_date  DATE NOT NULL,
+    as_of_date  DATE NOT NULL,   -- covers rows with created_at before the start of this day
     created_at  TIMESTAMPTZ DEFAULT now(),
     PRIMARY KEY (account_id, currency, as_of_date)
 );
@@ -518,12 +517,17 @@ BEGIN
     FROM ledger_entries
     WHERE account_id = p_account_id
       AND currency = p_currency
-      AND created_at > v_checkpoint_date::TIMESTAMPTZ;
+      AND created_at >= v_checkpoint_date::TIMESTAMPTZ;
 
     RETURN v_checkpoint_balance + v_delta;
 END;
 $$ LANGUAGE plpgsql STABLE;
 ```
+
+The nightly job sums the rows with `created_at < as_of_date`. It runs only after every transaction
+that started before that midnight has ended, which it can check with `xact_start` in
+`pg_stat_activity`. `created_at` is the start time of a transaction, so a payment that commits after
+the job has run would be in neither the saved balance nor the delta.
 
 With a checkpoint written once per account per day, "since checkpoint" is bounded by that
 account's worst single-day volume — for the same 50,000-entries/day merchant, that is at most
@@ -572,13 +576,18 @@ ALTER TABLE ledger_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE accounts FORCE ROW LEVEL SECURITY;
 ALTER TABLE ledger_entries FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY account_owner ON accounts
+CREATE POLICY account_owner ON accounts TO api_reader
     USING (id = ANY(current_setting('app.authorized_accounts')::UUID[]));
 
-CREATE POLICY ledger_owner ON ledger_entries
+CREATE POLICY ledger_owner ON ledger_entries TO api_reader
     USING (account_id = ANY(current_setting('app.authorized_accounts')::UUID[]));
 
--- Application sets the user's authorized accounts before any query:
+-- A transfer locks and writes the other party's account too, so the payment path
+-- runs under its own role (app_writer of 4.1)
+CREATE POLICY account_payment ON accounts       TO app_writer USING (true);
+CREATE POLICY ledger_payment  ON ledger_entries TO app_writer USING (true);
+
+-- The read path sets the user's authorized accounts before any query:
 -- SET LOCAL app.authorized_accounts = '{uuid1, uuid2}';
 ```
 
@@ -738,8 +747,8 @@ solved as a storage feature rather than a derived query.
 **Modern Treasury** publishes a "Ledgers" API whose entire data model is the double-entry
 primitive from §4.1 exposed directly as a public interface: a `ledger_transaction` contains two or
 more `ledger_entries`, and the platform rejects any transaction whose entries do not balance
-within a currency — an independent company productized the exact invariant §4.1 enforces with a
-`CHECK` constraint and a post-write assertion, as the entire value proposition of their API.
+within a currency — an independent company productized the exact invariant §4.2 enforces with a
+post-write assertion, as the entire value proposition of their API.
 
 **TigerBeetle** is worth naming for what a purpose-built approach looks like, as opposed to this
 case study's general-purpose-database approach. It is an OLTP database designed specifically for
@@ -843,8 +852,8 @@ the most common reason a stated RTO turns out to be fiction during a real incide
 ### Reconciliation — a first-class operation, not an afterthought
 
 A nightly job checks three progressively broader invariants (visualized below): per-transaction
-balance (`SUM(debits) = SUM(credits)` for every `transaction_id` — guaranteed by the `CHECK`
-constraints and the app-level assertion in §4.2, so a failure here means a control was bypassed,
+balance (`SUM(debits) = SUM(credits)` for every `transaction_id` — guaranteed by the
+app-level assertion in §4.2, so a failure here means a control was bypassed,
 which is a Sev1 on its own), per-period balance (the same sum across an entire day/currency —
 catches cross-transaction drift that per-transaction checks cannot see, such as a partially
 applied migration), and external reconciliation against ground truth outside the ledger (a
@@ -899,7 +908,7 @@ concurrency budget.
 idempotency key per HTTP attempt instead of per logical payment operation (the key was generated
 inline in the retry wrapper, not passed through from the original call). A single $50,000 wire
 transfer was posted **3 times** before detection roughly two hours later by the nightly
-reconciliation job's per-period delta. Correcting it required two reversing entries and manual
+reconciliation job's external check against the bank statement. Correcting it required two reversing entries and manual
 customer communication, and briefly misstated balances by close to $100,000 until fixed. Fix: the
 idempotency key must be generated once, by the original caller, before the first attempt — never
 inside a retry helper.
@@ -946,22 +955,22 @@ from the absence of insert errors.
 
 | Tier | Instance class (illustrative) | Count | RAM | Storage | Provisioned IOPS | Role |
 |---|---|---|---|---|---|---|
-| Primary | 96 vCPU, high-memory | 1 | 768 GB | 120 TB (2 striped io2 Block Express volumes of ~60 TB, since one volume caps at 64 TiB) | 64,000 (32,000 per volume) | Source of truth, all writes |
-| Synchronous standby | Same spec as primary | 1 | 768 GB | 120 TB | 64,000 | RPO=0 partner, failover target |
-| Async read replicas | 32 vCPU | 2 | 256 GB | 100 TB (gp3-class) | 16,000 each | Balance-query offload from §4.6 |
-| Cross-region DR replica | Same spec as primary | 1 | 768 GB | 120 TB | 64,000 | Async DR target, different region |
+| Primary | 96 vCPU, high-memory | 1 | 768 GB | 120 TB (2 striped io2 Block Express volumes of ~60 TB, since one volume caps at 64 TiB) | 96,000 (48,000 per volume) | Source of truth, all writes |
+| Synchronous standby | Same spec as primary | 1 | 768 GB | 120 TB | 96,000 | RPO=0 partner, failover target |
+| Async read replicas | 32 vCPU | 2 | 256 GB | 100 TB (2 gp3 volumes of 50 TB) | 96,000 each, to replay the writes of the primary and serve reads | Balance-query offload from §4.6 |
+| Cross-region DR replica | Same spec as primary | 1 | 768 GB | 120 TB | 96,000 | Async DR target, different region |
 
 ### Monthly cost estimate (illustrative order-of-magnitude, not a vendor quote)
 
 ```
 Primary compute (96 vCPU, high-mem, on-demand equivalent)  ≈ $18,000/mo
 Primary storage: 120 TB x $0.125/GB-mo (io2)                = $15,000/mo
-Primary provisioned IOPS: 2 x 32,000 x $0.065/IOPS-mo        ≈  $4,160/mo
-                                                    Primary total ≈ $37,160/mo
-Synchronous standby (same spec)                              ≈ $37,160/mo
-2x async read replicas (32 vCPU, gp3, smaller)                ≈ $9,000/mo combined
-Cross-region DR replica (same spec as primary)                ≈ $37,160/mo
-                                                     Grand total ≈ $120,480/mo
+Primary provisioned IOPS: 2 x (32,000 x $0.065 + 16,000 x $0.046) ≈ $5,630/mo
+                                                    Primary total ≈ $38,630/mo
+Synchronous standby (same spec)                              ≈ $38,630/mo
+2x async read replicas (32 vCPU, gp3, smaller)                ≈ $20,000/mo combined
+Cross-region DR replica (same spec as primary)                ≈ $38,630/mo
+                                                     Grand total ≈ $135,890/mo
 ```
 
 These figures are illustrative list-price ranges for sizing conversations, not a procurement
@@ -975,15 +984,15 @@ against 120 TB provisioned — **≈ 25 TB of headroom**. While the partition de
 headroom holds. It is consumed only by growth or by a stalled detach: at the average
 accumulation rate of ~130 GB/day, a detach job that stops running fills it in roughly **192 days
 (~6 months)**. The write-IOPS budget is tighter: peak sustained write IOPS of ~60,000 (§2)
-against 64,000 provisioned leaves only **≈ 6% headroom** — this is the number that actually
-determines when a single-primary design stops working.
+against 96,000 provisioned is 62.5%, and the stretch case of 90,000 (15,000 tx/s) is 94%, and
+this is the number that actually determines when a single-primary design stops working.
 
 ### Scaling triggers
 
 | Signal | Threshold | Action |
 |---|---|---|
 | Hot volume utilization | > 80% (96 TB) | Resize the volume, or shorten the online retention window |
-| Sustained peak write IOPS | > 80% of provisioned (51,000) for read-offload-adjusted load | Begin the sharding design conversation (§11) — replicas cannot help with write IOPS |
+| Sustained peak write IOPS | > 80% of provisioned (76,800) for read-offload-adjusted load | Begin the sharding design conversation (§11) — replicas cannot help with write IOPS |
 | Serialization failure baseline | Sustained > 2% outside of known batch windows | Investigate hot-account contention before it becomes a §9-style storm |
 | Reconciliation job runtime | Approaching the maintenance-window ceiling | Move to incremental/streaming reconciliation instead of a full nightly batch |
 

@@ -1,6 +1,6 @@
 # Capacity & Quota Management
 
-> **Version anchor (2026-11-25).** **Kubernetes 1.37** is the current minor (1.37.2 released 2026-10-13); 1.37, 1.36 and 1.35 are the supported minors. **In-place pod resize** is Stable since 1.35. **Preemption for in-place resize** is Alpha in 1.37 (`InPlacePodVerticalScalingSchedulerPreemption`, off by default). **PodGroup priority and preemption** are Beta in 1.37 but off by default behind `GenericWorkload`. The `VolumeAttributesClass` quota scope is Stable since 1.36. Built-in priorities in 1.37 are `system-cluster-critical` = 2000000000 and `system-node-critical` = 2000001000. **Karpenter** uses the stable `karpenter.sh/v1` API (AWS provider docs at v1.15.3). **GKE** changed its node-reservation formula in 1.37.2-gke.1325000. AWS and GCP quota facts were read from the vendor docs on 2026-11-25; neither vendor publishes a quota-increase lead time.
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** **Kubernetes 1.38** (1.38.0, 2026-12-16) is the current minor; 1.38, 1.37 and 1.36 are the supported minors, and 1.35 gets maintenance fixes until 2027-02-28. **In-place pod resize** is Stable since 1.35. **Preemption for in-place resize** is Beta and on by default in 1.38 (`InPlacePodVerticalScalingSchedulerPreemption`). **PodGroup priority and preemption** are Beta since 1.37 but off by default behind `GenericWorkload`. The `VolumeAttributesClass` quota scope is Stable since 1.36. Built-in priorities are `system-cluster-critical` = 2000000000 and `system-node-critical` = 2000001000. **Karpenter** uses the stable `karpenter.sh/v1` API (AWS provider docs at v1.15.3). **GKE** changed its node-reservation formula in 1.37.2-gke.1325000. AWS and GCP quota facts were read from the vendor docs on 2026-11-25; neither vendor publishes a quota-increase lead time.
 
 > Phase 2 — Containers & Kubernetes · Difficulty: Advanced · Follows [Kubernetes Scheduling & Autoscaling](../kubernetes_scheduling_and_autoscaling/kubernetes_scheduling_and_autoscaling.md)
 
@@ -67,7 +67,7 @@ A cluster is full long before the nodes are busy. Capacity is a stack of ceiling
 | `PriorityClass` | Cluster | Scheduling | Order and preemption |
 | Karpenter `NodePool.limits` | NodePool | Provisioning | Cap total `cpu`, `memory`, `nodes` the pool may own |
 
-Quota scopes in 1.37: `BestEffort`, `NotBestEffort`, `Terminating`, `NotTerminating`, `PriorityClass`, `CrossNamespacePodAffinity` and `VolumeAttributesClass`. A quota with a scope may only track the resources that scope supports; others fail validation. The `PriorityClass` scope tracks `pods`, `cpu`, `memory`, `ephemeral-storage` and their `requests.`/`limits.` forms.
+Quota scopes: `BestEffort`, `NotBestEffort`, `Terminating`, `NotTerminating`, `PriorityClass`, `CrossNamespacePodAffinity` and `VolumeAttributesClass`. A quota with a scope may only track the resources that scope supports; others fail validation. The `PriorityClass` scope tracks `pods`, `cpu`, `memory`, `ephemeral-storage` and their `requests.`/`limits.` forms.
 
 ### 4.2 Who can remove a running pod, and does the PDB apply
 
@@ -467,7 +467,7 @@ How it touches capacity controls:
 | QoS class | Fixed at creation; a Guaranteed pod's requests must keep equalling limits |
 | Node full | Resize becomes `PodResizePending` with reason `Deferred` (retry) or `Infeasible` (never) |
 | Retry order of deferred resizes | Higher priority first; then Guaranteed before Burstable; then longest-deferred |
-| Preemption for a deferred resize | Alpha in 1.37, off by default; scheduler may evict lower-priority pods on the same node; per-node opt-out via `spec.podPreemptionPolicy.disableResizePreemption` |
+| Preemption for a deferred resize | Beta in 1.38, on by default; scheduler may evict lower-priority pods on the same node; per-node opt-out via `spec.podPreemptionPolicy.disableResizePreemption` |
 
 **Worked example.** A namespace has `requests.cpu: 10` and 9 in use. Pod A's desired CPU goes 2 to 3: the charge becomes max(3 desired, 2 actual, 2 allocated) = 3, usage 10, admitted. Going to 4 would make usage 11 and the resize is rejected. Scaling A back from 3 to 1 does **not** free quota instantly: the charge stays max(1, 3, 3) = 3 until the kubelet actuates the shrink and updates status. Automation that shrinks one pod and grows another in the same breath can be refused on the grow.
 
@@ -924,7 +924,7 @@ The enhancement proposal states quota uses the maximum of the desired resources 
 
 **Q: What happens when an in-place resize does not fit on the node?**
 **Short:** The pod gets a PodResizePending condition: Deferred if it might fit later, so the kubelet retries it, or Infeasible if it can never fit; the pod keeps running at its old size.
-The retry order for deferred resizes is higher priority first, then Guaranteed before Burstable, then longest-deferred. Since the QoS class cannot change, a Guaranteed pod must keep requests equal to limits. In 1.37 an Alpha, off-by-default gate lets the scheduler preempt lower-priority pods on the same node to make room for a deferred resize, with a per-node opt-out through `spec.podPreemptionPolicy.disableResizePreemption`. Memory-decrease resizes are best-effort against OOM kills, and a container whose `resizePolicy` is `RestartContainer` restarts in place.
+The retry order for deferred resizes is higher priority first, then Guaranteed before Burstable, then longest-deferred. Since the QoS class cannot change, a Guaranteed pod must keep requests equal to limits. In 1.38 a Beta gate, on by default, lets the scheduler preempt lower-priority pods on the same node to make room for a deferred resize, with a per-node opt-out through `spec.podPreemptionPolicy.disableResizePreemption`. Memory-decrease resizes are best-effort against OOM kills, and a container whose `resizePolicy` is `RestartContainer` restarts in place.
 
 **Q: How do placeholder (pause) pods give a cluster headroom?**
 **Short:** Low-priority pause pods hold node capacity; real pods preempt them instantly, and the displaced placeholders go Pending, which makes the autoscaler add the next node.

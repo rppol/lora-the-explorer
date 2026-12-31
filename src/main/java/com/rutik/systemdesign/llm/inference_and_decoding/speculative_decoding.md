@@ -532,12 +532,11 @@ class SpeculativeDecodingMonitor:
 
     Acceptance rate varies by task type, temperature, and user
     population — a static K tuned on a benchmark will drift in
-    production. At α < 0.3, speculative decoding adds overhead
-    without benefit and should be disabled.
+    production. adapt_k returns 0 to disable. K=0 records no new
+    samples, so the caller must probe again later.
     """
 
     window_size: int = 1000
-    min_acceptance_rate: float = 0.4   # disable below this
     max_k: int = 5
     min_k: int = 2
 
@@ -545,7 +544,6 @@ class SpeculativeDecodingMonitor:
         default_factory=lambda: deque(maxlen=1000)
     )
     _current_k: int = 5
-    _disabled: bool = False
 
     def record_step(self, num_proposed: int, num_accepted: int) -> None:
         if num_proposed > 0:
@@ -562,14 +560,12 @@ class SpeculativeDecodingMonitor:
         Low acceptance (<0.4): shrink K to reduce wasted draft compute.
         Very low (<0.25): disable speculation entirely."""
         rate = self.rolling_acceptance_rate
+        if rate < 0.25:
+            return 0
         if rate > 0.8 and self._current_k < self.max_k:
             self._current_k = min(self._current_k + 1, self.max_k)
         elif rate < 0.4 and self._current_k > self.min_k:
             self._current_k = max(self._current_k - 1, self.min_k)
-        elif rate < 0.25:
-            self._disabled = True
-        else:
-            self._disabled = False
         return self._current_k
 ```
 
@@ -588,9 +584,8 @@ def broken_temperature_mismatch() -> dict:
     return {"draft_temperature": 0.0, "target_temperature": 1.0}
 
 
-# FIX: match draft sampling temperature to the target's. vLLM passes
-# the target's temperature to the draft automatically when configured
-# correctly. For temperature=0.7: α≈0.72 (code), α≈0.55 (chat) — profitable.
+# FIX: match draft sampling temperature to the target's. vLLM drafts greedily
+# by default; with draft_sample_method="probabilistic" it uses the target's. For temperature=0.7: α≈0.72 (code), α≈0.55 (chat) — profitable.
 def fixed_temperature_match() -> dict:
     return {"draft_temperature": None, "target_temperature": 0.7,
             "num_speculative_tokens": 5}
@@ -618,9 +613,8 @@ def fixed_route_around_logit_processors(sampling_params: dict) -> dict:
 
 
 # BROKEN: enabling SD for short-output requests. A 4096-token prefill +
-# 10-token output: 10 decode steps = 2 speculative rounds at K=5, each
-# adding ~10% draft overhead (~1ms). Baseline: 10 x 20ms = 200ms.
-# With SD: ~215ms. Slower — the draft overhead never amortizes.
+# 10-token output: decode is only 10 x 20ms = 200ms, so SD can save little,
+# and the draft model must first run its own prefill over the 4096 tokens.
 def broken_always_on() -> dict:
     return {"use_speculative_decoding": True}
 
@@ -836,9 +830,9 @@ Only TPOT (decode). TTFT is dominated by the prefill pass over the input prompt,
 
 **Design**:
 1. **Draft choice**: Llama-3.2-1B-Instruct (FP8, TP=1) — same tokenizer family as the 70B target, ~1.4% of target compute per token. Deployed on 1 of the 8 H100s alongside a TP=4 shard of the target (memory layout: target ~70GB of FP8 weights sharded across 4×H100, leaving ~250GB of those cards for KV cache; ~1.3GB of FP8 draft weights plus its own KV cache on the 5th GPU).
-2. **Configuration**: `num_speculative_tokens=5`, multinomial rejection sampling (exact distribution preservation) with a `num_speculative_tokens_per_batch_size` schedule tapering K to 0 above batch 32, chunked prefill enabled so long prompts don't stall concurrent decode steps.
+2. **Configuration**: `num_speculative_tokens=5`, multinomial rejection sampling (exact distribution preservation) with a `num_speculative_tokens_per_batch_size` schedule that tapers K to 0 above a batch size measured on this fleet, chunked prefill enabled so long prompts don't stall concurrent decode steps.
 3. **Acceptance monitoring**: rolling 1,000-request window per route; code-generation routes settled at α≈0.71, general chat at α≈0.52 — both above the K=4-5 break-even of ~0.45.
-4. **Adaptive K**: the monitor from Section 6.9 raised K to 5-6 for code routes (α>0.8 sometimes) and held K at 3-4 for chat routes, recovering an additional ~5-8% throughput over static K=5 across the whole fleet.
+4. **Adaptive K**: the monitor from Section 6.9 kept K at 5, the cap, for code routes and held K at 3-4 for chat routes, recovering an additional ~5-8% throughput over static K=5 across the whole fleet.
 
 **Outcome (measured)**:
 
@@ -852,7 +846,7 @@ Only TPOT (decode). TTFT is dominated by the prefill pass over the input prompt,
 | Code α | — | 0.71 | 0.74 |
 | Chat α | — | 0.52 | 0.55 |
 | GPU count (same load) | 8×H100 | 8×H100 | 8×H100 |
-| Cost reduction | — | 65% | 68% |
+| Cost reduction | — | 65% | 67% |
 
 **What it means.** "The measured 20 ms → 7.8 ms per token is a 2.56× decode win. The two acceptance rates give only the tokens per verify pass, before the draft cost. So they set an upper bound for each route, and they cannot confirm the 2.56× by themselves."
 

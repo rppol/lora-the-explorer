@@ -485,7 +485,8 @@ def build_context(
     # Current user message — always last
     messages.append({"role": "user", "content": user_message})
 
-    total = sum(count_tokens(m["content"]) for m in messages)
+    # tool schemas travel outside messages, so reserve their zone
+    total = budget.tools + sum(count_tokens(m["content"]) for m in messages)
     if total + budget.output_reserve > budget.total:
         raise ValueError(f"Context {total}t + output reserve {budget.output_reserve}t > budget {budget.total}t")
 
@@ -631,7 +632,7 @@ level set there is not carried over.
 
 ## 7. Real-World Examples
 
-**Coding assistants (Cursor, Claude Code and similar)** use a layered context strategy: editor
+**Coding assistants (Grok Build (formerly Cursor), Claude Code and similar)** use a layered context strategy: editor
 configuration and language server output are at the front (cached); recent file edits are retrieved
 by recency and relevance; the cursor position (current user query) is always last. Vendors do not
 publish cache hit rates for these products, so treat any specific percentage you see as unverified
@@ -781,7 +782,7 @@ subset.
 **Q: How do you design a context budget for an agent with tools, memory, and RAG?**
 **Short:** Allocate hard per-zone token limits across system, tools, retrieved, history, and message, and drop the lowest-ranked retrieved chunks first when over budget.
 Define a total budget (e.g., 32k tokens) and allocate hard limits per zone: system ~10%, tools ~8%,
-retrieved ~25%, history ~20%, current message ~2%, output reserve ~15%. Enforce these limits in the
+retrieved ~25%, history ~20%, current message ~2%, output reserve ~20%. Enforce these limits in the
 context assembler before the LLM call. The key policy decision is drop priority: when a zone is
 over budget, drop retrieved chunks from the bottom of the ranked list first (least relevant), then
 compress old history turns. Never drop the system prompt or the current user query.
@@ -972,7 +973,7 @@ Output reserve: 90,800 tokens
 
 Tool retrieval: cuts tool zone from 15,000 to 3,000 tokens. Retrieved documents moved before
 history and section-trimmed from 10k to 5k each by a secondary within-document retrieval step:
-position shifts from 40k-90k to 6k-31k (peak attention zone). History compressed from
+position shifts from 40k-90k to 6k-31k (near the front, right after the stable prefix). History compressed from
 22k to 6k tokens via entity-centric summarization (names of documents reviewed, agreed legal
 theories, prior questions answered).
 

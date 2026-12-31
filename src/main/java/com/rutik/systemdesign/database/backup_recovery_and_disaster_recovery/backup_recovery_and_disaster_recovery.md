@@ -859,7 +859,7 @@ Four independent components close the gap: Patroni promotes a replica in 15-30 s
 - Restore: 18 minutes (200GB from S3 to EC2)
 - WAL replay: 8 minutes (3 hours of WAL, from the 02:00 base backup to 05:00, at ~22 minutes of WAL/minute)
 - Total RTO: 26 minutes (< 30-minute target)
-- Data loss: 3 hours (worst case; normal WAL archive lag = 1-5 minutes → RPO = 5 minutes met)
+- Data loss: 3 hours, so this drill missed the 5-minute RPO (normal WAL archive lag of 1-5 minutes meets it)
 - Action item: add WAL archive failure alerting to catch the 3-hour gap scenario
 
 **Read it like this.** "The drill met the RTO and missed the RPO, and each result has its own condition: the RTO holds only while the target lies a few hours after the base backup, and the RPO holds only while the archive pipeline is healthy."

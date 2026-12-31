@@ -4,7 +4,7 @@
 
 Coding agents are LLM agents specialized for software engineering tasks: reading and understanding codebases, writing new code, editing existing code, running tests, debugging, generating patches, and submitting PRs. They differ from generic agents in tool design (file editors, bash shells, test runners, language servers), evaluation frameworks (SWE-bench, HumanEval, LiveCodeBench), and the central engineering challenge of operating reliably on large, real-world codebases where ground truth is "tests pass and humans approve".
 
-The landscape spans IDE-integrated and terminal agents (Cursor Composer, Claude Code, OpenAI Codex CLI, Gemini CLI, Continue, Cline), cloud and autonomous platforms (Codex cloud, Devin, OpenHands, SWE-agent), and library-style agents (Aider, Plandex). SWE-bench Verified, the 500-task benchmark the field quoted for two years, was retired as a frontier metric on 2026-02-23 when OpenAI stopped reporting it: its state of the art had crept to 80.9%, many of its hard tasks had flawed tests, and frontier models could reproduce its gold patches from training. The benchmark to quote now is **SWE-bench Pro** (1,865 tasks over 41 actively maintained repos, including private startup codebases, with the public set copyleft-licensed to resist training-set leakage), where top models scored about 23% on the public set at release. The frontier of the *product* is multi-hour autonomous tasks (Cursor Background Agents, Devin sessions, Claude Code subagents) spanning dozens of files.
+The landscape spans IDE-integrated and terminal agents (Grok Build (formerly Cursor), Claude Code, OpenAI Codex CLI, Gemini CLI, Continue, Cline), cloud and autonomous platforms (Codex cloud, Devin, OpenHands, SWE-agent), and git-centred terminal agents (Aider, Plandex). SWE-bench Verified, the 500-task benchmark the field quoted for two years, was retired as a frontier metric on 2026-02-23 when OpenAI stopped reporting it: its state of the art had crept to 80.9%, many of its hard tasks had flawed tests, and frontier models could reproduce its gold patches from training. The benchmark to quote now is **SWE-bench Pro** (1,865 tasks over 41 actively maintained repos, including private startup codebases, with the public set copyleft-licensed to resist training-set leakage), where top models scored about 23% on the public set at release. The frontier of the *product* is multi-hour autonomous tasks (Grok Build Cloud Agents, Devin sessions, Claude Code subagents) spanning dozens of files.
 
 See also: [Agent Runtime and Sandbox Fleet Operations](../../mlops/agent_runtime_and_sandbox_fleet_operations/agent_runtime_and_sandbox_fleet_operations.md) for operating the sandbox fleet that coding agents run in.
 
@@ -12,11 +12,11 @@ See also: [Agent Runtime and Sandbox Fleet Operations](../../mlops/agent_runtime
 
 ## 2. Intuition
 
-**One-line analogy**: A coding agent is like an off-shore developer who can read your codebase, ask clarifying questions, write code, run your tests, and submit a PR — but operates at sub-second cost and millisecond latency.
+**One-line analogy**: A coding agent is like an off-shore developer who can read your codebase, ask clarifying questions, write code, run your tests, and submit a PR, and finishes a routine task in minutes rather than days.
 
 **Mental model**: The agent's "IDE" is its toolbox: `read_file` is its file explorer, `bash` is its terminal, `edit_file` is its editor, `run_tests` is its test runner. Each tool call is one action; the agent's loop is the development loop: explore → understand → modify → test → fix → repeat. Modern agents add navigation primitives (grep, symbol search, type lookup via LSP) so they can find relevant code without reading entire files.
 
-**Why it matters**: Software engineering is the #1 commercial application of LLMs today. The market is moving from "AI helps write code one line at a time" ([Copilot-style completion](../code_generation/code_generation.md)) toward "AI completes whole tasks autonomously" (Devin, Claude Code). The pivot creates new architectural challenges: navigation at scale, test-driven loops, mistake recovery, multi-file coherence, human collaboration patterns.
+**Why it matters**: Software engineering is one of the largest commercial applications of LLMs. The market is moving from "AI helps write code one line at a time" ([Copilot-style completion](../code_generation/code_generation.md)) toward "AI completes whole tasks autonomously" (Devin, Claude Code). The pivot creates new architectural challenges: navigation at scale, test-driven loops, mistake recovery, multi-file coherence, human collaboration patterns.
 
 **Key insight**: Reliable coding agents are not just LLMs with file tools — they require careful Agent-Computer Interface (ACI) design. SWE-agent's contribution was demonstrating that specialized commands (`scroll_up/down`, `goto_line`, `edit <start>:<end>`) dramatically outperform raw bash. The interface between agent and code matters as much as the model.
 
@@ -42,15 +42,15 @@ Custom shell-like commands optimized for LLM use: `find_file`, `goto`, `scroll_w
 
 ### 4.2 OpenHands
 
-Open-source autonomous coding platform. Event stream architecture: agent emits actions, runtime executes, results flow back as observations. Supports multiple agent backends (CodeActAgent, BrowsingAgent). Docker sandbox per session.
+Open-source autonomous coding platform. Event stream architecture: agent emits actions, runtime executes, results flow back as observations. The agent core is the OpenHands Software Agent SDK; an agent runs on the local machine or in an ephemeral workspace such as a Docker container.
 
 ### 4.3 Aider
 
-Library-based coding agent (Python). Integrates with git — commits each agent change as a separate git commit. Uses repository "map" (file summaries + class/function signatures) for context-efficient navigation. Configurable model (OpenAI, Anthropic, local).
+Terminal coding agent written in Python. Integrates with git — commits each agent change as a separate git commit. Uses repository "map" (files plus key class/function signatures, ranked by how often they are referenced) for context-efficient navigation. Configurable model (OpenAI, Anthropic, local).
 
-### 4.4 Cursor Composer / Claude Code / Continue / Cline
+### 4.4 Grok Build / Claude Code / Continue / Cline
 
-IDE-integrated agents. Tight UX: inline diff previews, accept/reject per hunk, integrated terminal, file tree awareness. Often subagent dispatch (parallel file edits) for multi-file changes.
+IDE-integrated agents. Tight UX: inline diff previews, accept/reject per hunk, integrated terminal, file tree awareness. Often subagent dispatch (parallel file edits) for multi-file changes. Continue is no longer maintained: its repository is read-only after a final 2.0.0 release.
 
 ### 4.5 Devin
 
@@ -58,11 +58,11 @@ Autonomous "AI software engineer". Long-running sessions (hours), full VM access
 
 ### 4.6 Plandex
 
-Open-source autonomous coding agent. Plan-first architecture: agent produces detailed plan before executing; user approves/edits plan; agent executes with checkpointing.
+Open-source autonomous coding agent. Plan-first architecture: agent produces detailed plan before executing; user approves/edits plan; agent executes with checkpointing. Its hosted cloud is shut down; the repository supports self-hosting and has had no commits since October 2025.
 
 ### 4.7 OpenAI Codex (CLI and cloud)
 
-Two surfaces on one agent. **Codex CLI** (`openai/codex`, Apache-2.0, installed with `npm install -g @openai/codex` or `brew install --cask codex`) runs locally inside an OS sandbox: Seatbelt on macOS, `bubblewrap` on Linux and WSL2, and a native sandbox on Windows. Two settings govern it. The sandbox mode is `read-only`, `workspace-write` (the default: write inside the workspace, nothing outside), or `danger-full-access`. The approval policy is `on-request` or `never`. **Codex cloud** (chatgpt.com/codex) runs each task in its own container: a setup script runs with internet access to install dependencies, then the agent phase runs with internet blocked by default, or with a domain allowlist limited to GET, HEAD, and OPTIONS. Because each cloud task is a separate container, one prompt can fan out into several parallel attempts and the user picks the diff to turn into a PR.
+Two surfaces on one agent. **Codex CLI** (`openai/codex`, Apache-2.0, installed with `npm install -g @openai/codex` or `brew install --cask codex`) runs locally inside an OS sandbox: Seatbelt on macOS, `bubblewrap` on Linux and WSL2, and a native sandbox on Windows. Two settings govern it. The sandbox mode is `read-only`, `workspace-write` (the default: write inside the workspace, nothing outside), or `danger-full-access`. The approval policy is `on-request` or `never`. **Codex cloud** (chatgpt.com/codex) runs each task in its own VM workspace. A reusable environment holds the repositories, an install script, a start skill, and access settings, and publishing it saves the prepared filesystem for new tasks. Internet access is set per environment: unrestricted, or restricted to the package-manager preset and the domains you add. A network secret reaches the program as a placeholder, and a proxy puts in the real value only for allowed destinations. Each task keeps its own files, so tasks can run in parallel without their edits colliding.
 
 ### 4.8 Gemini CLI and Antigravity CLI
 
@@ -72,7 +72,7 @@ Google's terminal agent. **Gemini CLI** (`google-gemini/gemini-cli`, Apache-2.0)
 
 Every major agent now ships the same four control surfaces around the model loop:
 
-- **Repo instruction file.** `AGENTS.md` is the cross-vendor format (stewarded by the Agentic AI Foundation under the Linux Foundation, used by 60k+ open-source projects, read by Codex, Cursor, Copilot coding agent, Devin, Aider, Gemini CLI, Jules, and others). Claude Code reads `CLAUDE.md`; Gemini CLI reads `GEMINI.md`. The file holds build, test, and lint commands and repo conventions, so the agent does not rediscover them every session.
+- **Repo instruction file.** `AGENTS.md` is the cross-vendor format (stewarded by the Agentic AI Foundation under the Linux Foundation, used by 60k+ open-source projects, read by Codex, Grok Build, Copilot coding agent, Devin, Aider, Gemini CLI, Jules, and others). Claude Code reads `CLAUDE.md`, and from v2.1.277 it reads `AGENTS.md` when no `CLAUDE.md` is in the working directory or above it; Gemini CLI reads `GEMINI.md`. The file holds build, test, and lint commands and repo conventions, so the agent does not rediscover them every session.
 - **Hooks.** Shell commands the harness runs on lifecycle events (`PreToolUse`, `PostToolUse`, `Stop`, `SessionStart` and others in Claude Code). A hook is deterministic: it runs whether or not the model "remembers" the rule.
 - **Plan mode.** A read-only permission mode: the agent reads files and proposes a plan, and nothing touches disk until the user approves (Claude Code: `--permission-mode plan` or `Shift+Tab`).
 - **Parallel agents in git worktrees.** Each agent session gets its own `git worktree` (separate checkout, separate branch, shared object store), so two agents editing the same repo never write over each other's files (Claude Code: `claude --worktree <name>`).
@@ -132,7 +132,7 @@ Parent CLI agent
            - returns: "looks good / issues found"
 ```
 
-### Cursor Composer Multi-File Edit
+### Grok Build Multi-File Edit
 
 ```mermaid
 %%{init: {'flowchart': {'curve': 'basis'}, 'theme': 'dark'}}%%
@@ -165,7 +165,7 @@ flowchart LR
 ### Simplified SWE-agent ACI
 
 ```python
-from typing import Literal
+import subprocess
 from dataclasses import dataclass
 
 @dataclass
@@ -179,7 +179,6 @@ class ACI:
     
     def find_file(self, name: str) -> str:
         """Search for files matching name pattern."""
-        import subprocess
         result = subprocess.run(["find", ".", "-name", name], capture_output=True, text=True)
         return result.stdout
     
@@ -210,9 +209,11 @@ class ACI:
 
 ```python
 # Aider strategy: don't dump whole files; build a "map" of the repo
-# - class/function signatures, docstrings, file headers
-# - 1-5KB per file instead of 20-100KB
+# - files plus their key class/function signatures
+# - graph ranking keeps the most referenced ones, about 1k tokens by default
 # - LLM uses map to navigate, only opens specific files when needed
+
+import ast
 
 def build_repo_map(root: str) -> str:
     """Walk codebase; extract signatures + docstrings."""
@@ -249,7 +250,7 @@ async def test_driven_loop(task: str, max_iterations: int = 15) -> dict:
     for i in range(max_iterations):
         # Run tests
         result = run_command(["pytest", "test_new_feature.py", "-v"])
-        if "passed" in result.stdout and "failed" not in result.stdout:
+        if result.returncode == 0:
             return {"status": "success", "iterations": i + 1}
         
         # Get failure context
@@ -312,9 +313,9 @@ uv run harbor run -d terminal-bench/terminal-bench@latest \
 
 ## 7. Real-World Examples
 
-**Cursor Composer / Cursor Background Agents** — IDE-integrated; Composer handles multi-file edits; Background Agents run hours-long tasks autonomously.
+**Grok Build** — IDE-integrated; Agent handles multi-file edits; Cloud Agents run hours-long tasks autonomously.
 
-**Claude Code** — CLI agent with subagent dispatch (Explore, Implementation, Review subagents); used by Anthropic engineers and shipped to customers.
+**Claude Code** — CLI agent with subagent dispatch (built-in Explore, Plan, and general-purpose subagents, plus custom ones such as a reviewer); used by Anthropic engineers and shipped to customers.
 
 **Devin (Cognition AI)** — autonomous agent with full VM; targets enterprise dev teams as "an AI engineer".
 
@@ -322,27 +323,27 @@ uv run harbor run -d terminal-bench/terminal-bench@latest \
 
 **Aider** — terminal-based; commits each change as separate git commit for clean history; loved by power users.
 
-**SWE-agent** — research framework demonstrating the ACI principle.
+**SWE-agent** — research framework demonstrating the ACI principle; it is in maintenance-only mode, and mini-swe-agent succeeds it.
 
-**OpenAI Codex**: the same agent as a local CLI (sandboxed with Seatbelt or `bubblewrap`, reads `AGENTS.md`) and as a cloud service at chatgpt.com/codex that runs each task in its own container with internet blocked during the agent phase; the OpenAI monorepo alone carries 88 `AGENTS.md` files.
+**OpenAI Codex**: the same agent as a local CLI (sandboxed with Seatbelt or `bubblewrap`, reads `AGENTS.md`) and as a cloud service at chatgpt.com/codex that runs each task in its own VM workspace with per-environment internet settings; the OpenAI monorepo alone carries 88 `AGENTS.md` files.
 
 **Gemini CLI / Antigravity CLI**: Google's Apache-2.0 terminal agent with `GEMINI.md` context files and MCP support; since 2026-06-18 individual users run Antigravity CLI and Gemini CLI serves enterprise Code Assist licences and paid API keys.
 
-**GitHub Copilot coding agent** — assign an issue to Copilot and it plans, edits in a GitHub Actions sandbox, and opens a PR for review; multi-step task planning and execution embedded in the GitHub PR flow.
+**GitHub Copilot cloud agent** — assign an issue to Copilot and it plans, edits in a GitHub Actions sandbox, and opens a PR for review; multi-step task planning and execution embedded in the GitHub PR flow.
 
 ---
 
 ## 8. Tradeoffs
 
-| System | Autonomy Level | Best Use Case | Cost per Task | Model coupling |
+| System | Autonomy Level | Best Use Case | Cost per Task (illustrative) | Model coupling |
 |---|---|---|---|---|
-| Cursor Composer | Medium (user approves diffs) | IDE-bound multi-file edits | $0.05-0.50 | Multi-provider; user-selectable |
+| Grok Build Agent | Medium (user approves diffs) | IDE-bound multi-file edits | $0.05-0.50 | Multi-provider; user-selectable |
 | Claude Code | Medium-High (subagents) | CLI, large codebases, automation | $0.20-2.00 | Claude models only |
 | Devin | High (autonomous sessions) | Whole tickets, hours-long tasks | $1-20 | Vendor-chosen; opaque |
 | OpenHands | High (configurable) | Self-hosted, research | varies | Any model via LiteLLM |
 | Aider | Medium (interactive) | Terminal users, git-clean history | $0.10-1.00 | Any model; per-model config |
 | SWE-agent | High (research) | Benchmarking, ACI study | varies | Any model; the ACI is the variable |
-| Copilot (inline + coding agent) | Low to Medium | Continuous assistance; issue-to-PR | per-token / per-seat | GitHub-selected models |
+| Copilot (inline + cloud agent) | Low to Medium | Continuous assistance; issue-to-PR | per-token / per-seat | GitHub-selected models |
 
 **Do not memorize a per-scaffold SWE-bench number.** Scaffold scores now track the backing frontier
 model far more than the scaffold: swap the model under any of these and the score moves tens of
@@ -381,17 +382,17 @@ comparison as being about autonomy, ACI quality, and operational fit.
 ### Pitfall 1: Reading whole files into context
 
 ```python
-# BROKEN: Dumps entire 80KB file into context, eats 60K tokens
+# BROKEN: Dumps entire 80KB file into context, eats 20K tokens
 content = read_file("src/main.py")  # 80KB
 messages.append({"role": "user", "content": f"Here's the file:\n{content}"})
-# Five reads use 300,000 tokens before the rest of the prompt.
+# Five reads use 100,000 tokens before the rest of the prompt.
 ```
 
 ```python
 # FIXED: Targeted extraction
 relevant = grep("class UserAuth", "src/main.py")  # ~2KB
 lines = read_file_lines("src/main.py", start=145, end=200)  # ~3KB
-# Same task, 20x less context
+# Same task, 16x less context
 ```
 
 ### Pitfall 2: No test validation after edits
@@ -407,7 +408,7 @@ return "Done!"
 # FIXED: Always run tests after edits
 agent_edit("src/foo.py", patch)
 test_result = run_command(["pytest", "tests/test_foo.py"])
-if "failed" in test_result.stdout:
+if test_result.returncode != 0:
     return f"Edit applied but tests fail:\n{test_result.stdout[-2000:]}\nNeeds fixing."
 return "Done. Tests pass."
 ```
@@ -437,17 +438,17 @@ if any(re.search(p, command) for p in DESTRUCTIVE_GIT):
 
 | Tool | Type | Strength |
 |---|---|---|
-| Cursor IDE | IDE-integrated | UX, composer, background agents |
+| Grok Build | IDE-integrated | UX, multi-file Agent, Cloud Agents |
 | Claude Code | CLI agent | Subagents, prompt caching, MCP |
 | Devin | Autonomous platform | Long sessions, full VM |
 | OpenHands | Open-source platform | Self-host, research |
-| Aider | Library / CLI | Git integration, clean commits |
+| Aider | CLI | Git integration, clean commits |
 | SWE-agent | Research framework | ACI baseline |
 | Cline (VS Code) | VS Code agent | Free, configurable models |
-| Continue | VS Code agent | Open-source, model-agnostic |
+| Continue | VS Code agent | Open-source, model-agnostic; no longer maintained |
 | Plandex | Terminal agent | Plan-first, checkpointing |
-| Copilot coding agent | GitHub-integrated | PR-flow native; issue-to-PR |
-| OpenAI Codex CLI | CLI agent + cloud containers | OS sandbox modes, `AGENTS.md`, parallel cloud attempts |
+| Copilot cloud agent | GitHub-integrated | PR-flow native; issue-to-PR |
+| OpenAI Codex CLI | CLI agent + cloud VMs | OS sandbox modes, `AGENTS.md`, parallel cloud tasks |
 | Gemini CLI / Antigravity CLI | CLI agent | `GEMINI.md`, MCP, Google model access |
 | `AGENTS.md` | Instruction-file format | One file read by 20+ agents; nearest file wins |
 | Terminal-Bench (Harbor) | Benchmark + harness | End-to-end terminal tasks scored on final container state |
@@ -457,8 +458,8 @@ if any(re.search(p, command) for p in DESTRUCTIVE_GIT):
 ## 12. Interview Questions with Answers
 
 **Q: What is the Agent-Computer Interface (ACI) and why does it matter?**
-**Short:** The Agent-Computer Interface is the set of purpose-built commands an agent uses on a codebase, and a good ACI can lift SWE-bench scores over 10 points.
-ACI is the set of commands/tools the agent uses to interact with a codebase. SWE-agent's contribution was showing that purpose-designed commands (find_file, goto, edit ranges) outperform raw bash because they reduce mistakes (clearer semantics, scoped operations) and match LLM strengths. A good ACI lifts SWE-bench scores by 10+ percentage points.
+**Short:** The Agent-Computer Interface is the set of purpose-built commands an agent uses on a codebase, and SWE-agent's ACI resolved 18% of SWE-bench Lite against 11% for a plain shell.
+ACI is the set of commands/tools the agent uses to interact with a codebase. SWE-agent's contribution was showing that purpose-designed commands (find_file, goto, edit ranges) outperform raw bash because they reduce mistakes (clearer semantics, scoped operations) and match LLM strengths. In the SWE-agent paper, GPT-4 Turbo resolved 18.0% of SWE-bench Lite with the ACI and 11.0% with only a shell.
 
 **Q: Why is targeted file reading better than whole-file reading for coding agents?**
 **Short:** Targeted grep or symbol reads cut per-call cost 10-50x versus loading whole files, which is why production coding agents avoid full-file reads.
@@ -473,20 +474,20 @@ Agents resolve `AGENTS.md` by directory: Codex walks from the Git root down to t
 The instruction file is context: under a long session or a conflicting user request the model can still emit `git push --force`. A Claude Code `PreToolUse` hook with matcher `Bash` receives the tool input as JSON on stdin and blocks the call by exiting with code 2 (stderr is fed back to the model as the reason) or by returning `permissionDecision: "deny"`; exit code 2 blocks even if the JSON says allow. `PostToolUse` hooks give the same guarantee in the other direction, such as running the linter after every `Edit`. Put preferences in the instruction file and invariants in hooks committed to `.claude/settings.json`, or in managed policy settings when the organisation owns the rule.
 
 **Q: How does Claude Code's subagent dispatch help with large codebases?**
-**Short:** Claude Code's subagent dispatch splits explore, implement, and review into isolated-context subagents, running 2-3x faster on multi-file tasks.
-Parent CLI agent spawns subagents with focused tools and isolated context. Explore subagent does navigation (read-only); Implementation subagent does edits (write tools); Review subagent verifies. Each subagent's context stays lean (doesn't see other subagents' work); parent synthesizes results. Wall-clock 2-3× faster than monolithic agent on multi-file tasks.
+**Short:** Claude Code's subagent dispatch splits explore, implement, and review into isolated-context subagents, so each context stays small and work can run in parallel.
+Parent CLI agent spawns subagents with focused tools and isolated context. Explore subagent does navigation (read-only); Implementation subagent does edits (write tools); Review subagent verifies. Each subagent's context stays lean (doesn't see other subagents' work); parent synthesizes results. Independent subtasks can run in parallel, which cuts wall-clock time on multi-file tasks.
 
 **Q: What is SWE-bench, and which variant should you quote today?**
 **Short:** Real GitHub issues scored by whether the agent's patch passes the tests; quote SWE-bench Pro today, because OpenAI retired the Verified subset in February 2026 as contaminated.
-SWE-bench (Princeton, 2024): 2,294 real GitHub issues from 12 popular Python repos; the agent must produce a patch that makes the issue's failing tests pass without breaking the rest. It became the standard because of real-world distribution (not synthetic), tests as ground truth (no LLM judges), and coverage across repos and patterns. Its 500-issue human-validated subset, SWE-bench Verified, was the headline number until 2026-02-23, when OpenAI stopped reporting it: at least 59.4% of an audited set of hard tasks had flawed tests, and frontier models could reproduce gold patches from training, so late gains (to an 80.9% state of the art) measured exposure more than skill. Quote SWE-bench Pro instead — 1,865 tasks across 41 actively maintained repos, copyleft-licensed or private specifically to resist contamination, with top models near 23% on the public set at release.
+SWE-bench (Princeton, 2023): 2,294 real GitHub issues from 12 popular Python repos; the agent must produce a patch that makes the issue's failing tests pass without breaking the rest. It became the standard because of real-world distribution (not synthetic), tests as ground truth (no LLM judges), and coverage across repos and patterns. Its 500-issue human-validated subset, SWE-bench Verified, was the headline number until 2026-02-23, when OpenAI stopped reporting it: at least 59.4% of an audited set of hard tasks had flawed tests, and frontier models could reproduce gold patches from training, so late gains (to an 80.9% state of the art) measured exposure more than skill. Quote SWE-bench Pro instead — 1,865 tasks across 41 actively maintained repos, copyleft-licensed or private specifically to resist contamination, with top models near 23% on the public set at release.
 
 **Q: What does Terminal-Bench measure that SWE-bench does not?**
 **Short:** Terminal-Bench scores whole terminal workflows (build, configure, debug, recover an environment) by checking the final container state, not just whether a code patch passes tests.
 SWE-bench gives the agent a repo and an issue and scores one artifact: a patch that makes hidden tests pass. Terminal-Bench (Stanford and Laude Institute, run through the Harbor harness) gives the agent a container and an instruction such as compiling a project from source or configuring a server, then a test script checks the end state; each task also ships an oracle solution that proves it is solvable. Because tool use, shell fluency, and long horizons all count, the leaderboard ranks model and agent pairs, and the same model scores differently under different harnesses. Version 4.0 (2026-08-28) dropped tasks that every frontier model class solves 5 of 5 times and set a flat 8-hour timeout, so compare scores only within one version.
 
 **Q: What's the difference between IDE-integrated agents (Cursor) and autonomous agents (Devin)?**
-**Short:** IDE agents like Cursor keep the developer reviewing each suggestion, while autonomous agents like Devin run for hours before delivering a PR.
-IDE-integrated agents work within a developer's flow — engineer reviews and accepts each suggestion. Autonomous agents run end-to-end tasks (hours), then deliver a PR for review. IDE agents: faster iteration, easier course-correction. Autonomous: less developer time, harder to course-correct mid-task. Convergence: Cursor Background Agents add autonomy to IDE; Devin adds clarification dialog to autonomy.
+**Short:** IDE agents like Grok Build keep the developer reviewing each suggestion, while autonomous agents like Devin run for hours before delivering a PR.
+IDE-integrated agents work within a developer's flow — engineer reviews and accepts each suggestion. Autonomous agents run end-to-end tasks (hours), then deliver a PR for review. IDE agents: faster iteration, easier course-correction. Autonomous: less developer time, harder to course-correct mid-task. Convergence: Grok Build Cloud Agents add autonomy to IDE; Devin adds clarification dialog to autonomy.
 
 **Q: Why is test-driven looping the dominant pattern for coding agents?**
 **Short:** Test-driven looping dominates because tests are the only oracle available, giving the agent proof of progress instead of a hallucinated "fixed".
@@ -498,15 +499,15 @@ Tests are the only available oracle — without them, the agent can't verify its
 
 **Q: What is the role of Language Server Protocol (LSP) in coding agents?**
 **Short:** LSP gives agents find-references, go-to-definition, and diagnostics, letting them resolve cross-file symbols without reading full files.
-LSP provides: find references, go to definition, completions, diagnostics — exactly what agents need to navigate large codebases. SWE-agent integrates LSP for accurate cross-file symbol resolution. Avoids the "what does this function do?" needing a full file read.
+LSP provides: find references, go to definition, completions, diagnostics — exactly what agents need to navigate large codebases. SWE-agent does not use LSP; it runs a linter on each edit and rejects edits with syntax errors. LSP avoids the "what does this function do?" needing a full file read.
 
 **Q: How do coding agents handle the case where an edit breaks unrelated code?**
 **Short:** When an edit breaks unrelated tests, the agent must trace why via the failing test rather than checking only tests for the files it changed.
 After edits, run the full test suite (not just tests for changed files). If unrelated tests fail, the agent must: (1) read the failing test, (2) trace why the edit affected it, (3) either undo + try different approach OR also fix the broken area. This is where multi-file coherence matters most.
 
 **Q: What's the cost difference between Cursor and Devin per task?**
-**Short:** Cursor costs about $0.05-$0.50 per multi-file edit from a short burst call, while Devin costs $1-$20 per autonomous session spanning hours.
-Cursor: $0.05-$0.50 per multi-file edit (single Claude/GPT call burst). Devin: $1-$20 per autonomous session (hours of compute, many LLM calls). Cursor's lower cost reflects shorter loops; Devin's higher cost reflects more autonomous exploration and longer task scope.
+**Short:** Grok Build costs about $0.05-$0.50 per multi-file edit from a short burst call, while Devin costs $1-$20 per autonomous session spanning hours.
+These figures are illustrative. Grok Build: $0.05-$0.50 per multi-file edit (single Claude/GPT call burst). Devin: $1-$20 per autonomous session (hours of compute, many LLM calls). Grok Build's lower cost reflects shorter loops; Devin's higher cost reflects more autonomous exploration and longer task scope.
 
 **Q: How do you measure coding agent quality beyond SWE-bench?**
 **Short:** Production quality is measured by PR acceptance rate, review feedback rate, and cost per merged PR rather than by benchmark score alone.
@@ -526,7 +527,7 @@ Coarse-grained: bash (powerful but error-prone, leaks context). Fine-grained: 20
 
 **Q: How do coding agents handle ambiguous requirements?**
 **Short:** Best coding agents ask clarifying questions before writing code instead of guessing and shipping a solution to the wrong problem.
-Best-in-class agents ask clarifying questions before coding. Devin posts questions in Slack; Cursor Composer prompts in IDE; Claude Code uses CLI prompts. Worst pattern: agent guesses, ships code that solves the wrong problem. Always design for "agent can ask".
+Best-in-class agents ask clarifying questions before coding. Devin posts questions in Slack; Grok Build prompts in the IDE; Claude Code uses CLI prompts. Worst pattern: agent guesses, ships code that solves the wrong problem. Always design for "agent can ask".
 
 **Q: What's the security model for coding agents?**
 **Short:** Coding agents are treated as untrusted code with no production credentials, sandboxed execution, and audit logs on every tool call.
@@ -555,16 +556,16 @@ Treat the agent as untrusted code with no production access. Concretely: [sandbo
 
 ### Best Practices (Continued)
 
-**Cursor Composer's Production Architecture**
+**Grok Build's Multi-File Agent**
 
-**Context**: Cursor is the most-used AI-powered IDE; Composer is its multi-file edit feature handling refactors, feature additions, bug fixes across many files in one session.
+**Context**: Grok Build is a widely used AI IDE; its Agent handles refactors, feature additions, bug fixes across many files in one session.
 
 **Architecture**:
-- Frontend: Cursor IDE (VS Code fork) sends file context + user request
+- Frontend: Grok Build IDE (VS Code fork) sends file context + user request
 - Backend: Claude Sonnet (and others) with custom system prompt + ACI tools (`read_file`, `edit_file`, `run_terminal`, `codebase_search`, `grep_search`)
 - Diff UI: inline preview with per-hunk accept/reject
 - Approval pattern: agent applies edits speculatively; user reviews diffs before commit
-- Background Agents: autonomous longer-running tasks; agent runs in cloud VM, posts results
+- Cloud Agents: autonomous longer-running tasks; agent runs in cloud VM, posts results
 
 **Key design choices**:
 1. **Lightweight ACI**: ~10 well-designed tools — composability over expressiveness
@@ -573,15 +574,14 @@ Treat the agent as untrusted code with no production access. Concretely: [sandbo
 4. **Token streaming with diff updates**: as model generates, IDE updates diff preview in real-time
 
 **Results**:
-- Over a million developers on Cursor; one of the fastest-growing developer tools by revenue
-- Composer multi-file edits: 70%+ acceptance rate at the hunk level
-- Background Agents: hour-long tasks complete unattended for many users
-- Pricing: $20/month Pro tier; cost per Composer session typically $0.10-$2
+- Over a million developers on Grok Build; one of the fastest-growing developer tools by revenue
+- Cloud Agents: hour-long tasks complete unattended for many users
+- Pricing: $20/month Pro tier
 
 **Lessons** (publicly known):
 1. Diff UI is the killer feature — without per-hunk review, users wouldn't trust large changes.
 2. Semantic codebase search outperforms grep for finding "the place that handles X" when naming doesn't match.
-3. Background Agents required maturing the approval/checkpoint flow — autonomous tasks fail more without gates.
+3. Cloud Agents required maturing the approval/checkpoint flow — autonomous tasks fail more without gates.
 
 ---
 
@@ -650,7 +650,7 @@ Treat the agent as untrusted code with no production access. Concretely: [sandbo
   └─────────────────────────────────────────────────────────┘
 
 Repo Map (context optimization):
-  Full repo: 180k LOC → ~9M tokens (too large for context)
+  Full repo: 180k LOC → ~3.4M tokens (too large for context)
   Repo map: file tree + class/function signatures = 10k tokens
   Agent navigates from map → finds relevant files → reads windows
   Window size: 100 lines — agent scrolls as needed
@@ -666,7 +666,7 @@ and only fixing it needs bodies.
 
 | Symbol | What it is |
 |--------|------------|
-| full repo | 180k lines of Python, roughly 9M tokens if serialized whole |
+| full repo | 180k lines of Python, roughly 3.4M tokens if serialized whole |
 | repo map | File tree plus class and function signatures. 10k tokens |
 | window | A 100-line slice of one file, the unit the agent actually reads |
 | compression ratio | `full repo / repo map` — how much the index shrinks the problem |
@@ -676,27 +676,27 @@ and only fixing it needs bodies.
 
 ```
   FULL REPO IN CONTEXT
-    180,000 LOC -> ~9,000,000 tokens
-    exceeds every production context window by more than an order of magnitude
+    180,000 LOC x ~75 chars / 4     ~3,400,000 tokens
+    more than 3x a 1M-token context window
 
   REPO MAP
     file tree + signatures = 10,000 tokens
-    compression = 9,000,000 / 10,000 = 900x
+    compression = 3,400,000 / 10,000 = 340x
 
   WHAT THE AGENT ACTUALLY LOADS FOR ONE ISSUE
     repo map                        10,000 tokens
     issue context                    ~500 tokens
-    say 6 windows of 100 lines       ~6 x 1,300 = 7,800 tokens
+    say 6 windows of 100 lines       ~6 x 1,900 = 11,400 tokens
                                     ---------------------------
-    total working context           ~18,300 tokens
+    total working context           ~21,900 tokens
 
-    vs. 9,000,000 for the whole repo = 0.2% of the naive approach
+    vs. 3,400,000 for the whole repo = 0.6% of the naive approach
 ```
 
-The 900x is the headline, but the second calculation is the one that governs design. Even after
-loading the map *and* six file windows, the agent is sitting at roughly 18k tokens — comfortably
+The 340x is the headline, but the second calculation is the one that governs design. Even after
+loading the map *and* six file windows, the agent is sitting at roughly 22k tokens — comfortably
 inside any modern context window, with room for 30 iterations of accumulated tool output on top. The
-map is a fixed 10k cost paid once per task; windows are the variable cost, and at ~1,300 tokens each
+map is a fixed 10k cost paid once per task; windows are the variable cost, and at ~1,900 tokens each
 the agent can afford dozens. This is why the ACI's `goto`/`scroll` commands matter so much: they
 make detail *incremental*, so a wrong guess about where the bug lives costs one window, not one file.
 
@@ -714,7 +714,7 @@ Block 1 — SWE-agent integration wrapper:
 from __future__ import annotations
 import subprocess
 import json
-import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -732,9 +732,7 @@ class IssueContext:
 @dataclass
 class AgentResult:
     success: bool
-    patch: str                # unified diff
-    test_added: str           # new test code
-    reasoning: str            # agent's explanation
+    patch: str                # unified diff, including the new test
     iterations_used: int
     cost_usd: float
     failure_reason: str = ""
@@ -751,50 +749,38 @@ def run_swe_agent(
     Invoke SWE-agent on a GitHub issue within an isolated Docker container.
     Returns the generated patch and metadata.
     """
-    env = {
-        **os.environ,
-        "ANTHROPIC_API_KEY": os.environ["ANTHROPIC_API_KEY"],
-        "SWE_AGENT_MODEL": model,
-        "SWE_AGENT_MAX_ITERATIONS": str(max_iterations),
-        "SWE_AGENT_COST_LIMIT": str(cost_limit_usd),
-    }
-
-    problem_statement = _format_problem_statement(issue)
-
+    out = Path(tempfile.mkdtemp())
     cmd = [
-        "python", "-m", "sweagent.run",
-        "--model", model,
-        "--repo-path", str(repo_path),
-        "--problem-statement", problem_statement,
-        "--max-iterations", str(max_iterations),
-        "--output-format", "json",
-        "--sandbox-type", "docker",
-        "--docker-image", "myco/ci-python:3.11",  # exact CI environment
+        "sweagent", "run",   # reads ANTHROPIC_API_KEY from the environment
+        f"--agent.model.name={model}",
+        f"--agent.model.per_instance_cost_limit={cost_limit_usd}",
+        f"--agent.model.per_instance_call_limit={max_iterations}",
+        f"--env.repo.path={repo_path}",
+        "--env.deployment.image=myco/ci-python:3.11",  # exact CI environment
+        f"--problem_statement.text={_format_problem_statement(issue)}",
+        f"--output_dir={out}",
     ]
 
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=900, env=env
-    )
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
 
-    if result.returncode != 0:
+    traj = next(out.rglob("*.traj"), None)
+    if result.returncode != 0 or traj is None:
         return AgentResult(
             success=False,
             patch="",
-            test_added="",
-            reasoning="",
             iterations_used=0,
             cost_usd=0.0,
             failure_reason=result.stderr[:1000],
         )
 
-    output = json.loads(result.stdout)
+    patch_file = next(out.rglob("*.patch"), None)
+    patch = patch_file.read_text() if patch_file else ""
+    stats = json.loads(traj.read_text())["info"].get("model_stats", {})
     return AgentResult(
-        success=output.get("resolved", False),
-        patch=output.get("patch", ""),
-        test_added=output.get("test_patch", ""),
-        reasoning=output.get("info", {}).get("reasoning", ""),
-        iterations_used=output.get("info", {}).get("num_actions", 0),
-        cost_usd=output.get("info", {}).get("cost", 0.0),
+        success=bool(patch),
+        patch=patch,
+        iterations_used=stats.get("api_calls", 0),
+        cost_usd=stats.get("instance_cost", 0.0),
     )
 
 
@@ -1072,8 +1058,8 @@ number that no one can actually budget against.
     cost per fix  $2.11 -> $2.46 = +$0.35, a 17% increase
 
   ITERATION HEADROOM
-    18 average / 30 cap = 60% utilized -- the cap is a safety net, not the binding
-    constraint; the $2.00 spend cap is what actually stops a runaway run first
+    18 average / 30 cap = 60% utilized. At $1.12 / 18 = $0.062 per iteration, 30
+    iterations cost about $1.87, so the iteration cap usually stops a run before $2.00
 
   WEEKLY ECONOMICS
     Weekly LLM spend = paid attempts x $1.12.
@@ -1093,7 +1079,7 @@ plus 45 minutes of review is 59 minutes, against a 3.5-day (5,040-minute) manual
 SWE-bench (Software Engineering Benchmark) tests coding agents on real GitHub issues from popular open-source Python repositories (Django, Scikit-learn, etc.). Each task gives the agent a repository and an issue description; the agent must produce a patch that makes the test suite pass. SWE-bench Verified is a curated subset of 500 tasks confirmed reproducible and correctly specified. It became the industry standard because the tasks are real-world (not toy problems) and the evaluation is objective (tests either pass or fail). OpenAI stopped reporting Verified on 2026-02-23, at an 80.9% state of the art, after finding flawed tests on many hard tasks and evidence that frontier models had trained on its gold patches. The senior answer names both: Verified for historical comparability and as the contamination lesson, SWE-bench Pro (top models near 23% on its public set at release) for a current capability signal.
 
 **Q: Why is the Agent-Computer Interface (ACI) design as important as model choice for coding agents?**
-The ACI defines how the LLM interacts with the codebase — what commands are available, how file content is presented, how errors are formatted. A poorly designed interface forces the agent to parse complex bash output, guess file locations, and hold large file contents in context. SWE-agent showed that domain-specific commands (`goto`, `scroll_down`, `edit start:end`) achieve 12% higher SWE-bench solve rates than raw bash with GPT-4 — the same model, different interface. Good ACI: small precise commands, windowed file views, structured error feedback.
+The ACI defines how the LLM interacts with the codebase — what commands are available, how file content is presented, how errors are formatted. A poorly designed interface forces the agent to parse complex bash output, guess file locations, and hold large file contents in context. SWE-agent showed that domain-specific commands (`goto`, `scroll_down`, `edit start:end`) raise the SWE-bench Lite solve rate from 11.0% with only a shell to 18.0% with GPT-4 Turbo — the same model, different interface. Good ACI: small precise commands, windowed file views, structured error feedback.
 
 **Q: How does repo map generation enable context-efficient navigation of large codebases?**
 A 180k LOC codebase at ~75 characters/line is ~13.5M characters — far exceeding any context window. The repo map compresses this to a ~40KB index of file paths and function/class signatures, allowing the agent to understand the codebase structure and navigate to relevant files without reading them all. The agent uses the map to identify candidate files, then reads only those files (windowed) to understand the specific code. This reduces token usage by 20-200× compared to naive whole-file reading.

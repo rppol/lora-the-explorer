@@ -74,14 +74,17 @@ flowchart LR
     Q2 -->|"yes"| S2("ghost table<br/>pt-osc / gh-ost<br/>risk: medium")
     Q2 -->|"no"| Q3{"complex multi-step<br/>data migration?"}
     Q3 -->|"yes"| S3("feature flag<br/>dual schema in code<br/>risk: low")
-    Q3 -->|"no"| S4("blue-green DB<br/>full cutover<br/>risk: high")
+    Q3 -->|"no"| Q4{"major<br/>restructuring?"}
+    Q4 -->|"yes"| S4("blue-green DB<br/>full cutover<br/>risk: high")
+    Q4 -->|"no"| S5("plain ALTER<br/>online DDL<br/>risk: low")
 
     class Start io
-    class Q1,Q2,Q3 mathOp
+    class Q1,Q2,Q3,Q4 mathOp
     class S1 train
     class S2 base
     class S3 base
     class S4 frozen
+    class S5 train
 ```
 
 Walking the table above as a decision path: default to expand-contract for an ordinary column rename or type change, and reach for ghost-table copying, a feature flag, or a full blue-green cutover only when the change does not fit that low-risk case.
@@ -104,7 +107,7 @@ flowchart LR
 
     Start(["rename phone to<br/>phone_number<br/>100M rows · zero downtime"]) -->|"Week 1"| P1("PHASE 1 — EXPAND<br/>V15: ADD COLUMN phone_number<br/>new code dual-writes both")
     P1 -->|"Week 2"| P2("PHASE 2 — MIGRATE<br/>V16: backfill phone_number<br/>from phone, batched")
-    P2 -->|"Week 3"| P3("PHASE 3 — SWAP<br/>new code reads/writes<br/>phone_number only")
+    P2 -->|"Week 3"| P3("PHASE 3 — SWAP<br/>read new, write both,<br/>then write new only")
     P3 -->|"Week 4"| P4("PHASE 4 — CONTRACT<br/>V17: DROP COLUMN phone")
     P4 --> Done(["zero downtime achieved<br/>no code ever saw<br/>a missing column"])
 
@@ -172,7 +175,6 @@ CREATE TABLE users (
     deleted_at  TIMESTAMP
 );
 
-CREATE INDEX idx_users_email ON users(email);
 CREATE INDEX idx_users_created ON users(created_at DESC);
 ```
 
@@ -188,9 +190,8 @@ ALTER TABLE orders ADD COLUMN processed BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- SAFE: Adding an index CONCURRENTLY (no table lock)
 -- Runs in background, slower, but does not block reads/writes.
--- Flyway wraps each migration in a transaction and CONCURRENTLY cannot run inside one,
--- so this statement needs its own file with the directive below at the top:
---   -- flyway:executeInTransaction=false
+-- Flyway sees CONCURRENTLY and runs the file without a transaction: keep this statement alone in it.
+-- Set flyway.postgresql.transactional.lock=false, or the build can hang on Flyway's own lock.
 CREATE INDEX CONCURRENTLY idx_orders_status ON orders(status);
 
 -- SAFE (PostgreSQL 18+): NOT NULL on an existing column as a NOT VALID constraint
@@ -479,7 +480,7 @@ void v15MigrationAddsPhoneNumberColumn() {
 
 **Missing CONCURRENTLY on index creation**: `CREATE INDEX ON orders(status)` takes a ShareLock on the table — blocks all writes while building. On a table with millions of rows, this can take minutes. All writes queue behind the lock. In production, always use `CREATE INDEX CONCURRENTLY`.
 
-**Putting CONCURRENTLY in an ordinary Flyway migration**: Flyway runs each migration inside a transaction, and PostgreSQL rejects `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY` there with `cannot run inside a transaction block`. The migration fails on the very first deploy that includes it, which is a broken release rather than a slow one. Give the statement its own migration file headed by `-- flyway:executeInTransaction=false`, and put nothing else in that file: without the transaction there is no rollback, so a second statement failing leaves the first one applied and the history row marked failed.
+**CONCURRENTLY in a Flyway migration**: Flyway sees `CREATE INDEX CONCURRENTLY` / `DROP INDEX CONCURRENTLY` and runs that file without a transaction. A file that also has other statements fails, so give the statement its own file. The second trap is Flyway's own lock, which it holds in a transaction by default, so the index build can wait for it forever. Set `flyway.postgresql.transactional.lock=false` to use a session lock. A per-file setting such as `executeInTransaction=false` goes in a script configuration file next to the migration (`V21__name.sql.conf`), not in a SQL comment.
 
 **DROP COLUMN without checking application usage**: Dropping a column while old application code still reads from it causes SQL errors on SELECT queries that name the column. The safe sequence: (1) deploy new code that does not reference the column; (2) verify old version is completely removed; (3) run the DROP COLUMN migration. Use usage tracking (query logging, code review) to confirm no references.
 
@@ -516,7 +517,7 @@ void v15MigrationAddsPhoneNumberColumn() {
 **Q: What is the expand-contract pattern for zero-downtime migrations?**
 **Short:** Expand-contract adds the new schema alongside the old, backfills, then removes the old only once nothing depends on it.
 
-Expand-contract (also called parallel change) is a three-phase approach: (1) Expand: add the new schema element (new column, table) while keeping the old. Deploy code that writes to both. (2) Migrate: backfill existing data to the new schema. (3) Contract: deploy code that reads/writes only the new schema; remove the old schema. This ensures that at every point, both the old and new application code can function correctly. It eliminates the race condition where a migration removes a column before all instances of the old code are updated.
+Expand-contract (also called parallel change) is a three-phase approach: (1) Expand: add the new schema element (new column, table) while keeping the old. Deploy code that writes to both. (2) Migrate: backfill existing data to the new schema. (3) Contract: deploy code that reads the new schema and writes both, then code that writes only the new schema; remove the old schema. This ensures that at every point, both the old and new application code can function correctly. It eliminates the race condition where a migration removes a column before all instances of the old code are updated.
 
 **Q: How does Flyway track which migrations have been applied?**
 **Short:** Flyway records each applied migration's version, checksum, and status in a flyway_schema_history table.
@@ -526,12 +527,12 @@ Flyway maintains a `flyway_schema_history` table in the target database. Each ro
 **Q: What is CREATE INDEX CONCURRENTLY and when must you use it?**
 **Short:** CREATE INDEX CONCURRENTLY builds an index without an exclusive lock, essential on busy production tables to avoid blocking writes.
 
-`CREATE INDEX CONCURRENTLY` builds an index without taking an exclusive table lock. It performs multiple passes: first scan creates the index structure without blocking writes; subsequent passes catch up with changes made during the first scan. The downside: takes significantly longer than regular CREATE INDEX. Always use CONCURRENTLY for adding indexes to production tables with significant write traffic — a regular CREATE INDEX on a busy table blocks all writes until the index builds, potentially causing timeouts and cascading failures. The migration-tool trap: `CONCURRENTLY` cannot run inside a transaction block, and Flyway wraps every migration in one by default, so a `CREATE INDEX CONCURRENTLY` in a normal migration fails with `CREATE INDEX CONCURRENTLY cannot run inside a transaction block`. Put it in its own file with `-- flyway:executeInTransaction=false` at the top, and keep that file to a single statement, since with the transaction gone a mid-file failure leaves the earlier statements committed.
+`CREATE INDEX CONCURRENTLY` builds an index without taking an exclusive table lock. It performs multiple passes: first scan creates the index structure without blocking writes; subsequent passes catch up with changes made during the first scan. The downside: takes significantly longer than regular CREATE INDEX. Always use CONCURRENTLY for adding indexes to production tables with significant write traffic — a regular CREATE INDEX on a busy table blocks all writes until the index builds, potentially causing timeouts and cascading failures. The migration-tool trap: `CONCURRENTLY` cannot run inside a transaction block. Flyway sees the statement and runs the file without a transaction, but the file must hold nothing else. Flyway's own lock is held in a transaction by default, so the build can hang: set `flyway.postgresql.transactional.lock=false`.
 
 **Q: How do you handle a migration that fails in production?**
-**Short:** Repair the failed history entry, revert any partial change manually, and ship the fix as a new migration version, never editing the failed one.
+**Short:** Revert any partial change by hand, run flyway repair, correct the SQL of the failed migration, and run it again.
 
-(1) Flyway marks failed migrations as failed in the history table. The application will not start until the migration is repaired. (2) Fix the issue: if the migration partially applied, manually revert the partial change and mark it repaired (`flyway repair`). (3) Create a corrected migration with a new version number (do NOT modify the failed migration file — its checksum is tracked). (4) In testing environments: `flyway clean` + remigrate is acceptable; never run `flyway clean` in production (drops all tables).
+(1) Flyway marks failed migrations as failed in the history table. The application will not start until the migration is repaired. (2) Fix the issue: if the migration partially applied, manually revert the partial change and mark it repaired (`flyway repair`). (3) Correct the SQL in the failed file and run `flyway migrate` again. It never applied, so it is still pending, and a new version number would not help: the failed file runs first and fails again. (4) In testing environments: `flyway clean` + remigrate is acceptable; never run `flyway clean` in production (drops all tables).
 
 **Q: What is the difference between Flyway's versioned and repeatable migrations?**
 **Short:** Versioned migrations run once in order, while repeatable migrations re-run whenever their checksum changes.
@@ -628,7 +629,7 @@ The `out-of-order` setting controls whether Flyway will apply a migration whose 
 **Problem**: An order management system needed to rename the `customer_name` column to `buyer_name` and change its type from VARCHAR(100) to TEXT, across a 200M row `orders` table in production. Zero downtime required.
 
 **Plan**:
-The index steps get their own single-statement files. `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` cannot run inside a transaction block, and Flyway wraps a migration in one unless the file says otherwise — combining the `ALTER TABLE` and the index into one migration is what makes the first deploy fail.
+The index steps get their own single-statement files. Flyway runs a `CREATE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY` file without a transaction, and it rejects a file that mixes one with an `ALTER TABLE`. Set `flyway.postgresql.transactional.lock=false` so the build does not wait on Flyway's own lock. The index comes after the backfill, so the backfill does not write it.
 
 ```sql
 -- V20__expand_buyer_name.sql
@@ -637,25 +638,23 @@ ALTER TABLE orders ADD COLUMN buyer_name TEXT;
 ```
 
 ```sql
--- V21__index_buyer_name.sql
--- flyway:executeInTransaction=false
--- One statement only: with the transaction disabled there is no rollback.
-CREATE INDEX CONCURRENTLY idx_orders_buyer_name ON orders(buyer_name);
-```
-
-```sql
--- V22__migrate_buyer_name_data.sql
+-- V21__migrate_buyer_name_data.sql
 -- Phase 2: Backfill in batches (run separately, not in one migration transaction)
 -- (This migration calls a custom Flyway Java callback that does batched updates)
 -- Or: use a separate batch job outside migration:
 -- UPDATE orders SET buyer_name = customer_name
---   WHERE id IN (SELECT id FROM orders WHERE buyer_name IS NULL LIMIT 10000);
--- (repeat 20,000 times for 200M rows, ~2 rows/ms = ~28 hours for 200M)
+--   WHERE id >= :from AND id < :from + 10000 AND buyer_name IS NULL;
+-- (20,000 id ranges for 200M rows, ~2 rows/ms = ~28 hours for 200M)
+```
+
+```sql
+-- V22__index_buyer_name.sql
+-- One statement only: Flyway runs this file without a transaction, so there is no rollback.
+CREATE INDEX CONCURRENTLY idx_orders_buyer_name ON orders(buyer_name);
 ```
 
 ```sql
 -- V23__drop_customer_name_index.sql (deployed after code switches to buyer_name)
--- flyway:executeInTransaction=false
 DROP INDEX CONCURRENTLY idx_orders_customer_name;
 ```
 
@@ -666,8 +665,8 @@ ALTER TABLE orders DROP COLUMN customer_name;
 ```
 
 **Code changes**:
-- V20/V21 deployed: writes to both `customer_name` and `buyer_name` (dual-write)
-- V22 data migration complete (backfilled all rows)
+- V20 deployed: writes to both `customer_name` and `buyer_name` (dual-write)
+- V21 data migration complete (backfilled all rows), then V22 builds the index
 - New code deployed: reads from `buyer_name` only, writes to both
 - After full rollout: writes to `buyer_name` only
 - V23/V24 deployed: `customer_name` index and column dropped

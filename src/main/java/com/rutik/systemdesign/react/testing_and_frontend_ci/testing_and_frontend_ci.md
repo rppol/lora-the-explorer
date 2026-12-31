@@ -10,7 +10,7 @@ That framing decides the whole design. React Testing Library exists because the 
 
 **This module owns test-runner mechanics for the whole front-end track.** Query selection, `act()`, `userEvent`, network mocking, browser-mode component tests, Playwright, and the CI pipeline that runs all of it. Type-level assertions — `expectTypeOf`, `tsd`, testing that a generic infers what you claimed — belong to [Testing Typed Code](../../typescript/testing_typed_code/testing_typed_code.md), which defers runner mechanics here. WCAG success criteria and axe rule mapping belong to [Accessibility and WCAG](../../frontend_platform/accessibility_and_wcag/accessibility_and_wcag.md); the React-level ARIA patterns the tests here assert on belong to [Accessible Component Patterns](../accessible_component_patterns/accessible_component_patterns.md).
 
-The versions this module is written against, verified 2026-10-18 (Vitest on 2026-12-22): `@testing-library/react` **16.3.3** (React 19 compatible), **Vitest 5.1.2**, **Jest 30.5.2**, **MSW 3.0.3**, **Storybook 10** (ESM-only). Vitest 5 (2026-09-03) needs Node 22.12+ and Vite 6.4+, defaults `clearMocks` to `true`, and fails a test whose `resolves`, `rejects` or `toMatchFileSnapshot` assertion is not awaited. MSW 3 (2026-09-28) is ESM-only and needs Node 22+ and TypeScript 5.9+. Playwright and Cypress move fast enough that pinning a number here would be wrong within a quarter, so this module describes their capabilities and not their release numbers.
+The versions this module is written against, verified 2026-10-18 (Vitest on 2026-12-22): `@testing-library/react` **16.3.3** (React 19 compatible), **Vitest 5.1.2**, **Jest 30.5.2**, **MSW 3.0.3**, **Storybook 11** (ESM-only). Vitest 5 (2026-09-03) needs Node 22.12+ and Vite 6.4+, defaults `clearMocks` to `true`, and fails a test whose `resolves`, `rejects` or `toMatchFileSnapshot` assertion is not awaited. MSW 3 (2026-09-28) is ESM-only and needs Node 22+ and TypeScript 5.9+. Storybook 11 (2026-12-01) needs Node 22.12+, TypeScript 5.9+ and, on Vite, 6.3+. Its story tests run through `@storybook/addon-vitest` (Vitest 4.0+), and it does not support the old test runner. Playwright and Cypress move fast enough that pinning a number here would be wrong within a quarter, so this module describes their capabilities and not their release numbers.
 
 ---
 
@@ -354,7 +354,7 @@ test("a 503 shows the retry banner and keeps the form filled", async () => {
 });
 ```
 
-The compounding win is reuse. The same `handlers` array feeds `setupWorker` for Storybook 10 stories and the browser, and `setupWorker` again for a Playwright run against a stubbed backend — one description of the API, three consumers. What MSW does not give you is contract truth: a handler returning a shape the server no longer sends passes forever. Generate handlers from the OpenAPI or GraphQL schema, or run one contract test against the real service. [Server State and Data Fetching](../server_state_and_data_fetching/server_state_and_data_fetching.md) owns the drift problem itself.
+The compounding win is reuse. The same `handlers` array feeds `setupWorker` for Storybook stories and the browser, and `setupWorker` again for a Playwright run against a stubbed backend — one description of the API, three consumers. What MSW does not give you is contract truth: a handler returning a shape the server no longer sends passes forever. Generate handlers from the OpenAPI or GraphQL schema, or run one contract test against the real service. [Server State and Data Fetching](../server_state_and_data_fetching/server_state_and_data_fetching.md) owns the drift problem itself.
 
 ### 6.5 Component tests in a real browser
 
@@ -652,7 +652,7 @@ await expect.element(screen.getByText(/^Saved \d+ changes$/)).toBeVisible();
 | MSW | Network-layer request interception shared by tests, Storybook and E2E |
 | Playwright | Cross-browser E2E, component testing, auto-waiting, trace viewer |
 | Cypress | Time-travelling interactive runner; a mature suite is not worth rewriting |
-| Storybook | 10, ESM-only; the interaction-test and visual-baseline surface |
+| Storybook | 11, ESM-only; the interaction-test and visual-baseline surface |
 | Chromatic | Hosted visual regression built on Storybook |
 | Percy | Hosted visual regression, framework-agnostic |
 | axe-core | The rule engine behind `jest-axe`, `vitest-axe` and `@axe-core/playwright` |
@@ -822,7 +822,7 @@ test("a 502 does not double-approve", async () => {
 });
 ```
 
-Alongside it: 1,300 prop-assertion tests deleted outright and 340 rewritten against roles; all 380 tree snapshots removed, with 22 replaced by inline snapshots of formatted strings; the mocked hooks replaced by one MSW handler set shared with Storybook 10; and CI restructured into a standalone `tsc --noEmit` job, 3 Vitest shards with merged blob reports, one browser-mode project for the virtualized invoice grid, 18 Playwright specs on a stored buyer session, plus `size-limit` and Chromatic gates. Retries dropped from 3 to 1 with a flake counter and a 14-day quarantine.
+Alongside it: 1,300 prop-assertion tests deleted outright and 340 rewritten against roles; all 380 tree snapshots removed, with 22 replaced by inline snapshots of formatted strings; the mocked hooks replaced by one MSW handler set shared with Storybook; and CI restructured into a standalone `tsc --noEmit` job, 3 Vitest shards with merged blob reports, one browser-mode project for the virtualized invoice grid, 18 Playwright specs on a stored buyer session, plus `size-limit` and Chromatic gates. Retries dropped from 3 to 1 with a flake counter and a 14-day quarantine.
 
 **Results.**
 

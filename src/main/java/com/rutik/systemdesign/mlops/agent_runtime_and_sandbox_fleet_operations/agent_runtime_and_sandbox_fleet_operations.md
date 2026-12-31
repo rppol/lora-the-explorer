@@ -1,6 +1,6 @@
 # Agent Runtime and Sandbox Fleet Operations
 
-> **Version anchor (2026-11-25).** `kubernetes-sigs/agent-sandbox` v1.0.12 (released 2026-11-20) is current. Its CRDs are served only as `v1beta1`: `Sandbox` in `agents.x-k8s.io` and `SandboxTemplate`, `SandboxClaim` and `SandboxWarmPool` in `extensions.agents.x-k8s.io`. The project needs Kubernetes 1.25 or later with CRD CEL validation and recommends 1.29 or later. Kubernetes 1.37 is current (1.37.2 on 2026-10-13); its scalability criteria are at most 110 pods per node, 5,000 nodes and 150,000 pods per cluster. gVisor release 20261123.0 (2026-11-24), Firecracker v1.18.0 (2026-11-09) and Kata Containers 4.4.0 (2026-11-17) are the current isolation runtimes. GKE Pod snapshots are read from the vendor documentation as checked on 2026-11-25. Every limit and flag on this page was read from the project's own documentation or source on that date. Numbers marked "modeled" are arithmetic on stated assumptions, not measurements.
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** `kubernetes-sigs/agent-sandbox` v1.0.12 (released 2026-11-20) is current. Its CRDs are served only as `v1beta1`: `Sandbox` in `agents.x-k8s.io` and `SandboxTemplate`, `SandboxClaim` and `SandboxWarmPool` in `extensions.agents.x-k8s.io`. The project needs Kubernetes 1.25 or later with CRD CEL validation and recommends 1.29 or later. Kubernetes 1.38 is current (1.38.0 on 2026-12-16); its scalability criteria are at most 110 pods per node, 5,000 nodes and 150,000 pods per cluster. gVisor release 20261123.0 (2026-11-24), Firecracker v1.18.0 (2026-11-09) and Kata Containers 4.4.0 (2026-11-17) are the current isolation runtimes. GKE Pod snapshots are read from the vendor documentation as checked on 2026-11-25. Every limit and flag on this page was read from the project's own documentation or source on that date. Numbers marked "modeled" are arithmetic on stated assumptions, not measurements.
 
 See also: [Design an Agent-First Software Factory](../../llm/case_studies/design_agent_first_software_factory.md) for the organization-scale view: per-task environment slots, path leases and a merge queue for hundreds of agent runs a day.
 
@@ -800,7 +800,7 @@ spec:
 | gVisor | userspace-kernel isolation runtime | release 20261123.0; `runsc`, Sentry, Gofer; `systrap` and KVM platforms; `nvproxy` for GPUs; checkpoint and restore |
 | Kata Containers | VM-per-pod isolation runtime | 4.4.0; QEMU, Cloud Hypervisor, Firecracker, Dragonball; `kata-deploy` Helm chart; QEMU is the GPU and confidential computing path |
 | Firecracker | microVM monitor | v1.18.0; snapshots, jailer, Nitro Sandboxes; boot to init in 125 ms or less in its specification |
-| Kubernetes | substrate | 1.37; `RuntimeClass` with `overhead` and `scheduling`, `ResourceQuota` object counts, API Priority and Fairness, PodDisruptionBudget |
+| Kubernetes | substrate | 1.38; `RuntimeClass` with `overhead` and `scheduling`, `ResourceQuota` object counts, API Priority and Fairness, PodDisruptionBudget |
 | GKE Sandbox | managed gVisor node pools | `runtimeClassName: gvisor` on GKE |
 | GKE Pod snapshots | managed pod snapshot and restore | `PodSnapshotPolicy`, `PodSnapshotStorageConfig`, `PodSnapshotManualTrigger`; `whole-pod` and `rootfs-only` scopes |
 | cuda-checkpoint | GPU process state checkpoint | used by gVisor and GKE Pod snapshots for GPU state |
@@ -985,6 +985,8 @@ The session token is minted at claim time, posted to the pod's bind listener, an
 | Total sandbox-hours per session | about 0.83 | about 0.43 |
 | Nodes for running sessions and pool at 110 pods per node | 219 | 230 (the warm pods add 11) |
 | Long-lived secrets in sandboxes | one per session | none |
+
+The sandbox-hours count TTL slack as if a finished sandbox still holds its node share. The node row does not count those sandboxes. If their pods keep running, the 5 minute TTL adds `20 x 300 = 6,000` pods, for 31,200 pods and 284 nodes.
 
 Halving the sandbox-hours per session came from TTL discipline, not from the pool. The pool paid for itself in latency, and its cost was 5% of a session. The first load test also showed the remaining risk: a template image change with `Recreate` emptied a pool and 900 claims cold-started inside 45 s, so template rollouts now use a second pool and a gradual shift.
 

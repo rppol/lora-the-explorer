@@ -49,12 +49,13 @@ URLs fetched per task:
   Daily URL fetches:             50,000 x 150 = 7,500,000 fetches/day
   Peak URL fetch rate:           10,000 sessions x 150 / 720s (12min avg) = ~2,083 fetches/sec
   With async parallelism cap:    100 concurrent per session x 10,000 = 1,000,000 theoretical
-                                 Practical (staggered): ~50,000 concurrent HTTP connections
+                                 Practical: ~4,000 concurrent HTTP connections
+                                 (2,083 fetches/sec x 1.9s average fetch, see Section 10)
 
 Content extracted per task:
   Raw fetched text:              200 URLs x 5 KB avg extracted text = 1 MB raw
   After quality filtering:       Top 50 sources x 5 KB = 250 KB per task
-  Daily extracted content:       50,000 x 250 KB = 12.5 TB/day (processed in-memory, not stored)
+  Daily extracted content:       50,000 x 250 KB = 12.5 GB/day (processed in-memory, not stored)
 ```
 
 ### LLM Token Estimates
@@ -65,15 +66,16 @@ Per task token budget:
   Gap detection (gpt-6.2-sol): 5,000 input + 1,000 output (2 iterations avg)
   Synthesis (gpt-6.2-sol):     15,000 input + 5,000 output
   Verification (gpt-6-luna):   10,000 input + 500 output
-  Total per task:             ~73K tokens input + ~17K tokens output = 90K tokens/task
+  Reasoning (gpt-6.2-sol):     6,500 output (assumption: as many hidden tokens as visible ones)
+  Total per task:             ~73K tokens input + ~23.5K tokens output = 96.5K tokens/task
 
-Daily token demand:           50,000 x 90,000 = 4.5B tokens/day
+Daily token demand:           50,000 x 96,500 = 4.8B tokens/day
 Daily LLM spend (blended):
   Planning + gap detection + synthesis at gpt-6.2-sol ($2/M input, $10/M output):
-    22,000 in x $2/M + 6,500 out x $10/M = $0.109/task -> $5,450/day
+    22,000 in x $2/M + 13,000 out x $10/M = $0.174/task -> $8,700/day
   Summarization + verification at gpt-6-luna ($0.10/M in, $0.50/M out):
     50,000 in x $0.10/M + 10,500 out x $0.50/M = $0.0103/task -> $513/day
-  Total daily LLM spend:      ~$5,963/day; per-task LLM cost: ~$0.119
+  Total daily LLM spend:      ~$9,213/day; per-task LLM cost: ~$0.184
 
 URL fetch infrastructure:
   50 crawler pods x t3.xlarge @ $0.166/hr x 24hr = $199/day
@@ -232,8 +234,8 @@ class QueryPlanner:
                 {"role": "user", "content": user_prompt},
             ],
             response_format={"type": "json_object"},
-            temperature=0.2,
-            max_tokens=2000,
+            reasoning_effort="high",
+            max_completion_tokens=25_000,   # hidden reasoning tokens count against this cap
         )
 
         raw = json.loads(response.choices[0].message.content or "[]")
@@ -249,8 +251,8 @@ class QueryPlanner:
         # Sort by priority descending so retrieval phase works highest-priority first
         sub_qs.sort(key=lambda q: q.priority, reverse=True)
 
-        # Estimate cost: 150 URLs x $0.001 avg + 90K tokens x blended $0.0015/K
-        estimated_cost = len(sub_qs) * 15 * 0.001 + 90_000 * 0.0015 / 1000
+        # Estimate cost: 150 URLs x $0.001 avg + 96.5K tokens x blended $0.0019/K
+        estimated_cost = len(sub_qs) * 15 * 0.001 + 96_500 * 0.0019 / 1000
         return ResearchPlan(
             original_query=query,
             sub_questions=sub_qs,
@@ -410,7 +412,7 @@ class ParallelCrawler:
     @staticmethod
     def _extract_domain(url: str) -> str:
         from urllib.parse import urlparse
-        return urlparse(url).netloc.lstrip("www.")
+        return urlparse(url).netloc.removeprefix("www.")
 
     @staticmethod
     def _strip_html(html: str) -> str:
@@ -454,7 +456,7 @@ class ExtractedSource:
 
     def domain(self) -> str:
         from urllib.parse import urlparse
-        return urlparse(self.url).netloc.lstrip("www.")
+        return urlparse(self.url).netloc.removeprefix("www.")
 
     def estimated_pub_year(self) -> int | None:
         """Extract 4-digit year from URL or content snippet."""
@@ -619,7 +621,8 @@ class GroundedSynthesizer:
             response = await self._client.chat.completions.create(
                 model=self._model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                max_tokens=max_output_tokens, temperature=0.3,
+                reasoning_effort="low",
+                max_completion_tokens=max_output_tokens + 8_000,   # reserve for reasoning tokens
             )
             content = response.choices[0].message.content or ""
             verifications = await self._verify_citations(content, top_5)
@@ -654,7 +657,7 @@ class GroundedSynthesizer:
                 model="gpt-6-luna",  # $0.10/M input; verifying 50 claims costs ~$0.006
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
-                max_tokens=150, temperature=0.0,
+                reasoning_effort="none", max_completion_tokens=150, temperature=0.0,
             )
             raw = json.loads(resp.choices[0].message.content or "{}")
             confidence = float(raw.get("confidence", 0.0))
@@ -733,7 +736,7 @@ class GapDetector:
             model="gpt-6.2-sol",
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            max_tokens=1500, temperature=0.1,
+            reasoning_effort="low", max_completion_tokens=9_500,
         )
         scores = json.loads(resp.choices[0].message.content or "{}").get("scores", [])
         unanswered: list[SubQuestion] = []
@@ -764,7 +767,7 @@ class GapDetector:
             model="gpt-6.2-sol",
             messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
-            max_tokens=800, temperature=0.3,
+            reasoning_effort="low", max_completion_tokens=8_800,
         )
         raw = json.loads(resp.choices[0].message.content or "[]")
         questions = raw if isinstance(raw, list) else raw.get("questions", [])
@@ -783,7 +786,7 @@ class GapDetector:
 | Sub-question traversal order | Priority-first, then breadth-across-priorities | Pure breadth-first | High-priority sub-questions answered first ensures a complete report even if time budget runs out before all sub-questions are covered |
 | LLM model assignment | gpt-6.2-sol for planning/synthesis; gpt-6-luna for summarization and NLI verification | Single gpt-6.2-sol for all steps | Small model for per-source summarization cuts that step's cost 20x (40K summarization tokens x $0.10/M vs $2/M); quality difference negligible for extractive summarization |
 | Web data freshness | Real-time web search (Exa, Brave) per task | Pre-indexed proprietary web crawl | Real-time search provides freshness within hours; academic topics require citing papers published this month; indexed crawls would lag 2-4 weeks on breaking research |
-| Synthesis strategy | Section-by-section sequential with rolling source context | Single-pass synthesis of all sources | Single-pass: 50 sources x 5KB = 250KB exceeds 128K token context limit; section-by-section allows selective source injection per section, reducing hallucination and token cost |
+| Synthesis strategy | Section-by-section sequential with rolling source context | Single-pass synthesis of all sources | Single-pass: 50 sources x 5KB = 250KB is ~65,000 tokens, half a 128K window before instructions and output; section-by-section allows selective source injection per section, reducing hallucination and token cost |
 | Gap detection stopping criterion | Max 3 iterations plus token ceiling plus threshold relaxation | Fixed time budget only | Pure time budget causes variable quality; lowering the threshold widens the set of accepted scores. The iteration and token caps stop the loop. |
 | Citation verification | NLI entailment per claim using a gpt-6-luna judge | RAGAs faithfulness metric | gpt-6-luna judge at $0.10/M input, $0.50/M output costs ~$0.006 per task (about 50 claims verified, ~450 input + 150 output tokens each); RAGAs is equivalent quality but requires self-hosting a cross-encoder model; judge approach is zero-ops |
 | Per-domain rate limiting | Redis sorted-set per domain, max 5 req/min shared across all tasks | Per-task rate limiting only | Per-task: each task independently limits itself, still allowing 10,000 tasks x 5 req/min = 50,000 req/min to a single domain simultaneously — enough to get IP-blocked; Redis shared rate limiter coordinates across all concurrent tasks |
@@ -792,9 +795,9 @@ class GapDetector:
 
 | Setting | Sub-questions | URLs fetched | LLM tokens | Duration | Cost |
 |---|---|---|---|---|---|
-| Breadth | 12 | 180 | 110K | 18 min | $0.17 |
-| Balanced | 10 | 150 | 90K | 14 min | $0.14 |
-| Depth | 7 | 105 | 65K | 10 min | $0.10 |
+| Breadth | 12 | 180 | 118K | 18 min | $0.22 |
+| Balanced | 10 | 150 | 97K | 14 min | $0.18 |
+| Depth | 7 | 105 | 70K | 10 min | $0.13 |
 
 ---
 
@@ -963,7 +966,7 @@ Resolution: scale crawler pod count from 50 to 80 pods if load has permanently i
 
 **Context Window Overflow in Synthesis**: An early version of the synthesis step injected all 50 selected sources (50 × 5KB extracted text = 250KB = ~65,000 tokens) into a single synthesis prompt. When the research topic was broad and sources were dense, total context hit 95,000 tokens and, with the plan, instructions and a 32K-token output reservation, the request exceeded the 128K-token window of the model used at the time, causing the synthesis API call to return a 413 Content Too Large error. The task silently returned an empty report to the user. Fix: enforce a source selection cap (top 50 by quality score), chunked synthesis per section (inject only the 5 most relevant sources per section), and add a pre-call token count assertion: `assert total_tokens < 100_000, f"Context overflow: {total_tokens} tokens"`.
 
-**Gap Detector Infinite Loop ($45 Task)**: A gap detector bug caused it to flag "insufficient sources on AI ethics in clinical trials" across all 3 iterations because the threshold was fixed at 0.70 and the available web content on that narrow sub-topic genuinely could not achieve a relevance score above 0.70 with the existing source quality signals. The agent iterated 8 times (bypassing the iteration cap due to an off-by-one error in the loop counter), spending $45 before the 30-minute wall-clock timeout terminated it. Fix the iteration cap at three and stop at the 500K-token budget. Lower the completeness cutoff from 0.70 to 0.50 over the three rounds. Stop early if all scores meet the cutoff.
+**Gap Detector Infinite Loop**: A gap detector bug caused it to flag "insufficient sources on AI ethics in clinical trials" across all 3 iterations because the threshold was fixed at 0.70 and the available web content on that narrow sub-topic genuinely could not achieve a relevance score above 0.70 with the existing source quality signals. The agent iterated 8 times (bypassing the iteration cap due to an off-by-one error in the loop counter) until the 30-minute wall-clock timeout terminated it. Fix the iteration cap at three and stop at the 500K-token budget. Lower the completeness cutoff from 0.70 to 0.50 over the three rounds. Stop early if all scores meet the cutoff.
 
 **Verbatim User Query Leakage in Multi-Tenant Session Cache**: Research session content (extracted URL text, 1MB per session) was stored in Redis with a 24-hour TTL. Session cache keys used a hash of the user query as the key. Two different enterprise users submitted queries that hashed to the same Redis key (SHA-256 collision probability negligible, but URL-encoded query truncation was creating inadvertent key collisions). User B's follow-up question retrieved cached sources from User A's session — a cross-tenant data exposure. Impact: two enterprise accounts; no PII exposed (sources were public web pages) but the research task was incorrectly personalized to the wrong session context. Fix: prefix all session cache keys with `{tenant_id}:{user_id}:{session_id}` before hashing; add a session ownership assertion on every cache read.
 
@@ -1002,18 +1005,18 @@ Monthly infrastructure (50K tasks/day baseline; 730 hr/month):
   50 crawler pods (t3.xlarge, $0.166/hr):            $6,059
   10 Playwright pods (c5.2xlarge, $0.34/hr):         $2,482
   Redis cluster 3-node (r6g.2xlarge, $0.40/hr):        $876
-  LLM API (blended $5,963/day x 30):              $178,890
-  Total monthly:                                   $188,307
+  LLM API (blended $9,213/day x 30):              $276,390
+  Total monthly:                                   $285,807
 
-  Note the shape: LLM tokens are 95% of spend. Crawler fleet sizing is what governs
+  Note the shape: LLM tokens are 97% of spend. Crawler fleet sizing is what governs
   latency; token routing is what governs the P&L. Optimize them separately.
 
 Revenue model (10K consumer users x $30/mo + 400 enterprise x $500/mo):
   $300,000 + $200,000 = $500,000/month
-  Gross margin: ($500K - $188K) / $500K = 62%
+  Gross margin: ($500K - $286K) / $500K = 43%
 
   Sanity check against per-task economics: 50K tasks/day is 1.5M tasks/month
-  against $500K revenue = $0.33 revenue/task vs $0.13 fully-loaded cost/task.
+  against $500K revenue = $0.33 revenue/task vs $0.19 fully-loaded cost/task.
   A $10/mo consumer tier does NOT cover 5 tasks/day at this token budget — the
   price floor is set by the token budget, not by competitor pricing.
 
@@ -1032,7 +1035,7 @@ Scaling headroom:
 **Q: How does a deep research agent differ architecturally from a RAG-based chatbot?**
 **Short:** RAG retrieves once and answers; deep research is a durable plan, retrieve, evaluate and re-retrieve loop running 5-30 minutes, bottlenecked on fetching.
 
-RAG retrieves in one shot: query → vector search → top-K chunks → generate. Deep research is an iterative agent loop: plan → retrieve → evaluate → detect gaps → re-retrieve → synthesize, taking 5-30 minutes. The primary bottleneck shifts from LLM inference latency to URL fetch throughput and orchestration durability. RAG fits in a single request-response cycle; deep research requires a durable task execution model with checkpoints, progress streaming, and retry semantics. The cost profile also differs: RAG is dominated by LLM tokens; deep research splits cost roughly 60% LLM, 30% crawling infrastructure, 10% storage and orchestration.
+RAG retrieves in one shot: query → vector search → top-K chunks → generate. Deep research is an iterative agent loop: plan → retrieve → evaluate → detect gaps → re-retrieve → synthesize, taking 5-30 minutes. The primary bottleneck shifts from LLM inference latency to URL fetch throughput and orchestration durability. RAG fits in a single request-response cycle; deep research requires a durable task execution model with checkpoints, progress streaming, and retry semantics. The cost profile also differs: RAG is dominated by LLM tokens; in this design LLM tokens are about 97% of spend, and crawler pods and Redis are the other 3%.
 
 **Q: Why is parallelizing URL fetching the single most important performance decision?**
 **Short:** At two seconds per URL, fetching 200 URLs sequentially takes 400 seconds, or one third of the task budget.

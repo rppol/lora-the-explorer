@@ -812,7 +812,7 @@ provides for cell reassignment.
 | OpenFGA | CNCF incubating (Zanzibar-model ReBAC/ABAC) | Fine-grained per-tenant authorization beyond RBAC |
 | Resilience4j | 2.4+ (`resilience4j-spring-boot4`) | Bulkhead per shuffle-shard partition, circuit breaker on IdP calls |
 | Micrometer | 1.17+ | Bucketed per-tenant metrics (never raw `tenant_id` as a label — see §9) |
-| Kubernetes | 1.37.x | Namespace-per-cell for Standard/Premium; namespace-per-tenant (or dedicated node pool) for Enterprise |
+| Kubernetes | 1.38.x | Namespace-per-cell for Standard/Premium; namespace-per-tenant (or dedicated node pool) for Enterprise |
 | Testcontainers | 2.0.x | Postgres + Kafka + Temporal test server for provisioning-workflow integration tests |
 
 ---

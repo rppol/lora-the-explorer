@@ -5,7 +5,7 @@
 
 **Key insight**: Store each vehicle's bookings as disjoint half-open intervals `[start, end)` in a `TreeMap` keyed by start, padded by a turnaround buffer. Because stored blocks never overlap, their ends are sorted in the same order as their starts, so the only block that you must check is the last one starting before the request's padded end (if that one misses the request, all earlier ones do too): one `lowerEntry()` call, O(log n), instead of scanning every booking. The same map answers "where is the car at time t?" (the drop-off branch of the last rental before t), which turns one-way rentals from a special case into a lookup. Pricing is a Decorator chain, assembled by a builder that sorts decorators into fixed stages so a discount can never apply to insurance by accident.
 
-**Full runnable implementation:** [`CarRental.java`](CarRental.java) — 670 lines, one file, all types nested, `main()` at the bottom. It demonstrates a reservation with an itemized quote, an overlapping request that falls through to a second car, a request rejected by both cars, a back-to-back booking blocked by the 2-hour turnaround buffer and accepted 2 hours later, a one-way rental that moves an SUV to LAX (so an SFO request fails with `WRONG_LOCATION` and an earlier SFO-to-LAX booking fails with `BREAKS_NEXT_PICKUP`), the same three price components producing 256.50 or 261.00 depending on order, a late return that adds a day and a fuel charge and raises `NEXT_PICKUP_AT_RISK`, 16 threads racing for one SUV window with exactly one winner, and an 8-thread, 3,200-request stress run that leaves every calendar overlap-free.
+**Full runnable implementation:** [`CarRental.java`](CarRental.java) — 675 lines, one file, all types nested, `main()` at the bottom. It demonstrates a reservation with an itemized quote, an overlapping request that falls through to a second car, a request rejected by both cars, a back-to-back booking blocked by the 2-hour turnaround buffer and accepted 2 hours later, a one-way rental that moves an SUV to LAX (so an SFO request fails with `WRONG_LOCATION` and an earlier SFO-to-LAX booking fails with `BREAKS_NEXT_PICKUP`), the same three price components producing 256.50 or 261.00 depending on order, a late return that adds a day and a fuel charge and raises `NEXT_PICKUP_AT_RISK`, 16 threads racing for one SUV window with exactly one winner, and an 8-thread, 3,200-request stress run that leaves every calendar overlap-free.
 
 ---
 
@@ -183,7 +183,7 @@ stateDiagram-v2
 The service holds one `PriceComponent` and never knows what is inside it. A market with no young-driver rule, or a corporate account with negotiated rates, gets a different pipeline at construction time. The stress test in demo section 7 builds a pipeline with no decorators at all.
 
 ### 5. Observer — `ReservationListener`
-Confirmation emails, fleet operations and the late-return alert subscribe to events. `returnVehicle` publishes `NEXT_PICKUP_AT_RISK` when the car comes back too late for the next customer's pickup, so operations can swap in another car before that customer arrives.
+Confirmation emails, fleet operations and the late-return alert subscribe to events. `returnVehicle` publishes `NEXT_PICKUP_AT_RISK` when the car comes back too late for the next customer's pickup, and `cancel` publishes it when the car will not reach the next pickup branch, so operations can swap in another car before that customer arrives.
 
 ---
 
@@ -269,7 +269,7 @@ flowchart LR
 
 *Time first, then place, then the future: a booking must fit the gap, start where the car will be, and leave the car where the next customer expects it.*
 
-These checks run only when a booking is added. `cancel()` removes a booking and checks nothing. If erin cancels her SFO-to-LAX rental, SUV-1 stays at SFO, but the Dec 14 booking still starts at LAX. One fix: `cancel()` looks at the next booking, and if the car will not be at its pickup branch, it publishes the same `NEXT_PICKUP_AT_RISK` event as a late return. Staff then have time to send another car.
+These checks run only when a booking is added. A plain `cancel()` removes a booking and checks nothing. If erin cancels her SFO-to-LAX rental, SUV-1 stays at SFO, but the Dec 14 booking still starts at LAX. One fix: `cancel()` looks at the next booking, and if the car will not be at its pickup branch, it publishes the same `NEXT_PICKUP_AT_RISK` event as a late return. Staff then have time to send another car. The listing's `cancel()` does this.
 
 <!-- clip cancel-strands-the-next-pickup -->
 
@@ -438,7 +438,7 @@ The calendar treats every booking as blocking `[start, end + turnaround)`. In de
 **Q: A new booking fits the time gap and starts where the car is. Can it still be invalid?**
 **Short:** Yes, if it is one-way and the car's next booking picks up at the old branch; the new booking would strand the next customer.
 
-In demo section 3, a Dec 6 SFO-to-LAX request fits the gap before erin's Dec 10 pickup at SFO, but it would leave the car in LAX. `check()` looks at the next booking with `higherEntry` and rejects with `BREAKS_NEXT_PICKUP` unless its pickup branch equals the new drop-off. The calendar must stay a continuous path through branches, not just a set of disjoint intervals. A cancel can break that path too, because `cancel()` runs no check.
+In demo section 3, a Dec 6 SFO-to-LAX request fits the gap before erin's Dec 10 pickup at SFO, but it would leave the car in LAX. `check()` looks at the next booking with `higherEntry` and rejects with `BREAKS_NEXT_PICKUP` unless its pickup branch equals the new drop-off. The calendar must stay a continuous path through branches, not just a set of disjoint intervals. A cancel can break that path too, so `cancel()` checks the next booking and flags it.
 
 **Q: Two customers try to book the last SUV at the same time. What guarantees only one succeeds?**
 **Short:** The check and the insert run in one `synchronized` method on that vehicle's calendar, so the second thread checks after the first inserted.

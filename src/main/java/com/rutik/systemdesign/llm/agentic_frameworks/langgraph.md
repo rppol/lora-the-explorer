@@ -307,10 +307,12 @@ print(result["messages"][-1].content)
 ### Adding Checkpointing (Persistent State)
 
 ```python
+import sqlite3
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 # SQLite checkpointer
-checkpointer = SqliteSaver.from_conn_string(":memory:")  # use file path for persistence
+conn = sqlite3.connect(":memory:", check_same_thread=False)  # use file path for persistence
+checkpointer = SqliteSaver(conn)
 
 app = graph.compile(checkpointer=checkpointer)
 
@@ -432,7 +434,7 @@ graph.add_conditional_edges("plan", generate_research_topics)
 
 ### Subgraph State Communication
 
-When composing a parent graph with a subgraph, states do not share the same TypedDict. LangGraph maps parent state fields to subgraph input and merges output back into parent state via schema mappings:
+When composing a parent graph with a subgraph, states do not share the same TypedDict. Shared keys pass through, and a wrapper node function maps the other fields:
 
 ```python
 from langgraph.graph import StateGraph, END
@@ -460,22 +462,19 @@ class ParentState(TypedDict):
     research_query: str     # maps to subgraph's "query"
     research_summary: str   # subgraph's "summary" maps here
 
-# Add compiled subgraph as a node; LangGraph infers state key mapping
-# by matching field names: parent["research_query"] -> subgraph["query"]
+# The key names differ, so a node function calls the subgraph and maps them
 research_subgraph = build_research_subgraph()
 
+def research(state: ParentState) -> dict:
+    out = research_subgraph.invoke({"query": state["research_query"]})
+    return {"research_summary": out["summary"]}
+
 parent = StateGraph(ParentState)
-parent.add_node(
-    "research",
-    research_subgraph,
-    # Explicit mapping: parent_key -> subgraph_key (for non-matching names)
-    input={"query": lambda s: s["research_query"]},
-    output={"research_summary": lambda o: o["summary"]}
-)
+parent.add_node("research", research)
 parent.set_entry_point("research")
 ```
 
-Key rule: subgraph state is isolated. Parent state fields do not bleed into the subgraph unless explicitly mapped. Subgraph output is merged into parent state only for the explicitly mapped fields — unrelated parent state fields are preserved unchanged.
+Key rule: subgraph state is isolated. Parent state fields do not bleed into the subgraph unless the wrapper passes them. The parent receives only what the wrapper returns, so unrelated parent state fields are preserved unchanged. A compiled subgraph that shares key names with the parent can be added as a node directly.
 
 ### Custom Reducers
 
@@ -759,11 +758,11 @@ Compile the graph with `interrupt_before=["node_name"]` or `interrupt_after=["no
 
 **Q: What is the Send API and when do you use it?**
 **Short:** A routing function returns `Send` objects to fan out into independent parallel executions of a node, enabling true map-reduce parallelism.
-`Send` is used in conditional edge routing to fan out to multiple parallel branches. A routing function returns a list of `Send(node_name, state_update)` objects — each creates an independent parallel execution of `node_name` with the given state. Results are collected and can be aggregated in a downstream node. Use it for: processing multiple items in parallel (research 5 topics simultaneously), map-reduce patterns, and spawning specialized sub-agents in parallel. Without Send, all processing is sequential; Send unlocks true parallelism within a single graph execution.
+`Send` is used in conditional edge routing to fan out to multiple parallel branches. A routing function returns a list of `Send(node_name, state_update)` objects — each creates an independent parallel execution of `node_name` with the given state. Results are collected and can be aggregated in a downstream node. Use it for: processing multiple items in parallel (research 5 topics simultaneously), map-reduce patterns, and spawning specialized sub-agents in parallel. Static edges from one node to several nodes also run them in parallel; `Send` is for a fan-out whose width is known only at runtime.
 
 **Q: How do you prevent infinite loops in a LangGraph agent?**
-**Short:** Combine a step counter in state, the `recursion_limit` parameter (default 25), and tool-level timeouts that route to an error handler.
-Three defense layers: (1) Step counter in state: `step_count: int`, increment each node call, check at entry of each node and route to END if exceeded; (2) `recursion_limit` parameter: `app.invoke(state, config={"recursion_limit": 25})` — LangGraph raises `GraphRecursionError` if the graph exceeds this many steps; (3) Tool-level timeouts: if a tool call hangs, a timeout exception is raised, which routes the agent to an error-handling node. Default `recursion_limit` is 25. For production, set it explicitly based on your expected maximum steps plus a safety margin.
+**Short:** Combine a step counter in state, the `recursion_limit` parameter, and tool-level timeouts that route to an error handler.
+Three defense layers: (1) Step counter in state: `step_count: int`, increment each node call, check at entry of each node and route to END if exceeded; (2) `recursion_limit` parameter: `app.invoke(state, config={"recursion_limit": 25})` — LangGraph raises `GraphRecursionError` if the graph exceeds this many steps; (3) Tool-level timeouts: if a tool call hangs, a timeout exception is raised, which routes the agent to an error-handling node. The default `recursion_limit` in LangGraph 1.2 is 10007, too high to stop a runaway loop early. For production, set it explicitly based on your expected maximum steps plus a safety margin.
 
 **Q: How does LangGraph handle multi-agent systems?**
 **Short:** Compile a specialist graph as a subgraph node under a supervisor, or use a handoff pattern where one agent node routes to another.
@@ -826,8 +825,8 @@ Three strategies: (1) Message trimming: add a node that runs every N turns and r
 LangGraph automatically traces to LangSmith when `LANGSMITH_TRACING=true` is set. Each graph invocation creates a top-level trace; each node creates a child span with start time, input state, output state update, and duration. Tool calls within nodes are nested further. The LangSmith UI shows the full execution tree: which nodes ran, in what order, with what state at each step. For multi-agent graphs, each subgraph appears as a nested trace. Filtering: by `thread_id` to see all runs in a conversation, by node name to find slow nodes, by error status to find failures.
 
 **Q: How do subgraphs communicate state with parent graphs in LangGraph?**
-**Short:** LangGraph maps fields between parent and subgraph state automatically by name, or explicitly via input/output mapping functions.
-Subgraph state is isolated — each graph defines its own TypedDict. LangGraph maps parent state to subgraph input and subgraph output back to parent state via two mechanisms: (1) automatic name matching — if the parent has a field `query` and the subgraph has a field `query`, LangGraph maps them automatically; (2) explicit mapping — pass `input={"subgraph_key": lambda s: s["parent_key"]}` and `output={"parent_key": lambda o: o["subgraph_key"]}` when adding the subgraph as a node. Parent state fields not included in the mapping are preserved unchanged across the subgraph call. This isolation prevents subgraph-internal fields from polluting parent state and lets each subgraph be tested independently without a parent graph.
+**Short:** LangGraph shares same-named fields between parent and subgraph state; for other names, a wrapper node function maps them.
+Subgraph state is isolated — each graph defines its own TypedDict. LangGraph maps parent state to subgraph input and subgraph output back to parent state via two mechanisms: (1) shared keys — if the parent and the subgraph both have a field `query`, add the compiled subgraph as a node and LangGraph passes the field through; (2) explicit mapping — add a node function that builds the subgraph input from parent fields, calls `subgraph.invoke()`, and returns parent keys. Parent state fields that the node does not return are preserved unchanged across the subgraph call. This isolation prevents subgraph-internal fields from polluting parent state and lets each subgraph be tested independently without a parent graph.
 
 **Q: How do custom reducers work in LangGraph and when should you define them?**
 **Short:** A `(existing, update) -> merged` function that replaces the default replace/append merge semantics for a state field.
@@ -843,7 +842,7 @@ LangSmith Deployment (the managed hosting product for LangGraph, renamed from La
 
 1. **Design state first** — the TypedDict is the contract between all nodes; design it before writing any logic.
 2. **Use Annotated reducers for all list fields** — default replace behavior is almost never what you want for message lists.
-3. **Add step counter to every agent state** — prevents infinite loops; set `recursion_limit=25` at compile time too.
+3. **Add step counter to every agent state** — prevents infinite loops; pass `recursion_limit` (for example 25) in the invoke config too.
 4. **Use MemorySaver in tests, real checkpointer in production** — prevents state leakage between tests.
 5. **Generate thread IDs as `{user_id}:{session_uuid}`** — prevents cross-user state collisions.
 6. **Keep large data in external storage** — only store IDs/references in graph state; large state blobs slow checkpointing.

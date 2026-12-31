@@ -731,7 +731,7 @@ flowchart TD
         TXT["Text blocks\nsection-aware chunking · 800 tokens\nrespect section boundaries"]
         TAB["Tables\nmarkdown conversion\npreserve headers, units, torque spec values"]
         FIG["Figures / Diagrams\nelement classifier — CLIP zero-shot:\nexploded-view, wiring schematic, flowchart,\nphotograph, data chart"]
-        VLM["Vision LLM Description\nGPT-4o detail:\nhigh for schematics,\nlow for photos"]
+        VLM["Vision LLM Description\ngpt-6.2-sol detail:\nhigh for schematics,\nlow for photos"]
         CE["CLIP ViT-L/14 Image Embedding\n768-dim vectors"]
         TEMB["Text Embed\nOpenAI 3-large"]
         PC["Pinecone: Text Index"]
@@ -760,7 +760,7 @@ flowchart TD
         MR["Separate Rankings\nCross-encoder ranks text\nCLIP scores rank images"]
         FRL["Figure-Reference Linking\nFetch figures linked from text hits\nPlace linked figures first"]
         CTX["Context Assembly\nTop 5 text chunks and up to 3 images\n(originals fetched from S3)"]
-        GEN["VLM Generation: GPT-4o\nsees text + original diagrams/photos"]
+        GEN["VLM Generation: gpt-6.2-sol\nsees text + original diagrams/photos"]
         ANS(["Answer with visual citations\n'See attached Figure 12 for seal orientation.\nTorque to 45 Nm per specification table.'"])
 
         EMD --> DR --> MR --> FRL --> CTX --> GEN --> ANS
@@ -777,10 +777,10 @@ flowchart TD
     class PC,WV frozen
 ```
 
-The element classifier routes schematics to GPT-4o detail="high" and simple photos to GPT-4o detail="low", cutting vision indexing cost 65%; the combined text and image paths with figure linking reach 87% image recall in the case study, compared with 52% for CLIP alone.
+The element classifier routes schematics to detail="high" and simple photos to detail="low", cutting vision indexing cost 65%; the combined text and image paths with figure linking reach 87% image recall in the case study, compared with 52% for CLIP alone.
 
 **Key Design Decisions**:
-1. Element classification before vision LLM processing — not all images need the same treatment. Exploded-view diagrams and wiring schematics require GPT-4o with detail="high" (85 tokens plus 170 per 512px tile — up to ~1,105 tokens for a full page image, roughly $0.003 each at GPT-4o's $2.50 per 1M input tokens) for accurate part number and torque specification extraction. Simple equipment photographs stay on GPT-4o but drop to detail="low" (a flat 85 tokens, ~$0.0002 each). Note the counterintuitive part: routing those photos to GPT-4o-mini instead would have *raised* the per-image cost, because mini bills images at 2,833 base tokens rather than 85 — the `detail` parameter is the lever here, not the model tier. CLIP zero-shot classification routes images to the appropriate path. This classification reduced vision LLM indexing cost by 65% compared to uniform GPT-4o high-detail processing.
+1. Element classification before vision LLM processing — not all images need the same treatment. Exploded-view diagrams and wiring schematics require detail="high" (85 tokens plus 170 per 512px tile — up to ~1,105 tokens for a full page image, roughly $0.003 each at GPT-4o's $2.50 per 1M input tokens) for accurate part number and torque specification extraction. Simple equipment photographs stay on the same model but drop to detail="low" (a flat 85 tokens, ~$0.0002 each). Note the counterintuitive part: routing those photos to GPT-4o-mini instead would have *raised* the per-image cost, because mini bills images at 2,833 base tokens rather than 85 — the `detail` parameter is the lever here, not the model tier. CLIP zero-shot classification routes images to the appropriate path. This classification reduced vision LLM indexing cost by 65% compared to uniform GPT-4o high-detail processing. The token counts and prices in this decision are GPT-4o figures. The code calls gpt-6.2-sol, which has its own image-token schedule, so measure it before you budget.
 2. 300 DPI extraction for all diagrams — initial prototype at 150 DPI produced vision LLM descriptions that missed 30% of part numbers and torque specifications in dense engineering drawings. Upgrading to 300 DPI increased storage 4x but improved specification extraction accuracy from 68% to 94%.
 3. Dual retrieval paths with figure-reference linking — CLIP retrieval alone achieved only 52% recall on domain-specific engineering diagrams (hydraulic schematics are poorly represented in CLIP's web-trained embedding space). Vision LLM text descriptions embedded in the text index achieved 78% recall. Combining both paths with figure links reaches 87% recall. The listing puts figures linked from the top text hits first, subject to the three-image cap.
 4. Section-aware chunking preserving document structure — text chunks respect manual section boundaries (e.g., "3.2 Hydraulic Pump Disassembly" stays as one chunk even if slightly over 800 tokens) rather than splitting mid-procedure. Each chunk carries metadata linking to figures within that section.

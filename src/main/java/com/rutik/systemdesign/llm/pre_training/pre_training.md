@@ -785,7 +785,7 @@ final context length would be unaffordable.
 ```
   1. INITIAL PRE-TRAINING
        batch 4M tokens, sequences of 4,096
-       -> 8M tokens / 8,192 after the first     252 B tokens
+       -> 8M tokens / 8,192 after the first     252 M tokens
        -> 16M tokens after                    2,870 B tokens
        The ramp is deliberate: short sequences and small batches while the loss
        surface is still violent, then longer and larger once it is stable.
@@ -1239,7 +1239,6 @@ class DocumentFilter:
     def __post_init__(self) -> None:
         self._pii_patterns = [
             re.compile(r'\b\d{3}-\d{2}-\d{4}\b'),         # SSN
-            re.compile(r'\bNCT\d{8}\b'),                    # ClinicalTrials ID (keep structure, remove value)
             re.compile(r'\b[A-Z][a-z]+ [A-Z][a-z]+, M\.?D\.?\b'),  # Doctor names
             re.compile(r'\b(?:patient|subject|participant) #\s*\d+\b', re.IGNORECASE),
         ]
@@ -1648,7 +1647,7 @@ optimizer.zero_grad()
 loss.backward()
 optimizer.step()   # catastrophic divergence if loss spikes — NaN in weights
 scheduler.step()
-# At step 8,243: loss spikes from 2.1 to 18.7, then NaN
+# At step 8,243: loss spikes from 2.6 to 18.7, then NaN
 # Recovery: roll back to checkpoint from step 7,000 and restart — 1,243 steps at
 # ~3 s/step (95,000 steps over 84 hours) plus restart overhead, ~1.5 hours lost
 ```
@@ -1734,7 +1733,7 @@ def build_document_mask(doc_lengths: list[int], seq_len: int) -> torch.Tensor:
 
 1. **Not deduplicating training data leads to memorization, not generalization.** If the model sees the same file 100 times, it memorizes verbatim rather than learning patterns. MinHash LSH deduplication is mandatory — remove files with Jaccard similarity > 0.85. Effect: ~548B raw tokens → 400B after the full filter-plus-dedup pipeline; HumanEval +4.1 pp for deduped vs non-deduped at the same token count.
 
-2. **Using left-padding instead of right-padding (or packing) for short sequences.** Left-padding shifts the absolute position of code tokens — RoPE positional encodings become misaligned. Always pack or right-pad. Never left-pad for decoder-only models using RoPE.
+2. **Padding short sequences instead of packing them.** Pad tokens use compute and teach nothing. Pack documents into the window, and mask any pad tokens from attention and loss.
 
 3. **Not monitoring GPU memory fragmentation during long training runs.** After 100k steps, PyTorch allocator fragmentation can cause OOM even when theoretical memory usage is within budget. Fix: call `torch.cuda.empty_cache()` after every checkpoint save; use `PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512` to reduce fragmentation.
 

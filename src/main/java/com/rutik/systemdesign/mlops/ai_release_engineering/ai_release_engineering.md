@@ -1,8 +1,8 @@
 # AI Release Engineering
 
-> **Version anchor (2026-11-25).** **Argo Rollouts v1.10.2** (2026-11-04) and **Flagger v1.45.0**
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** **Argo Rollouts v1.10.2** (2026-11-04) and **Flagger v1.45.0**
 > (2026-09-01) run the analysis steps named on this page. **KServe v0.21.0** (2026-09-25) and
-> **Kubernetes 1.37** are the serving substrate in the examples. **MLflow 3.18.0** (2026-11-04)
+> **Kubernetes 1.38** are the serving substrate in the examples. **MLflow 3.18.0** (2026-11-04)
 > provides the registry aliases that promotion moves. OpenFeature, LaunchDarkly AI Configs,
 > Statsig and Unleash have no pin in this section and are described without a version. Anthropic
 > retirement dates, the 60-day notice policy and the parameter deprecation table were read from the

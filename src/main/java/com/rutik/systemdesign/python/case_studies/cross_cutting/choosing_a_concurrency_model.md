@@ -276,7 +276,7 @@ def classify(work_fn, n_workers: int = 4, calls_per_worker: int = 50) -> float:
 
     wall = time.perf_counter() - t_wall_start
     cpu = time.process_time() - t_cpu_start
-    return cpu / wall / n_workers               # normalized: 1.0 = fully CPU-bound
+    return cpu / wall                           # 1.0 = one core busy the whole time
 ```
 
 `time.process_time()` sums CPU time across every thread; `time.perf_counter()` is
@@ -684,7 +684,7 @@ diagnose than one slow endpoint. The fix: an async-native client, or offload wit
 **Short:** It's the fraction of wall-clock time a core was genuinely busy; compute it as time.process_time() divided by time.perf_counter() under concurrent load.
 
 `time.process_time()` sums CPU time across every thread; `time.perf_counter()` is
-wall-clock. Run under N concurrent threads and divide, normalizing by N: near 1.0 means one
+wall-clock. Run under N concurrent threads and divide, with no division by N: near 1.0 means one
 core's worth of work happened across the whole window regardless of thread count — GIL
 serialization on CPU-bound bytecode. Near 0 means threads spent the window blocked on
 something external. It is the first diagnostic step because it separates "am I GIL-bound"
@@ -908,9 +908,9 @@ Measured on the same machine and worker count, `pyperf`-backed load test, otherw
 | Gunicorn sync + `ThreadPoolExecutor` (original) | 1,800 | ~140 MB |
 | `asyncio` + `to_thread` for the audit call | 5,400 | ~65 MB |
 
-A 3x throughput gain and roughly half the memory, because the event loop model does not pay
-an OS thread per concurrent in-flight audit call the way the original did, and `to_thread`
-confines the actual blocking work to exactly the slice that needs it.
+A 3x throughput gain and roughly half the memory. `to_thread` still holds one pool thread for
+each audit call in flight, but requests now wait on the event loop, and `to_thread` confines the
+blocking work to exactly the slice that needs it.
 
 **Step 3 — a second workload arrives that the same model handles badly.** Product added a
 "bulk evaluate" endpoint: evaluate the same rule tree against up to 50,000 attribute sets in

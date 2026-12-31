@@ -378,7 +378,7 @@ Typical task step counts:
   Complex e-commerce task:  15-30 steps    (30-180 seconds)
 
 Comparison to API-based agents:
-  API tool call:            200-1,000ms (5-10× faster per step)
+  API tool call:            200-1,000ms (about 6-8× faster per step)
   Computer use step:        1,500-6,000ms
 
 Implication: computer use is appropriate for tasks with no API alternative,
@@ -637,7 +637,7 @@ the agent can retry or escalate instead of reporting a success that never happen
 
 **Q: What is computer use and how does it differ from API-based tool calling?**
 **Short:** Computer use drives a GUI via screenshots and clicks; API tool calling is far faster and cheaper via structured calls.
-A: Computer use enables an LLM agent to interact with software through its graphical interface — taking screenshots, clicking, typing, and scrolling — just like a human user. API-based tool calling sends structured function calls to programmatic interfaces. Key differences: computer use works on any software regardless of API availability (covering legacy systems, proprietary portals, anything with a UI); API tool calling is 5-10× faster per step (200ms vs 3-8s), more reliable (no stale element risk), and cheaper (no vision model). Use computer use when no API exists; use API tool calling when it does.
+A: Computer use enables an LLM agent to interact with software through its graphical interface — taking screenshots, clicking, typing, and scrolling — just like a human user. API-based tool calling sends structured function calls to programmatic interfaces. Key differences: computer use works on any software regardless of API availability (covering legacy systems, proprietary portals, anything with a UI); API tool calling is about 6-8× faster per step (200ms-1s vs 1.5-6s), more reliable (no stale element risk), and cheaper (no vision model). Use computer use when no API exists; use API tool calling when it does.
 
 **Q: How does the Anthropic Computer Use API work at a protocol level?**
 **Short:** The model sees a screenshot each turn and emits click or type actions as a tool_use block your code executes and re-screenshots.
@@ -688,8 +688,8 @@ A: Single-page applications (SPAs) and lazily-loaded content are the top reliabi
 A: Computer use agents executing real actions require layered safety: (1) action risk classification — every action type gets a risk level: navigate (low), fill form (medium), click submit/send/purchase (high), download/upload files (high), system commands (critical); (2) allowlist of approved domains — the agent may only navigate to domains in an explicit whitelist; attempts to visit unknown domains are blocked; (3) human-in-the-loop for high-risk actions — any action classified "high" or "critical" triggers a pause, surfaces the pending action to a human, and waits for explicit approval before executing; (4) audit log with full screenshots — every action is logged with: timestamp, action type, arguments, screenshot before, screenshot after; retained for 30 days for compliance; (5) kill switch — a session-level abort mechanism that terminates the agent and reverts any reversible actions (form fills, not submitted forms); (6) rate limiting — cap actions per minute to detect runaway loops before they cause harm. Without these guardrails, a single agent bug can trigger unintended purchases, form submissions, or data deletions at scale.
 
 **Q: How does the latency of screenshot-based agents compare to API-based alternatives, and when is the difference acceptable?**
-**Short:** The five-to-ten-times slower screenshot loop is fine for background async work but not for real-time user-facing tasks.
-A: Screenshot-based computer use, with one action per model response: 1.5-6 seconds per action step (screenshot capture 200ms + LLM vision call 1-3s + action execution 200ms + page settle 200-2000ms). For a 15-step workflow: 22-90 seconds total. API-based tool call: 200-1000ms per call. For 15 API calls: 3-15 seconds total. The latency difference is 5-10× per step, compounding to a 6-30× difference for a full task. This difference is acceptable when: the task is a background/asynchronous workflow where latency is not user-facing (daily report generation, overnight data entry); the task has no API alternative and would otherwise require manual human work; the task runs infrequently (once per day or per week). The difference is not acceptable when: the task is user-facing (user waits for result in real time), the task runs continuously or at high frequency, or there is a viable API alternative. Decision rule: compute cost-per-task for both approaches (API integration is one-time development cost + low runtime cost; computer use has zero development cost but high runtime cost per execution) and break-even on volume.
+**Short:** The six-to-eight-times slower screenshot loop is fine for background async work but not for real-time user-facing tasks.
+A: Screenshot-based computer use, with one action per model response: 1.5-6 seconds per action step (screenshot capture 200ms + LLM vision call 1-3s + action execution 200ms + page settle 200-2000ms). For a 15-step workflow: 22-90 seconds total. API-based tool call: 200-1000ms per call. For 15 API calls: 3-15 seconds total. The latency difference is about 6-8× per step (1.5s against 200ms, 6s against 1s), and with 15 steps on both sides the full task keeps the same ratio; it does not compound. This difference is acceptable when: the task is a background/asynchronous workflow where latency is not user-facing (daily report generation, overnight data entry); the task has no API alternative and would otherwise require manual human work; the task runs infrequently (once per day or per week). The difference is not acceptable when: the task is user-facing (user waits for result in real time), the task runs continuously or at high frequency, or there is a viable API alternative. Decision rule: compute cost-per-task for both approaches (API integration is one-time development cost + low runtime cost; computer use has zero development cost but high runtime cost per execution) and break-even on volume.
 
 **Q: How do you evaluate browser agent reliability across diverse web environments?**
 **Short:** Run each task multiple times across a diverse URL matrix and tag failures by root cause to compute pass@1 and pass@5.
@@ -911,9 +911,9 @@ async def run_full_qa_suite(scenarios: list[dict], max_concurrent: int = 10) -> 
 
 - Test suite execution time: 42 minutes for 200 scenarios (10 parallel agents)
 - Manual QA for 200 scenarios takes 16 elapsed work hours and 32 engineer-hours (two engineers working in parallel for two eight-hour days).
-- Pass rate accuracy: 94% (agent correctly identifies pass/fail vs. manual human judgment)
-- False positive bug rate (agent reports bug where none exists): 3.2%
-- False negative rate (agent misses real bug): 6.1% — mostly bugs in D3.js chart rendering requiring complex visual verification
+- Pass rate accuracy: 90.7% (agent correctly identifies pass/fail vs. manual human judgment)
+- False positive bug rate (agent reports bug where none exists): 3.2% of all scenarios
+- False negative rate (agent misses real bug): 6.1% of all scenarios — mostly bugs in D3.js chart rendering requiring complex visual verification
 - Cost per full suite run is $28.80 (200 scenarios at 8 steps each and $0.018 per step).
 - Manual effort per release fell from 32 engineer-hours to 3 hours of review.
 

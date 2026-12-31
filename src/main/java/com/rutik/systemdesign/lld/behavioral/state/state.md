@@ -652,7 +652,7 @@ A: Once the machine is long-running and durable rather than in-memory and short-
 
 ## 17. Best Practices
 
-1. **Define a do-nothing base class** — create an abstract `AbstractState` with default no-op implementations of all operations. Concrete states only override the operations they care about, avoiding boilerplate.
+1. **Define a base class that rejects every operation** — create an abstract `AbstractState` whose default methods throw `IllegalStateException`. Concrete states only override the operations they allow, avoiding boilerplate.
 
 2. **Pre-allocate states as singletons** — if states are stateless (all data in Context), store them as static final singletons to avoid object creation overhead on every transition.
 

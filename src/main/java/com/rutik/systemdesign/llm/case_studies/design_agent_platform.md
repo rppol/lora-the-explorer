@@ -93,7 +93,7 @@ The 80/8-hour assumption approximates this daily traffic curve.
 
 The 9am-5pm block carries 77% of daily turns, close to the 80% sizing assumption. The peak in this table is about 5.1 turns/s from 9am to 11am.
 
-**Token volume, and why it is not linear in turns.** Each turn re-sends the entire conversation so far — the exact O(N²) mechanism in [Agent Cost and Token Budgets](../agents_and_tool_use/agent_cost_and_token_budget.md#decoding-the-o-n-squared-claim). Model turn *i*'s context at roughly 800 growing tokens/turn (tool schemas already dominate this — see §4a), cumulative input for a 14-turn run is `800 × (14×15/2) = 800 × 105 = 84,000` input tokens billed pre-cache, plus `~300 output tokens × 14 turns = 4,200` output tokens. That is `~88,200 tokens/run` before prompt caching. At 12,000 runs/day: `~1.06 B tokens/day` pre-cache. Prompt caching on the repeated prefix (system prompt + tool schemas + early turns) typically knocks 70-85% off the *effective billed* input — call it a 75% reduction, leaving `302.4 M billed-equivalent tokens/day` flowing through the gateway. That pass-through spend is the gateway's problem to meter (see [Design an LLM Gateway §2](design_llm_gateway.md)); this platform's own line item is the *ledger's* job of reserving and settling against it in real time (§4d).
+**Token volume, and why it is not linear in turns.** Each turn re-sends the entire conversation so far — the exact O(N²) mechanism in [Agent Cost and Token Budgets](../agents_and_tool_use/agent_cost_and_token_budget.md#decoding-the-o-n-squared-claim). Model turn *i*'s context at roughly 800 growing tokens/turn, which assumes that the selection layer (§4a) puts only a few tool schemas in the prompt (all 20-30 schemas of a tenant, at 300 tokens each, would add 6,000-9,000 tokens to every turn). Cumulative input for a 14-turn run is `800 × (14×15/2) = 800 × 105 = 84,000` input tokens billed pre-cache, plus `~300 output tokens × 14 turns = 4,200` output tokens. That is `~88,200 tokens/run` before prompt caching. At 12,000 runs/day: `~1.06 B tokens/day` pre-cache. Prompt caching on the repeated prefix (system prompt + tool schemas + early turns) typically knocks 70-85% off the *effective billed* input — call it a 75% reduction, leaving `302.4 M billed-equivalent tokens/day` flowing through the gateway. That pass-through spend is the gateway's problem to meter (see [Design an LLM Gateway §2](design_llm_gateway.md)); this platform's own line item is the *ledger's* job of reserving and settling against it in real time (§4d).
 
 **Sandbox concurrency, via Little's Law.** `12,000 × 8% = 960` sandboxed runs/day. Assume a typical sandbox session lasts 45 seconds (spin-up + code execution + teardown) and, like turns, concentrates 80% into an 8-hour window: `λ_peak = (960 × 0.8) / 28,800 s ≈ 0.0267/s`. `L = λW = 0.0267 × 45 ≈ 1.2` concurrent sandboxes on average during peak hours. That number looks tiny and is the reason a naive team under-provisions the pool — see §10 for why the *warm-pool* answer is not 2.
 
@@ -402,11 +402,11 @@ def resume_or_start(store: CheckpointStore, run_id: str, tenant: str) -> Checkpo
                        idempotency_keys={}, status="running")
 
 
-def idempotency_key_for(run_id: str, step_index: int, tool_id: str) -> str:
-    # deterministic from (run, step, tool) so a replayed step reuses the SAME
+def idempotency_key_for(run_id: str, step_index: int, tool_id: str, call_index: int) -> str:
+    # deterministic from (run, step, tool, position of the call in the step) so a replayed step reuses the SAME
     # key rather than minting a new one — the tool's own idempotency handling
     # (or a payment API's) is what actually prevents the double side-effect
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{run_id}:{step_index}:{tool_id}"))
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{run_id}:{step_index}:{tool_id}:{call_index}"))
 ```
 
 A run's lifecycle is the same regardless of which tenant owns it — durability is a platform-wide property, not something each tenant re-implements:
@@ -579,9 +579,10 @@ class ReserveSettleLedger:
         return reservation_id
 
     def settle(self, reservation_id: str, tenant: str, actual_cost: float) -> None:
-        held = self.db.execute(
+        row = self.db.execute(
             "SELECT amount FROM reservations WHERE id = %s", (reservation_id,)
-        ).fetchone()[0]
+        ).fetchone()
+        held = row[0] if row else 0  # swept already: still post the charge
         # release the reservation and post the real charge in one transaction —
         # actual_cost is almost always < held, since held is a worst-case
         # max-token estimate, so this frees up headroom for the next turn
@@ -728,7 +729,7 @@ Nothing in this walkthrough is tenant-specific logic — the same eight steps ru
 | Decision | Option A | Option B | What you give up choosing A |
 |---|---|---|---|
 | Runtime model | Shared multi-tenant runtime, fair-share scheduled | Dedicated runtime per tenant | Blast-radius isolation — a shared runtime's noisy-neighbor bug can (briefly) slow every tenant; dedicated costs ~20x the compute at this tenant count for headroom nobody uses most of the time |
-| Sandbox provisioning | Warm pool, pre-spun workers | Sandbox-per-run, cold start | Cost — a warm pool bills for idle capacity between bursts, but a cold start at 100-500ms blows the turn-latency budget for every sandboxed call, not just the rare one |
+| Sandbox provisioning | Warm pool, pre-spun workers | Sandbox-per-run, cold start | Cost — a warm pool bills for idle capacity between bursts, but a cold start adds 100-500ms to every sandboxed call, not just the rare one |
 | Budget enforcement | Synchronous reserve-then-settle (§4d) | Async reconciliation (settle spend on a delay, alert on overage) | A hard stop before the overrun happens — async reconciliation is simpler to build but is a dashboard with a delay, and §4d's race shows exactly what that delay costs |
 | Tool registry ownership | Central platform team owns the registry, teams submit PRs | Each tenant team owns and hosts its own tool endpoints | Consistency of the schema-validation and versioning contract (§4a) — federated ownership means 20 different opinions on what "deprecated" means, and no single place enforces the description-length or visibility-allow-list invariants |
 | Build vs adopt | Thin in-house runtime on top of Temporal/Restate primitives | Build the full durable-execution engine from scratch | Nothing defensible — every real deployment of this pattern (§6) adopts an existing durable-execution or agent-framework layer for checkpointing; hand-rolling event sourcing and replay semantics is exactly the kind of undifferentiated infrastructure the platform exists to stop each tenant from re-solving |
@@ -878,9 +879,9 @@ Combined average concurrency: `30 + 7.5 ≈ 37.5`. With 2x headroom for burst ab
 | Budget ledger (Postgres, row-level atomic updates at turn volume) | Modest at 168,000 turns/day of small transactional writes | $500-800 |
 | **Total platform infra** | | **~$14,000-19,000/month** |
 
-Set against the ~290M billed-equivalent tokens/day the platform routes through the gateway (§2) — a pass-through spend an order of magnitude larger — the platform's own infra is a small tax on top of the model spend it did not cause and does not control. That ratio is the argument for why the platform is worth operating centrally: the infra cost of running it once is a rounding error next to what 20 uncoordinated re-implementations of the same five components would cost in incidents alone (§9's total war-story impact, summed, already exceeds a full month of this table).
+The platform routes ~302M billed-equivalent tokens/day through the gateway (§2), about $27,000 a month at $3 per million tokens. The platform's own infra is therefore a large share beside that pass-through spend, not a small tax. The argument for operating it centrally is that the infra cost of running it once is small next to what 20 uncoordinated re-implementations of the same five components would cost in incidents alone (§9's total war-story impact, summed, already exceeds a full month of this table).
 
-The model spend itself is governed by the same batching and utilization economics as any GPU inference fleet — see [GPU Pool Economics](cross_cutting/gpu_pool_economics.md) on why token throughput, not request count, is the metric that determines whether that ~290M tokens/day costs the company a fleet running at 15% utilization or the same fleet at 65%. This platform does not own that lever (the gateway and the inference platform beneath it do), but the ratio above is only favorable *because* the gateway is running an efficient pool — an inefficiently-batched inference fleet would make the platform's own $14-19K/month look irrelevant against a token bill that is 10x what it needed to be.
+The model spend itself is governed by the same batching and utilization economics as any GPU inference fleet — see [GPU Pool Economics](cross_cutting/gpu_pool_economics.md) on why token throughput, not request count, is the metric that determines whether that ~302M tokens/day costs the company a fleet running at 15% utilization or the same fleet at 65%. This platform does not own that lever (the gateway and the inference platform beneath it do), but an inefficiently batched inference fleet would raise the token bill several times over.
 
 ---
 

@@ -315,7 +315,7 @@ outer_assistant.register_nested_chats(
 # AutoGen 0.4 introduces cleaner async API
 from autogen_agentchat.agents import AssistantAgent, UserProxyAgent
 from autogen_agentchat.teams import RoundRobinGroupChat
-from autogen_ext.models import OpenAIChatCompletionClient
+from autogen_ext.models.openai import OpenAIChatCompletionClient
 
 model_client = OpenAIChatCompletionClient(model="gpt-6.2-sol")
 
@@ -424,7 +424,7 @@ def is_termination(msg):
 Production incident: AutoGen agent with `use_docker=False` and `human_input_mode="NEVER"` executed `os.system("rm -rf /")` from an LLM-generated script (adversarial input via a research task). The entire production server was destroyed. Rule: never use `use_docker=False` in production with automated code execution.
 
 **Pitfall 2: Infinite loops without termination conditions**
-Without `max_consecutive_auto_reply` and `is_termination_msg`, agents can loop until API limits or context window is hit. Set both: `max_consecutive_auto_reply=10` as a hard cap, `is_termination_msg` for graceful termination. Default max_consecutive_auto_reply in AutoGen is also 10 but confirm this for your version.
+Without `max_consecutive_auto_reply` and `is_termination_msg`, agents can loop until API limits or context window is hit. Set both: `max_consecutive_auto_reply=10` as a hard cap, `is_termination_msg` for graceful termination. The AutoGen 0.2 default for `max_consecutive_auto_reply` is 100, so set it yourself.
 
 **Pitfall 3: Context window exhaustion in long conversations**
 Each message adds to the history. After 20 rounds of 500-token messages, the history is 10K tokens. After 50 rounds, it is 25K tokens. A larger context window delays exhaustion. With full history on every call and uncached prices, cumulative history cost grows quadratically. Set `max_turns` or `max_consecutive_auto_reply` to limit the run. For long-running automation, summarize history at checkpoints.
@@ -543,7 +543,7 @@ AutoGen 0.4 is a complete architectural rewrite: (1) Two APIs: `AgentChat` (high
 **Short:** AutoGen 0.2 passes Python functions via `function_map`; 0.4 wraps them in a `FunctionTool` attached to the agent's `tools` list.
 In AutoGen 0.2: define Python functions and pass them to `AssistantAgent` via `function_map`. The assistant generates function call syntax; `UserProxyAgent` executes the functions. In AutoGen 0.4: use the `FunctionTool` wrapper:
 ```python
-from autogen_ext.tools import FunctionTool
+from autogen_core.tools import FunctionTool
 
 def search_web(query: str) -> str:
     """Search the web for current information."""
@@ -560,7 +560,7 @@ Pattern: UserProxyAgent (executor) ↔ AssistantAgent (analyst). User provides d
 
 **Q: How do you test AutoGen conversations?**
 **Short:** Mock the LLM for deterministic flow tests, use a cheap model with a short reply cap for integration tests, and save real runs for end-to-end checks.
-Testing approach: (1) Deterministic testing with mock LLM: replace `ChatOpenAI` with a mock that returns pre-defined sequences of messages; test that the conversation flows correctly and code is executed; (2) Integration testing: use a real LLM on simple tasks (sort a list, write a hello world) with a short `max_consecutive_auto_reply=3` limit; verify the result is correct; (3) End-to-end testing: run the full conversation with your LLM on representative tasks; evaluate outputs against expected results. Avoid testing with expensive models on complex tasks in CI — use GPT-4o-mini for CI tests.
+Testing approach: (1) Deterministic testing with mock LLM: replace the model client with a mock that returns pre-defined sequences of messages; test that the conversation flows correctly and code is executed; (2) Integration testing: use a real LLM on simple tasks (sort a list, write a hello world) with a short `max_consecutive_auto_reply=3` limit; verify the result is correct; (3) End-to-end testing: run the full conversation with your LLM on representative tasks; evaluate outputs against expected results. Avoid testing with expensive models on complex tasks in CI — use a small model such as GPT-6 Luna for CI tests.
 
 **Q: What are the failure modes of AutoGen multi-agent conversations?**
 **Short:** Common failures are early termination, infinite retry loops, wrong-specialist picks in `auto` mode, repeated mistakes, and context exhaustion.
@@ -684,7 +684,7 @@ print(result)
 | Code errors (first run) | N/A | 73% have at least 1 error |
 | Code errors (self-corrected) | N/A | 94% complete successfully |
 | Human review required | Full | 30 min spot-check |
-| Cost per analysis | ~$80 (labor) | $0.45 (GPT-4o API) |
+| Cost per analysis | ~$80 (labor) | $0.45 (API) |
 
 Key finding: 73% of code generations have at least one error (import errors, SQL syntax, pandas version issues), but AutoGen's execute-and-feedback loop self-corrects 87% of these automatically within 3 turns.
 

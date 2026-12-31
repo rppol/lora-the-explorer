@@ -428,7 +428,12 @@ class CustomerNotifier implements OrderObserver {
                     name, order.getId(), order.getRestaurant().getName(), order.getFinalPrice());
             case ACCEPTED -> System.out.printf("  [Customer-%s] %s accepted your order.%n", name, order.getRestaurant().getName());
             case PREPARING -> System.out.printf("  [Customer-%s] Your food is being prepared.%n", name);
-            case READY -> System.out.printf("  [Customer-%s] Your order is ready and waiting for a delivery partner.%n", name);
+            case READY -> {
+                DeliveryPartner partner = order.getDeliveryPartner();
+                System.out.printf("  [Customer-%s] %s%n", name, partner == null
+                        ? "Your order is ready and waiting for a delivery partner."
+                        : partner.getName() + " will pick up your order.");
+            }
             case PICKED_UP -> System.out.printf("  [Customer-%s] %s picked up your order and is on the way!%n",
                     name, order.getDeliveryPartner().getName());
             case DELIVERED -> System.out.printf("  [Customer-%s] Order delivered. Enjoy your meal!%n", name);

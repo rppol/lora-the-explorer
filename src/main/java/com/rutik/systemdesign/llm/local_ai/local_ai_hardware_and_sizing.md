@@ -578,7 +578,7 @@ stack.
 At batch 1 every token reads every active weight once and does about two operations per weight, so
 the arithmetic units wait on memory. A Snapdragon X2 Elite has an 80-85 TOPS NPU and 135-228 GB/s of
 memory depending on SKU. A dense 30B model at 4.5 bpw is about 17 GB, so the ceiling is 135/17 = 8
-to 228/17 = 13 tok/s, and you plan at 80-90% of that. A 30B MoE with 3B active is about 1.7 GB per
+to 228/17 = 13 tok/s, and dense runs reach only about 42-87% of that (section 6.3). A 30B MoE with 3B active is about 1.7 GB per
 token, so the same machine's ceiling rises to 80-134 tok/s, of which small-active MoE runs realise
 30-70%. The 80 TOPS would matter only for prefill, and only if the runtime actually uses the NPU for
 that model. The right questions are: memory bandwidth, usable memory, active bytes, and a measured

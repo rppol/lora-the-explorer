@@ -2,7 +2,7 @@
 
 ## 1. Concept Overview
 
-Code generation is one of the most commercially successful LLM applications, powering tools like GitHub Copilot, Cursor, Replit Ghostwriter, and AWS Kiro (the agentic successor to Amazon CodeWhisperer / Amazon Q Developer). LLMs have become exceptional at generating, completing, editing, explaining, and debugging code — often surpassing junior developers on well-specified tasks.
+Code generation is one of the most commercially successful LLM applications, powering tools like GitHub Copilot, Grok Build (formerly Cursor), Replit Ghostwriter, and AWS Kiro (the agentic successor to Amazon CodeWhisperer / Amazon Q Developer). LLMs have become exceptional at generating, completing, editing, explaining, and debugging code — often surpassing junior developers on well-specified tasks.
 
 Code is an ideal domain for LLMs because: (1) it has enormous training data (billions of lines on GitHub); (2) it's verifiable — code either runs and passes tests or it doesn't; (3) it follows predictable patterns — syntax, idioms, and APIs are relatively consistent. This verifiability enables unique training approaches (execution feedback) and evaluation methods unavailable for open-ended text.
 
@@ -14,7 +14,7 @@ Code is an ideal domain for LLMs because: (1) it has enormous training data (bil
 
 **Mental model**: Code has properties that make LLMs especially effective: massive training data (GitHub), clear structure (syntax, APIs), and verifiability (run the code). Fill-in-the-Middle (FIM) training teaches the model to complete a "hole" in code given the surrounding context — exactly what IDE autocomplete needs. The model doesn't understand code semantically; it predicts what code statistically follows from the context, which works surprisingly well because code has strong local patterns.
 
-**Why it matters**: Code generation tools (Copilot, Cursor) demonstrably increase developer productivity by 30-55% on measurable tasks. Code is also uniquely amenable to agentic use — agents can generate code, execute it, observe the result, and iterate in a tight loop.
+**Why it matters**: Code generation tools (Copilot, Grok Build) demonstrably increase developer productivity by 30-55% on measurable tasks. Code is also uniquely amenable to agentic use — agents can generate code, execute it, observe the result, and iterate in a tight loop.
 
 **Key insight**: The verifiability of code (it runs or it doesn't, tests pass or they don't) enables training signals that language generation can't have — execution feedback closes the loop between generation and correctness.
 
@@ -128,7 +128,7 @@ network RTT, prompt assembly, model inference, and streaming the first token all
 inside that window, or the ghost text feels laggy and users stop trusting it. An embedding
 round-trip (encode the query, hit a vector index, get results back) costs 30-80ms **on top of**
 everything else — see the Tradeoffs table in Section 8 — which alone can consume the entire
-budget before the LLM has generated a single token. Chat and codebase-Q&A tools (Cursor's
+budget before the LLM has generated a single token. Chat and codebase-Q&A tools (Grok Build's
 "Codebase chat", Copilot Enterprise's repository search) don't have this constraint: a chat
 response is expected to take 1-3 seconds regardless, so spending 50ms on retrieval is free. The
 practical split production systems converge on: **completion uses mechanisms 1 and 2 only** (LSP
@@ -199,7 +199,7 @@ green light.
 free. An agent task that fails after 15 tool-call iterations before a human intervenes has spent
 15 iterations of tokens and wall-clock time for nothing — cost scales with how many attempts the
 task actually needed, not with the size of the eventual diff, which is why an agent loop needs a
-retry budget and a stop condition (Section 6, "Common Pitfalls" 4.5) rather than running until it
+retry budget and a stop condition rather than running until it
 succeeds.
 
 **The rule of thumb:** reach for FIM when the task is "complete this specific, bounded gap I am
@@ -414,11 +414,11 @@ Copilot's approach:
 - History: Codex (2021) → a GPT-4-class Copilot (2023) → today's multi-provider model picker plus agent mode (2025-2026)
 - Current product: a model picker spans Pro, Pro+, Business and Enterprise plans, plus an Auto mode that picks a model for speed/availability. Mid-2026 GA options include Anthropic's Claude Sonnet 5 and Claude Opus 4.8, OpenAI's GPT-5.4/GPT-5.5 and GPT-5.3-Codex, and Google's Gemini 3.1 Pro; the catalog changes often as older models retire
 - Agent mode (autonomous multi-file work, running tests, opening PRs) is the headline capability now, not ghost-text completion
-- FIM training on 159GB of public GitHub code
+- The first Codex (2021) behind Copilot was trained on 159GB of public Python code from GitHub
 - Latency target: ghost text appears within 100ms
 - Acceptance rate: ~30-40% of suggestions accepted
 
-### Cursor IDE
+### Grok Build IDE
 - Built entirely around LLM-first code editing
 - Multi-file edit: select code across files → natural language edit instruction
 - Codebase chat: embed entire repository; ask questions about it
@@ -456,7 +456,7 @@ There is no benchmark column, on purpose. HumanEval no longer discriminates (fro
 | Function generation | Mid-size model (Claude Sonnet 5.5, Qwen 3.6-27B) |
 | Complex algorithms | Reasoning-heavy frontier model (Claude Opus 5, Claude Fable 5, DeepSeek V4 Pro) |
 | Bug fixing | Agent loop (Claude Code, SWE-agent) |
-| Full feature implementation | Agent (Cursor, Claude Code) |
+| Full feature implementation | Agent (Grok Build, Claude Code) |
 
 ### Repository Context Retrieval: Latency vs. Recall
 
@@ -511,7 +511,7 @@ There is no benchmark column, on purpose. HumanEval no longer discriminates (fro
 | Tool | Purpose | Notes |
 |------|---------|-------|
 | **GitHub Copilot** | IDE completion | Most widely used; subscription model |
-| **Cursor** | AI-first IDE | Multi-file editing; codebase chat |
+| **Grok Build** | AI-first IDE | Multi-file editing; codebase chat |
 | **Continue.dev** | Open IDE plugin | Self-hosted models; privacy-first |
 | **Codeium** | Free completion | Personal use free; strong quality |
 | **Tabby** | Self-hosted Copilot | Open source; privacy; multiple models |
@@ -572,19 +572,19 @@ A: Three distinct mechanisms feed the context list, and they are not interchange
 
 **Q: Why can't a code completion system run embedding retrieval synchronously inside the keystroke path?**
 **Short:** A 30-80ms embedding round-trip alone can exhaust the completion feature's under-100ms latency budget before the model generates a token.
-A: Inline completion targets under 100ms end to end — network RTT, prompt assembly, model inference, and streaming the first token all have to fit inside that window or the ghost text feels laggy and users stop trusting it. An embedding round-trip (encode the query, hit a vector index, return results) costs 30-80ms on top of everything else, which by itself can consume the entire budget before the LLM has produced a single token. Chat and codebase-Q&A features (Cursor's codebase chat, Copilot Enterprise's repository search) don't have this constraint — a chat reply is already expected to take 1-3 seconds, so spending 50ms on retrieval is free there. The fix production systems converge on: keep completion on the sub-10ms mechanisms (LSP resolution, recency ranking) exclusively, and move embedding retrieval out of the request path entirely — index builds run on file save or a timer, and a completion request only ever reads an already-built index, never triggers one.
+A: Inline completion targets under 100ms end to end — network RTT, prompt assembly, model inference, and streaming the first token all have to fit inside that window or the ghost text feels laggy and users stop trusting it. An embedding round-trip (encode the query, hit a vector index, return results) costs 30-80ms on top of everything else, which by itself can consume the entire budget before the LLM has produced a single token. Chat and codebase-Q&A features (Grok Build's codebase chat, Copilot Enterprise's repository search) don't have this constraint — a chat reply is already expected to take 1-3 seconds, so spending 50ms on retrieval is free there. The fix production systems converge on: keep completion on the sub-10ms mechanisms (LSP resolution, recency ranking) exclusively, and move embedding retrieval out of the request path entirely — index builds run on file save or a timer, and a completion request only ever reads an already-built index, never triggers one.
 
 **Q: What CWE categories are most common in LLM-generated code?**
 **Short:** SQL injection, path traversal, hard-coded credentials, broken cryptography, and XSS are the CWE categories most common in LLM-generated code.
-A: Studies on GitHub Copilot and similar tools show: CWE-89 (SQL injection) — models generate f-string SQL queries without parameterization; CWE-22 (path traversal) — file operations without input sanitization; CWE-798 (hard-coded credentials) — models copy credential patterns from training data; CWE-327 (broken cryptography) — suggestions of MD5, SHA1, or DES for security-sensitive uses; CWE-79 (XSS) — HTML templates with unescaped variables; CWE-502 (deserialization) — unsafe `pickle.loads()` on external data. A 2021 Stanford study found 40% of Copilot suggestions in security-sensitive contexts contained vulnerabilities. Always run SAST tools (Semgrep, Bandit for Python, SonarQube) on generated code before code review.
+A: Studies on GitHub Copilot and similar tools show: CWE-89 (SQL injection) — models generate f-string SQL queries without parameterization; CWE-22 (path traversal) — file operations without input sanitization; CWE-798 (hard-coded credentials) — models copy credential patterns from training data; CWE-327 (broken cryptography) — suggestions of MD5, SHA1, or DES for security-sensitive uses; CWE-79 (XSS) — HTML templates with unescaped variables; CWE-502 (deserialization) — unsafe `pickle.loads()` on external data. A 2021 NYU study found about 40% of Copilot suggestions in security-sensitive contexts contained vulnerabilities. Always run SAST tools (Semgrep, Bandit for Python, SonarQube) on generated code before code review.
 
 **Q: How do you integrate static analysis into a code generation pipeline?**
 **Short:** Static analysis sits between generation and delivery, running Semgrep or CodeQL on generated code and annotating violations rather than silently blocking.
 A: The integration point is between generation and delivery: generate code → run static analysis → filter or annotate → present to developer. (1) Semgrep rules: define rules for your organization's security policies (no eval, no raw SQL, specific library usage); run on generated code synchronously; surface violations as inline annotations; (2) CodeQL: deeper semantic analysis; catches data flow vulnerabilities (tainted input reaching a dangerous sink); too slow for real-time but appropriate in CI/CD gates; (3) Bandit (Python), ESLint, Checkstyle: language-specific; fast; rule-based; (4) Secret detection: GitLeaks or TruffleHog patterns catch credentials in generated code. Architecture: wrap the LLM call with a post-processing step; annotate the response with violations rather than silently blocking — developers need to see what was flagged and why.
 
 **Q: How do GitHub Copilot and others address copyright and license contamination?**
-**Short:** They train only on permissively licensed code, fingerprint near-duplicates at generation time, and flag matches with a reference tracker — the live legal exposure is license-compliance, not copyright.
-A: Verbatim reproduction risk: models trained on public code may reproduce licensed code snippets; GPL/AGPL code would require derivative works to be open-sourced. Approaches: (1) License filtering at training time: Copilot was trained only on permissive-license code (MIT, Apache, BSD, Unlicense) — The Stack dataset by HuggingFace uses this approach; (2) Near-duplicate detection: at generation time, compare generated code to training corpus using n-gram or MinHash fingerprinting; flag if cosine similarity exceeds a threshold (~0.8); (3) Reference tracker: GitHub Copilot shows when a suggestion matches code from a specific public repository, letting users decide whether to use it; (4) Training-time deduplication: remove near-duplicate files to reduce memorization of specific code blocks. In *Doe v. GitHub, Microsoft & OpenAI*, the court dismissed most claims against Copilot, including the DMCA §1202(b) copyright-management-information claim — the plaintiffs could not show output identical or near-identical to their protected code, which §1202(b) requires. What survives is the contract side: breach of the open-source licenses themselves. So the live engineering risk in 2026 is license-compliance as a contract question, not copyright infringement — which is exactly why license filtering, training-set deduplication, and the reference tracker are the controls that matter; the underlying fair-use question for training on public code remains undecided by any appellate court.
+**Short:** Filter training data by license, fingerprint near-duplicates and flag matches with a reference tracker; the live legal exposure is license compliance, not copyright.
+A: Verbatim reproduction risk: models trained on public code may reproduce licensed code snippets; GPL/AGPL code would require derivative works to be open-sourced. Approaches: (1) License filtering at training time: keep only permissive-license code (MIT, Apache, BSD, Unlicense), as The Stack dataset by HuggingFace does (the first Codex behind Copilot was trained on public GitHub code, not on a license-filtered set); (2) Near-duplicate detection: at generation time, compare generated code to training corpus using n-gram or MinHash fingerprinting; flag if cosine similarity exceeds a threshold (~0.8); (3) Reference tracker: GitHub Copilot shows when a suggestion matches code from a specific public repository, letting users decide whether to use it; (4) Training-time deduplication: remove near-duplicate files to reduce memorization of specific code blocks. In *Doe v. GitHub, Microsoft & OpenAI*, the court dismissed most claims against Copilot, including the DMCA §1202(b) copyright-management-information claim — the plaintiffs could not show output identical or near-identical to their protected code, which §1202(b) requires. What survives is the contract side: breach of the open-source licenses themselves. So the live engineering risk in 2026 is license-compliance as a contract question, not copyright infringement — which is exactly why license filtering, training-set deduplication, and the reference tracker are the controls that matter; the underlying fair-use question for training on public code remains undecided by any appellate court.
 
 **Q: What makes a code agent's execution loop different from a standard ReAct loop?**
 **Short:** A code agent's loop is execution-driven with structured feedback like stack traces and a programmatic pass/fail termination, unlike a semantic ReAct loop.
@@ -596,7 +596,7 @@ A: Code's verifiability enables RL with verifiable rewards: the model generates 
 
 **Q: How do you handle repositories too large to fit in any model's context window?**
 **Short:** Oversized repositories are handled with semantic chunk retrieval, on-demand language-server symbol lookup, and an agent that navigates files via tools.
-A: No model can hold a 500K LOC repository in context. Strategies: (1) Semantic chunking and retrieval: embed all code at function/class granularity; retrieve the top-k most relevant chunks for each generation step — Cursor and Copilot Enterprise use this approach; (2) Symbol-level navigation: instead of loading full files, use the language server (LSP) to resolve symbols on demand — fetch function definitions when needed, not upfront; (3) Hierarchical summarization: build a codebase map (file → module → package summary); include the map in context for orientation; (4) Agent-with-tools pattern: give the agent tools like `read_file(path)`, `search_codebase(query)`, `get_symbol_definition(symbol)` so it navigates incrementally — this is the Claude Code and SWE-agent approach. Effective production systems combine all three strategies.
+A: No model can hold a 500K LOC repository in context. Strategies: (1) Semantic chunking and retrieval: embed all code at function/class granularity; retrieve the top-k most relevant chunks for each generation step — Grok Build and Copilot Enterprise use this approach; (2) Symbol-level navigation: instead of loading full files, use the language server (LSP) to resolve symbols on demand — fetch function definitions when needed, not upfront; (3) Hierarchical summarization: build a codebase map (file → module → package summary); include the map in context for orientation; (4) Agent-with-tools pattern: give the agent tools like `read_file(path)`, `search_codebase(query)`, `get_symbol_definition(symbol)` so it navigates incrementally — this is the Claude Code and SWE-agent approach. Effective production systems combine all three strategies.
 
 ---
 
@@ -795,7 +795,7 @@ async def complete_and_validate(prompt: str, language: str) -> str | None:
 
 **Interview Q&A supplement:**
 
-**What is test-driven development integration for code generation agents?** An agentic code generation loop: (1) generate code from the spec; (2) run tests against it; (3) feed failing test output back to the model as context; (4) iterate until tests pass or N retries exceeded. SWE-agent and OpenHands use this pattern and achieve 20-35% solve rate on SWE-bench — dramatically higher than single-shot generation (~2%). The key engineering challenge: sandboxing (tests must run in an isolated environment that can't damage the host), test timeout enforcement (infinite loops in generated code must be killed), and retry budget management (each iteration costs tokens + time).
+**What is test-driven development integration for code generation agents?** An agentic code generation loop: (1) generate code from the spec; (2) run tests against it; (3) feed failing test output back to the model as context; (4) iterate until tests pass or N retries exceeded. SWE-agent and OpenHands use this pattern. On SWE-bench Verified, agent scores reached 80.9% by February 2026 (Section 6), far above the ~2% of single-shot generation in 2023. The key engineering challenge: sandboxing (tests must run in an isolated environment that can't damage the host), test timeout enforcement (infinite loops in generated code must be killed), and retry budget management (each iteration costs tokens + time).
 
 **Key metric targets for production LLM systems:**
 

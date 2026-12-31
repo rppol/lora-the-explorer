@@ -1,6 +1,6 @@
 # Artifact Versioning and Lineage
 
-> **Version anchor (2026-11-25).** MLflow 3.18.0 (2026-11-04); Kubeflow Hub v0.3.18 (2026-10-22), the project renamed from Kubeflow Model Registry at v0.3.9; Kubernetes 1.37 (1.37.2 2026-10-13), with ImageVolume GA since 1.36; OpenSSF Model Signing (`sigstore/model-transparency`) v1.1.1 (2025-10-10); CycloneDX specification 1.7 (repo tag 1.7.2, 2026-09-17).
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** MLflow 3.18.0 (2026-11-04); Kubeflow Hub v0.3.18 (2026-10-22), the project renamed from Kubeflow Model Registry at v0.3.9; Kubernetes 1.38 (1.38.0 2026-12-16), with ImageVolume GA since 1.36; OpenSSF Model Signing (`sigstore/model-transparency`) v1.1.1 (2025-10-10); CycloneDX specification 1.7 (repo tag 1.7.2, 2026-09-17).
 
 An AI system in production is not one artifact. It is base weights, adapters, a tokenizer, a prompt template, an embedding model, a vector index snapshot, tool servers, decoding parameters, a guardrail policy, an eval set and the container that runs them. Each one changes on its own schedule, and several of them change without a deploy. This module covers how each artifact gets an identity that cannot drift, how a release pins a closed set of those identities, and how lineage records which artifact was built from which, so that "what was running at 14:02 on Tuesday" and "which models saw this customer's data" have answers.
 

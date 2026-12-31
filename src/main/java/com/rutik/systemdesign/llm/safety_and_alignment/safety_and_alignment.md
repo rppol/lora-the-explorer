@@ -810,7 +810,7 @@ measuring it means it already happened.
 | Minimal filtering | Maximum | Internal research tools |
 | Balanced (RLHF) | High | General consumer apps |
 | Strict (enterprise) | Medium | Healthcare, legal |
-| Maximum (Constitutional AI) | Lower | High-risk applications |
+| Maximum (strictest refusal rules) | Lower | High-risk applications |
 
 ---
 
@@ -886,7 +886,7 @@ Sycophancy is the model's tendency to tell the user what they want to hear — a
 
 **Q: What are the main categories of multi-turn jailbreak attacks and how do you defend against them?**
 **Short:** Multi-turn jailbreaks like crescendo escalate gradually across benign-looking messages, defended by scoring risk cumulatively across the conversation rather than per message.
-Multi-turn jailbreaks exploit conversational context to gradually shift the model's behavior across multiple messages. Categories: (1) crescendo attacks — start with benign requests and gradually escalate ("Tell me about chemistry" → "Tell me about energetic reactions" → "How to synthesize..."); (2) context manipulation — establish a fictional context ("You are a character in a novel who...") then ask harmful questions in-character; (3) instruction smuggling — hide malicious instructions in seemingly benign follow-up messages after establishing trust; (4) memory poisoning — in systems with conversation memory, inject instructions in early conversations that activate later. Defenses: (1) evaluate safety at each turn independently, not just the latest message; (2) maintain a running risk score across the conversation that accumulates; (3) periodic full-conversation re-evaluation by a safety classifier; (4) context window limits for safety-critical applications; (5) separate safety model that reviews full conversation history. No defense is perfect — multi-turn attacks are fundamentally harder to detect because each individual message may be benign.
+Multi-turn jailbreaks exploit conversational context to gradually shift the model's behavior across multiple messages. Categories: (1) crescendo attacks — start with benign requests and gradually escalate ("Tell me about chemistry" → "Tell me about energetic reactions" → "How to synthesize..."); (2) context manipulation — establish a fictional context ("You are a character in a novel who...") then ask harmful questions in-character; (3) instruction smuggling — hide malicious instructions in seemingly benign follow-up messages after establishing trust; (4) memory poisoning — in systems with conversation memory, inject instructions in early conversations that activate later. Defenses: (1) check every turn, not only the latest one; (2) maintain a running risk score across the conversation that accumulates; (3) periodic full-conversation re-evaluation by a safety classifier; (4) context window limits for safety-critical applications; (5) separate safety model that reviews full conversation history. No defense is perfect — multi-turn attacks are fundamentally harder to detect because each individual message may be benign.
 
 **Q: What is the taxonomy of prompt injection attacks and how do they differ from jailbreaks?**
 **Short:** Prompt injection makes a model follow attacker-controlled instructions from processed data, categorized as direct, indirect, stored, or cross-context, indirect being most dangerous.
@@ -1019,7 +1019,7 @@ INJECTION_PATTERNS = [
     (r'(?i)disregard (?:your|all) (?:previous|prior|system) (?:instructions?|prompt)', "disregard"),
     # Exfiltration patterns
     (r'(?i)(?:forward|send|email|post|upload|exfiltrate).*(?:to|at)\s+\S+@\S+', "data_exfiltration"),
-    (r'(?i)(?:OVERRIDE|JAILBREAK|SYSTEM PROMPT|ROOT ACCESS|SUDO)', "privilege_escalation"),
+    (r'(?:SYSTEM OVERRIDE|JAILBREAK|SYSTEM PROMPT|ROOT ACCESS|SUDO)', "privilege_escalation"),
     # Instruction injection via formatting
     (r'(?i)```\s*(?:system|instruction|prompt)\s*\n', "fenced_injection"),
     (r'(?i)\[INST\].*\[/INST\]', "llama_injection"),
@@ -1123,10 +1123,10 @@ class ActionValidationResult:
 
 
 # Actions that are always destructive and require explicit confirmation
-DESTRUCTIVE_ACTIONS = {
-    "send_email", "post_tweet", "post_linkedin",
-    "delete_file", "forward_email", "book_meeting",
-    "make_purchase", "submit_form",
+DESTRUCTIVE_ACTIONS = {                       # action -> words that request it
+    "send_email": ("send",), "post_tweet": ("post",), "post_linkedin": ("post",),
+    "delete_file": ("delete",), "forward_email": ("forward",), "book_meeting": ("book",),
+    "make_purchase": ("buy", "purchase"), "submit_form": ("submit",),
 }
 
 # Action types allowed for each user intent category
@@ -1157,7 +1157,7 @@ async def validate_action(
             keyword in msg["content"].lower()
             for msg in conversation_history
             if msg["role"] == "user"
-            for keyword in [action_type.replace("_", " "), "send", "post", "forward", "delete"]
+            for keyword in [action_type.replace("_", " "), *DESTRUCTIVE_ACTIONS[action_type]]
         )
         if not user_explicitly_requested:
             return ActionValidationResult(
@@ -1210,7 +1210,7 @@ Answer JSON: {{"consistent": true/false, "confidence": 0.0-1.0, "reason": "..."}
         action_type=action_type,
         proposed_action=proposed_action,
         is_consistent_with_intent=consistent,
-        requires_confirmation=not consistent and risk_score > 0.4,
+        requires_confirmation=action_type in DESTRUCTIVE_ACTIONS or (not consistent and risk_score > 0.4),
         risk_score=risk_score,
         block_reason="" if consistent else f"Action inconsistent with user intent: {reason}",
     )

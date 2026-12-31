@@ -598,7 +598,7 @@ flowchart TD
 1. Domain-specific fine-tuning of the relevance evaluator — a general MSMARCO cross-encoder had 61% precision on medical (query, document) pairs; after fine-tuning on 500 physician-labeled examples, precision improved to 84%.
 2. PubMed rather than general web search — physicians require peer-reviewed sources; general web search (Google, Bing) returns patient-facing content and non-clinical sources; PubMed API constrains results to indexed clinical literature.
 3. Mandatory safety disclaimers for PubMed-only answers — when answers come from research literature rather than approved guidelines, a mandatory disclaimer is appended; this satisfies both clinical governance and patient safety requirements.
-4. Lower threshold for medical context (0.65 vs. 0.7 general) — physicians tolerate slightly lower precision to avoid excessive PubMed fallbacks; calibrated by reviewing 200 physician feedback instances.
+4. Medical thresholds of 0.65 and 0.35, not 0.7 and 0.3. The lower upper cut uses more documents as they are. The higher lower cut discards weak documents and sends more queries to PubMed. Calibrated by reviewing 200 physician feedback instances.
 5. Context refinement (sentence-level) for mixed cases — guidelines often have a relevant paragraph surrounded by irrelevant boilerplate; sentence-level refinement recovers 60-70% of the relevant content from ambiguous documents.
 
 **Implementation**:

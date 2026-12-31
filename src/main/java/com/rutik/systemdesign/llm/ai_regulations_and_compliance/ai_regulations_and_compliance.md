@@ -102,7 +102,7 @@ For the operational controls that turn these regulations into release and audit 
 
 | Risk Tier | Examples | Core Requirements |
 |-----------|----------|------------------|
-| Unacceptable (Banned) | Government social scoring systems; real-time biometric surveillance in public spaces (narrow law enforcement exceptions); subliminal manipulation; exploitation of vulnerabilities; emotion recognition in workplace/education (with narrow exceptions); generation of CSAM or non-consensual intimate imagery (added by the Digital Omnibus, applies from Dec 2026 — including placing a system on the market without reasonable safety measures against it) | Prohibited. Cannot deploy under any circumstances. |
+| Unacceptable (Banned) | Social scoring systems (public or private); real-time biometric surveillance in public spaces (narrow law enforcement exceptions); subliminal manipulation; exploitation of vulnerabilities; emotion recognition in workplace/education (with narrow exceptions); generation of CSAM or non-consensual intimate imagery (added by the Digital Omnibus, applies from Dec 2026 — including placing a system on the market without reasonable safety measures against it) | Prohibited. Cannot deploy under any circumstances. |
 | High Risk | Employment screening; credit scoring; biometric identification; educational assessment; critical infrastructure AI; law enforcement tools; border control AI; justice administration AI | Conformity assessment; tamper-resistant logging; human oversight mechanism; accuracy/robustness/cybersecurity requirements; CE marking; EU database registration; post-market monitoring |
 | Limited Risk | Chatbots (must disclose AI nature); deepfake generators (must label outputs); emotion recognition systems outside banned contexts | Transparency obligations only — disclose AI nature to user |
 | Minimal Risk | Spam filters; AI in video games; recommendation systems not meeting high-risk criteria | Article 4 AI literacy applies to providers and deployers |
@@ -375,7 +375,7 @@ Logging system requirements:
 - Model version and configuration at time of each decision
 - Timestamps to microsecond precision
 - Tamper-resistant storage: cryptographic hashing of log entries, write-once storage
-- Minimum retention: 6 months (12+ months for law enforcement and judicial categories)
+- Minimum retention: 6 months, longer where other Union or national law requires it (Art. 19)
 - Secure access controls: audit trail of who accessed logs
 
 Accuracy and robustness metrics must be:
@@ -457,7 +457,7 @@ PERFORMANCE METRICS (held-out test set, n=85,000)
 BIAS ANALYSIS
   Gender parity score:         0.94  (threshold: >0.90)  PASS
   Racial equity score:         0.91  (threshold: >0.90)  PASS
-  Age group parity (>50):      0.88  (threshold: >0.90)  REVIEW REQUIRED
+  Age group parity (>50):      0.88  (threshold: >0.90)  FAIL: released after human sign-off
   Disability status coverage:  Insufficient data — monitoring only
 
 HUMAN OVERSIGHT
@@ -503,7 +503,8 @@ BROKEN: HiringScore v1.0 deployed to EU candidates with:
   - Not registered in any EU database
 
   Consequence:
-  - EU AI Act violation: Art. 6 + Annex III, Category 4 (employment AI is High-Risk)
+  - EU AI Act violation (Annex III duties apply from 2 December 2027):
+    Art. 6 + Annex III, Category 4 (employment AI is High-Risk)
     Deployer obligations not met: no conformity assessment, no logging, no human oversight
     Fine ceiling: €15,000,000 or 3% of global annual turnover (whichever higher)
 
@@ -524,9 +525,8 @@ fine_ceiling = max(fixed_ceiling, percentage_ceiling)
   percentage_ceiling = pct x turnover   <- 3% (EU AI Act) or 4% (GDPR) of global turnover
 ```
 
-**Stated plainly.** "The fine is whichever is *bigger* — a fixed euro amount or a percentage of your
-worldwide revenue. Small companies get billed the flat number; large ones get billed the
-percentage."
+**Stated plainly.** "The fine ceiling is whichever is *bigger*: a fixed euro amount or a percentage of your
+worldwide revenue. Under the AI Act an SME or start-up gets the *lower* of the two (Art. 99(6))."
 
 The word doing all the work is "whichever is higher." Engineers reading "€15,000,000 or 3%"
 instinctively parse it as a menu the regulator picks from arbitrarily; it is not. It is a maximum
@@ -558,7 +558,7 @@ existential-but-uncapped for a small one.
 ```
 
 Below €500M turnover the percentage is irrelevant — a €200M-revenue company faces the same €15M
-ceiling as a €50M one, which is why compliance cost is regressive and why the tradeoffs section
+ceiling as a €300M one, which is why compliance cost is regressive and why the tradeoffs section
 treats SME burden as a distinct problem. Above €500M the flat number becomes the irrelevant one and
 exposure grows without limit: at €2B turnover the same violation carries a €60M ceiling, four times
 the small-company figure. Note also that "global annual turnover" means worldwide revenue — a US
@@ -569,7 +569,7 @@ single most commonly underestimated fact in this entire regime.
 
 ```python
 # Step 1: Bias audit before deployment (not after a complaint)
-from fairlearn.metrics import MetricFrame, demographic_parity_difference
+from fairlearn.metrics import MetricFrame, demographic_parity_difference, demographic_parity_ratio
 from sklearn.metrics import precision_score
 
 # Compute bias metrics across protected groups
@@ -582,7 +582,10 @@ metric_frame = MetricFrame(
 
 dpd = demographic_parity_difference(y_test, y_pred, sensitive_features=demographics_test["gender"])
 # Deployment gate: dpd must be < 0.10 (10 percentage points)
+# A ratio of 0.90 or less blocks release until a human review signs off
 assert abs(dpd) < 0.10, f"Bias threshold exceeded: demographic_parity_difference = {dpd:.3f}"
+dpr = demographic_parity_ratio(y_test, y_pred, sensitive_features=demographics_test["gender"])
+assert dpr > 0.90, f"Bias threshold exceeded: demographic_parity_ratio = {dpr:.3f}"
 
 
 # Step 2: GDPR Art. 13/14 transparency notice at application start
@@ -663,13 +666,21 @@ def quarterly_bias_reaudit(model, test_data: dict) -> bool:
         test_data["y_pred"],
         sensitive_features=test_data["demographics"]["age_group"]
     )
-    if abs(dpd) >= 0.10 or abs(age_parity) >= 0.10:
+    ratios = [
+        demographic_parity_ratio(
+            test_data["y_true"],
+            test_data["y_pred"],
+            sensitive_features=test_data["demographics"][group]
+        )
+        for group in ("gender", "age_group")
+    ]
+    if abs(dpd) >= 0.10 or abs(age_parity) >= 0.10 or min(ratios) <= 0.90:
         notify_compliance_team(dpd, age_parity)
-        return False  # Pause deployment pending remediation
+        return False  # Pause until remediation or a signed human review
     return True
 ```
 
-Compute the selection gap between the highest and lowest group rates. The release and audit checks flag a gap of ten percentage points or more.
+Compute the selection gap between the highest and lowest group rates. The release and audit checks flag a gap of ten percentage points or more, or a selection-rate ratio of 0.90 or less. A flagged ratio blocks release until a human review signs off.
 
 The subtlety that catches teams out is that this module uses **two different fairness measures with
 two different scales**, and they do not agree. `demographic_parity_difference` is a *subtraction*
@@ -683,7 +694,7 @@ fail the other on the exact same data.
 | parity score | `min(selection rate) / max(selection rate)`. A ratio, between 0 and 1 |
 | `sensitive_features` | The protected attribute column: gender, age_group, disability |
 | gate `< 0.10` | Ship/no-ship threshold on the difference. Ten percentage points |
-| gate `> 0.90` | Ship/no-ship threshold on the ratio, as used in the model card's bias analysis |
+| gate `> 0.90` | Ratio gate from the model card: 0.90 or less blocks release until a human review signs off |
 | four-fifths rule | The US EEOC convention: a ratio below 0.80 is prima facie evidence of disparate impact |
 
 **Walk one example.** Take a reference-group shortlist rate of 30% and convert each parity score
@@ -706,8 +717,8 @@ into the difference the `dpd` gate would see:
   as they do for 0.94 and 0.91 above.
 ```
 
-This is the crux. The age-group result of 0.88 is flagged REVIEW REQUIRED by the model card's ratio
-gate, yet its `dpd` of 0.036 sails through the `assert abs(dpd) < 0.10` deployment check with
+This is the crux. The age-group result of 0.88 fails the model card's ratio
+gate, which blocks release until a human review signs off, yet its `dpd` of 0.036 sails through the `assert abs(dpd) < 0.10` deployment check with
 two-thirds of the budget unused. Even a 0.80 ratio — the point at which US EEOC doctrine treats the
 disparity as presumptive disparate impact — produces a `dpd` of only 0.060 and still passes. A team
 that gates solely on `dpd` at a 30% base rate has effectively set its fairness bar below the
@@ -822,7 +833,7 @@ Amazon trained an ML resume screening tool on 10 years of submitted resumes (his
 - Proxy variables (certain colleges, words) correlated with gender without being explicitly gender-related
 - The tool was not deployed externally, but the internal discovery and scrapping cost significant time and resources
 
-**Under current EU AI Act**:
+**Under the EU AI Act (Annex III duties apply from 2 December 2027)**:
 - Employment AI is Annex III, Category 4 (high-risk)
 - Bias audit on protected characteristics is a technical requirement before deployment
 - The bias detected at Amazon would have constituted non-conformity, blocking deployment
@@ -907,6 +918,7 @@ The EU AI Act explicitly acknowledges asymmetric burden. SMEs (<250 employees) b
 - Simplified technical documentation templates
 - Priority access to regulatory sandboxes for testing
 - Dedicated SME guidance from EU AI Office
+- A lower fine ceiling: the lower of the fixed amount and the percentage (AI Act Art. 99(6))
 
 However, high-risk AI system requirements themselves do not scale down based on company size. A 10-person startup building an EU AI Act high-risk system faces the same conformity assessment requirements as a large enterprise.
 
@@ -994,7 +1006,7 @@ EU AI Act applies to deployers (employers using AI for HR, performance monitorin
 - Train staff on the system's limitations and oversight responsibilities
 - Maintain deployment-level logs
 
-Production war story: A large retailer used a vendor's AI scheduling tool to optimize employee shift assignments (effectively affecting employment conditions — Annex III scope). The retailer assumed compliance was the vendor's problem. An employee union complaint triggered a national labor authority investigation of the retailer as deployer. €2.3 million fine to the retailer for failure to implement human oversight.
+Illustrative scenario (not a real case): A large retailer uses a vendor's AI scheduling tool to optimize employee shift assignments (effectively affecting employment conditions — Annex III scope). The retailer assumes compliance is the vendor's problem. An employee union complaint triggers a national labor authority investigation of the retailer as deployer. From 2 December 2027, failure to implement human oversight exposes the deployer to fines up to €15M or 3% of global turnover.
 
 **Pitfall 6: Confusing AI safety and AI compliance**
 
@@ -1122,8 +1134,8 @@ ISO/IEC 42001:2023 is a certifiable management-system standard: AI policy and ro
 The CAC-led *Measures for Labeling AI-Generated and Synthetic Content* and the mandatory standard GB 45438-2025 require explicit labels the user can see (text, audio cues, or graphics placed at the start, end, or a suitable point, kept on export) and implicit labels in file metadata carrying content attributes, the provider name or code, and a content ID. Distribution platforms must check metadata, add a visible notice to AI-generated or suspected content, and append their own propagation metadata; app stores must verify labelling for apps that generate content. EU Art. 50 likewise pairs user disclosure with machine-readable marking (Art. 50(2)), so one pipeline that writes C2PA-style metadata and renders a visible label covers both, provided post-processing does not strip the metadata.
 
 **Q: Your company just deployed an AI hiring tool to EU customers without a conformity assessment. What is the legal exposure?**
-**Short:** Deploying a high-risk hiring AI without a conformity assessment risks EU AI Act fines up to 3% of turnover plus a separate GDPR Art. 22 violation.
-Employment AI is Annex III, Category 4 under the EU AI Act — high-risk. The consequences are: EU AI Act violation for failing to conduct conformity assessment, maintain logs, implement human oversight, and register in the EU database (fines up to €15M or 3% global annual turnover). Simultaneously, GDPR Art. 22 violation for automated decisions affecting employment without valid legal basis (fines up to €20M or 4% global annual turnover). Regulators can pursue both simultaneously. Beyond fines: injunctions forcing immediate cessation, customer breach of contract claims, and reputational damage.
+**Short:** GDPR Art. 22 exposure applies now, and from 2 December 2027 a hiring AI without conformity assessment also risks EU AI Act fines up to 3% of turnover.
+Employment AI is Annex III, Category 4 under the EU AI Act — high-risk. Its Annex III duties apply from 2 December 2027. The consequences from that date are: EU AI Act violation for failing to conduct conformity assessment, maintain logs, implement human oversight, and register in the EU database (fines up to €15M or 3% global annual turnover). Already today there is also a GDPR Art. 22 violation for automated decisions affecting employment without valid legal basis (fines up to €20M or 4% global annual turnover). Regulators can pursue both simultaneously. Beyond fines: injunctions forcing immediate cessation, customer breach of contract claims, and reputational damage.
 
 **Q: What does GDPR Article 22 require for automated decision-making, and what are the three permitted exceptions?**
 **Short:** GDPR Art. 22 bars solely automated decisions with legal or similarly significant effects, except by consent, contract need, or law.
@@ -1134,8 +1146,8 @@ Art. 22 gives individuals the right not to be subject to solely automated decisi
 Yes. EU AI Act Art. 2(1) applies to: providers placing AI systems on the EU market (regardless of establishment location); providers of AI systems put into service in the EU; deployers of AI systems in the EU. A US SaaS company selling an AI tool to EU enterprise customers is a provider placing systems on the EU market. This mirrors GDPR's extra-territorial model — jurisdiction follows the user, not the company's domicile.
 
 **Q: What is a "high-risk AI system" under the EU AI Act? Name three examples.**
-**Short:** High-risk AI systems are Annex III or II uses like hiring, credit scoring, or biometric identification requiring the Act's strict compliance regime.
-High-risk AI systems are those listed in Annex III or embedded in safety-critical products (Annex II). Annex III includes eight categories: (1) biometric identification systems; (2) critical infrastructure management; (3) educational assessment; (4) employment, workers management, and hiring; (5) access to essential private services (credit scoring, insurance); (6) law enforcement; (7) migration and border control; (8) administration of justice. Three examples: an AI resume screener used for initial candidate selection; an AI credit scoring model used for loan decisions; a biometric authentication system used for border crossing identification.
+**Short:** High-risk AI systems are Annex III or I uses like hiring, credit scoring, or biometric identification requiring the Act's strict compliance regime.
+High-risk AI systems are those listed in Annex III or embedded in safety-critical products (Annex I). Annex III includes eight categories: (1) biometric identification systems; (2) critical infrastructure management; (3) educational assessment; (4) employment, workers management, and hiring; (5) access to essential private services (credit scoring, insurance); (6) law enforcement; (7) migration and border control; (8) administration of justice. Three examples: an AI resume screener used for initial candidate selection; an AI credit scoring model used for loan decisions; a biometric authentication system used for border crossing identification.
 
 **Q: What is a model card and when is it legally required?**
 **Short:** A model card documents a model's intended use, data, performance, and limits, and the EU AI Act effectively mandates its content via Art. 11 technical docs.
@@ -1146,8 +1158,8 @@ A model card is structured documentation of a model's intended use, training dat
 GDPR requires "meaningful information about the logic involved" in automated decisions. For black-box models, use post-hoc explainability methods: SHAP (SHapley Additive exPlanations) computes each feature's marginal contribution to a specific prediction using game theory. Integrate SHAP into the inference pipeline — not just as a batch analysis tool — so every high-stakes prediction generates a feature-level explanation. Translate feature names and SHAP values into plain language using explanation templates. Store the explanation in the audit log alongside the prediction. LIME (Local Interpretable Model-agnostic Explanations) is an alternative for cases where SHAP is computationally expensive.
 
 **Q: What is the difference between a GPAI model and a high-risk AI system under the EU AI Act?**
-**Short:** A GPAI model is a broadly capable base model like GPT-4 or Claude, while a high-risk AI system is a specific Annex III or II deployment of any model.
-A GPAI (General Purpose AI) model is trained on broad data for general capabilities and can be adapted to many tasks — GPT-4, Claude, Gemini, Llama are examples. A high-risk AI system is an AI system deployed for a specific purpose that falls in Annex III or Annex II. The distinction matters for obligations: GPAI model providers (if releasing the model) must provide training data transparency reports and copyright policies; systemic risk GPAI must additionally conduct adversarial testing and report incidents to the EU AI Office. A company that fine-tunes a GPAI for a high-risk use case has GPAI provider obligations (if they release the fine-tuned model) plus high-risk AI system deployer obligations.
+**Short:** A GPAI model is a broadly capable base model like GPT-4 or Claude, while a high-risk AI system is a specific Annex III or I deployment of any model.
+A GPAI (General Purpose AI) model is trained on broad data for general capabilities and can be adapted to many tasks — GPT-4, Claude, Gemini, Llama are examples. A high-risk AI system is an AI system deployed for a specific purpose that falls in Annex III or Annex I. The distinction matters for obligations: GPAI model providers (if releasing the model) must provide training data transparency reports and copyright policies; systemic risk GPAI must additionally conduct adversarial testing and report incidents to the EU AI Office. A company that fine-tunes a GPAI for a high-risk use case has GPAI provider obligations (if they release the fine-tuned model) plus high-risk AI system deployer obligations.
 
 **Q: How does the EU AI Act treat open-source AI models differently?**
 **Short:** Open-source GPAI models under 10^25 FLOPs get reduced EU AI Act obligations, but systemic-risk open-source models above that threshold get no exemption.
@@ -1166,8 +1178,8 @@ Not signing the Code is not itself a violation — the underlying legal obligati
 Colorado's original SB 24-205 ("Colorado AI Act") copied the EU AI Act's risk-tiered structure — annual impact assessments, broad algorithmic-discrimination duties on deployers — but it was postponed twice, stayed by a federal court amid a constitutional challenge, and ultimately repealed. Governor Polis signed SB 26-189 on 14 May 2026, replacing it with a narrower framework regulating "automated decision-making technology" (ADMT): developers must disclose technical information to deployers, and deployers must notify consumers within 30 days of an adverse decision substantially driven by ADMT — there is no standalone annual impact-assessment mandate. SB 26-189 takes effect 1 January 2027, pending the Attorney General's rulemaking. The practical lesson: unlike the EU AI Act's single binding text, US state AI law is unsettled — a state's headline bill can be narrowed or replaced before it ever takes effect.
 
 **Q: What are the prohibited AI practices under the EU AI Act?**
-**Short:** The EU AI Act bans seven practices outright, six from February 2025 plus CSAM and non-consensual-intimate-imagery generation added by the Digital Omnibus from December 2026.
-Seven categories of AI systems are banned outright. Six took effect in February 2025: (1) subliminal manipulation techniques that affect behavior beyond conscious awareness causing harm; (2) exploitation of vulnerabilities (age, disability, social situation) to distort behavior causing harm; (3) biometric categorization of individuals by sensitive characteristics (race, political opinions, religion, sexual orientation) from publicly accessible images; (4) social scoring by public authorities based on social behavior or personal characteristics; (5) real-time remote biometric identification in publicly accessible spaces for law enforcement (narrow exceptions for missing children, specific terrorism threats); (6) AI-based inference of emotions in workplace and educational settings (narrow exceptions for medical/safety purposes). The seventh was added to Art. 5 by the Digital Omnibus (Regulation (EU) 2026/1744) and applies from 2 December 2026: AI systems for generating child sexual abuse material or non-consensual intimate imagery, prohibited in three configurations — placing such a system on the EU market with that purpose, placing one on the market without reasonable safety measures to prevent that generation, and a deployer using one for that purpose. Note the middle limb, which is the one that reaches ordinary image-generation vendors: it imposes a safety-measures duty on a general-purpose product rather than banning only purpose-built tools, so "we did not build a nudifier" is not by itself a defence. Violation of any prohibited practice: up to €35M or 7% of global annual turnover.
+**Short:** The EU AI Act bans nine practices outright, eight from February 2025 plus CSAM and non-consensual-intimate-imagery generation added by the Digital Omnibus from December 2026.
+Nine categories of AI systems are banned outright. Eight took effect in February 2025: (1) subliminal manipulation techniques that affect behavior beyond conscious awareness causing harm; (2) exploitation of vulnerabilities (age, disability, social situation) to distort behavior causing harm; (3) biometric categorization that uses biometric data to infer sensitive characteristics (race, political opinions, religion, sexual orientation); (4) social scoring by any public or private actor, based on social behavior or personal characteristics, that leads to unjustified or disproportionate detrimental treatment or treatment in unrelated contexts; (5) real-time remote biometric identification in publicly accessible spaces for law enforcement (narrow exceptions for missing children, specific terrorism threats); (6) AI-based inference of emotions in workplace and educational settings (narrow exceptions for medical/safety purposes); (7) predicting that a person will commit a crime based solely on profiling or personality traits; (8) building or expanding facial recognition databases by untargeted scraping of facial images from the internet or CCTV. The ninth was added to Art. 5 by the Digital Omnibus (Regulation (EU) 2026/1744) and applies from 2 December 2026: AI systems for generating child sexual abuse material or non-consensual intimate imagery, prohibited in three configurations — placing such a system on the EU market with that purpose, placing one on the market without reasonable safety measures to prevent that generation, and a deployer using one for that purpose. Note the middle limb, which is the one that reaches ordinary image-generation vendors: it imposes a safety-measures duty on a general-purpose product rather than banning only purpose-built tools, so "we did not build a nudifier" is not by itself a defence. Violation of any prohibited practice: up to €35M or 7% of global annual turnover.
 
 **Q: What is a DPIA and when is one required for an AI system?**
 **Short:** A DPIA is a GDPR Art. 35 assessment of an AI system's impact on individuals, mandatory before deployment for high-risk or large-scale profiling.
@@ -1178,8 +1190,8 @@ A Data Protection Impact Assessment is a structured assessment of a processing o
 Algorithmic bias is systematic performance disparity across demographic groups in a model's predictions, typically caused by non-representative training data, proxy variables correlated with protected characteristics, or feedback loops amplifying historical inequities. Legal obligations when detected: under EU AI Act, significant change to system performance or bias characteristics triggers re-assessment of conformity — you must pause deployment, remediate, and re-conduct conformity assessment before continuing. Under GDPR, bias that produces discriminatory automated decisions violates Art. 22 and potentially Art. 5 (fairness principle). Under US employment law (Title VII via EEOC guidance), disparate impact found in a hiring AI tool creates liability — you must remediate or discontinue. Best practice: notify affected individuals where feasible; document the bias, remediation steps, and outcome.
 
 **Q: What are the technical logging requirements for EU AI Act high-risk systems?**
-**Short:** EU AI Act Art. 12 mandates tamper-resistant logging of every high-risk system input, output, and model version, retained 6 months to 10 years.
-EU AI Act Art. 12 requires high-risk AI systems to automatically log events throughout their operation. Minimum requirements: logging of all inputs to the system; logging of all outputs and decisions; recording of the model version active at the time of each decision; timestamps with sufficient precision for audit reconstruction; tamper-resistant storage (regulators must be able to verify logs have not been modified). Minimum retention period: 6 months for most high-risk systems; up to 10 years for law enforcement and judicial AI. The provider must ensure logs are accessible to national competent authorities upon request.
+**Short:** EU AI Act Art. 12 mandates tamper-resistant logging of every high-risk system input, output, and model version, retained at least 6 months.
+EU AI Act Art. 12 requires high-risk AI systems to automatically log events throughout their operation. Minimum requirements: logging of all inputs to the system; logging of all outputs and decisions; recording of the model version active at the time of each decision; timestamps with sufficient precision for audit reconstruction; tamper-resistant storage (regulators must be able to verify logs have not been modified). Minimum retention period: 6 months, longer where other Union or national law requires it (Art. 19 and 26(6)). The 10-year period in Art. 18 covers technical documentation, not logs. The provider must ensure logs are accessible to national competent authorities upon request.
 
 **Q: How do you handle subject access requests for models trained on personal data?**
 **Short:** GDPR Art. 15 subject access requests over training data require a data lineage registry linking records to individuals so requests can be answered.
@@ -1248,7 +1260,7 @@ This is not a gray area. Any AI used in:
 - Automated interview scoring
 - Candidate matching or shortlisting
 
-...is high-risk by definition. Full conformity assessment obligations apply. Deployment without conformity assessment is illegal.
+...is high-risk by definition. Full conformity assessment obligations apply from 2 December 2027. From that date, deployment without conformity assessment is illegal.
 
 GDPR Article 22 applies when a hiring decision with legal or similarly significant effects is solely automated. Substantive human review can take the decision outside Article 22.
 
@@ -1273,7 +1285,7 @@ GDPR Article 22 applies when a hiring decision with legal or similarly significa
 - Audit logs of AI decisions: retained minimum 6 months (EU AI Act Art. 12); retain 12 months to align with employment law disputes window
 
 **Data subject rights workflow**:
-- Candidates can request deletion of their application data at any time
+- Candidates can request deletion of their application data at any time; decision logs stay for the 12-month period (GDPR Art. 17(3)(b) and (e): legal obligation and legal claims)
 - Subject access requests must be answered within 30 days
 - If a candidate requests explanation of the AI screening outcome: system must generate a SHAP-based feature-level explanation from the audit log
 - If a candidate requests human review: recruiter reviews AI shortlist/rejection within 5 business days
@@ -1304,6 +1316,7 @@ GDPR Article 22 applies when a hiring decision with legal or similarly significa
 - Demographic parity difference across gender: threshold <0.10
 - Equalized odds difference across gender: threshold <0.10
 - Age group parity (particularly >50 age group): threshold <0.10
+- Selection-rate ratio across gender and age group: threshold >0.90, else release is blocked until a human review signs off
 - Disability status: insufficient data often available — document gap, implement monitoring
 - Audit must use held-out test set representative of expected applicant population
 
@@ -1404,7 +1417,9 @@ TRAINING DATA
   Source:           Internal anonymized resume corpus 2015-2023
   Volume:           850,000 resumes, 23,000 hires included
   Geographies:      EU-27 candidates included; demographics audited
-  Bias audit:       Gender DPD 0.06 (pass); Age >50 DPD 0.09 (borderline)
+  Bias audit:       Gender DPD 0.045, parity ratio 0.94 (pass)
+                    Age >50 DPD 0.09, parity ratio 0.88 (fail: released after human sign-off)
+                    Highest group shortlist rate 75%
                     Full audit: compliance/bias_audit_2024_q1.pdf
 
 PERFORMANCE (held-out test set n=85,000)
@@ -1427,17 +1442,17 @@ MONITORING SCHEDULE
 
 ### Incident Response: Bias Issue Detected Post-Deployment
 
-**Scenario**: Three months post-deployment, quarterly bias audit reveals demographic parity difference for candidates aged >55 has risen from 0.09 to 0.17 — above the 0.10 threshold.
+**Scenario**: Three months post-deployment, quarterly bias audit reveals demographic parity difference for candidates aged >50 has risen from 0.09 to 0.17 — above the 0.10 threshold.
 
 **Immediate response (within 24 hours)**:
-1. Pause use of the AI shortlist for affected role category (software engineering senior positions, where >55 candidates are concentrated)
+1. Pause use of the AI shortlist for affected role category (software engineering senior positions, where >50 candidates are concentrated)
 2. Notify DPO and legal — potential Art. 22 implications if automated shortlisting produced discriminatory effect
 3. Pull audit log for all decisions made with the biased model version
 4. Notify compliance officer — EU AI Act significant change trigger assessment
 
 **Investigation (days 2-5)**:
 1. Root cause analysis: did training data shift? Input distribution change? Feedback loop from recruiter overrides?
-2. Quantify affected population: how many candidates aged >55 were shortlisted/rejected since drift began?
+2. Quantify affected population: how many candidates aged >50 were shortlisted/rejected since drift began?
 3. Assess individual harm: if candidates were rejected due to biased screening, GDPR Art. 22 right to remedy may apply
 
 **Remediation (days 5-15)**:

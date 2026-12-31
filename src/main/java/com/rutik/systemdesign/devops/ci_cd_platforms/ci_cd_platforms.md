@@ -166,7 +166,7 @@ jobs:
 # .gitlab-ci.yml
 include: {project: org/ci-templates, file: build.yml}    # shared template
 stages: [test, build, deploy]
-test:  {stage: test, script: ["npm ci", "npm test"], cache: {paths: [node_modules/]}}
+test:  {stage: test, script: ["npm ci --cache .npm --prefer-offline", "npm test"], cache: {paths: [.npm/]}}
 build: {stage: build, needs: [test], script: ["docker build -t $IMG:$CI_COMMIT_SHA ."]}   # needs = DAG, not just stage order
 deploy:{stage: deploy, needs: [build], environment: production, when: manual, script: ["deploy.sh $IMG:$CI_COMMIT_SHA"]}
 ```

@@ -700,6 +700,8 @@ public class QueryNormalizer {
 }
 ```
 
+Use the folded text only as the trie key. Keep the original spelling for the screen, or the box would offer "cafe".
+
 **CJK languages break a different assumption**: Chinese, Japanese, and Korean text has no whitespace between words, and "one trie unit per character" (the default tokenizer of §4.1) produces a trie where a "prefix" of a few Hanzi characters matches an enormous and largely unrelated set of completions — the structure that makes English prefixes informative (a few letters narrow the space dramatically) doesn't hold the same way for character-based CJK prefixes. Production systems handle this with a **pluggable tokenizer**: the trie structure from §4.1 is unchanged, but the function that turns a normalized string into the sequence of keys used for `children.get(...)` traversal is locale-dependent, and the constructor of `AutocompleteTrie` takes it as `tokenizer::tokenize`:
 
 ```java

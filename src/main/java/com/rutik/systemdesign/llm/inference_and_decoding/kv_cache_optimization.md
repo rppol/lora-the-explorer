@@ -44,7 +44,7 @@ Senior interviews probe this because **"how much memory does this deployment nee
 | **GQA / MQA** (overview — see [attention_mechanisms.md](../foundations_and_architecture/attention_mechanisms.md)) | `kv_heads` term | Multiple query heads share fewer KV heads | N/A (architecture) | 4-8× (GQA), up to `num_heads`× (MQA) | Minor with retraining |
 | **MLA** (overview — see attention_mechanisms.md) | effective KV size | Low-rank joint compression of K/V into a shared latent | N/A (architecture) | ~15× (93.3% reduction vs DeepSeek 67B, arXiv 2405.04434) | Minimal, requires training |
 | **KV Quantization** (overview — see [optimization_and_quantization](../optimization_and_quantization/optimization_and_quantization.md)) | `bytes_per_element` | INT8/FP8/KIVI quantize cached K/V tensors | N/A (serving-time) | 2× (INT8), 4× (INT4/KIVI) | <1% with calibration |
-| **H2O (Heavy-Hitter Oracle)** | `seq_len` term | Continuously track cumulative attention per token; evict lowest-scoring | Yes | 50-75% | <1% |
+| **H2O (Heavy-Hitter Oracle)** | `seq_len` term | Continuously track cumulative attention per token; evict lowest-scoring | Yes | ~80% at a 20% budget | <1% |
 | **SnapKV** | `seq_len` term | One-time observation window, prune, then fixed cache | No (static) | 50-80% | <1% |
 | **StreamingLLM / attention sinks** | `seq_len` term | Keep first few "sink" tokens + sliding window, evict everything else | No (fixed policy) | Grows with length: 99% at 128K for 1,024 tokens | 2-5% |
 | **Scissorhands** | `seq_len` term | Persistence-of-importance: tokens important once tend to stay important | Yes (cheaper than H2O) | 80% | <1% |
@@ -113,12 +113,12 @@ xychart-beta
     line "headroom" [20, 20, 20]
 ```
 
-Llama-3-70B's 140GB of BF16 weights already need 2×H100 (160GB), leaving only 20GB of headroom for KV cache — the flat line. Against it: 8K context (2.684 GB/request) fits 7 concurrent requests, 32K (10.737 GB/request) fits 1, and a single 128K request (42.950 GB) does not fit at all without eviction/quantization/sharing. This is why a "128K context window" marketing number and "128K context window that 10 users can use concurrently" are completely different engineering problems.
+Llama-3-70B's 140GB of BF16 weights already need 2×H100 (160GB), leaving only 20GB of headroom for KV cache — the flat line. Against it: 8K context (2.684 GB/request) fits 7 concurrent requests with no memory held in reserve (Section 6.2 reserves 5% and gets 4), 32K (10.737 GB/request) fits 1, and a single 128K request (42.950 GB) does not fit at all without eviction/quantization/sharing. This is why a "128K context window" marketing number and "128K context window that 10 users can use concurrently" are completely different engineering problems.
 
 ### 5.3 Eviction strategies — cache layout comparison
 
 ```
-Full KV cache (128K context, 70B model, ~41 GB):
+Full KV cache (128K context, 70B model, ~43 GB = 40 GiB):
   [tok_0][tok_1][tok_2] ......................... [tok_131067][tok_131071]
 
 StreamingLLM (fixed policy, fixed size, 516 of 131,072 = 0.4% kept):
@@ -127,7 +127,7 @@ StreamingLLM (fixed policy, fixed size, 516 of 131,072 = 0.4% kept):
    (attention sinks)                    MID-CONTEXT IS GONE — model literally
                                          cannot recall it
 
-H2O (dynamic, continuously re-scored, ~25% kept):
+H2O (dynamic, continuously re-scored, ~20% kept):
   [sink_0..3] [heavy_hitters: scattered through cache, by score] [recent_384..511]
    ^ kept       ^ re-evaluated every step — positions change over time
                   as new tokens shift the attention distribution
@@ -237,7 +237,7 @@ That separation is the whole reason this formula is worth memorizing. The first 
 
   convert to GiB (divide by 1024 three times):
       42,949,672,960 / 1024 = 41,943,040 KiB
-      41,943,040     / 1024 =     40,960 MB
+      41,943,040     / 1024 =     40,960 MiB
       40,960         / 1024 =         40 GiB
 
   scale to concurrency:
@@ -470,7 +470,7 @@ class H2OCache:
         return to_evict
 ```
 
-**Cost/benefit**: H2O's per-step score update is O(cached_tokens) — typically 5-10% additional decode latency. On Llama-3-70B at 128K context with the paper's ~20% budget (about 13K recent + 13K heavy-hitter tokens): full cache ~41GB -> H2O cache ~8-10GB. Note the *positions* of the heavy hitters are scattered through the original 128K range and must still be individually addressable, so the saving is in bytes held, not in address space. Reported quality impact is **<1% on long-context benchmarks**.
+**Cost/benefit**: H2O's per-step score update is O(cached_tokens) — typically 5-10% additional decode latency. On Llama-3-70B at 128K context with the paper's ~20% budget (about 13K recent + 13K heavy-hitter tokens): full cache ~43GB -> H2O cache ~8-10GB. Note the *positions* of the heavy hitters are scattered through the original 128K range and must still be individually addressable, so the saving is in bytes held, not in address space. Reported quality impact is **<1% on long-context benchmarks**.
 
 ### 6.6 SnapKV — static, observation-then-prune
 
@@ -876,7 +876,7 @@ They operate on different axes and are often confused. Preemption (covered in th
 
 **Q17: Design a back-of-envelope check: your team wants to support 50 concurrent users at 64K context on Llama-3-70B with 4×H100 80GB. Is this feasible, and what would you change if not?**
 **Short:** 50 users at 64K context on Llama-3-70B needs over 1TB of KV cache alone, more than 5x available headroom, requiring FP8 weights, FP8 KV, and eviction to fit.
-Weights: 140GB BF16 (or ~70GB if FP8-quantized). Total memory: 4×80GB = 320GB. At BF16 weights, headroom for KV = 320 - 140 = 180GB. Per-request KV at 64K with GQA/BF16: `320KiB × 65,536 ≈ 21GB`. For 50 users: `50 × 21GB = 1,050GB` — over 5× the available headroom, even before accounting for weights. This is clearly infeasible as specified. Changes, roughly in order of "cheapest first": (1) FP8 weights (140GB→70GB, frees 70GB of headroom) and FP8 KV cache (21GB→10.5GB per request, `50×10.5=525GB`) — still infeasible. (2) Add SnapKV (3-5× reduction on top): `525GB / 4 ≈ 131GB` — close to the 250GB headroom (320-70), now plausible. (3) Alternatively, question the requirement: do all 50 users genuinely need 64K context simultaneously, or is that a P99 case that could be served by a separate pool with stricter concurrency limits while the common case (shorter context) runs on the main pool at full concurrency? The "back of envelope, then negotiate the requirement" pattern is often more valuable than any single technical lever.
+Weights: 140GB BF16 (or ~70GB if FP8-quantized). Total memory: 4×80GB = 320GB. At BF16 weights, headroom for KV = 320 - 140 = 180GB. Per-request KV at 64K with GQA/BF16: `320KiB × 65,536 ≈ 21GB`. For 50 users: `50 × 21GB = 1,050GB` — over 5× the available headroom, even before accounting for weights. This is clearly infeasible as specified. Changes, roughly in order of "cheapest first": (1) FP8 weights (140GB→70GB, frees 70GB of headroom) and FP8 KV cache (21GB→10.5GB per request, `50×10.5=525GB`) — still infeasible. (2) Add SnapKV (3-5× reduction on top): `525GB / 4 ≈ 131GB` — about half the 250GB headroom (320-70), so it fits. (3) Alternatively, question the requirement: do all 50 users genuinely need 64K context simultaneously, or is that a P99 case that could be served by a separate pool with stricter concurrency limits while the common case (shorter context) runs on the main pool at full concurrency? The "back of envelope, then negotiate the requirement" pattern is often more valuable than any single technical lever.
 
 **Q18: KV cache offloading is described as "lossless" while eviction is "lossy" — what exactly are you trading instead, and when does offloading beat simply recomputing the prefix?**
 **Short:** Offloading trades PCIe transfer latency for capacity by keeping exact KV tensors in host RAM, breaking even against recomputation for long shared prefixes.

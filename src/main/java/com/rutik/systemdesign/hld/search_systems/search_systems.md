@@ -225,7 +225,8 @@ results are hydrated from the source of truth so a stale index entry cannot show
 
 *The refresh interval everyone talks about is one of seven stages and rarely the largest at p99.
 Consumer lag during an ingest spike dominates the tail, so the freshness SLO is really an
-indexer-capacity SLO. Lowering refresh below 1 s buys almost nothing here and costs indexing
+indexer-capacity SLO. The p99 total adds the stage
+p99 values. Percentiles do not add, so it is not a measured p99. Lowering refresh below 1 s buys almost nothing here and costs indexing
 throughput.*
 
 ### 5.3 Document-Partitioned vs Term-Partitioned Fan-Out
@@ -462,7 +463,7 @@ Social and enterprise search must exclude documents the viewer cannot see. Three
 | Viewer-scoped filter at query time | Build a filter from the viewer's friend or group list | Large lists make large filters; needs caching of the viewer's list |
 
 The production answer combines the last two: store visibility class and owner on the document,
-and at query time filter `visibility = public OR owner_id IN (viewer's friends)`, in filter
+and at query time filter `visibility = public OR owner_id IN (viewer and friends)`, in filter
 context so it is cached and does not affect scoring. Documents whose visibility depends on a
 fast-changing rule are re-checked at hydration time against the source of truth, as a safety net
 that drops at most a few results rather than as the main filter. GitHub's code search does the
@@ -760,7 +761,7 @@ as features.
 **Short:** Filter visibility inside the query using ACL fields and the viewer's groups, never by dropping results after retrieval.
 
 Store visibility class, owner and group ids on each document and add a filter such as
-`visibility = public OR owner_id IN viewer_friends` to the query, in filter context so it is cached
+`visibility = public OR owner_id IN viewer_and_friends` to the query, in filter context so it is cached
 and does not affect scores. Post-filtering after retrieval returns short or empty pages, causes
 duplicates across pages, and produces result counts that include hidden documents, which is a
 leak. Keep a final check at hydration time against the source of truth for fast-changing rules,
@@ -952,6 +953,7 @@ viewer may not see.
 ```python
 def search(viewer, q):
     friends = friend_cache.get_or_load(viewer)          # about 300 ids, cached 5 minutes
+    authors = [*friends, viewer.id]                     # own friends-only posts match too
     query = {
         "bool": {
             "must": [bm25(q)],
@@ -961,7 +963,7 @@ def search(viewer, q):
                     {"term": {"visibility": "public"}},
                     {"bool": {"filter": [
                         {"term": {"visibility": "friends"}},
-                        {"terms": {"author_id": friends}}]}}],
+                        {"terms": {"author_id": authors}}]}}],
                     "minimum_should_match": 1}}],
         }
     }

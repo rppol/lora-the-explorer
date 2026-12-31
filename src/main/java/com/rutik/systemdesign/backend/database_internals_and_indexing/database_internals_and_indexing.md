@@ -14,7 +14,7 @@ Understanding how databases store and retrieve data is essential for writing eff
 
 **Mental model**: A B+tree index is a sorted tree where all data lives in leaf nodes, connected in a linked list for range scans. Finding a row by primary key traverses from root to leaf in O(log N) steps — for a table with 1 billion rows, that is ~30 comparisons. A sequential table scan reads every page — potentially millions of pages for a large table.
 
-**Why it matters**: A missing index on a foreign key column turns a 1ms join into a 5-second sequential scan. Over-indexing slows writes because every INSERT/UPDATE/DELETE must update all indexes. Understanding MVCC explains why long-running transactions cause "bloat" (dead row versions accumulating) and why VACUUM is necessary.
+**Why it matters**: A missing index on a foreign key column turns a 1ms join into a 5-second sequential scan. Over-indexing slows writes because every INSERT and UPDATE must add index entries (PostgreSQL skips them only for a HOT update). Understanding MVCC explains why long-running transactions cause "bloat" (dead row versions accumulating) and why VACUUM is necessary.
 
 **Key insight**: The query planner's decisions are based on statistics (row counts, value distributions). Stale statistics cause catastrophically wrong plans. `ANALYZE` (PostgreSQL) or `ANALYZE TABLE` (MySQL) updates statistics. The most common cause of a suddenly slow query is outdated statistics after a large data load.
 
@@ -338,15 +338,13 @@ CREATE INDEX orders_user_status_covering
 -- Index bloat: dead row versions create dead entries in B-tree
 -- VACUUM reclaims dead rows from heap; VACUUM ANALYZE also updates stats
 
--- Check for table bloat (approximate):
-SELECT schemaname, tablename,
-       pg_size_pretty(pg_total_relation_size(schemaname||'.'||tablename)) AS total,
-       pg_size_pretty(pg_relation_size(schemaname||'.'||tablename)) AS data,
-       round(100 * pg_relation_size(schemaname||'.'||tablename) /
-             pg_total_relation_size(schemaname||'.'||tablename)::numeric) AS data_pct
-FROM pg_tables
-WHERE schemaname = 'public'
-ORDER BY pg_total_relation_size(schemaname||'.'||tablename) DESC;
+-- Check for table bloat (estimate from statistics; the pgstattuple extension measures it):
+SELECT schemaname, relname,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total,
+       n_live_tup, n_dead_tup,
+       round(100.0 * n_dead_tup / NULLIF(n_live_tup + n_dead_tup, 0), 1) AS dead_pct
+FROM pg_stat_user_tables
+ORDER BY n_dead_tup DESC;
 
 -- Autovacuum settings (critical for busy tables):
 -- autovacuum_vacuum_scale_factor=0.02: vacuum when 2% of table is dead
@@ -466,7 +464,7 @@ The two tables above plot onto one curve: Read Committed is fastest but blocks o
 
 **Missing index on foreign key**: In PostgreSQL, foreign keys do not automatically create an index on the referencing column. A query `SELECT * FROM orders WHERE user_id = 456` does a sequential scan if there is no index on `orders.user_id`. Every foreign key should have an index unless you have measured that the table is small enough that seq scan is faster.
 
-**Outdated statistics causing wrong plan**: After a large bulk load (importing 10M rows), the planner may have statistics from before the load (showing 100K rows). The planner chooses a plan optimized for a small table — perhaps a hash join that works well at 100K but fails catastrophically at 10M. Always run `ANALYZE tablename` after bulk loads.
+**Outdated statistics causing wrong plan**: After a large bulk load (importing 10M rows), the planner may have statistics from before the load (showing 100K rows). The planner chooses a plan optimized for a small table — perhaps a nested loop that works for a few rows but fails badly for millions. Always run `ANALYZE tablename` after bulk loads.
 
 **Left-most prefix rule violation**: A multi-column index `INDEX ON orders(user_id, status, created_at)` is used for: `WHERE user_id=?`, `WHERE user_id=? AND status=?`, `WHERE user_id=? AND status=? AND created_at=?`. For `WHERE status=?` alone, PostgreSQL 17 and earlier cannot seek the index and fall back to a full index or table scan. PostgreSQL 18 adds B-tree skip scan (MySQL 8.0.13+ and Oracle have similar index skip scans), which runs one seek per distinct `user_id`, so it pays off only when the leading column has few distinct values; with millions of users it is still a near-full scan. Put the most frequently filtered column first in multi-column indexes.
 
@@ -586,7 +584,7 @@ Most common causes: (1) Table grew significantly and selectivity of the queried 
 **Q: What is the difference between the heap file and an index in PostgreSQL?**
 **Short:** The heap file stores every row unsorted, while an index is a separate sorted structure of key-to-row-pointer pairs.
 
-The heap file is the main data file — it stores all rows, in insertion order (no sorting). Pages are 8 KB. Rows within a page are referenced by ctid (page number + slot offset). An index is a separate B-tree (or other structure) that stores (indexed_key, ctid) pairs in sorted order. When a row is updated, both the heap and all indexes must be updated. The heap grows as rows are inserted/updated (old versions stay until VACUUM); indexes also accumulate dead entries. They must be VACUUMed together.
+The heap file is the main data file — it stores all rows, in insertion order (no sorting). Pages are 8 KB. Rows within a page are referenced by ctid (page number + slot offset). An index is a separate B-tree (or other structure) that stores (indexed_key, ctid) pairs in sorted order. When a row is updated, the heap and all indexes must be updated, unless the update is HOT. The heap grows as rows are inserted/updated (old versions stay until VACUUM); indexes also accumulate dead entries. They must be VACUUMed together.
 
 ---
 

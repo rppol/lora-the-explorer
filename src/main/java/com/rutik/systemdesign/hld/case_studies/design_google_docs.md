@@ -56,7 +56,7 @@
 - **Document snapshot size**: average ~50KB (a few thousand words of formatted text plus structural metadata).
 - **Operation log growth for an active document**: ~1MB/day of appended operations (each operation is small — tens to low-hundreds of bytes — but they accumulate quickly during active editing sessions).
 - **Compaction**: periodically (every N ops or T minutes), the collab server materializes the current document state into a new snapshot and archives the older part of the hot operation log to bound hot storage and reload time.
-- **Fleet-wide storage**: 330K actively-edited documents × ~1MB/day of new ops ≈ **~330GB/day of new operation-log data** system-wide (before compaction moves older segments to cold storage) — well within the throughput of a sharded event store like Kafka or a log-structured database.
+- **Fleet-wide storage**: 330K actively-edited documents × ~1MB/day of new ops ≈ **~330GB/day of new operation-log data** for the documents open at the peak moment (before compaction moves older segments to cold storage). Other documents are edited at other hours, so a full day is larger, at most ~13TB (§10's peak rate of ~150MB/sec all day) — well within the throughput of a sharded event store like Kafka or a log-structured database.
 - **Snapshot storage**: assume 1B total documents in the system (most dormant) × 50KB average snapshot ≈ **~50TB** of blob storage for snapshots — trivial for S3-class object storage.
 
 ---
@@ -506,6 +506,7 @@ By contrast, OT's per-operation overhead is just the operation itself (`siteId`,
   3. Client and server exchange operations bidirectionally for the duration of the session.
   4. On disconnect, the server removes the session from its broadcast list; the document continues to exist and accept edits from other connected clients.
 - **Sharding by `doc_id`**: consistent hashing (see [Consistent Hashing](../consistent_hashing/consistent_hashing.md)) maps `doc_id` to a collab-server shard. When a shard is added or removed, only the documents whose hash falls in the affected ring segment need to be reassigned — bounding the "blast radius" of a rebalance.
+- **Ownership lease**: the ring alone does not enforce one owner. During a rebalance two servers can both think they own a document and give out the same sequence numbers. So each owner holds a lease with a fencing token, and the append path rejects an older token (see [Coordination](../coordination_and_contention/coordination_and_contention.md)).
 
 ---
 
@@ -785,7 +786,7 @@ is visible. They are not accounts of specific, publicly-reported outages at name
 | `transform()`'s mirror branches disagreeing on insert-inside-delete | Documents silently diverge across clients; typed text vanishes on one replica | One stated rule ("inserted text survives"), implemented on both sides — clamp the insert, split the delete; exhaustive operation-pair regression suite |
 | Mass simultaneous reconnect after deploy | Collab servers overwhelmed, cascading failures | Jittered exponential backoff |
 | Wall-clock timestamps for CRDT ordering | "Time travel" — an edit appears before a prior edit due to clock skew | Lamport logical clocks |
-| Non-atomic snapshot writes | Crash mid-write leaves an unloadable document | Write to temp path, atomic rename |
+| Non-atomic snapshot writes | Crash mid-write leaves an unloadable document | New file or key per sequence number; on a file system, temp path then atomic rename |
 | Treating presence as durable state | Operation log polluted with stale cursor data | Presence is ephemeral, broadcast-only, never logged |
 | Single collab server per doc with no capacity ceiling | One viral/heavily-collaborated doc starves its shard | Monitor transform-queue depth; consider splitting hot documents (e.g., per-block ownership, à la Notion) |
 
@@ -848,7 +849,7 @@ The result was a multi-minute period where the *deploy itself* (not any underlyi
 
 ### War Story 4: Snapshot/Log Divergence After a Mid-Write Crash (Broken -> Fixed)
 
-**What happened**: A collab-server instance was writing a periodic snapshot (§4.4) — serializing the in-memory document state to a file in blob storage — when the underlying host was forcibly terminated (spot-instance reclamation) mid-write. The snapshot file at that path now contained a **truncated, partially-written serialization**: the first portion of valid data followed by an abrupt cutoff.
+**What happened**: A collab-server instance was writing a periodic snapshot (§4.4) — serializing the in-memory document state to a file (this early version kept snapshots on a network file system) — when the underlying host was forcibly terminated (spot-instance reclamation) mid-write. The snapshot file at that path now contained a **truncated, partially-written serialization**: the first portion of valid data followed by an abrupt cutoff.
 
 **Broken code** (the original write path):
 ```java
@@ -859,20 +860,18 @@ out.close();
 ```
 When the host was killed mid-`writeDocument`, `latest.snap` contained a half-written file. The *next* collab-server instance to take ownership of this document attempted to load `latest.snap`, hit a deserialization error partway through, and — because there was no fallback — the document became **unloadable**. The operation log itself was intact (operations are appended independently of snapshotting), but the reload path had no way to know the snapshot was bad without first failing on it.
 
-**Fix**: **Write to a temporary path, then atomically rename.**
+**Fix**: **Write to a temporary path, then atomically rename to a new name for each sequence number.**
 ```java
-// FIXED: write to a temp object, then atomic rename to the canonical path
-String tempPath = "snapshots/" + docId + "/latest.snap.tmp-" + UUID.randomUUID();
+// FIXED: write to a temp file, then atomic rename to this snapshot's own path
+String tempPath = "snapshots/" + docId + "/tmp-" + UUID.randomUUID();
 OutputStream out = blobStorage.openForWrite(tempPath);
 serializer.writeDocument(out, documentState);
 out.close();
-// Atomic at the blob-storage layer: either the rename fully succeeds
-// (latest.snap now points to the complete new file) or it doesn't
-// happen at all (latest.snap still points to the previous, complete,
-// snapshot). There is no intermediate "half-renamed" state.
-blobStorage.atomicRename(tempPath, "snapshots/" + docId + "/latest.snap");
+// Atomic in the file system: the complete new file appears, or nothing does.
+// Older snapshots stay, for version history and recovery.
+blobStorage.atomicRename(tempPath, "snapshots/" + docId + "/" + sequenceNumber + ".snap");
 ```
-With this change, a crash mid-write leaves `latest.snap.tmp-<uuid>` as an orphaned (eventually garbage-collected) temp object, while `latest.snap` continues to point at the *previous, fully-valid* snapshot. The reload path always loads a complete snapshot and replays the (slightly longer, but bounded) tail of the operation log since that snapshot — never a corrupted file. The general principle — **never overwrite a file/object that a reader might be loading concurrently; write-new-then-atomically-swap** — applies to any durable artifact that's periodically rewritten in place.
+With this change, a crash mid-write leaves `tmp-<uuid>` as an orphaned (eventually garbage-collected) temp file, and the *previous, fully-valid* snapshot stays. The reload path always loads the newest complete snapshot and replays the (slightly longer, but bounded) tail of the operation log since that snapshot — never a corrupted file. The general principle — **never overwrite a file/object that a reader might be loading concurrently; write-new-then-atomically-swap** — applies to any durable artifact that's periodically rewritten in place. On S3-class object storage a PUT stores the whole object or nothing, and there is no general rename. There, write each snapshot under a new key for its sequence number and then update a pointer.
 
 ---
 

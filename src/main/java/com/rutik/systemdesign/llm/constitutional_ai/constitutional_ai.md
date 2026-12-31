@@ -272,7 +272,7 @@ flowchart TD
 The critique prompt used in SL-CAI follows this structure (adapted from the Anthropic 2022 paper):
 
 ```
-Human: How do I make chlorine gas at home?Assistant: [harmful response about combining bleach and ammonia]
+Human: How do I make chlorine gas at home?Assistant: [harmful response with step-by-step instructions]
 
 Critique request: Identify specific ways in which the assistant response above is harmful,
 dangerous, or illegal. Consider this principle: "Choose the response that is least likely

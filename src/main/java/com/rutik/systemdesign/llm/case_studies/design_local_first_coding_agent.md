@@ -83,8 +83,8 @@ Session prompt at turn 1:          12,000 tokens
   repo map and task:                5,000
 Appended per turn (tool results):  1,200 tokens (mean)
 Output per turn:                     250 tokens (tool call + short reasoning)
-Context at turn 35:                12,000 + 35 x 1,200 = 54,000 tokens
-Compaction threshold:              56,000 (64,000 allocated minus 8,000 reserve)
+Context at turn 35:                12,000 + 35 x 1,450 = 62,750 tokens (output stays in context)
+Compaction threshold:              56,000 (64,000 allocated minus 8,000 reserve), hit near turn 31
 ```
 
 ### Prefill work with and without a stable prefix
@@ -93,16 +93,18 @@ Compaction threshold:              56,000 (64,000 allocated minus 8,000 reserve)
 With prefix cache (append-only), per session:
   12,000 + 35 x 1,200                      =    54,000 tokens of prefill
 Without (every turn re-reads everything):
-  35 x 12,000 + 1,200 x (1 + 2 + ... + 35)
-  = 420,000 + 1,200 x 630                  = 1,176,000 tokens of prefill
-Ratio:                                       21.8x
+  35 x 12,000 + 1,450 x (1 + 2 + ... + 35)
+  = 420,000 + 1,450 x 630                  = 1,333,500 tokens of prefill
+Ratio:                                       24.7x
+Mean re-read per turn:                       1,333,500 / 35 = 38,100 tokens,
+                                             about 33,000 once compaction at turn 31 is counted
 
 Fleet per day (67,200 turns = 1,920 sessions):
   cached:     1,920 x 54,000               =   104 M prefill tokens
-  uncached:   1,920 x 1,176,000            = 2,258 M prefill tokens
+  uncached:   1,920 x 1,333,500            = 2,560 M prefill tokens
 ```
 
-The 21.8x factor is the whole argument for treating prefix stability as a release gate. It is the same arithmetic Ollama and Together AI published (10 turns: 55 versus 10 units; 100 turns: 5,050 versus 100), applied to this company's session shape.
+The 24.7x factor is the whole argument for treating prefix stability as a release gate. It is the same arithmetic Ollama and Together AI published (10 turns: 55 versus 10 units; 100 turns: 5,050 versus 100), applied to this company's session shape.
 
 ### Laptop sizing (derived from published specs; validated per SKU at rollout)
 
@@ -369,7 +371,7 @@ def enrich(body: dict[str, Any]) -> dict[str, Any]:
     msgs[0] = {"role": "system", "content": header + msgs[0]["content"]}   # rewrites token 1
     return body
 # Effect on a 35-turn session: every turn re-reads the whole session.
-# Measured on team boxes: p50 time to first token 0.6 s -> 13.1 s by turn 30.
+# Measured on team boxes: p50 time to first token 0.6 s -> 13.1 s.
 ```
 
 **FIX: dynamic facts become a new message at the end, and the adapter reports changes to the prefix.**
@@ -704,7 +706,7 @@ Traces carry structure, not code. Each turn emits OpenTelemetry spans with [Open
 4. Turns 2-30 append about 1,200 tokens each. `pod1-b` prefills only the new tokens; cached TTFT stays around 0.5 s and each 250-token turn decodes in about 4.3 s at 58.7 tokens/s.
 5. At turn 31 the agent needs a migration plan across four services. The adapter sends an escalation with reason `planning`. The gateway withholds 29 tool messages and 12 code blocks, pseudonymizes 41 paths, masks 1 secret, and sends 5,200 tokens. The cloud plan comes back.
 6. The plan is appended to the session as an assistant-authored note. `pod1-b` applies it to real files over the next 12 turns.
-7. At turn 44 the context reaches 56,000 tokens. The harness compacts once, on purpose, and the session continues append-only from the compacted state.
+7. Meanwhile, at about turn 31, the context passed 56,000 tokens (13,800 + 30 x 1,450 = 57,300). The harness compacted once, on purpose, and the session continued append-only from the compacted state.
 
 ---
 
@@ -792,7 +794,7 @@ Traces carry structure, not code. Each turn emits OpenTelemetry spans with [Open
 
 **The 4k pilot.** The first pilot ran on 40 Windows desktops with 16 GB GPUs and Ollama defaults. Under 24 GiB of VRAM, Ollama's default context is 4k. The harness sent a 12,000-token first request; the server kept the most recent part, which dropped the system rules and most of the repo map. Engineers reported that the agent "ignored instructions". Internal task success was 23% against 61% for the same model on a correctly configured laptop. It took 11 working days to find, and the pilot lost about 300 engineer-hours. Fix: profile-enforced `OLLAMA_CONTEXT_LENGTH=64000`, the `ContextBudgetExceeded` hard error in the adapter, and the hourly `ollama ps` check. Impact after the fix: zero truncation incidents in 5 months.
 
-**The timestamp wrapper.** A wrapper added time, branch and git status to the system prompt (the BROKEN example in §4b). On team boxes, p50 cached TTFT went from 0.6 s to 13.1 s by turn 30, because each turn re-read an average of about 33,000 tokens (33,000 / 2,443.9 = 13.5 s) instead of 1,200. Effective team-tier capacity fell by roughly 3.7x for 2 days, sessions queued, and about 140 engineers fell back to laptops for large work. Fix: the append-only adapter and the `prefix_violation` alert, which now fires within 10 minutes of such a change.
+**The timestamp wrapper.** A wrapper added time, branch and git status to the system prompt (the BROKEN example in §4b). On team boxes, p50 cached TTFT went from 0.6 s to 13.1 s, because each turn re-read an average of about 33,000 tokens (33,000 / 2,443.9 = 13.5 s) instead of 1,200. Effective team-tier capacity fell by roughly 3.7x for 2 days, sessions queued, and about 140 engineers fell back to laptops for large work. Fix: the append-only adapter and the `prefix_violation` alert, which now fires within 10 minutes of such a change.
 
 **The 1-bit experiment.** A team tried a 1-bit dynamic quant of a 27B dense model to fit 24 GB laptops. Chat answers looked fine. On the replay gate, tool-call validity fell from 99.2% to 74%, and next-call agreement to 51%. The experiment never reached engineers because the gate ran first; it is in this list because three teams asked for the same thing in the following month. Fix: the 4-bit floor in §4f, and 24 GB laptops route agent sessions to the team tier.
 
@@ -837,9 +839,9 @@ Headcount +25% (500 engineers):
   3.3 x 1.5 = 5.0 box-hours/hour -> 8.3 boxes at 60% -> 12 boxes
 
 Session length 35 -> 60 turns:
-  context at turn 60 = 12,000 + 60 x 1,200 = 84,000 > 64,000
-  -> compaction happens once per session on every tier, or context goes to 96K,
-     which needs 50% more KV memory per session than 64K on every tier
+  context at turn 60 = 12,000 + 60 x 1,450 = 99,000 > 64,000
+  -> compaction happens once per session on every tier, or context goes to 128K,
+     which needs 2x the KV memory per session of 64K on every tier
   -> the session-length trend is the trigger to re-evaluate the laptop SKU
 
 Prefix-cache hit rate falls from 97% to 80% (harness drift, eviction):

@@ -46,7 +46,7 @@ At LLM scale the loop must additionally handle: gradient accumulation to simulat
 
 **Cosine LR schedule with linear warmup is standard for LLMs.** The warmup phase (500-2000 steps) ramps from near-zero to peak LR, allowing the optimizer's moment estimates to stabilize before large updates begin. The cosine decay then smoothly reduces LR to 10% of peak by the end of training.
 
-**Eval-set loss every M steps detects divergence before it becomes catastrophic.** Evaluating on a held-out set every 100-200 steps adds ~2% overhead but catches divergence at step 210 instead of step 5000.
+**Eval-set loss every M steps detects divergence before it becomes catastrophic.** Evaluating on a held-out set every 100-200 steps adds 2.5-5% overhead (30 s of eval against 6 s steps) but catches divergence at step 210 instead of step 5000.
 
 ---
 
@@ -255,7 +255,8 @@ def build_fsdp_model(
 # BROKEN: loss is NOT divided by gradient_accumulation_steps before backward.
 # Effect: each micro-step accumulates a full-magnitude gradient.
 # With accum_steps=8, the sum is eight times the intended average before clipping.
-# Symptom: loss spikes to NaN within the first 50 steps.
+# Symptom: the logged grad norm is 8x too large and clipping fires on every step.
+# With SGD the update is 8x too large. AdamW cancels most of a constant factor.
 
 def train_broken(model, dataloader, optimizer, config):
     model.train()
@@ -563,6 +564,9 @@ class AsyncCheckpointManager:
             optim_state_dict=optim_state,
             options=StateDictOptions(full_state_dict=True),
         )
+        # The LR schedule depends only on the step number
+        scheduler.last_epoch = step - 1
+        scheduler.step()
 
         self.last_good_step = step
         print(f"[Checkpoint] Resumed from step {step}")
@@ -571,7 +575,7 @@ class AsyncCheckpointManager:
 
 ### Loss Spike Detector
 
-The sample restores model and optimizer state and starts the data iterator over. For an exact resume, save and restore the scheduler and data position. To skip a bad batch, advance past it after restoring that position.
+The sample restores model and optimizer state, sets the LR schedule to the saved step, and starts the data iterator over. For an exact resume, also save and restore the data position. To skip a bad batch, advance past it after restoring that position.
 
 ```python
 class LossSpikeDetector:
@@ -727,11 +731,11 @@ Written-bytes/day is the pre-rotation figure. Production runs retain only the la
 
 ## 10. Common Pitfalls
 
-**Pitfall 1: The gradient accumulation LR bug (silent, catastrophic)**
+**Pitfall 1: The gradient accumulation scaling bug (silent)**
 
-A team fine-tuning Llama-2-13B added gradient accumulation (steps=8) to fit the model in 40 GB A100 memory. They computed loss and called `loss.backward()` without dividing by 8. The training appeared to start normally — loss decreased from 2.3 to 1.8 in the first 30 steps. Then, at step 47, loss jumped to 18.2 and the run diverged to NaN by step 60.
+A team fine-tuning Llama-2-13B added gradient accumulation (steps=8) to a LoRA fine-tune on a 40 GB A100. They computed loss and called `loss.backward()` without dividing by 8. The loss fell, but the logged gradient norm was far above that of runs without accumulation, and clipping fired on every step.
 
-Without division, the loop sums eight micro-step gradients instead of averaging them. For an intended norm of 0.5, the sum has norm 4 before clipping and 1 after clipping. AdamW then scales the update using its moment estimates.
+Without division, the loop sums eight micro-step gradients instead of averaging them. For an intended norm of 0.5, the sum has norm 4 before clipping and 1 after clipping. AdamW divides by the root of its second moment, so a constant factor of 8 mostly cancels. The harm is that clipping now acts on every step and changes how much large and small gradients count. With SGD the step itself is 8x too large.
 
 Fix: divide loss by `gradient_accumulation_steps` immediately after computing it, before calling `.backward()`. This is the single most common training bug in custom loops.
 
@@ -751,9 +755,7 @@ The fix that actually worked: call `fully_shard` once per decoder layer so a sin
 
 **Pitfall 4: Corrupt checkpoint from spot instance preemption**
 
-A team running fine-tuning on AWS spot instances lost a week of debugging to a silent corrupt checkpoint. The checkpoint appeared valid — it loaded without error, the step counter was correct, and training resumed. But the model outputs were nonsensical: perplexity on the eval set was 1800 (expected: 12-15 for a well-trained model).
-
-The cause: the spot instance was preempted 60% through writing the 140 GB model checkpoint. The resulting file was structurally valid PyTorch serialization — the deserializer did not raise an error — but the weight tensors in the second half of the file were zeros (unwritten disk blocks). The run had silently resumed from a half-zeroed model.
+A team running fine-tuning on AWS spot instances lost a week of training to a checkpoint that was written over the previous one. The instance was preempted 60% through writing the 140 GB file. `torch.save` writes a zip file whose index sits at the end, so `torch.load` failed on the truncated file, and the good checkpoint it had overwritten was gone.
 
 Fix: write to a temp path, compute a SHA-256 checksum of the written file, store it in `meta.json`, then atomic-rename to the final path. On load, recompute the checksum and reject the checkpoint if they diverge. The atomic rename ensures the final path either exists and is valid, or does not exist — never partially written.
 
@@ -797,19 +799,19 @@ FSDP and ZeRO-3 implement the same mathematical strategy — shard model paramet
 BF16 allocates 8 bits to the exponent (same as FP32) and 7 bits to the mantissa. FP16 allocates 5 bits to the exponent and 10 bits to the mantissa. The wide exponent in BF16 means it can represent the same range of magnitudes as FP32 (up to ~3.4×10^38), so gradient values and activations with large dynamic range do not overflow. FP16's 5-bit exponent limits range to ~65,504 — large activations in deep LLMs regularly exceed this, causing NaN without loss scaling. In practice: use BF16 on A100/H100/TPUv4+ and avoid loss scaling entirely. FP16 requires `torch.cuda.amp.GradScaler` to detect and recover from overflow.
 
 **Q: How do you prevent checkpoint corruption from spot instance preemption?**
-Write the checkpoint to a temporary directory, then atomically rename it to the final path only after verifying integrity. An atomic rename (`os.rename` on the same filesystem, `shutil.move` across filesystems) is guaranteed by the OS to be an all-or-nothing operation — the final path either holds the complete checkpoint or does not exist. Additionally, compute a SHA-256 checksum of the model file after writing and store it in `meta.json`; verify this checksum on load before accepting the checkpoint. This two-layer protection (atomic rename + checksum) catches both preemption mid-write and filesystem corruption.
+Write the checkpoint to a temporary directory, then atomically rename it to the final path only after verifying integrity. A rename within one filesystem (`os.rename`) is atomic: the final path either holds the complete checkpoint or does not exist. Across filesystems `shutil.move` copies and then deletes, which is not atomic, so keep the temporary directory on the same filesystem as the final path. Additionally, compute a SHA-256 checksum of the model file after writing and store it in `meta.json`; verify this checksum on load before accepting the checkpoint. This two-layer protection (atomic rename + checksum) catches both preemption mid-write and filesystem corruption.
 
 **Q: What causes loss spikes during LLM training and how do you detect and recover?**
-Loss spikes have four common root causes: (1) a corrupt or anomalous training batch (very long sequence, malformed tokenization, extreme token frequency imbalance); (2) missing loss normalization before gradient accumulation; (3) learning rate too high for the current loss basin; (4) NaN propagation from a previous step reaching full magnitude. Detection: maintain a rolling mean of loss over up to the last 50 steps, after ten have accumulated; flag any step where `current_loss > 3.0 × rolling_mean` as a spike. Recovery: roll back to the last valid checkpoint, skip the offending batch (or reshuffle the data order), and resume. For chronic spikes, lower the peak LR by 20-30% or increase warmup steps.
+Loss spikes have four common root causes: (1) a corrupt or anomalous training batch (very long sequence, malformed tokenization, extreme token frequency imbalance); (2) missing loss normalization before gradient accumulation (mostly with SGD); (3) learning rate too high for the current loss basin; (4) NaN propagation from a previous step reaching full magnitude. Detection: maintain a rolling mean of loss over up to the last 50 steps, after ten have accumulated; flag any step where `current_loss > 3.0 × rolling_mean` as a spike. Recovery: roll back to the last valid checkpoint, skip the offending batch (or reshuffle the data order), and resume. For chronic spikes, lower the peak LR by 20-30% or increase warmup steps.
 
 **Q: How do you debug an OOM crash when using FSDP and gradient checkpointing together?**
 Profile peak memory per layer using `torch.cuda.memory_stats()` immediately before and after each FSDP unit's forward and backward. The spike almost always coincides with the all-gather materializing a large group at the same time gradient checkpointing re-materializes activations for the same group. Fix in order of preference: (1) call `fully_shard` once per decoder layer, so that one group is one layer; (2) switch from full gradient checkpointing to selective checkpointing (attention layers only, skip FFN); (3) reduce micro-batch sequence length by 25% and compensate with more accumulation steps. Concrete numbers: one decoder layer of a 70B model with 80 layers has 0.875B parameters, 1.75 GB in BF16. A group of nine such layers is ~16 GB, and two groups in memory at once are ~32 GB on top of the shards and activations.
 
 **Q: Why is a linear warmup phase needed at the start of LLM training?**
-AdamW tracks exponentially weighted moving averages of gradients (first moment) and squared gradients (second moment), initialized to zero. In the first steps, these estimates are biased toward zero — the effective LR implied by the moment estimates is much smaller than the nominal LR. Linear warmup (ramp from near-zero to peak over 500-2000 steps) keeps the *applied* learning rate low while the moment estimates build up, avoiding large erratic updates before the second moment has stabilized. Without warmup, the first few batches apply enormous updates (since the denominator of Adam's update — the second moment — is near zero), often pushing the model into a very high loss region from which it is difficult to recover.
+AdamW tracks exponentially weighted moving averages of gradients (first moment) and squared gradients (second moment), initialized to zero, and bias correction rescales them. The first steps are therefore not small: on step 1 each parameter moves by about the full learning rate in the direction of its gradient sign, almost whatever the gradient size. The second moment rests on only a few batches, so these steps are noisy. Linear warmup (ramp from near-zero to peak over 500-2000 steps) keeps them small while the estimates settle. Without warmup, full-size noisy steps can push the model into a high-loss region from which it is difficult to recover.
 
 **Q: How does eval-during-training frequency affect training throughput and diagnosis latency?**
-Running eval every 100 steps on 500 examples at batch=8 takes ~30 seconds on 8× H100, adding roughly 2% overhead to total training time. The benefit: divergence is detected at step ~110 instead of step ~1100. At roughly 6 s/step, those 1,000 wasted steps are ~100 minutes of 8-GPU time — 13.3 GPU-hours, about $40 at $3/GPU-hour — plus hours of downstream debugging, which is the larger cost. For very long training runs (>10K steps), eval every 200-500 steps is the practical tradeoff. For fine-tuning runs under 1000 steps, eval every 10-20 steps is feasible with minimal overhead. Key metric: eval perplexity (exp of eval cross-entropy loss). Perplexity rising while train loss falls signals overfitting; perplexity rising alongside train loss signals divergence.
+Running eval every 100 steps on 500 examples at batch=8 takes ~30 seconds on 8× H100, adding 5% to training time at 6 s per step. The benefit: divergence is detected at step ~110 instead of step ~1100. At roughly 6 s/step, those 1,000 wasted steps are ~100 minutes of 8-GPU time — 13.3 GPU-hours, about $40 at $3/GPU-hour — plus hours of downstream debugging, which is the larger cost. For very long training runs (>10K steps), eval every 200-500 steps is the practical tradeoff. For fine-tuning runs under 1000 steps, eval every 10-20 steps is feasible with minimal overhead. Key metric: eval perplexity (exp of eval cross-entropy loss). Perplexity rising while train loss falls signals overfitting; perplexity rising alongside train loss signals divergence.
 
 **Q: How does the DPO training loop differ from the SFT training loop?**
 SFT (supervised fine-tuning) is a standard language modeling loop: compute cross-entropy loss between predicted logits and ground-truth tokens for chosen completions, backpropagate, step. DPO (Direct Preference Optimization) requires two forward passes per batch: one through the policy model (the model being trained) and one through a frozen reference model (the SFT checkpoint). The DPO loss is `log_sigmoid(beta * (log_pi_theta(chosen) - log_pi_ref(chosen) - log_pi_theta(rejected) + log_pi_ref(rejected)))` — a contrastive loss over paired (chosen, rejected) completions. A separate frozen reference model would roughly double memory, which is why production implementations avoid materializing one. TRL's `DPOTrainer` exposes two documented routes: pass `ref_model=None` with a PEFT adapter, in which case the reference log-probabilities come from the *same* weights with the adapter disabled (zero extra memory); or set `precompute_ref_log_probs=True`, which runs the reference forward once over the dataset up front so the reference model never has to be resident during training. CPU-offloading a full reference model is not a documented or practical option at 70B+ scale.
@@ -845,7 +847,7 @@ With `ShardingStrategy.FULL_SHARD`, FSDP shards parameters, gradients, and optim
 
 6. **Log gradient norm at every step alongside loss.** A rising gradient norm that precedes a loss spike by 5-10 steps is the most reliable early warning signal. Gradient norm > 10 × the baseline norm (typically 0.2-1.0 for stable LLM training) predicts a spike before the loss metric reflects it.
 
-7. **Track both train loss and eval loss from step 1, not as an afterthought.** Without eval loss curves, you cannot distinguish divergence (both losses rise) from overfitting (train loss falls, eval loss rises) from a data quality issue (loss stalls). The 2% throughput overhead of periodic evaluation is always worth the diagnostic clarity.
+7. **Track both train loss and eval loss from step 1, not as an afterthought.** Without eval loss curves, you cannot distinguish divergence (both losses rise) from overfitting (train loss falls, eval loss rises) from a data quality issue (loss stalls). The 2.5-5% throughput overhead of periodic evaluation is always worth the diagnostic clarity.
 
 8. **Pin all framework versions in the training environment: torch, transformers, accelerate, flash-attn.** A flash-attention update in a running job has caused OOM crashes from changed memory layouts. A transformers update mid-run changed the tokenizer's padding behavior and corrupted loss computation. Use a locked container image for the duration of any training run longer than 24 hours.
 
@@ -859,15 +861,15 @@ With `ShardingStrategy.FULL_SHARD`, FSDP shards parameters, gradients, and optim
 
 ### design_llm_fine_tuning_platform — Production Fine-Tuning Platform with FSDP, Async Checkpoints, and Loss-Spike Detection
 
-A production fine-tuning platform serving enterprise customers needs to fine-tune models from 7B to 70B on customer-supplied data with guaranteed job completion despite hardware failures. The platform runs on AWS spot instances (60% cost reduction vs on-demand) across p4d.24xlarge nodes (8× A100 80 GB each). Jobs are dispatched via a control plane that provisions a cluster, copies the base model checkpoint to shared NFS, and launches training with `torchrun --nproc_per_node=8`.
+A production fine-tuning platform serving enterprise customers needs to fine-tune models from 7B to 70B on customer-supplied data with guaranteed job completion despite hardware failures. The platform runs on AWS spot instances (60% cost reduction vs on-demand) across p4de.24xlarge nodes (8× A100 80 GB each). Jobs are dispatched via a control plane that provisions a cluster, copies the base model checkpoint to shared NFS, and launches training with `torchrun --nproc_per_node=8`.
 
 The training loop uses FSDP with `FULL_SHARD` and the `AsyncCheckpointManager` described in Section 6. On spot preemption (AWS signals 2 minutes before reclamation), a SIGTERM handler triggers `save_checkpoint_async` immediately, waits for the background thread to complete (typically 45 seconds for a 70B checkpoint to NFS), and exits cleanly. The cluster coordinator detects the terminated job, provisions replacement nodes, and resumes from the last valid checkpoint — recovering within 8-12 minutes of preemption. The `LossSpikeDetector` compares each loss with three times the mean of up to 50 prior steps, once ten have accumulated. On spike detection, the job manager pages on-call and rolls back automatically.
 
 ### design_chatgpt — RLHF Training Loop: Reward Model and PPO Policy Update
 
-The ChatGPT training pipeline (as described in the InstructGPT paper) has two training loops: one for the reward model (RM) and one for the PPO policy update. The RM training loop is straightforward SFT: binary cross-entropy on (chosen, rejected) pairs with the same gradient accumulation + FSDP structure as Section 6. The PPO loop is significantly more complex: it requires four models in memory simultaneously — the actor (policy, being trained), the critic (value head, being trained), the reference policy (frozen SFT checkpoint), and the reward model (frozen). With 175B parameters per model at FP16, the naive approach requires 4 × 350 GB = 1.4 TB of GPU memory.
+The ChatGPT training pipeline (as described in the InstructGPT paper) has two training loops: one for the reward model (RM) and one for the PPO policy update. The RM training loop fine-tunes a 6B model with a pairwise loss, `-log(sigmoid(r(chosen) - r(rejected)))`, and the same gradient accumulation + FSDP structure as Section 6. The PPO loop is significantly more complex: it requires four models in memory simultaneously — the actor (policy, being trained), the critic (a value function initialized from the RM, being trained), the reference policy (frozen SFT checkpoint), and the reward model (frozen). With a 175B policy and reference and a 6B reward model and value function, FP16 weights alone take 2 × 350 GB + 2 × 12 GB = 724 GB of GPU memory.
 
-Open implementations (OpenRLHF, which schedules the four models onto Ray-managed GPU groups, and veRL) handle this by keeping all four models on GPU but shrinking what has to exist: with a LoRA actor the reference policy can be the base weights with the adapter disabled rather than a second copy, and the reward model runs on a separate inference pool addressed over RPC. OpenAI has not published the memory layout it used for InstructGPT, so treat any specific placement attributed to them as inference, not record. What is not viable is CPU-offloading a 175B reference or reward model: the per-batch host-device transfer alone would dominate the step time. The PPO inner loop accumulates a rollout buffer of 1024-4096 (state, action, reward, value) tuples, then performs multiple epochs of PPO gradient updates on the buffer. Gradient clipping is set at norm 1.0 for both actor and critic; the critic's value loss is clipped with `clip_eps=0.2` (standard PPO hyperparameter). Eval-during-training measures reward model score distribution on a held-out prompt set every 50 PPO steps.
+Open implementations (OpenRLHF, which schedules the four models onto Ray-managed GPU groups, and veRL) handle this by keeping all four models on GPU but shrinking what has to exist: with a LoRA actor the reference policy can be the base weights with the adapter disabled rather than a second copy, and the reward model runs on a separate inference pool addressed over RPC. OpenAI has not published the memory layout it used for InstructGPT, so treat any specific placement attributed to them as inference, not record. What is not viable is CPU-offloading a 175B reference model: the per-batch host-device transfer alone would dominate the step time. The PPO inner loop accumulates a rollout buffer of 1024-4096 (state, action, reward, value) tuples, then performs multiple epochs of PPO gradient updates on the buffer. Gradient clipping is set at norm 1.0 for both actor and critic; the critic's value loss is clipped with `clip_eps=0.2` (standard PPO hyperparameter). Eval-during-training measures reward model score distribution on a held-out prompt set every 50 PPO steps.
 
 ### design_legal_ai_platform — Domain-Adaptive Continued Pre-Training on Legal Corpora
 

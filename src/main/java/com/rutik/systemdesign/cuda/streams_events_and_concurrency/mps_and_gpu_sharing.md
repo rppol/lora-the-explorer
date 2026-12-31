@@ -633,7 +633,8 @@ nvidia-cuda-mps-control -d -p 3
 nvidia-cuda-mps-control server create serving --allowed-devices=GPU-<uuid>
 
 # H100: 132 SMs = 16 chunks of 8 SMs + 4 left over. Six models, measured at
-# 20-30 SMs each, get 3 chunks (24 SMs) or 2 chunks (16 SMs).
+# 20-30 SMs each, get 3 chunks (24 SMs) or 2 chunks (16 SMs). Six cannot all
+# get 3, so the two 16-SM clients run below their measured use.
 for m in embed rerank cls_a; do
   nvidia-cuda-mps-control sm-partition create $m --server=serving \
       --device=GPU-<uuid> --chunks=3

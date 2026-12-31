@@ -179,9 +179,11 @@ def get_current_user(
     security_scopes: SecurityScopes,
     token: str = Depends(oauth2_scheme),
 ) -> User:
-    if "items:read" not in security_scopes.scopes:
+    token_data = decode_token(token)  # carries the scopes the token was granted
+    # security_scopes holds what the route asks for.
+    if not set(security_scopes.scopes) <= set(token_data.scopes):
         raise HTTPException(status_code=403)
-    return decode_token(token)
+    return load_user(token_data.sub)
 
 @app.get("/items")
 def read_items(user: User = Security(get_current_user, scopes=["items:read"])):
@@ -292,7 +294,7 @@ with the cache you pay once for the node." The tree is a DAG, not a tree — sub
 | `U` | Distinct callables. `get_db` is one callable however many places reference it |
 | `saved_per_request` | Redundant invocations the per-request cache dict eliminates |
 | `RPS` | Requests per second on this worker |
-| `(callable, use_cache)` | The cache key from Section 6.2 — why `use_cache=False` opts back out |
+| `use_cache` | `True` by default. `False` opts a call site back out of the cache in Section 6.2 |
 
 **Walk one example.** Diagram 3 shows `get_db` reached from three places in request R1:
 
@@ -337,7 +339,7 @@ This graph is built once at startup and stored on the route. No reflection happe
 When a request arrives, FastAPI's `solve_dependencies()` function:
 1. Creates a per-request cache dict: `dependency_cache: dict[tuple, Any] = {}`.
 2. Traverses the `Dependant` tree depth-first.
-3. For each node, checks the cache using `(callable, use_cache)` as the key.
+3. For each node, checks the cache. The key is the callable, its OAuth2 scopes (when it uses scopes) and its `yield` scope.
 4. If not cached (or `use_cache=False`), calls the callable with its own resolved args.
 5. If the callable is a generator (yield dep), wraps it in a `contextmanager`/`asynccontextmanager` and enters it on one of the request's two `contextlib.AsyncExitStack`s — the request-scoped stack (default), unwound after the response is sent, or the function-scoped stack when `scope="function"` is passed, unwound as soon as the handler returns.
 
@@ -637,7 +639,7 @@ from typing import Annotated
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 SECRET_KEY = "super-secret"
 ALGORITHM = "HS256"
@@ -649,6 +651,8 @@ class TokenData(BaseModel):
     scopes: list[str] = []
 
 class User(BaseModel):
+    model_config = ConfigDict(from_attributes=True)  # model_validate reads the ORM object
+
     id: int
     username: str
     is_active: bool
@@ -733,12 +737,12 @@ All data-access routes inject `get_tenant_db` and are automatically scoped to th
 import time
 from collections import defaultdict
 
-_buckets: dict[str, tuple[float, int]] = defaultdict(lambda: (time.time(), 10))
+_buckets: dict[str, tuple[float, float]] = defaultdict(lambda: (time.time(), 10))
 
 def rate_limit(user: User = Depends(get_current_active_user)) -> None:
     last_refill, tokens = _buckets[str(user.id)]
     now = time.time()
-    refill = int((now - last_refill) * 2)   # 2 tokens/second
+    refill = (now - last_refill) * 2        # 2 tokens/second, keep the fraction
     tokens = min(10, tokens + refill)
     if tokens < 1:
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -959,34 +963,39 @@ def client(db_session: Session):
 ### Pitfall 4: Async dependency in a sync route
 
 ```python
-# BROKEN: calling an async dependency from a sync route creates a coroutine object,
-# not a resolved value.
-
 async def get_data() -> dict:
     return {"key": "value"}
 
+# BROKEN: a direct call gives a coroutine object, not the dict
 @app.get("/data")
-def sync_route(data = Depends(get_data)):  # FastAPI handles this correctly
+def broken_route():
+    return get_data()
+
+# FIX: Depends() awaits it, also for a sync route
+@app.get("/data-fixed")
+def fixed_route(data: dict = Depends(get_data)):
     return data
 ```
 
-FastAPI actually handles mixed sync/async dependencies correctly by running async deps in the event loop and sync deps in a thread pool. This is NOT a bug by itself. The pitfall is calling `await dep()` manually inside a sync function, which raises `SyntaxError`. Trust `Depends()` to handle the async boundary.
+FastAPI runs async dependencies on the event loop and sync dependencies in a thread pool, so the two mix freely through `Depends()`. Writing `await get_data()` inside a `def` route raises `SyntaxError`.
 
 ---
 
 ### Pitfall 5: Returning mutable default in a class-based dependency
 
 ```python
-# BROKEN: mutable default argument shared across instances
+# BROKEN: the default list is shared by every instance you build yourself
 
 class QueryFilter:
-    def __init__(self, tags: list[str] = []) -> None:  # mutable default!
+    def __init__(self, tags: Annotated[list[str], Query()] = []) -> None:  # mutable default!
         self.tags = tags
 
 # FIX
 class QueryFilter:
-    def __init__(self, tags: list[str] | None = None) -> None:
+    def __init__(self, tags: Annotated[list[str] | None, Query()] = None) -> None:
         self.tags = tags or []
+
+# Query() matters: a bare list parameter is read from the request body.
 ```
 
 ---
@@ -1339,8 +1348,8 @@ async def read_me(current_user: CurrentUser) -> dict:
 @admin_router.get("/users")
 async def list_all_users(
     db: AsyncDB,
+    _superuser: Superuser,
     paginator: Paginator = Depends(),
-    _superuser: Superuser = Depends(get_current_active_superuser),
 ) -> list[dict]:
     from sqlalchemy import select
     result = await db.execute(
@@ -1360,6 +1369,7 @@ app.include_router(admin_router)
 ```python
 # tests/conftest.py
 import pytest
+import pytest_asyncio
 from collections.abc import AsyncGenerator
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -1372,7 +1382,7 @@ TEST_DB_URL = "sqlite+aiosqlite:///./test.db"
 def test_settings() -> Settings:
     return Settings(database_url=TEST_DB_URL, jwt_secret="test-secret")
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def test_engine(test_settings: Settings):
     engine = create_async_engine(TEST_DB_URL)
     async with engine.begin() as conn:
@@ -1382,14 +1392,14 @@ async def test_engine(test_settings: Settings):
         await conn.run_sync(Base.metadata.drop_all)
     await engine.dispose()
 
-@pytest.fixture
+@pytest_asyncio.fixture(loop_scope="session")
 async def db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
     factory = async_sessionmaker(test_engine, expire_on_commit=False)
     async with factory() as session:
         yield session
         await session.rollback()
 
-@pytest.fixture
+@pytest_asyncio.fixture(loop_scope="session")
 async def client(db_session: AsyncSession, test_settings: Settings):
     async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield db_session
@@ -1417,7 +1427,7 @@ async def client(db_session: AsyncSession, test_settings: Settings):
 
 # ---------- Tests ----------
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio(loop_scope="session")
 async def test_list_users_paginated(client: AsyncClient):
     response = await client.get("/admin/users?skip=0&limit=5")
     assert response.status_code == 200
@@ -1425,7 +1435,7 @@ async def test_list_users_paginated(client: AsyncClient):
     assert isinstance(data, list)
     assert len(data) <= 5
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio(loop_scope="session")
 async def test_read_me(client: AsyncClient):
     response = await client.get("/users/me")
     assert response.status_code == 200

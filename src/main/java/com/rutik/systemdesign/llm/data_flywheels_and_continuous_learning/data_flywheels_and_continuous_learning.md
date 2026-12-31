@@ -1075,7 +1075,7 @@ flowchart TD
 Resolution rate (ticket closed without escalation within 30 minutes) is the primary training signal, not thumbs up/down. This requires a Zendesk webhook integration that labels each conversation as resolved or escalated. Cost: 2 engineering days. Value: 2,000 labeled outcome examples per day with zero annotation cost.
 
 **Decision 2: Bi-weekly update cycle, not weekly.**
-At 2,000 conversations per day, the smaller arm reaches 3,500 samples in 17.5 days at a 10% split. At a 50/50 split, each arm reaches 3,500 in 3.5 days. A monthly cycle is too slow to hit the 6-month target; weekly is too fast to complete statistically valid A/B tests. A 14-day cadence gives about 2.1 cycles per 30-day month. It fits a 50/50 test. A 10% canary takes 17.5 days, longer than the cycle.
+At 2,000 conversations per day, the smaller arm reaches 3,500 samples in 17.5 days at a 10% split. At a 50/50 split, each arm reaches 3,500 in 3.5 days. A monthly cycle is too slow to hit the 6-month target; weekly leaves little time to curate, train, and evaluate before the test starts. A 14-day cadence gives about 2.1 cycles per 30-day month. It fits a 50/50 test. A 10% canary takes 17.5 days, longer than the cycle.
 
 **Decision 3: Human annotation focused on escalated conversations with corrections.**
 The 600 daily escalations are the highest-value annotation target. The support team already writes resolution messages for escalated tickets — capture those as preferred responses. This is annotation-free ground truth for 600 examples per day. Argilla is used to surface these for quality review; support team leads approve or edit before the examples enter the training set. Net annotation cost: 30 minutes of lead review per day, not dedicated annotator time.
@@ -1126,7 +1126,7 @@ Eight product slices are defined: order status, returns and exchanges, payment a
 
 - The most valuable single engineering decision was the Zendesk webhook integration — it provided 2,000 labeled examples per day at near-zero marginal cost, making the flywheel data-rich from the start.
 - After adding policy retrieval to the fine-tuned model, the six-month resolution rate was 89%, one point below the target.
-- The bi-weekly cycle was constrained by A/B test sample size, not by fine-tuning or evaluation time. For an application with 10x the traffic, weekly cycles would be statistically feasible.
+- A 50/50 split reaches the A/B sample size in 3.5 days, so sample size fits the bi-weekly cycle. A 10% canary needs 17.5 days, which is longer than the cycle.
 - The per-slice regression gate caught two would-be regressions (month 3 and month 5) that were invisible in aggregate metrics — exactly the pitfall described in Common Pitfalls section 5.
 
 ---

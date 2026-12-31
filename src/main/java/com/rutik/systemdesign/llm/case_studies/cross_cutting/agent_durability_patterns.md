@@ -382,15 +382,6 @@ class DurableAgentRunner:
             tool_call = response.tool_calls[0]
             step_key = f"step_{state.current_step}_{tool_call.name}"
 
-            # Skip already-completed tool calls on resume
-            if step_key in state.idempotency_keys:
-                cached_result = state.idempotency_keys[step_key]
-                state.messages.append(
-                    {"role": "tool", "content": str(cached_result)}
-                )
-                state.current_step += 1
-                continue
-
             # Compute idempotency key for write tools
             is_write_tool = tool_call.name in WRITE_SIDE_EFFECT_TOOLS
             idempotency_key: str | None = None
@@ -417,6 +408,10 @@ class DurableAgentRunner:
                 )
             )
             state.idempotency_keys[step_key] = result.value
+            state.messages.append(
+                {"role": "assistant", "content": response.content,
+                 "tool_calls": [{"name": tool_call.name, "args": tool_call.args}]}
+            )
             state.messages.append(
                 {"role": "tool", "content": str(result.value)}
             )
@@ -578,7 +573,7 @@ Suppose a workflow checks `datetime.now()` against a deadline and schedules an a
 
 **Pitfall 4 — Double-side-effects from missing idempotency keys on email send**
 
-A customer support automation agent was designed to send a resolution email after completing a ticket investigation. The email send tool was called without an idempotency key. A transient Redis connectivity issue caused the checkpoint save after the email send to fail. On retry (same run, no crash), the agent re-executed from the last successful checkpoint — which was before the email send — and sent the email a second time. The customer received two identical resolution emails. The fix: always assign idempotency keys to email send, SMS send, and any external notification tool. Key: `SHA256(recipient_address + subject + body_hash)`. Cache the send result in Redis with 24h TTL; on replay, the cached result is returned and the send is skipped.
+A customer support automation agent was designed to send a resolution email after completing a ticket investigation. The email send tool was called without an idempotency key. A transient Postgres connectivity issue caused the checkpoint save after the email send to fail. On retry (same run, no crash), the agent re-executed from the last successful checkpoint — which was before the email send — and sent the email a second time. The customer received two identical resolution emails. The fix: always assign idempotency keys to email send, SMS send, and any external notification tool. Key: `SHA256(recipient_address + subject + body_hash)`. Cache the send result in Redis with 24h TTL; on replay, the cached result is returned and the send is skipped.
 
 ---
 
@@ -632,7 +627,7 @@ Temporal raises a nondeterminism error when replay produces a different command 
 Use a `schema_version` field in the checkpoint JSON. On load, check the version and apply migration logic if needed: `if state.schema_version < CURRENT_VERSION: state = migrate(state)`. For backward compatibility: add new fields with default values in `from_json` using `d.get("new_field", default)` — this handles checkpoints written before the field existed. For breaking changes (field renamed, type changed): increment `schema_version` and write a migration function. In Temporal, guard the changed branch with the patch API — `if workflow.patched("add-retry-budget"): ... else: ...` in the Python SDK, or `Workflow.getVersion()` in Java and Go — which lets in-flight workflows continue on the old code path while new workflows take the new one, with the decision recorded in the event history for deterministic replay. Once no old-version workflows remain, swap `patched` for `deprecate_patch` and then delete the branch.
 
 **Q: How do you handle the case where a tool call itself is non-deterministic — e.g., an LLM sub-call that returns different results each time?**
-For tool calls that invoke LLMs (sub-agent calls, LLM-graded evaluations), the result is inherently non-deterministic. Store the result in the checkpoint after the first execution, just like any other tool call. On replay, the stored result is returned from `state.idempotency_keys[step_key]` rather than re-executing the LLM call. This is why the idempotency key for an LLM sub-call should be based on the step index and input hash, not a content hash of the output — the output varies, but the logical operation (step N, input X) is deterministic. The checkpoint acts as the source of truth for the outcome of non-deterministic operations.
+For tool calls that invoke LLMs (sub-agent calls, LLM-graded evaluations), the result is inherently non-deterministic. Store the result in the checkpoint after the first execution, just like any other tool call. On resume, the stored result is already in `state.messages`, so the runner does not execute the LLM call again. This is why the idempotency key for an LLM sub-call should be based on the step index and input hash, not a content hash of the output — the output varies, but the logical operation (step N, input X) is deterministic. The checkpoint acts as the source of truth for the outcome of non-deterministic operations.
 
 **Q: What is the cost of durability overhead at scale for a high-volume agent platform?**
 At 10,000 agent runs/day with 50 tool calls each, the checkpoint write cost is 500,000 Postgres writes/day. At 5ms per write, that is 2,500 seconds of total write latency — but with 10ms amortized per-write connection pool overhead, this is achievable on a single Postgres instance (typically handles 1,000–5,000 writes/sec sustained). Redis idempotency key lookups: at 3 write tool calls per run × 10,000 runs = 30,000 Redis ops/day — negligible. The total infrastructure cost for durability at this scale: one additional Postgres instance ($50–200/month) plus Redis ($20–100/month). Compared to the cost of re-running failed agents: at $0.15/run (LLM cost), a 5% failure rate × 10,000 runs/day = $75/day in wasted retries. Durability pays for itself within days.
@@ -644,7 +639,7 @@ Test three layers: the checkpoint store's save/load roundtrip, a simulated mid-r
 After a high-stakes tool call (e.g., `create_pull_request`, `deploy_to_production`), transition the agent to `status="awaiting_approval"` and save the checkpoint. The agent halts. An external system (webhook, email, Slack) notifies the human reviewer with the proposed action. The human approves or rejects via a UI that calls a resume endpoint. The resume endpoint loads the checkpoint, sets an `approval_granted` flag in state, and re-instantiates the `DurableAgentRunner` which continues past the approval gate. In Temporal, this is a workflow signal: the workflow waits on `await workflow.wait_condition(lambda: self._approved)`, and the human approval system sends a `approve` signal to the workflow ID. The Temporal approach is more reliable because the signal delivery is guaranteed even if the worker restarts while waiting.
 
 **Q: What happens to the idempotency key cache if the agent task is retried after the 24-hour TTL expires?**
-After 24 hours, the Redis entries expire. Saved steps still do not run again, because `run()` skips any `step_key` found in `state.idempotency_keys`, which lives in the checkpoint. A write that ran before its result was saved has no record in either place. Only the service that performed the write can stop a duplicate, so send it the idempotency key and check that its deduplication window covers your longest resume delay.
+After 24 hours, the Redis entries expire. Saved steps still do not run again, because their tool calls and results are already in `state.messages`, which lives in the checkpoint. A write that ran before its result was saved has no record in either place. Only the service that performed the write can stop a duplicate, so send it the idempotency key and check that its deduplication window covers your longest resume delay.
 
 **Q: How do you handle partial tool call failures — e.g., a tool that writes 10 files but fails on file 7?**
 Design write tools to be atomic or to report partial completion. For file-writing tools: either write all files in a single transaction (atomic) or write files one at a time and return a `PartialResult` that lists successfully written files. The `DurableAgentRunner` records the `PartialResult` in the checkpoint. On retry (manual or automatic), the agent issues the tool call again with the same idempotency key, but the idempotency cache returns the `PartialResult` — the agent can inspect which files were written and issue targeted retry calls for the remaining files. The key principle: partial results are better than treating a partial failure as a total failure. Record what succeeded so retry logic can be incremental.

@@ -721,12 +721,11 @@ Two properties worth committing to memory. First, in single-label multiclass, mi
 
 - The linear baseline's residual errors demonstrably require context/semantics/order (sarcasm, coreference, subtle intent).
 - The accuracy gap clears the latency and cost bar — a 5% F1 gain that costs 100× inference is often not worth it.
-- You have GPU serving and 5K+ labeled examples (fewer, and NB may still win — see the learning curve in [§5](#5-architecture-diagrams)).
+- You have GPU serving and 5K+ labeled examples.
 
 ### Do NOT reach for BERT when:
 
 - You have not measured the linear baseline yet.
-- The dataset is <1K examples (BERT overfits; NB is stronger).
 - Serving is CPU-only at high throughput and latency-critical.
 
 ---

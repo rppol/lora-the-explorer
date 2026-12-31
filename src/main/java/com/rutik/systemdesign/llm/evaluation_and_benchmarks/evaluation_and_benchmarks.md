@@ -967,7 +967,7 @@ Challenge: High variance in text outputs
   → Statistical significance is much harder to achieve
 
 Sample sizes:
-  Click-through A/B test: ~200-500 samples per variant often sufficient
+  Click-through A/B test: low rates need large samples (5% to 6%: about 7,600 per variant)
   LLM quality A/B test: 1000-5000+ comparisons per variant typically needed
   For small effect sizes (2-5% improvement): may need 10,000+ comparisons
   Power analysis must account for high output variance — standard calculators underestimate
@@ -1045,6 +1045,9 @@ worst case, maximum variance):
   halve delta (0.04 -> 0.02)  ->  4x the comparisons. Not 2x.
 ```
 
+The formula compares two independent rates. A pairwise win rate tested against 0.5, as `report` below
+does, is a one-sample test and needs `n = 8 p(1-p)/delta^2` comparisons in total.
+
 That lands squarely on the "1000-5000+ comparisons per variant" and "10,000+ for 2-5% effects"
 guidance above. Priced with the arithmetic in the box above — two position-swapped judge calls per
 comparison at $0.007-0.019 each — the 2% test's 10,000 comparisons cost roughly $140-400 in judge
@@ -1083,7 +1086,7 @@ class LLMABTest:
         """Win rates per category with confidence intervals."""
         report = {}
         for cat, counts in self.results.items():
-            total = counts["a_wins"] + counts["b_wins"] + counts["ties"]
+            total = counts["a_wins"] + counts["b_wins"]   # ties carry no preference
             if total == 0:
                 continue
             b_win_rate = counts["b_wins"] / total
@@ -1239,6 +1242,14 @@ class DriftDetector:
                         "delta": delta,
                         "severity": "critical" if delta < -0.05 else "warning"
                     })
+                elif score - self.history[category][0] < -self.threshold:   # slow drift
+                    alerts.append({
+                        "category": category,
+                        "current": score,
+                        "previous": prev_score,
+                        "delta": score - self.history[category][0],
+                        "severity": "warning"
+                    })
 
             self.history.setdefault(category, []).append(score)
 
@@ -1300,12 +1311,12 @@ omits half the source is doing its job, so you police coverage instead.
 
 ```
   BLEU
-    p_1 = 7/9 = 0.778     p_2 = 5/8 = 0.625
+    p_1 = 7/9 = 0.778     p_2 = 4/8 = 0.500
     p_3 = 3/7 = 0.429     p_4 = 2/6 = 0.333
-    geometric mean = (0.778 x 0.625 x 0.429 x 0.333)^(1/4)
-                   = 0.0695^(0.25)                          = 0.513
+    geometric mean = (0.778 x 0.500 x 0.429 x 0.333)^(1/4)
+                   = 0.0556^(0.25)                          = 0.486
     BP: c=9 <= r=12  ->  exp(1 - 12/9) = exp(-0.333)        = 0.717
-    BLEU = 0.717 x 0.513                                    = 0.368  -> reported as 36.8
+    BLEU = 0.717 x 0.486                                    = 0.348  -> reported as 34.8
 
   ROUGE-L
     P  = 7/9  = 0.778        R = 7/12 = 0.583
@@ -1318,7 +1329,7 @@ omits half the source is doing its job, so you police coverage instead.
     penalty = 0.5 x (3/7)^3 = 0.5 x 0.0787                  = 0.039
     METEOR  = 0.598 x (1 - 0.039)                           = 0.575
 
-  Same output, same reference:  BLEU 0.37 | ROUGE-L 0.67 | METEOR 0.58
+  Same output, same reference:  BLEU 0.35 | ROUGE-L 0.67 | METEOR 0.58
 ```
 
 Three metrics, one output, scores spread across 30 points. Never compare a BLEU number against a
@@ -1610,7 +1621,7 @@ Run a version-controlled golden dataset (200-500 curated examples) against the A
 
 **Q: How many comparisons does a statistically significant LLM A/B test need?**
 **Short:** A significant LLM A/B test typically needs 1,000-5,000+ pairwise comparisons per variant because open-ended text output has far more variance than clicks.
-Typically 1,000-5,000+ pairwise comparisons per variant — an order of magnitude more than the 200-500 samples that suffice for a click-through test — because open-ended text output has enormous variance. Detecting small effects (2-5% improvements) can require 10,000+ comparisons; judge each pair in both orderings to cancel position bias (roughly $0.01-0.05 per comparison with a GPT-4o judge) and run at least two full weekly cycles so weekday/weekend patterns and the new-model novelty effect wash out. Do a power analysis that accounts for output variance up front — standard calculators tuned to binary conversion metrics will badly underestimate the required sample size.
+Typically 1,000-5,000+ pairwise comparisons per variant, because open-ended text output has enormous variance. Detecting small effects (2-5% improvements) can require 10,000+ comparisons; judge each pair in both orderings to cancel position bias (roughly $0.01-0.05 per comparison with a GPT-4o judge) and run at least two full weekly cycles so weekday/weekend patterns and the new-model novelty effect wash out. Do a power analysis that accounts for output variance up front — standard calculators tuned to binary conversion metrics will badly underestimate the required sample size.
 
 **Q: Why has SWE-bench largely displaced HumanEval as the primary code-capability benchmark?**
 **Short:** SWE-bench displaced HumanEval because HumanEval is saturated near 90%+ pass@1, while SWE-bench's real multi-file GitHub issues still have real headroom.
@@ -1796,7 +1807,7 @@ Rate the AI reviewer on these dimensions (0.0 to 1.0):
 Return JSON: {{"relevance": 0.0, "accuracy": 0.0, "completeness": 0.0, "false_positive_rate": 0.0, "severity_accuracy": 0.0, "reasoning": "..."}}"""
 
     response = await client.messages.create(
-        model="claude-opus-5",    # Use a strong model as judge for calibration
+        model="claude-opus-5",    # same family as the model under test: calibrate on human ratings
         max_tokens=500,
         messages=[{"role": "user", "content": prompt}],
     )
@@ -1884,7 +1895,12 @@ class RegressionDetector:
             return None
         # Return the most recent passing run
         passing = [r for r in records if not r.get("regression_detected", True)]
-        return passing[-1]["aggregate"] if passing else None
+        if not passing:
+            return None
+        last = passing[-1]
+        per_language = {f"{lang}_{m}": v for lang, scores in last["scores_by_language"].items()
+                        for m, v in scores.items()}
+        return {**last["aggregate"], **per_language}
 
     def detect_regressions(
         self,
@@ -1901,6 +1917,8 @@ class RegressionDetector:
             if baseline_score is None:
                 continue
             drop = baseline_score - current_score
+            if "false_positive_rate" in metric:   # lower is better
+                drop = -drop
             if drop > self.threshold_overall:
                 regressions.append(
                     f"OVERALL {metric}: {baseline_score:.3f} → {current_score:.3f} "
@@ -1914,6 +1932,8 @@ class RegressionDetector:
                 if baseline_lang is None:
                     continue
                 drop = baseline_lang - current_score
+                if "false_positive_rate" in metric:
+                    drop = -drop
                 if drop > self.threshold_per_language:
                     regressions.append(
                         f"LANGUAGE {lang} {metric}: {baseline_lang:.3f} → {current_score:.3f}"
@@ -1965,7 +1985,7 @@ def fixed_task_specific_eval() -> dict[str, float]:
     }
 
 
-# BROKEN: LLM judge uses same model family as the model under test.
+# BROKEN: same-family judge with no calibration against human ratings.
 # Evaluating claude-sonnet-5 with a Claude judge → self-preference bias.
 # Self-enhancement bias is documented in Zheng et al. 2023 (arXiv 2306.05685);
 # the size of the inflation is model- and task-specific, so measure it on your
@@ -2028,7 +2048,7 @@ def _load_all_examples() -> list:
 ```python
 # BROKEN: Use same 2000-example golden set for 18 months.
 # Over time: (1) coding best practices evolve (ESLint rules change),
-# (2) new language features added (Python 3.12 walrus operator in more patterns),
+# (2) new language features added (Python 3.12 type parameter syntax in more patterns),
 # (3) model's training distribution shifts with new data.
 # Eval scores stay stable but production quality drifts — the benchmark is stale.
 

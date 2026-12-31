@@ -522,6 +522,8 @@ Gates are chosen **by tier**, and what blocks is decided with the harness module
 | T2 | 0.08 | 480 | 31 min | full suite and integration, queue re-test |
 | T3 | 0.10 | 2,400 | 192 min | everything, plus canary with automatic rollback |
 
+The secret scan and dependency audit are security checks outside this delay rule, so they run in the fast CI job and block on every tier, T0 included.
+
 The table is the argument for **not** running the 22-minute full suite as a blocking gate on every T0 and T1 PR, and for running it on T2 and T3 where a single escape costs hours. The same computation flips for a payments company: raise `E` and the T1 row moves toward T2. Revert rate (§4g) is the instrument that tells you the blocking set is too thin.
 
 Stripe's published policy for its unattended agents is the same trade made explicit: run the cheap, relevant lints locally in under five seconds, then allow **at most two rounds of CI**, because "diminishing marginal returns" set in for an LLM looping against a full CI suite and each round costs tokens, compute and time. After the second round the work goes back to a human. The factory adopts the cap.
@@ -722,7 +724,7 @@ Beside these sit the five DORA software-delivery metrics, which DORA splits into
 ```
 # BROKEN: the headline is "PRs merged per day", and one team's task template says
 # "split work into the smallest possible pull requests".
-merged/day: 300 -> 510 (+70%)    median diff: 41 -> 9 lines    prs_per_task: 1.4 -> 2.6
+merged/day: 300 -> 510 (+70%)    median diff: 41 -> 9 lines    prs_per_task: 1.5 -> 2.6
 accepted tasks/day: flat         queue load +70%               revert rate: unchanged
 # The number rose because the unit shrank, and every extra PR spent a queue slot and a CI round.
 
@@ -972,7 +974,7 @@ The incidents below are **illustrative composites with modeled numbers**, not re
 
 **The injected issue.** A hidden instruction in a public issue made an agent with open egress and a deploy token post the token to an external host. The token was valid 30 days, exposed 6 hours, and rotation touched 14 services. No data was accessed. Fix: §4i, five layers.
 
-**The queue saturation.** Headcount grew 25% in a quarter. Peak arrivals went from 35 to 44 per hour against 45 capacity. Queue wait p95 jumped from 18 to 71 minutes, the conflict window grew with it, and conflicts rose from 12% to 19% of PRs. Raising concurrency from 3 to 5 fixed it in a day; the failure was that nobody watched queue utilization.
+**The queue saturation.** Headcount grew 25% in a quarter. Peak arrivals went from 35 to 44 per hour against 45 capacity. Queue wait p95 jumped from 18 to 71 minutes, the conflict window grew with it, and conflicts rose from 16% to 19% of PRs. Raising concurrency from 3 to 5 fixed it in a day; the failure was that nobody watched queue utilization.
 
 | Incident | Detection time | Modeled cost | Control added |
 |---|---|---|---|
@@ -1010,6 +1012,7 @@ Headcount x2 (300 engineers), same 2.0 PRs per engineer-day:
     -> about 29%, beyond the §4d chart; one trunk now needs sharded queues by top-level
        directory or tighter leases, not just more groups
   slots 144, compute 576 vCPU, spend ~$108,000 / month (linear in runs)
+    -> about $5,150 a day, above global_daily_usd 4_000 (§4b), so raise the cap first
 
 PRs per engineer-day 2.0 -> 3.5 (OpenAI's rate), 150 engineers:
   merged 525 / day, peak arrivals 61 / hour -> same queue problem at the same headcount

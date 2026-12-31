@@ -644,7 +644,7 @@ def route_ticket(text: str, student: CalibratedStudent, tau: float = 0.75) -> di
 |------|------------|---------------|:---:|:---:|
 | All-LLM (Claude Haiku 4.5, every ticket) | ~$16,800 | ~$16,800 | No -- 300-1200ms per call | High on both head and tail, but disqualified on latency |
 | All-classical (DistilBERT, head only, no tail labels) | ~$48,800 | ~$8,800 | Yes -- 5-15ms | ~80% (every tail ticket misrouted) |
-| **Hybrid (student + calibrated router + LLM fallback)** | **~$55,550** | **~$12,850** | **Yes -- the synchronous path is always the student's** | **~91%** |
+| **Hybrid (student + calibrated router + LLM fallback)** | **~$52,850** | **~$12,850** | **Yes -- the synchronous path is always the student's** | **~91%** |
 
 The hybrid's steady state is `$8,800 (GPU) + $2,554 (LLM fallback) + ~$1,500 (review sampling) = ~$12,850`. That is **about 24% cheaper than routing every ticket through Claude Haiku 4.5** while being the *only* option that clears the latency SLO, and it buys roughly **eleven points of routing accuracy** over the all-classical path for about $4,050/year more than the cheapest option -- a trade any team would take once it is written down as a number instead of argued as an intuition.
 

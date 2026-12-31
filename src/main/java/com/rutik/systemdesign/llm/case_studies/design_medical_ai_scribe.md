@@ -22,7 +22,7 @@
 
 ### Non-Functional Requirements
 - Transcription accuracy: WER (Word Error Rate) below 5% for English clinical speech including medical terminology
-- Note generation latency: under 30 seconds after encounter ends, measured from audio upload complete to note displayed
+- Note generation latency: under 90 seconds after encounter ends, measured from audio upload complete to note displayed
 - Zero PHI processed outside HIPAA BAA (Business Associate Agreement) boundary
 - SOC2 Type II and HITRUST certification required
 - EHR write-back within 60 seconds of physician sign-off
@@ -260,7 +260,7 @@ class HIPAACompliantTranscriber:
                           processing_duration_sec=time.monotonic() - start)
 ```
 
-Concrete: Whisper-large-v3 on A10G processes 20-minute encounter audio in 45 seconds (RTF 0.038). Medical fine-tune on 10,000 hours of de-identified clinical audio reduces WER on drug names (methotrexate, lisinopril, rosuvastatin) from 8% to 2%. Self-hosted cost: ~$0.003 per audio-minute versus Azure Speech with BAA at ~$0.017 per audio-minute — about 82% cheaper. Note the unit is per **minute**, not per encounter: a 20-minute encounter is ~$0.06 self-hosted against ~$0.34 on Azure.
+Concrete: Whisper-large-v3 on A10G processes 20-minute encounter audio in 45 seconds (RTF 0.038). Medical fine-tune on 10,000 hours of de-identified clinical audio reduces WER on drug names (methotrexate, lisinopril, rosuvastatin) from 8% to 2%. Self-hosted cost: ~$0.0006 per audio-minute (GPU only) versus Azure Speech with BAA at ~$0.017 per audio-minute — about 96% cheaper. Note the unit is per **minute**, not per encounter: a 20-minute encounter is ~$0.012 self-hosted against ~$0.34 on Azure.
 
 ### 4.2 Speaker Diarization
 
@@ -274,7 +274,7 @@ from dataclasses import dataclass
 @dataclass
 class SpeakerSegment:
     speaker_id: str   # "SPEAKER_0" or "SPEAKER_1" from diarization
-    role: str         # "PHYSICIAN" or "PATIENT" after identification
+    role: str         # "PHYSICIAN", "PATIENT" or "UNKNOWN" after identification
     start_sec: float
     end_sec: float
     text: str
@@ -338,9 +338,10 @@ class PhysicianIdentifier:
                     (phys_emb * seg_emb).sum() / (phys_emb.norm() * seg_emb.norm())
                 )
         if len(sims) == 2:
-            physician_spk = max(sims, key=sims.get)  # type: ignore[arg-type]
             for seg in segments:
-                seg.role = "PHYSICIAN" if seg.speaker_id == physician_spk else "PATIENT"
+                sim = sims[seg.speaker_id]
+                seg.role = ("PHYSICIAN" if sim >= self.SIMILARITY_THRESHOLD
+                            else "UNKNOWN" if sim >= 0.70 else "PATIENT")
         return segments
 
     def _get_segment_audio(self, segment: SpeakerSegment) -> bytes:
@@ -406,7 +407,7 @@ class ICD10Validator:
             record = self._db.get(c.code)
             if record is None:
                 continue          # hallucinated code: drop, never surface to the physician
-            prefix = "[CONFIRM T2DM vs T1DM] " if c.code.startswith("E11") and specialty == "endocrinology" else ""
+            prefix = "[CONFIRM T2DM vs T1DM] " if c.code.startswith(("E10", "E11")) and specialty == "pediatric_endocrinology" else ""
             out.append(Code(c.code, prefix + record["description"], c.confidence))
         return out
 
@@ -475,14 +476,17 @@ from dataclasses import dataclass
 @dataclass
 class Signature:
     physician_id: str
-    note_hash: str       # SHA-256 of note content at sign time
+    note_hash: str       # SHA-256 of note content and codes at sign time
     signed_at: float     # Unix timestamp
-    signature_bytes: bytes  # biometric or PIN-based signature token
+    signature_bytes: bytes  # HMAC-SHA256, issued after the biometric or PIN check
 
-    def verify(self, note_content: str) -> bool:
-        """Verify that note has not been tampered since physician reviewed it."""
+    def verify(self, note_content: str, signing_key: bytes) -> bool:
+        """Verify the signature, and that the note is what the physician reviewed."""
         expected_hash = hashlib.sha256(note_content.encode()).hexdigest()
-        return hmac.compare_digest(expected_hash, self.note_hash)
+        signed = f"{self.physician_id}|{self.note_hash}|{self.signed_at}".encode()
+        expected_sig = hmac.new(signing_key, signed, hashlib.sha256).digest()
+        return (hmac.compare_digest(expected_hash, self.note_hash)
+                and hmac.compare_digest(expected_sig, self.signature_bytes))
 
 
 @dataclass
@@ -523,10 +527,12 @@ class FHIRWriteBack:
         Gate: signature must be valid and note content must match what physician reviewed.
         Raises ValueError before any network call if signature check fails.
         """
-        note_content = f"{note.subjective}\n{note.objective}\n{note.assessment}\n{note.plan}"
-        if not physician_signature.verify(note_content):
+        codes = ",".join(c.code for c in note.icd10_codes + note.cpt_codes)
+        note_content = f"{note.subjective}\n{note.objective}\n{note.assessment}\n{note.plan}\n{codes}"
+        signing_key = self._get_signing_key(physician_signature.physician_id)
+        if not physician_signature.verify(note_content, signing_key):
             raise ValueError(
-                f"Note content hash mismatch for encounter {encounter_id}. "
+                f"Signature or note hash mismatch for encounter {encounter_id}. "
                 "Note may have been modified after physician review. EHR write blocked."
             )
         if physician_signature.physician_id not in self._get_authorized_physicians(encounter_id):
@@ -581,6 +587,9 @@ class FHIRWriteBack:
 
     def _post_procedure(self, code: CPTCode, encounter_id: str, headers: dict) -> str:
         raise NotImplementedError  # POST /Procedure with CPT code
+
+    def _get_signing_key(self, physician_id: str) -> bytes:
+        raise NotImplementedError  # per-physician signing key from the secrets store
 
     def _get_authorized_physicians(self, encounter_id: str) -> set[str]:
         raise NotImplementedError  # Lookup from encounter registry
@@ -685,8 +694,8 @@ Concrete: full PHI deletion pipeline completes in under 60 seconds for a patient
 
 | Decision | Chosen Approach | Alternative Considered | Rationale |
 |----------|----------------|----------------------|-----------|
-| STT hosting | Self-hosted Whisper-large-v3 on A10G fleet within VPC | Azure STT API with BAA | Self-hosted: $0.003/min vs $0.017/min (82% cheaper); zero egress risk even if BAA lapses; medical fine-tune possible |
-| Transcription timing | Post-encounter batch (note ready 30s after end) | Real-time in-encounter transcription | Post-encounter: physician focuses on patient, not screen; 30s wait is acceptable UX vs real-time adding encounter duration |
+| STT hosting | Self-hosted Whisper-large-v3 on A10G fleet within VPC | Azure STT API with BAA | Self-hosted: $0.0006/min vs $0.017/min (96% cheaper); zero egress risk even if BAA lapses; medical fine-tune possible |
+| Transcription timing | Post-encounter batch (note ready within 90s after end) | Real-time in-encounter transcription | Post-encounter: physician focuses on patient, not screen; a 90s wait is acceptable UX vs real-time adding encounter duration |
 | LLM provider | GPT-6.2 Sol via Azure OpenAI with HIPAA BAA | Self-hosted Llama 3.3 70B | Azure BAA covers PHI in transit to LLM; self-hosted adds $50K+/month GPU cost with marginal quality difference for English clinical notes |
 | Clinic data isolation | Logical (per-clinic KMS key + S3 prefix) for SMB; physical (dedicated RDS + S3 bucket) for enterprise | Shared database with row-level security | Enterprise hospitals require physical isolation by contract; SMB clinics: logical isolation sufficient and 10x cheaper per tenant |
 | ICD-10 code handling | AI suggestion + ICD-10-CM database validation + physician confirmation | Physician-selected only | AI suggestion reduces documentation time 70%; validation prevents hallucinated codes from reaching physician; physician has final authority |
@@ -736,7 +745,7 @@ re-run the comparison on your own audio. Prices are list rates and change.
 
 | Option | WER (Clinical English) | Cost/Minute | HIPAA Path | Latency (20-min audio) |
 |--------|------------------------|------------|------------|------------------------|
-| Self-hosted Whisper-large-v3 | 4.2% (with medical FT) | $0.003 | Within VPC (no BAA needed) | 45s on A10G |
+| Self-hosted Whisper-large-v3 | 4.2% (with medical FT) | $0.0006 | Within VPC (no BAA needed) | 45s on A10G |
 | Azure Speech Services | 5.8% (without custom model) | $0.017 | Azure HIPAA BAA | 30s (streaming) |
 | AWS Transcribe Medical | 5.1% (specialties coverage) | $0.012 | AWS HIPAA BAA | 35s |
 | Nuance Dragon Medical | 3.1% (medical vocabulary) | $0.025+ | Nuance BAA + on-premise option | 20s (cloud) |
@@ -990,17 +999,17 @@ Cost (AWS g5.xlarge = 1x A10G, us-east-1: $1.006/hr on-demand, $0.647/hr spot):
   Spot-blended (peak 77 on-demand, the rest spot):
     77 x $1.006 x 24 + 23 x $0.647 x 24 = $1,859 + $357 = ~$2,216/day
   Right-sized (scale the fleet down off-peak instead of holding 100 GPUs
-  for 24h) brings this to roughly $900-1,100/day = ~$30,000/month
-  LLM (SOAP generation): $55,500/month
-  STT + LLM subtotal: ~$85,500/month
-  Plus storage, networking, audit and app tier: ~$30,000/month
+  for 24h) brings this to roughly $1,200/day at spot price = ~$36,000/month
+  LLM (SOAP generation): $49,200/month
+  STT + LLM subtotal: ~$85,200/month
+  Plus storage, networking, audit and app tier: ~$24,000/month
   Total COGS: ~$109,200/month (matches Section 2)
-  Revenue (5,000 x $150): $750,000/month → gross margin 84.6%
+  Revenue (5,000 x $150): $750,000/month → gross margin 85.4%
 
-10x scale (500,000 enc/day) needs ~1,000 A10Gs and ~$555K/month of LLM spend,
-against ~$300K/month of GPU: ~$855K/month COGS. Serving 500,000 encounters/day
-at the 20-encounters-per-physician-per-day rate above implies 25,000 physicians,
-so revenue is 25,000 x $150 = $3.75M/month — margin holds at ~77% as scale
+10x scale (1,000,000 enc/day) needs ~1,000 A10Gs and ~$492K/month of LLM spend,
+against ~$360K/month of GPU: ~$852K/month COGS. Serving 1,000,000 encounters/day
+at the 20-encounters-per-physician-per-day rate above implies 50,000 physicians,
+so revenue is 50,000 x $150 = $7.5M/month — margin rises to ~89% as scale
 increases, because LLM cost is strictly per-encounter while the fixed platform
 tier amortizes.
 ```
@@ -1010,9 +1019,9 @@ tier amortizes.
 ## 11. Interview Discussion Points
 
 **Q: Why is self-hosted STT often required for HIPAA rather than using the OpenAI Whisper API?**
-**Short:** Any vendor that processes PHI needs a signed BAA; self-hosting STT inside your VPC removes that dependency and costs about $0.003/min versus $0.017/min for Azure STT.
+**Short:** Any vendor that processes PHI needs a signed BAA; self-hosting STT inside your VPC removes that dependency and costs about $0.0006/min versus $0.017/min for Azure STT.
 
-HIPAA requires a signed Business Associate Agreement (BAA) with any vendor that processes Protected Health Information. OpenAI does not offer a HIPAA BAA on its standard self-serve API tier (BAAs are handled through enterprise agreements, so confirm the terms covering your own account rather than assuming either way). Without a BAA, sending patient audio to the OpenAI Whisper API is a HIPAA violation regardless of encryption in transit. Azure OpenAI Service does offer a HIPAA BAA, which is why Suki AI uses Google Cloud Speech (also with BAA) and why Azure-hosted Whisper is a valid alternative. Self-hosted Whisper within your own VPC eliminates the BAA requirement entirely because PHI never leaves your infrastructure — and at scale, the self-hosted cost at $0.003/min is 82% cheaper than Azure STT at $0.017/min.
+HIPAA requires a signed Business Associate Agreement (BAA) with any vendor that processes Protected Health Information. OpenAI does not offer a HIPAA BAA on its standard self-serve API tier (BAAs are handled through enterprise agreements, so confirm the terms covering your own account rather than assuming either way). Without a BAA, sending patient audio to the OpenAI Whisper API is a HIPAA violation regardless of encryption in transit. Azure OpenAI Service does offer a HIPAA BAA, which is why Suki AI uses Google Cloud Speech (also with BAA) and why Azure-hosted Whisper is a valid alternative. Self-hosted Whisper within your own VPC eliminates the BAA requirement entirely because PHI never leaves your infrastructure — and at scale, the self-hosted cost at $0.0006/min is 96% cheaper than Azure STT at $0.017/min.
 
 **Q: How does speaker diarization determine which voice is the physician versus the patient?**
 **Short:** Diarization only separates voices; roles come from comparing each speaker's embedding with the physician's enrolled 30-second voice sample by cosine similarity.
@@ -1055,9 +1064,9 @@ Four approaches: (1) De-identified synthetic data — generate clinical conversa
 The signed note and the physician signature event are committed to the platform's own durable store (SQS + DynamoDB) before the FHIR write attempt begins. If the FHIR write fails, the physician sees "Note queued for EHR delivery" in the app — not a failure message. The retry queue attempts re-delivery with exponential backoff (2s, 4s, 8s, 16s, 32s — max 5 retries). If all retries fail (EHR extended outage), the on-call team is paged and the note is placed in a manual delivery queue. The physician can also export the note as a PDF from the platform app and upload it to the EHR manually as a last resort. The signature and note content are retained in the platform's PHI Vault for 7 years regardless of EHR delivery status.
 
 **Q: Why is per-encounter billing better than per-seat (physician) billing for hospital systems?**
-**Short:** It aligns price with usage, since 40-60% of hospital physicians are low-volume, and it tracks the vendor's cost of under $0.10 per note; minimum commits smooth revenue.
+**Short:** It aligns price with usage, since 40-60% of hospital physicians are low-volume, and it tracks the vendor's cost of under $0.05 per note; minimum commits smooth revenue.
 
-Per-seat billing charges a fixed monthly fee per physician account. Hospital systems have 40-60% of physicians who are low-volume users (part-time, research, administrative roles) — a $150/physician/month per-seat model charges equally for a physician who sees 3 patients per week and one who sees 40. Per-encounter billing ($4-8/note) aligns cost with value: high-volume physicians generate proportional revenue; low-volume physicians remain economical. For the vendor, per-encounter billing also accurately reflects infrastructure costs. Per note that is about $0.02 of LLM (4,200 input + 800 output tokens at GPT-6.2 Sol's $2/$10 per 1M) plus roughly $0.06 of self-hosted STT for a 20-minute encounter — call it under $0.10 marginal, which is why a $4-8 per-note price carries a wide margin. The risk of per-encounter billing is revenue volatility — a physician vacation reduces monthly revenue. Hospital systems typically prefer predictable budgets, so enterprise contracts often use a minimum-commit model: 1,000 encounters/month guaranteed, overage at per-encounter rate.
+Per-seat billing charges a fixed monthly fee per physician account. Hospital systems have 40-60% of physicians who are low-volume users (part-time, research, administrative roles) — a $150/physician/month per-seat model charges equally for a physician who sees 3 patients per week and one who sees 40. Per-encounter billing ($0.30-0.50/note) aligns cost with value: high-volume physicians generate proportional revenue; low-volume physicians remain economical. For the vendor, per-encounter billing also accurately reflects infrastructure costs. Per note that is about $0.02 of LLM (4,200 input + 800 output tokens at GPT-6.2 Sol's $2/$10 per 1M) plus roughly $0.012 of self-hosted STT for a 20-minute encounter — call it under $0.05 marginal, which is why a $0.30-0.50 per-note price carries a wide margin. The risk of per-encounter billing is revenue volatility — a physician vacation reduces monthly revenue. Hospital systems typically prefer predictable budgets, so enterprise contracts often use a minimum-commit model: 1,000 encounters/month guaranteed, overage at per-encounter rate.
 
 **Q: How would you handle a patient who speaks Spanish while their physician speaks English?**
 **Short:** Translate patient-role segments into English after diarization, tag them as translated, keep key original phrasing in the note, and disclose the higher error rate.

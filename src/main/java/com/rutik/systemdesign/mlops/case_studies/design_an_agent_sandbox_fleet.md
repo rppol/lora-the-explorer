@@ -1,8 +1,8 @@
 # Case Study: Design an Agent Sandbox Fleet
 
-> **Version anchor (2026-11-25).** `kubernetes-sigs/agent-sandbox` v1.0.12 (released 2026-11-20,
-> read from its releases page on 2026-11-25), served only as `v1beta1`. Kubernetes 1.37 (1.37.2 on
-> 2026-10-13) with its scalability criteria of at most 110 pods per node, 5,000 nodes and 150,000
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** `kubernetes-sigs/agent-sandbox` v1.0.12 (released 2026-11-20,
+> read from its releases page on 2026-11-25), served only as `v1beta1`. Kubernetes 1.38 (1.38.0 on
+> 2026-12-16) with its scalability criteria of at most 110 pods per node, 5,000 nodes and 150,000
 > pods per cluster. gVisor release 20261123.0 (2026-11-24), Kata Containers 4.4.0 (2026-11-17)
 > and Firecracker v1.18.0 (2026-11-09). Read on 2026-11-25: the etcd limits page (default storage
 > quota 2 GiB, 8 GiB suggested maximum), the gVisor filesystem guide, the E2B runtime README and
@@ -117,7 +117,7 @@ Correlated surge:             2x peak for 60 s at a top-of-hour trigger wave (as
 ```
 Cells:                 5, each a separate Kubernetes cluster     (2 regions: 3 + 2)
 Per cell at peak:      20,000 live, 16.7 claims per s
-Pool per cell:         1,230 ready sandboxes (3 pools of 410), see section 4.1
+Pool per cell:         1,230 warm sandboxes (3 pools of 410), see section 4.1
 Pods per cell:         20,000 + 1,230 = 21,230
 Fleet total:           106,150 pods, 1,065 nodes
 ```
@@ -786,7 +786,7 @@ design already satisfies.
 | Tool | Role in this design | Version or status |
 |---|---|---|
 | agent-sandbox | Sandbox orchestrator: claims, warm pools, router, `sandboxd` | v1.0.12 |
-| Kubernetes | Substrate: `RuntimeClass`, `ResourceQuota` object counts, API Priority and Fairness, PodDisruptionBudget | 1.37 |
+| Kubernetes | Substrate: `RuntimeClass`, `ResourceQuota` object counts, API Priority and Fairness, PodDisruptionBudget | 1.38 |
 | gVisor | Default isolation tier, `systrap` platform | release 20261123.0 |
 | Kata Containers | Regulated tier, QEMU or Cloud Hypervisor | 4.4.0 |
 | Firecracker | MicroVM reference for snapshot semantics, not run directly | v1.18.0 |
@@ -894,10 +894,11 @@ company's incident.
 
 A CI trigger fires at the top of every hour and starts 2x the normal claim rate for a minute.
 The pool was sized for a 1.5 burst factor, not for 2x. Per cell, arrivals are 33.4 per second.
-The 1,230 ready sandboxes empty after 36.8 s, and replacements created at the start of the surge
-only become ready at 45 s, so the next 8.2 seconds of arrivals, 273 claims, cold-start. That is
+Of the 1,230 pooled sandboxes, about 480 are ready and 750 replacements are already on the way
+(16.7 per s x 45 s). The ready ones empty after about 29 s. Replacements for the surge only
+become ready at 45 s, so about 273 claims cold-start. That is
 13.6% of the minute's 2,004 claims, each waiting 42 to 50 s, while the latency histogram stays
-clean for the first 36 seconds. The hit ratio, not the histogram, is the SLI that drops first.
+clean for the first 29 seconds. The hit ratio, not the histogram, is the SLI that drops first.
 Fixes: a scheduled pool floor 10 minutes before every known wave (derived from last month's
 per-minute claim maximum), a burst factor of 2 for cells that serve CI traffic, and admission
 shaping that spreads a trigger's sessions across 60 seconds with a visible "queued" state.
@@ -916,7 +917,7 @@ counts only Sandboxes), and an etcd size alert at 60% of the quota.
 ### Recreate at peak: 751 sessions per cell waited 45 s
 
 A template image bump rolled onto the live pools with `updateStrategy: Recreate`, which deletes
-every stale unclaimed sandbox at once. The cell's pool dropped from 1,230 to 0 ready, so for 45
+every stale unclaimed sandbox at once. The cell's pool lost all its sandboxes, so for 45
 seconds all 751 arrivals (16.7 per second x 45 s) were cold starts, and with five cells rolled
 in the same hour, 3,755 sessions waited.
 Fixes: never `Recreate` a serving pool. Create a second pool on the new template, shift a share
@@ -1017,7 +1018,7 @@ fraction. At `c = 0.5%` the warm path must hold its p99.5 under 1 s, which the 4
 leaves room for. At exactly `c = 1%`, the nearest-rank p99 still falls in the warm group. Above 1%, it falls in the cold group.
 That is why this design pages on the warm hit ratio per cell (under 99% for 5 minutes) and
 treats the latency histogram as a secondary signal. A histogram that looks healthy for the first
-36 seconds of a surge hides the cold starts that follow.
+29 seconds of a surge hides the cold starts that follow.
 
 **Q: Why not use `operatingMode: Suspended` with a PVC to park idle sessions?**
 **Short:** A suspend deletes the pod, and a resume creates a fresh pod from the template, which is a 42 to 50 s cold start because it never touches the warm pool.

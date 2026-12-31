@@ -26,7 +26,7 @@ Why it matters: every decision system that uses a probability threshold — inte
 
 **Calibration should be measured post-hoc on a held-out set.** Never measure calibration on the training set — the model has already seen this data. Measure on a validation or test set that was not used during training or threshold tuning.
 
-**Class imbalance causes systematic miscalibration.** Many classifiers (especially tree models trained with default settings) output scores that are not calibrated probabilities but rather monotone transformations of the decision value. The raw Platt score from an SVM or the leaf mean from a GBT is not automatically a calibrated probability.
+**Class imbalance and its usual fixes can distort probabilities.** Many classifiers (especially tree models trained with default settings) output scores that are not calibrated probabilities but rather monotone transformations of the decision value. The raw Platt score from an SVM or the leaf mean from a GBT is not automatically a calibrated probability.
 
 **Threshold selection is a business decision, not a model decision.** The optimal threshold is not 0.5 unless false positives and false negatives have equal cost, which they almost never do. Threshold selection requires explicitly estimating the cost ratio C(FP)/C(FN) from business context.
 
@@ -52,8 +52,8 @@ Why it matters: every decision system that uses a probability threshold — inte
 |---|---|---|
 | Cost-minimizing threshold | t* = C(FP) / (C(FP) + C(FN)) | Asymmetric costs (fraud, medical diagnosis) |
 | F-beta threshold | Maximize Fβ on validation set | When recall and precision have explicit weights |
-| Fixed recall threshold | Min t where recall ≥ target | SLA on positive detection (e.g., 95% of fraud caught) |
-| Fixed precision threshold | Min t where precision ≥ target | Intervention cost per action bounded (e.g., <5% false positive rate) |
+| Fixed recall threshold | Max t where recall ≥ target | SLA on positive detection (e.g., 95% of fraud caught) |
+| Fixed precision threshold | Min t where precision ≥ target | Intervention cost per action bounded (e.g., at least 80% of flagged cases are real) |
 | Expected value threshold | Maximize E[value] = TP×gain - FP×cost over thresholds | Revenue-aware decisioning |
 
 The threshold is chosen by whichever business constraint binds first:
@@ -71,7 +71,7 @@ flowchart TD
     start(["Calibrated probabilities"]) --> q1{"costs C(FP), C(FN)\nknown ?"}
     q1 -->|"yes"| cost["Cost-minimizing t*\nC(FP) / (C(FP)+C(FN))"]
     q1 -->|"no"| q2{"recall SLA\nrequired ?"}
-    q2 -->|"yes"| rec["Lowest t meeting\nrecall target"]
+    q2 -->|"yes"| rec["Highest t meeting\nrecall target"]
     q2 -->|"no"| q3{"precision budget\nbounded ?"}
     q3 -->|"yes"| prec["Lowest t meeting\nprecision target"]
     q3 -->|"no"| fb["Maximize F-beta\non validation"]
@@ -278,9 +278,9 @@ precision, recall, thresholds = precision_recall_curve(y_test, y_prob)
 # otherwise argmin/argmax can return an index that is out of range for `thresholds`.
 precision, recall = precision[:-1], recall[:-1]
 
-# Option A: fix recall at 0.80 (catch 80% of fraud), find min threshold that achieves it
+# Option A: fix recall at 0.80 (catch 80% of fraud), take the highest threshold that achieves it
 target_recall = 0.80
-idx = int(np.argmin(np.abs(recall - target_recall)))
+idx = int(np.where(recall >= target_recall)[0][-1])
 optimal_threshold = thresholds[idx]
 print(f"Threshold for recall={target_recall:.2f}: {optimal_threshold:.3f}, "
       f"precision={precision[idx]:.2f}")
@@ -376,7 +376,7 @@ class ThresholdMonitor:
 
 **Always calibrate when:**
 - Model output drives probability-based decisions (intervention thresholds, risk-based pricing).
-- Class imbalance > 10:1 (tree models are systematically miscalibrated in this regime).
+- Class imbalance > 10:1 (probabilities for the rare class are often off in this regime).
 - The model is a neural network (logits are not probabilities; softmax outputs are typically overconfident).
 - Multiple models are ensembled and their outputs must be comparable on the same probability scale.
 
@@ -422,7 +422,7 @@ Calibration measures whether predicted probabilities match empirical event rates
 Platt scaling (logistic regression fit on raw scores) is appropriate when you have a small calibration set (under ~1,000 examples) or when miscalibration is monotone and S-shaped (overconfident in the middle of the score range, which is typical for SVMs and some neural networks). Isotonic regression is a non-parametric monotone function fitter that can correct any shape of miscalibration but requires a larger calibration set (scikit-learn's own guidance is roughly 1,000+) to avoid overfitting. In practice, for LightGBM/XGBoost, isotonic regression almost always produces better calibration. For neural networks, temperature scaling is preferred because it preserves the model's learned ranking.
 
 **Q: How do you choose an optimal classification threshold?**
-The optimal threshold is a function of the cost ratio C(FP)/C(FN). If false positives and false negatives have equal cost, the threshold is 0.5 (assuming well-calibrated probabilities). In fraud detection, missing a fraud (FN) costs 10-100x more than a false alarm (FP), so the threshold is set low (0.1-0.3) to maximize recall. In medical diagnosis, the threshold depends on the severity and treatability of the condition. Practically: plot the precision-recall curve on the validation set, explicitly estimate costs from business context, compute expected value or cost at each threshold, and select the threshold that optimizes the business objective. Re-evaluate the threshold when the cost structure changes or when the event rate shifts significantly.
+The optimal threshold is a function of the cost ratio C(FP)/C(FN). If false positives and false negatives have equal cost, the threshold is 0.5 (assuming well-calibrated probabilities). In fraud detection, missing a fraud (FN) costs 10-100x more than a false alarm (FP), so the threshold is set low (about 0.01 to 0.09) to raise recall. In medical diagnosis, the threshold depends on the severity and treatability of the condition. Practically: plot the precision-recall curve on the validation set, explicitly estimate costs from business context, compute expected value or cost at each threshold, and select the threshold that optimizes the business objective. Re-evaluate the threshold when the cost structure changes or when the event rate shifts significantly.
 
 **Q: A churn model has AUC=0.88 but the marketing team says it's not useful. What do you investigate?**
 First, check calibration. Plot a reliability diagram: if the model outputs p=0.6 for customers who churn 85% of the time, the team's intervention budget is calibrated to the wrong risk level. Second, check the threshold: the default 0.5 threshold may miss most churners if the churn rate is 5% and the model is conservative. Find the threshold that catches, say, 80% of churners and present precision at that threshold. Third, check segment performance: high AUC overall can mask poor performance on the specific customer segment that marketing cares about (e.g., high-LTV churners). Fourth, check the label definition: did the marketing team's definition of "churn" (no purchase in 30 days? account closure? both?) match the training label?
@@ -431,7 +431,7 @@ First, check calibration. Plot a reliability diagram: if the model outputs p=0.6
 ECE is computed by bucketing predictions into equal-width probability bins (typically 10 bins of 0.1 width), computing the absolute difference between the bin's average predicted probability and the fraction of positives in that bin, weighting each bin by its sample proportion, and summing. ECE < 0.05 is generally considered well-calibrated for production systems. ECE between 0.05 and 0.15 is acceptable for non-critical decisions. ECE > 0.15 indicates substantial miscalibration that should be corrected before using probabilities for threshold-based decisions. Note that ECE is sensitive to the number of bins and can be misleading when some bins have few samples; complementary metrics like Maximum Calibration Error (MCE) and reliability diagrams should always accompany ECE.
 
 **Q: How does class imbalance cause miscalibration?**
-Many classifiers optimize cross-entropy loss, which (for a 100:1 imbalance) has 100x more gradient from negative examples than positive examples. The model pushes predictions toward the majority class, resulting in probabilities that are systematically too low for positives and too high for negatives — but the ranking is still correct. Specifically, GBDT leaf means reflect empirical rates in leaves, which are dominated by negatives. The model's raw output is not a probability but a monotone transformation of the likelihood ratio. Post-hoc calibration (isotonic regression) corrects this by learning the mapping from raw score to calibrated probability on a held-out set that includes the full imbalance.
+Imbalance alone does not bias a model trained on cross-entropy, because log loss is a proper score: the best prediction for a row is its true P(y=1 | x). The error comes from what teams do about imbalance, or from too little data on the rare class. Resampling or class weights raise the positive prior, so the probabilities come out too high. With few positives, regularization, early stopping and small leaf counts give noisy or shrunken estimates for the rare class. Fix a changed prior with the correction formula, or fit a calibrator (isotonic or Platt) on held-out data with the production class ratio.
 
 **Q: What is temperature scaling and when is it appropriate?**
 Temperature scaling divides the neural network's logits (pre-softmax activations) by a learnable scalar temperature T, then applies softmax. For T > 1, the softmax outputs are flattened (lower confidence, better calibrated). For T < 1, they are sharpened (overconfident). Temperature is optimized by minimizing NLL on a held-out validation set, using a single scalar parameter. Temperature scaling preserves the model's ranking (it is a monotone transformation) and is computationally trivial. It is appropriate specifically for neural networks with softmax outputs that are overconfident (common in large neural networks trained with cross-entropy). It does not correct non-monotone miscalibration and is not appropriate for GBDT models.

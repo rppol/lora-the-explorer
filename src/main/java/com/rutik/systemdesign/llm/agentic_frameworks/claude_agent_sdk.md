@@ -145,7 +145,7 @@ flowchart LR
 ```
   +----------------+----------------+----------------+
   |  System prompt |  Tool defs     |  Static prefix |  <-- CACHED
-  |  (2000 toks)   |  (1500 toks)   |  (500 toks)    |      (90% cheaper on read)
+  |  (2000 toks)   |  (1500 toks)   |  (500 toks)    |      (95% cheaper on read)
   +----------------+----------------+----------------+
   |  Conversation history (variable, dynamic)        |  <-- NOT cached
   +--------------------------------------------------+
@@ -418,7 +418,7 @@ break-even lands on the second call.
 
 **Claude Code** (Anthropic's CLI): native tool use with `bash`, file read/write, web fetch, and subagent dispatch. Uses prompt caching aggressively for the CLAUDE.md context injection.
 
-**Cursor Composer**: Uses Anthropic API tool use for multi-file edits. Calls `edit_file` and `read_file` tools in parallel across multiple files.
+**Grok Build (formerly Cursor) Composer**: Uses Anthropic API tool use for multi-file edits. Calls `edit_file` and `read_file` tools in parallel across multiple files.
 
 **Replit Agent**: Anthropic API tool use loop running in a Replit container. Tools include shell, file editor, and `install_package`.
 
@@ -511,10 +511,10 @@ for tu in tool_uses:
 ### Pitfall 3: Forgetting to cache the system prompt
 
 ```python
-# BROKEN: System prompt sent fresh every iteration — pays $3/M for 2000 tokens × 10 calls
+# BROKEN: System prompt sent fresh every iteration — pays $2/M for 2000 tokens × 10 calls
 system = "You are a research assistant with these tools..." # 2000 tokens
 response = await client.messages.create(model=..., system=system, ...)
-# 10 iterations × 2000 tokens × $3/M = $0.06 just on system prompt
+# 10 iterations × 2000 tokens × $2/M = $0.04 just on system prompt
 ```
 
 ```python
@@ -524,50 +524,50 @@ system = [{
     "text": "You are a research assistant...",
     "cache_control": {"type": "ephemeral"},
 }]
-# First call: 2000 tokens at $3.75/M (cache write) = $0.0075
-# Calls 2-10: 2000 tokens at $0.30/M (cache read) = 9 × $0.0006 = $0.0054
-# Total: $0.013 vs $0.06 — 78% savings
+# First call: 2000 tokens at $2.50/M (cache write) = $0.0050
+# Calls 2-10: 2000 tokens at $0.10/M (cache read) = 9 × $0.0002 = $0.0018
+# Total: $0.007 vs $0.04 — 83% savings
 ```
 
-**The idea behind it.** "Sending a fixed system prompt N times costs `N` full-price copies; caching it costs one premium copy plus `N-1` copies at a tenth the price."
+**The idea behind it.** "Sending a fixed system prompt N times costs `N` full-price copies; caching it costs one premium copy plus `N-1` copies at a twentieth of the price."
 
 | Symbol | What it is |
 |--------|------------|
 | `N` | Number of API calls that reuse the identical prefix (10 here) |
-| `P` | Base input price, $3 / M |
-| `1.25 P` | Cache-write price, $3.75 / M — paid on call 1 only |
-| `0.1 P` | Cache-read price, $0.30 / M — paid on calls 2 through `N` |
+| `P` | Base input price, $2 / M (Sonnet 5.5) |
+| `1.25 P` | Cache-write price, $2.50 / M — paid on call 1 only |
+| `0.05 P` | Cache-read price, $0.10 / M — paid on calls 2 through `N` |
 | break-even `N` | The call count at which caching stops losing money and starts saving it |
 
 **Walk one example.** The 2000-token system prompt over 10 iterations:
 
 ```
   uncached
-    10 calls x 2000 tok x $3.00 / 1e6              =  $0.0600
+    10 calls x 2000 tok x $2.00 / 1e6              =  $0.0400
 
   cached
-    call 1     2000 tok x $3.75 / 1e6              =  $0.0075
-    calls 2-10  9 x 2000 tok x $0.30 / 1e6         =  $0.0054
+    call 1     2000 tok x $2.50 / 1e6              =  $0.0050
+    calls 2-10  9 x 2000 tok x $0.10 / 1e6         =  $0.0018
                                                       -------
-                                                      $0.0129   -> "$0.013"
+                                                      $0.0068   -> "$0.007"
 
-    saved  = (0.0600 - 0.0129) / 0.0600            =  78.5%
+    saved  = (0.0400 - 0.0068) / 0.0400            =  83%
 
-  break-even: solve  1.25 P + 0.1 P (N-1)  =  P N
-                     1.25 + 0.1 N - 0.1    =  N
-                     1.15                  =  0.9 N
-                     N                     =  1.28 calls
+  break-even: solve  1.25 P + 0.05 P (N-1)  =  P N
+                     1.25 + 0.05 N - 0.05   =  N
+                     1.20                   =  0.95 N
+                     N                      =  1.26 calls
 ```
 
-Break-even at `N = 1.28` means the first cache hit covers the write premium on the second call.
+Break-even at `N = 1.26` means the first cache hit covers the write premium on the second call.
 
 **What breaks without the 5-minute TTL in the picture.** The break-even above silently
 assumes the prefix is still resident when call 2 arrives. If a user's messages are spread
 20 minutes apart, every call is a fresh write at 1.25× and caching becomes a 25% *surcharge*
-rather than a 90% discount. Bursty traffic is not a nice-to-have for prompt caching — it is
+rather than a 95% discount. Bursty traffic is not a nice-to-have for prompt caching — it is
 the precondition that makes the arithmetic work.
 
-**Example**. At 100K conversations per day, one uncached 3,500-token prefix per conversation costs $31,500 over 30 days at $3/M. More calls add cost. To estimate the bill with caching, count prefix writes and hits, then add other input and output tokens.
+**Example**. At 100K conversations per day, one uncached 3,500-token prefix per conversation costs $21,000 over 30 days at $2/M. More calls add cost. To estimate the bill with caching, count prefix writes and hits, then add other input and output tokens.
 
 ---
 
@@ -614,7 +614,7 @@ Define a `dispatch_subagent` tool with parameters {task, allowed_tools}. When th
 
 **Q: What stop_reasons can the API return and what do they mean?**
 **Short:** `end_turn`, `tool_use`, `max_tokens`, `stop_sequence`, and `pause_turn` each drive a different branch of the agent's loop logic.
-`end_turn` (model finished naturally — extract final text), `tool_use` (model wants to call tools — execute and loop), `max_tokens` (hit the max_tokens limit — usually retry with larger limit), `stop_sequence` (matched a stop sequence — rare in agents), `pause_turn` (long-running operation paused — resume by sending an empty user turn). The loop logic branches on stop_reason.
+`end_turn` (model finished naturally — extract final text), `tool_use` (model wants to call tools — execute and loop), `max_tokens` (hit the max_tokens limit — usually retry with larger limit), `stop_sequence` (matched a stop sequence — rare in agents), `pause_turn` (long-running server tool turn paused, resume by sending the assistant response back unchanged). The loop logic branches on stop_reason.
 
 **Q: How do you handle a tool that returns 500KB of output?**
 **Short:** Truncate huge tool output at the tool layer to 50-100KB with a truncation marker, and prefer a grep/extract parameter over full dumps.
@@ -646,7 +646,7 @@ The SDK auto-retries on 429 with exponential backoff (configurable via `max_retr
 
 **Q: What is the right way to handle conversation history that exceeds the context window?**
 **Short:** Track token usage per response and compact near 70% of the real context window, summarizing early turns while keeping recent tool results verbatim.
-Every current Claude model (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) has a 1M token context window, while legacy Haiku 4.5 and the pre-4.6 models stop at 200K, so read the ceiling from the model you actually run. Track conversation token count after each response (`usage.input_tokens` tells you the full conversation size). When approaching 700K on a 1M-context model (70% of window), trigger compaction: summarize the early conversation turns with a separate LLM call and replace them with the summary. Keep the last N (typically 5-10) tool result pairs verbatim since they're often the most relevant. The API also offers server-side compaction as a beta, which does this for you at a default 150K-token trigger — but a 70%-of-window rule written against the wrong window number is the classic way an agent starts silently dropping history it still needed, so pin the threshold to the model's real ceiling either way.
+Every current Claude model (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) has a 1M token context window, while legacy Haiku 4.5 and the pre-4.6 models stop at 200K, so read the ceiling from the model you actually run. Track conversation token count after each response (the size is `input_tokens` plus `cache_creation_input_tokens` plus `cache_read_input_tokens`, since `input_tokens` leaves out cached tokens). When approaching 700K on a 1M-context model (70% of window), trigger compaction: summarize the early conversation turns with a separate LLM call and replace them with the summary. Keep the last N (typically 5-10) tool result pairs verbatim since they're often the most relevant. The API also offers server-side compaction as a beta, which does this for you at a default 150K-token trigger — but a 70%-of-window rule written against the wrong window number is the classic way an agent starts silently dropping history it still needed, so pin the threshold to the model's real ceiling either way.
 
 **Q: Why is parallel tool execution often a 2-3× speedup vs sequential?**
 **Short:** Tool calls are I/O-bound, so running them in parallel overlaps their waits and collapses total latency versus running them sequentially.
@@ -708,7 +708,7 @@ flowchart TD
 All 20 Sonnet subagents are dispatched in parallel via `asyncio.gather()`, each returning a structured result that the Opus parent synthesizes — total runtime ~90 seconds instead of a sequential 30+ minutes.
 
 **Key implementation details**:
-- System prompt (1800 tokens) + tools (1200 tokens) cached on every API call — 70% input cost savings.
+- System prompt (1800 tokens) + tools (1200 tokens) cached on every API call.
 - 20 subagents dispatched in parallel via `asyncio.gather()` — total runtime ~90 seconds despite 20 competitors.
 - Each subagent has max_iterations=8 to bound cost; typical actual: 4-5 iterations.
 - The Opus 5.5 parent uses adaptive thinking for final synthesis.

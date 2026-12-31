@@ -124,7 +124,7 @@ The anchor and its positive never moved — `sim = 0.90` in both runs — yet th
 
 **Tabular SSL:**
 
-- SCARF: randomly corrupt a fraction (20–40%) of features by sampling from their marginal distributions. Predict which features were corrupted. Learns feature correlations.
+- SCARF: randomly corrupt a fraction (0.6 by default) of features by sampling from their marginal distributions. Pull the clean and corrupted views of a row together with a contrastive loss. Learns feature correlations.
 - SubTab: split features into two subsets (views). Learn representations that reconstruct the other subset from each view.
 
 **Latent-prediction SSL (JEPA family):**
@@ -849,7 +849,7 @@ After each optimizer step the target encoder is updated by EMA exactly as in BYO
 
 **MoCo (Facebook AI) — memory bank for negatives:** Addresses SimCLR's large batch requirement. Maintains a FIFO queue of 65536 past encoder outputs as negatives. Encoder for query uses gradient. Encoder for keys uses EMA-updated copy (momentum encoder). Query key pairs are positive; queue entries are negatives. Trains effectively with batch size 256.
 
-**SCARF (Snap Inc.) — tabular SSL:** Applied to click-through rate prediction. 6M+ rows, 200 features, ~0.1% labeled. SCARF pretraining + fine-tuning with 1% labels matched XGBoost trained on 100% labels. Key: feature corruption must sample from marginal distributions (not just zero out) to prevent the model from detecting corruption by absence rather than value.
+**SCARF (Google Research), tabular SSL:** Evaluated on the 69 classification datasets of the OpenML-CC18 benchmark. SCARF pretraining improves test accuracy with full labels, with label noise, and when only 25% of the training rows have labels. Key: sample each corrupted value from that feature's values in the training data.
 
 **GraphCL — molecule property prediction:** Pretrained on 2M unlabeled molecules from ZINC database. Downstream: HIV antiviral activity (1.5K labeled). GraphCL + fine-tuning improved ROC-AUC from 0.74 (supervised only) to 0.80. Subgraph augmentation was most effective for molecular graphs — preserves local chemistry.
 
@@ -1006,7 +1006,7 @@ Graph augmentations must preserve graph semantics. Standard augmentations: (1) e
 **Q: How would you apply SSL to a tabular dataset with no natural augmentations?**
 **Short:** SCARF corrupts a random subset of tabular features by sampling from their marginal distributions to create SSL views.
 
-Use SCARF (feature corruption): for each training sample, randomly select 20–60% of features and replace their values by sampling from that feature's marginal distribution (computed over the full dataset). This simulates "what if some measurements were taken from a different patient." The model must predict which features were corrupted or use contrastive loss between the clean and corrupted views. Alternative: SubTab — split features randomly into two halves, learn representations that reconstruct each half from the other. Both approaches exploit feature correlations for representation learning.
+Use SCARF (feature corruption): for each training sample, randomly select about 60% of features and replace their values by sampling from that feature's marginal distribution (computed over the full dataset). This simulates "what if some measurements were taken from a different patient." A contrastive loss then pulls the clean and corrupted views of each row together. Alternative: SubTab — split features randomly into two halves, learn representations that reconstruct each half from the other. Both approaches exploit feature correlations for representation learning.
 
 **Q: What is the SimCSE approach for sentence embeddings?**
 **Short:** SimCSE creates positive pairs from the same sentence encoded twice with different dropout masks.
@@ -1113,7 +1113,7 @@ flowchart LR
     class vs,cat io
 ```
 
-Downstream: visual search top-10 recall@100 = 0.87; category classification reaches 0.94 accuracy with only 1k labeled samples, versus 0.71 training from scratch on the same 1k labels. The label efficiency, 23 points from pretraining, is the whole point of SSL here.
+Downstream: visual search recall@100 = 0.87; category classification reaches 0.94 accuracy with only 1k labeled samples, versus 0.71 training from scratch on the same 1k labels. The label efficiency, 23 points from pretraining, is the whole point of SSL here.
 
 **NT-Xent loss (the core of SimCLR):**
 
@@ -1233,7 +1233,7 @@ loss = criterion(embeddings, labels, hard_pairs)
 
 **How does BYOL (Bootstrap Your Own Latent) avoid representation collapse without negative pairs?** BYOL uses an online encoder and an exponential moving average (EMA) target encoder. The online encoder is trained to predict the target encoder's representation of a differently augmented view of the same image. The EMA prevents both encoders from collapsing to a constant (if both were trained with gradients, they'd converge to outputting the same vector). The asymmetry — one network trained with gradients, one updated only via EMA — creates a stable learning signal without negatives. This is counterintuitive: the model learns by predicting itself, but the moving average target is always slightly "ahead", creating a useful learning signal.
 
-**How do you apply contrastive SSL to tabular data, and what augmentations make sense?** For tabular data, image augmentations (crop, flip) don't apply. Effective tabular augmentations: (1) feature masking — randomly mask 30-50% of features and train the model to recover them (BERT-style MLM for tabular); (2) feature corruption — replace feature values with random samples from the marginal distribution; (3) mixup — blend two rows with a random weight. SCARF (Self-supervised Contrastive Learning using Random Feature Corruption) applies these and achieves competitive downstream classification with 1% labels vs. 100% baseline, particularly valuable in regulated domains (healthcare, finance) where labels are expensive.
+**How do you apply contrastive SSL to tabular data, and what augmentations make sense?** For tabular data, image augmentations (crop, flip) don't apply. Effective tabular augmentations: (1) feature masking — randomly mask 30-50% of features and train the model to recover them (BERT-style MLM for tabular); (2) feature corruption — replace feature values with random samples from the marginal distribution; (3) mixup — blend two rows with a random weight. SCARF (Self-supervised Contrastive Learning using Random Feature Corruption) uses feature corruption with a contrastive loss, and its paper reports better accuracy than no pretraining when only 25% of rows have labels. This is particularly valuable in regulated domains (healthcare, finance) where labels are expensive.
 
 **Why does the temperature parameter in NT-Xent loss matter, and how do you tune it?** Temperature τ scales the similarity scores before softmax: `loss = -log(exp(sim(z_i, z_j)/τ) / Σ exp(sim(z_i, z_k)/τ))`. A low τ (e.g., 0.07) sharpens the distribution — the model is penalized heavily for any non-zero similarity to negatives, encouraging tight clusters but risking false-negative penalties (similar images that happen to be different classes are treated as negatives). A high τ (e.g., 0.5) smooths the distribution — more tolerant of false negatives but weaker learning signal. SimCLR uses τ=0.07 as the default for ImageNet; domain-specific datasets with higher class overlap often benefit from τ=0.1-0.2. Tune τ via grid search on linear probe accuracy.
 

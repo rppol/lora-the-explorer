@@ -74,8 +74,8 @@ Problems grouped by the dominant engineering concern they exercise:
 
 | Problem | Dominant Concern | File | Core Patterns |
 |---------|-----------------|------|--------------|
-| Logging Framework | Cheap disabled calls; slow appenders never stall the caller | [LoggingFramework.md](../system_design_problems/LoggingFramework.md) | Chain of Responsibility (logger hierarchy), Strategy (formatter), Decorator (async appender) |
-| Notification Service | Channel fan-out with retry that never sends twice | [NotificationService.md](../system_design_problems/NotificationService.md) | Strategy + Factory (channel), Decorator (retry), Chain of Responsibility (filters), Observer |
+| Logging Framework | Cheap disabled calls; drop policies for a slow appender | [LoggingFramework.md](../system_design_problems/LoggingFramework.md) | Chain of Responsibility (logger hierarchy), Strategy (formatter), Decorator (async appender) |
+| Notification Service | Channel fan-out with retry and duplicate-submission dedup | [NotificationService.md](../system_design_problems/NotificationService.md) | Strategy + Factory (channel), Decorator (retry), Chain of Responsibility (filters), Observer |
 | Task Scheduler | Delay queue with no lost wakeup under concurrent submission | [TaskScheduler.md](../system_design_problems/TaskScheduler.md) | Command (task), Strategy (retry policy), Producer-Consumer (delay queue), Observer |
 | Key-Value Store | Nested transactions as a layer stack; TTL expiry | [KeyValueStore.md](../system_design_problems/KeyValueStore.md) | Unit of Work, Memento-like layer stack, Strategy (clock) |
 | Pub-Sub | Log-based broker; per-partition order; at-least-once delivery | [PubSub.md](../system_design_problems/PubSub.md) | Observer (pull-based), Strategy (partitioner), Mediator (consumer group) |

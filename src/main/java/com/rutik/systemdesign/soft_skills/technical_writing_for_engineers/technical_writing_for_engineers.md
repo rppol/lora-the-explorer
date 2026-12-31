@@ -425,7 +425,7 @@ after numbers, the test, and where to check them.
 **Writing for an agent as the reader.** A file such as `AGENTS.md` is documentation whose
 reader is a coding agent. The format (agents.md, maintained by the Agentic AI Foundation
 under the Linux Foundation) calls it "a README for agents"; its site reports use in over
-60,000 open-source projects, and Codex, Cursor, Jules, Gemini CLI and GitHub Copilot's
+60,000 open-source projects, and Codex, Grok Build (formerly Cursor), Jules, Gemini CLI and GitHub Copilot's
 coding agent all read it. The agent reads the nearest file up the directory tree, so a
 monorepo can carry one per package; OpenAI's own main repository had 88 at the time the
 site was written. `CLAUDE.md` plays the same role for Claude Code.

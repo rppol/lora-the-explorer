@@ -215,13 +215,13 @@ class GenerationRequest:
     difficulty: str      # "easy" | "medium" | "hard"
     domain_constraints: list[str]
     request_id: str
+    temperature: Optional[float] = None   # None keeps the provider default
 
 
 class DiversitySampler:
     """
-    Sample topics inversely proportional to how many examples have
-    been generated for each leaf node in the last WINDOW generations.
-    Recalculates weights every RECALC_INTERVAL to avoid stale bias.
+    Sample topics inversely proportional to how many examples this run
+    has generated under each node. Recalculates weights every RECALC_INTERVAL to avoid stale bias.
     """
 
     ALPHA = 0.5              # diversity exponent; higher = more aggressive
@@ -231,6 +231,15 @@ class DiversitySampler:
         self.root = topic_tree
         self._counts: dict[str, int] = defaultdict(int)
         self._total_generated = 0
+        self._weights: dict[str, list[float]] = {}
+
+    def _generated(self, node: TopicNode) -> int:
+        if node.is_leaf():
+            return self._counts.get(node.name, 0)
+        return sum(self._generated(c) for c in node.children)
+
+    def _leaf_total(self, node: TopicNode) -> int:
+        return 1 if node.is_leaf() else sum(self._leaf_total(c) for c in node.children)
 
     def sample_topic(self) -> str:
         """Return a leaf topic path. Updates internal counts."""
@@ -242,14 +251,17 @@ class DiversitySampler:
     def _sample_recursive(self, node: TopicNode) -> str:
         if node.is_leaf():
             return node.name
-        weights = self._compute_weights(node.children)
-        chosen = random.choices(node.children, weights=weights, k=1)[0]
+        if self._total_generated % self.RECALC_INTERVAL == 0:
+            self._weights.clear()
+        if node.name not in self._weights:
+            self._weights[node.name] = self._compute_weights(node.children)
+        chosen = random.choices(node.children, weights=self._weights[node.name], k=1)[0]
         return self._sample_recursive(chosen)
 
     def _compute_weights(self, nodes: list[TopicNode]) -> list[float]:
         weights = []
         for node in nodes:
-            count = self._counts.get(node.name, 0)
+            count = self._generated(node)
             # Inverse-frequency weight with Laplace smoothing
             # At ALPHA=0.5: a node with 100 examples gets weight 0.1,
             # a node with 0 examples gets weight 1.0 — 10x boost for unseen
@@ -262,7 +274,7 @@ class DiversitySampler:
         total = sum(self._counts.values()) or 1
         probs = [c / total for c in self._counts.values()]
         entropy = -sum(p * math.log(p + 1e-12) for p in probs)
-        max_entropy = math.log(len(self._counts) + 1)
+        max_entropy = math.log(self._leaf_total(self.root))
         return {
             "entropy": round(entropy, 4),
             "normalized_entropy": round(entropy / max_entropy, 4),
@@ -303,10 +315,11 @@ class GenerationResult:
     tokens_used: int
     cost_usd: float
     model_tier: ModelTier
+    prompt: str
 
 
 class LLMClient(Protocol):
-    async def complete(self, messages: list[dict], max_tokens: int) -> Any: ...
+    async def complete(self, messages: list[dict], max_tokens: int, **sampling: float) -> Any: ...
 
 
 class GenerationFleet:
@@ -325,7 +338,7 @@ class GenerationFleet:
     TIER = {"gpt-6.2-sol": ModelTier.FRONTIER, "claude-sonnet-5-5": ModelTier.FRONTIER,
             "gpt-6-luna": ModelTier.MID, "claude-haiku-5-5": ModelTier.MID}
     FALLBACK = {"gpt-6.2-sol": "claude-sonnet-5-5", "claude-sonnet-5-5": "gpt-6.2-sol",
-                "gpt-6-luna": "llama-3.3-70b"}
+                "gpt-6-luna": "llama-3.3-70b", "llama-3.3-70b": "gpt-6-luna"}
 
     def __init__(self, clients: dict[str, LLMClient]):
         self.clients = clients
@@ -350,20 +363,25 @@ class GenerationFleet:
                   f"Difficulty: {request.difficulty}\nConstraints:\n"
                   + "\n".join(f"- {c}" for c in request.domain_constraints)
                   + "\n\nGenerate a high-quality training example.")
+        # Claude Sonnet 5.5 returns 400 for any temperature.
+        sampling = ({} if request.temperature is None or model.startswith("claude-")
+                    else {"temperature": request.temperature})
         resp = await self.clients[model].complete(
-            messages=[{"role": "user", "content": prompt}], max_tokens=1500)
+            messages=[{"role": "user", "content": prompt}], max_tokens=1500, **sampling)
         self._failure_times[model] = []                       # success resets the breaker
         tokens = resp.usage.total_tokens
         return GenerationResult(request.request_id, model, resp.choices[0].message.content,
                                 int((time.monotonic() - start) * 1000), tokens,
                                 tokens * self.COST_PER_TOKEN.get(model, 0.000001),
-                                self.TIER.get(model, ModelTier.OPEN_WEIGHT))
+                                self.TIER.get(model, ModelTier.OPEN_WEIGHT), prompt)
 
     def _select_model(self, request: "GenerationRequest") -> str:
         if request.difficulty == "hard" and not self._is_circuit_broken("gpt-6.2-sol"):
             return "gpt-6.2-sol"
         if request.style == "preference_pair":
             return "claude-sonnet-5-5"   # a different family from the judge limits self-preference
+        if request.difficulty == "easy":
+            return "llama-3.3-70b"       # instruction paraphrases, the bulk of the volume
         return "gpt-6-luna"
 
     def _is_circuit_broken(self, model: str) -> bool:
@@ -467,8 +485,10 @@ class QualityFilterPipeline:
             )
 
         # Stage 5: PII scrub — ~15ms; returns scrubbed text or None
+        # The dead-letter writer must scrub both fields of rejected examples too.
         scrubbed = await self._scrub_pii(result.response)
-        if scrubbed is None:
+        prompt = await self._scrub_pii(result.prompt)
+        if scrubbed is None or prompt is None:
             return FilterResult(
                 passed=False,
                 rejection_reason=RejectionReason.PII_UNFIXABLE,
@@ -477,7 +497,7 @@ class QualityFilterPipeline:
                 stage_reached=5,
             )
 
-        result.response = scrubbed
+        result.response, result.prompt = scrubbed, prompt
         return FilterResult(
             passed=True,
             rejection_reason=None,
@@ -597,6 +617,7 @@ class PreferencePairSynthesizer:
                 difficulty="medium",
                 domain_constraints=[domain],
                 request_id=f"pref-{i}",
+                temperature=self.TEMPERATURE,
             )
             for i in range(self.N_SAMPLES)
         ]
@@ -764,10 +785,10 @@ class DatasetRegistry:
 
 | Decision | Option A | Option B | Choice | Rationale |
 |---|---|---|---|---|
-| Generation model selection | Frontier only (GPT-6.2 Sol) — 2,000 tok x $8.00/M = $0.0160/example | Open-weight only (Llama 3.3 70B hosted) — 2,000 tok x $0.36/M = $0.0007/example | Hybrid tiering | Frontier for hard domains (math, code); open-weight for instruction paraphrases. At the 30/70 split in Section 10 the blend is $0.0007/example — a ~21x reduction against frontier-only, at a quality difference measured on this platform's held-out eval, not a published one |
+| Generation model selection | Frontier only (GPT-6.2 Sol) — 2,000 tok x $8.00/M = $0.0160/example | Open-weight only (Llama 3.3 70B hosted) — 2,000 tok x $0.36/M = $0.0007/example | Hybrid tiering | API tier (GPT-6 Luna) for hard domains (math, code); open-weight for instruction paraphrases. At the 30/70 split in Section 10 the blend is $0.0007/example — a ~21x reduction against frontier-only, at a quality difference measured on this platform's held-out eval, not a published one. The few `hard` requests and preference pairs that 4b sends to a frontier model cost $0.0160 each and are outside this blend |
 | Preference pair generation | Contrastive (strong model chosen, weak rejected) — 1x cost | Best-of-N (N=8 samples, judge selects) — 8x cost | Best-of-N | Contrastive pairs contain style artifacts (length, formality) that confound DPO training, so the preference signal is partly stylistic. Best-of-N removes that confound; the size of the gain is workload-specific and should be measured on your own eval, not assumed |
 | Filtering strategy | Offline batch (generate all, filter after) | Online (filter each example immediately, stop bad batches early) | Online filtering | At 70% reject rate, offline wastes 70% of storage I/O and judge cost before filtering. Online filtering stops spending judge tokens on batches where Stage 1-2 already rejects 50% |
-| Deduplication method | Exact SHA-256 hash — 0ms, 0% false negatives, 100% false positives for paraphrases | MinHash LSH — 5ms, 95% near-dup recall, 1% FPR | MinHash LSH | Exact hash misses paraphrases entirely; embedding similarity (50ms/example) is too slow for 3.3M/day. MinHash at 5ms hits the 500ms pipeline budget |
+| Deduplication method | Exact SHA-256 hash — 0ms, 0% false positives, misses every paraphrase | MinHash LSH — 5ms, 95% near-dup recall, 1% FPR | MinHash LSH | Exact hash misses paraphrases entirely; embedding similarity (50ms/example) is too slow for 3.3M/day. MinHash at 5ms hits the 500ms pipeline budget |
 | Quality judging | Constitutional AI self-critique (no judge model) | Trained reward model | LLM-as-judge (bootstrapped) | Constitutional AI requires no additional training but produces inconsistent scores as judge model updates. Trained RM is most consistent but requires 10K+ human labels to bootstrap. Start with GPT-6 Luna as judge; graduate to trained RM at dataset v3.0 |
 
 ---
@@ -924,13 +945,13 @@ real and recur; the example counts, benchmark deltas and dollar figures are cons
 the blast radius concrete and are not verified public record.
 
 **1. Reward Hacking in the Quality Judge**
-An internal team observed that the small API model used as judge systematically scored longer responses higher, independent of actual quality — a length-quality correlation artifact from its RLHF training. The generation fleet, optimizing for high judge scores, learned to produce verbose responses. Average response length increased from 420 tokens to 870 tokens over 3 weeks of training data generation. The fine-tuned model showed a 23% increase in average response length with no quality improvement on human evaluations, and user NPS dropped because responses felt "padded." The failure was discovered 6 weeks post-training when users began complaining. Fix: add a length-normalized quality score — divide raw judge score by log(response_length_tokens) — and penalize responses longer than 2× the median for their topic. Cost of delayed detection: 2 retraining runs at $180,000 each.
+An internal team observed that the small API model used as judge systematically scored longer responses higher, independent of actual quality — a length-quality correlation artifact from its RLHF training. The generation fleet, optimizing for high judge scores, learned to produce verbose responses. Average response length increased from 420 tokens to 870 tokens over 3 weeks of training data generation. The fine-tuned model showed a 23% increase in average response length with no quality improvement on human evaluations, and user NPS dropped because responses felt "padded." The failure was discovered 6 weeks post-training when users began complaining. Fix: add a length-normalized quality score — multiply the raw judge score by min(1, log(topic median length) / log(response length)) — and penalize responses longer than 2× the median for their topic. Cost of delayed detection: 2 retraining runs at $180,000 each.
 
 **2. Topic Collapse Despite Diversity Sampling**
 A 10-day generation run produced 5M examples. Post-hoc embedding cluster analysis showed 58% of examples concentrated in 18 of 500 leaf topics. Root cause: the DiversitySampler's `_counts` dictionary was populated at startup from the previous run's totals, but weights were not recalculated mid-run — topics that were already over-represented at the start of the run remained over-represented for the full 10-day window. The resulting dataset underrepresented math, multilingual, and creative writing. The model fine-tuned on this data dropped 0.84 points below baseline on the MT-Bench math subcategory (MT-Bench is scored 1-10, so an "8.4 point" drop would be off the scale — a common way these numbers get mis-copied). Fix: recalculate weights every 10,000 generations and reset counts relative to the current run, not cumulative totals.
 
 **3. PII Leakage from Seed Documents**
-Seed documents for customer support Q&A generation included real customer service tickets. Presidio's default configuration missed phone numbers in non-standard formats: "(800) 123.4567" (period separator) and "+1-800.123.4567" (mixed separator). Approximately 50,000 examples containing real phone numbers passed through the quality filter and entered training data version v1.7. The failure was discovered during a routine monthly audit when a human reviewer flagged an example containing a recognizable phone number. Full dataset recall was required: v1.7 was withdrawn, all 50,000 affected examples were scrubbed, and 120,000 downstream generated examples that used v1.7 examples as seeds were also invalidated. Total cost: $2.1M in compute for dataset regeneration and one delayed model release. Fix: add regex-based phone number detection as a mandatory Stage 1 rule (not relying solely on Presidio), covering 15 international phone number formats. Add monthly adversarial PII audit using synthetic PII injection to test the scrubber.
+Seed documents for customer support Q&A generation included real customer service tickets. Presidio's default configuration missed phone numbers in non-standard formats: "(800) 123.4567" (period separator) and "+1-800.123.4567" (mixed separator). Approximately 50,000 examples containing real phone numbers passed through the quality filter and entered training data version v1.7. The failure was discovered during a routine monthly audit when a human reviewer flagged an example containing a recognizable phone number. Full dataset recall was required: v1.7 was withdrawn, all 50,000 affected examples were scrubbed, and 120,000 downstream generated examples that used v1.7 examples as seeds were also invalidated. Total cost: about $500 in compute to regenerate 170,000 examples, and one delayed model release. Fix: add regex-based phone number detection as a mandatory Stage 1 rule (not relying solely on Presidio), covering 15 international phone number formats. Add monthly adversarial PII audit using synthetic PII injection to test the scrubber.
 
 **4. Silent Model API Version Change Mid-Run**
 The generation model, called through an unversioned alias, received a silent update during a 72-hour generation run. The quality judge, called through the same kind of alias, was calibrated against the pre-update scoring distribution. Post-update, the judge's calibration shifted: scores that previously averaged 3.4 now averaged 3.8 for the same-quality content. This inflated the pass rate from 30% to 48%, admitting 400,000 lower-quality examples into dataset v2.1. The fine-tuned model showed regression in math reasoning: 3.2% drop on MATH benchmark. Root cause identified by replaying the same 1,000 test prompts through the judge before and after the failure window. Fix: pin an exact snapshot model ID in every API call, never a moving alias (Anthropic IDs from the 4.6 generation on are themselves pinned snapshots), and record the ID in each example's provenance. Add a daily calibration check that scores 100 golden examples and alerts if average score shifts by more than 0.2 points.

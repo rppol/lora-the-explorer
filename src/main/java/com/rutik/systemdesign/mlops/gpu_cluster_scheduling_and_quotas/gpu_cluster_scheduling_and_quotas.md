@@ -1,6 +1,6 @@
 # GPU Cluster Scheduling and Quotas
 
-> **Version anchor (2026-11-25).** Kubernetes 1.37 (1.37.0 2026-08-26, 1.37.2 2026-10-13).
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Kubernetes 1.38 (1.38.0 2026-12-16).
 > Kueue v0.20.7 (2026-11-19); `kueue.x-k8s.io/v1beta1` is no longer served, so manifests use
 > `v1beta2`; v0.21.0 is at release candidate (v0.21.0-rc.2, 2026-11-24). Kueue is a Kubernetes
 > SIG project, not a CNCF project. Volcano v1.16.0 (2026-10-14). KAI Scheduler v0.19.0
@@ -597,7 +597,7 @@ supply(mig-3g.40gb) = nodes with that layout x GPUs per node x 3g instances per 
 **Reconfiguration costs a drain.** The MIG manager applies a layout from the node label
 `nvidia.com/mig.config`, and only to GPUs with no running process. Cordon, drain, relabel, wait
 for the new resources, update the Kueue quota, uncordon. With 8 nodes at a time and 6 minutes each, a 64-node pool takes about 50 minutes.
-DRA partitionable devices (Beta in Kubernetes 1.37) move partitioning to allocation time, so a
+DRA partitionable devices (GA in Kubernetes 1.38) move partitioning to allocation time, so a
 slice is created for a claim without a node-wide relabel, when the driver supports it. Adopt it
 only after checking that the queue layer counts `ResourceClaim` devices; a quota system that
 counts only extended resources does not see DRA claims at all.
@@ -773,7 +773,7 @@ on those nodes.
 | NVIDIA Network Operator | RDMA and secondary network stack | v26.10.0 |
 | AMD GPU Operator | AMD GPU node software lifecycle | v1.5.1; DRA driver v1.0.1+ required from amdgpu 6.19.14 |
 | Intel Device Plugins Operator | Intel accelerator device plugins | v0.37.1; DLB and FPGA plugins removed in v0.37.0 |
-| Kubernetes DRA | Claim-based device allocation | Kubernetes 1.37; partitionable devices Beta |
+| Kubernetes DRA | Claim-based device allocation | Kubernetes 1.38; partitionable devices GA |
 | dcgm-exporter | GPU utilization metrics for chargeback | 4.9.0 / DCGM 4.7.0; utilization as 0 to 1 ratios (`DCGM_FI_PROF_SM_UTIL_RATIO`) |
 
 ---

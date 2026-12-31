@@ -439,7 +439,7 @@ This is the most direct summary of the entire comparison: a `BufferedReader` gen
 **Q: What signal in a design review suggests a "Decorator" is actually misnamed and should be a Proxy?**
 **Short:** If removing the wrapper changes only WHETHER/WHEN a call happens rather than WHAT the call returns, it's really a Proxy.
 
-Ask what breaks if the wrapper is removed and the client calls the real object directly: if the answer is "nothing is missing except some access control, caching, or lazy initialization," the class is functioning as a Proxy no matter what it's named. If instead removing it means the client genuinely gets a DIFFERENT result — no more buffering, no more encryption — it's correctly a Decorator. This "what breaks on removal" test is a fast, concrete way to catch a misnamed class in review.
+Ask what breaks if the wrapper is removed and the client calls the real object directly: if the answer is "nothing is missing except some access control, caching, or lazy initialization," the class is functioning as a Proxy no matter what it's named. If instead removing it means the client genuinely gets a DIFFERENT result — no more encryption, no more compression — it's correctly a Decorator. This "what breaks on removal" test is a fast, concrete way to catch a misnamed class in review.
 
 **Q: Why are Remote Proxy and Virtual Proxy separate variants, even though both stand in for something not immediately present?**
 **Short:** Remote Proxy stands in for an object in a different address space; Virtual Proxy stands in for an object that's merely expensive to create locally.

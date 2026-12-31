@@ -322,9 +322,9 @@ class TranslationRouter:
                                          domain_prompt=domain_prompt)
 
 class QualityEstimator:
-    """COMET-QE (Unbabel/wmt22-cometkiwi-da, 30ms GPU). Threshold 0.60 -> human review.
-    Production: mean 0.83 (NLLB), 0.87 (LLM tier); 3.1%/1.8% below 0.60 respectively."""
-    HUMAN_REVIEW_THRESHOLD = 0.60
+    """COMET-QE (Unbabel/wmt22-cometkiwi-da, 30ms GPU). Threshold 0.40 -> human review.
+    Production: mean 0.83 (NLLB), 0.87 (LLM tier); about 5% below 0.40."""
+    HUMAN_REVIEW_THRESHOLD = 0.40
     def score(self, src: str, translation: str) -> float:
         raise NotImplementedError("delegate to COMET-QE batch inference endpoint")
 ```
@@ -548,7 +548,7 @@ async def translate_voice_naive(audio: bytes, src_lang: str, tgt_lang: str) -> b
 # (LLM path: 250ms for the MT step on complex sentences → ~710ms, still under 1s)
 
 class TranslationStreamPipeline:
-    VAD_ENERGY_THRESHOLD = 0.5  # RMS energy ratio; below = silence, skip STT (saves ~15%)
+    VAD_ENERGY_THRESHOLD = 0.01  # RMS over full scale (-40 dBFS); below = silence, skip STT (saves ~15%)
     CHUNK_DURATION_MS    = 200  # minimum chunk size for Whisper (smaller → hallucination)
     SENTENCE_MIN_TOKENS  = 4    # ignore partials shorter than 4 words
 
@@ -581,8 +581,9 @@ class TranslationStreamPipeline:
                     yield {"event": "final", "text": translated, "audio": audio,
                            "latency": {"stt": stt_ms, "nmt": nmt_ms,
                                        "tts": int((time.monotonic()-t2)*1000)}}
-                self._last_partial = partial
+                self._last_partial = ""  # next chunk starts a new sentence
             else:
+                self._last_partial = partial
                 yield {"event": "partial", "text": translated,
                        "latency": {"stt": stt_ms, "nmt": nmt_ms}}
 
@@ -591,12 +592,12 @@ class TranslationStreamPipeline:
         if not partial:
             return None
         pw, fw = set(partial.lower().split()), set(final.lower().split())
-        if len(pw & fw) / max(len(pw | fw), 1) < 0.85:  # ASR changed meaning materially
+        if len(pw & fw) / max(len(pw), 1) < 0.85:  # ASR rewrote words it had already shown
             return await self._router.translate(self._src_lang, self._tgt_lang, final)
         return None
 ```
 
-Key numbers: VAD 0.5 energy ratio; 200ms min chunk; 4-token partial gate; 0.85 similarity
+Key numbers: VAD 0.01 energy ratio; 200ms min chunk; 4-token partial gate; 0.85 similarity
 threshold for ASR correction. SSE events: `partial`, `final`, `correction`.
 
 ---
@@ -809,7 +810,7 @@ Cost savings from caching:
 | Glossary enforcement | Constrained decoding (NMT) + post-processing (LLM) | Prompt-only for both | Constrained decoding gives 99% compliance vs. 92% prompt-only |
 | Streaming | Segment-level (NMT), token-level (LLM) | Wait for complete translation | Streaming reduces perceived latency from 500ms to 100-150ms |
 | Cache strategy | Exact + fuzzy + translation memory | Exact-only | Fuzzy matching adds 8% hit rate; translation memory critical for domain use |
-| Language detection | fastText + user profile prior + script detection | fastText alone | Short messages (< 10 chars) need user profile prior; 68% → 89% accuracy boost |
+| Language detection | fastText + user profile prior + script detection | fastText alone | Short messages (< 10 chars) need user profile prior; 72% → 89% accuracy boost |
 
 ---
 
@@ -827,7 +828,7 @@ Cost savings from caching:
 
 | Layer | Choice | Why | Alternative |
 |-------|--------|-----|-------------|
-| Language ID | fastText lid.176 + script detection + user-profile prior | 97% on normal messages; prior lifts < 10-char messages from 68% to 89% | CLD3 |
+| Language ID | fastText lid.176 + script detection + user-profile prior | 97% on normal messages; prior lifts < 10-char messages from 72% to 89% | CLD3 |
 | NMT | NLLB-3.3B on TensorRT-LLM, INT8 | 200+ languages, 80 ms P50 | MarianMT per pair, Google/DeepL APIs |
 | LLM tier | GPT-6 Luna, GPT-6.1 Terra; Claude Haiku 5.5 fallback | Context, glossary and formality via prompt | Gemini Flash tier, self-hosted Qwen |
 | Quality estimation | COMET-QE (wmt22-cometkiwi-da) or XLM-R fine-tune | 30 ms reference-free score per translation | LLM-as-judge (300 ms+, 10x cost) |
@@ -907,7 +908,7 @@ Symptom: stt.transcription P99 exceeds 300ms (budget is 120ms per 200ms chunk).
 Symptom: asr_finalization_corrections rate exceeds 15% (baseline < 3%). Cause: VAD splitting
 utterances mid-word — short partials are overridden by final transcripts, triggering corrections.
 1. Check vad.detection span: if silence_ms P50 < 300ms, VAD threshold is too aggressive.
-2. Increase VAD_ENERGY_THRESHOLD from 0.5 to 0.65 via feature flag; canary at 10% traffic.
+2. Lower VAD_ENERGY_THRESHOLD from 0.01 to 0.005 via feature flag; canary at 10% traffic.
 3. Add 400ms minimum inter-sentence silence gap to prevent splitting on breath pauses.
 4. SLA breach (> 10% corrections for > 5 min): degrade voice mode to text-only until resolved.
 
@@ -940,7 +941,7 @@ Paging thresholds: P99 latency > 2 s for any pair, QE mean drop > 0.1 in 30 minu
 
 ## 9. Common Pitfalls & War Stories
 
-**Short-message language detection collapse.** fastText accuracy falls from about 97% on normal messages to about 68% on messages under 10 characters ("ok", "si", "jaja"). Before the user-profile prior shipped, about 8% of a 200M/day chat volume was under 10 characters, so roughly 5M messages a day risked translation into the wrong source language, and the visible symptom was users replying "?" to garbled output. Fix: blend the detector with the sender's historical language and the script, and skip translation entirely when the message is already in the reader's language.
+**Short-message language detection collapse.** fastText accuracy falls from about 97% on normal messages to about 72% on messages under 10 characters ("ok", "si", "jaja"). Before the user-profile prior shipped, about 8% of a 200M/day chat volume was under 10 characters, so roughly 4.5M messages a day risked translation into the wrong source language, and the visible symptom was users replying "?" to garbled output. Fix: blend the detector with the sender's historical language and the script, and skip translation entirely when the message is already in the reader's language.
 
 **Glossary update that invalidated nothing.** A legal customer updated 40 glossary terms, but cache keys did not include the glossary version. For 2 days the 15% fuzzy and translation-memory hit rate on legal traffic kept serving the old terms, and a contract review caught "indemnify" rendered with the superseded term in 1,900 cached translations. Fix: put `glossary_version` in every cache key and invalidate by pair and domain on publish.
 
@@ -1004,12 +1005,14 @@ Total daily cost:
 
 Cost per translation:
   $3,528 / 200M = $0.0000176 = $0.018 per 1,000 translations
+  These lines price all 200M. A 20% cache hit rate takes about $481/day off
+  the inference lines (Section 4.9).
 
 Comparison: all-LLM approach (everything through GPT-6 Luna):
   Blended token price at a 150-in / 30-out mix:
     (150 x $0.10 + 30 x $0.50) / 180 = $0.167 per 1M tokens (NOT $0.30 — the
     output share is only 1/6 of the tokens)
-  200M x 180 tokens x $0.167/1M = $6,000/day = 1.7x more expensive
+  200M x 180 tokens x $0.167/1M = $6,000/day, 2.5x the $2,410/day of hybrid inference
   Plus higher latency on all translations.
 
 Comparison: all-NMT approach:
@@ -1029,9 +1032,9 @@ Comparison: all-NMT approach:
 Specialized NMT models like NLLB-3.3B deliver 5-10x lower latency (80ms vs. 400ms) and about 12x lower cost per translation than GPT-6 Luna for high-resource language pairs. On the top 20 pairs that represent 85% of traffic, NMT also produces equal or better BLEU scores. LLMs excel on low-resource pairs (Swahili, Yoruba) where NMT quality drops sharply, and on context-dependent translations requiring pronoun resolution or tone matching. The hybrid router captures the best of both: use NMT where it wins on latency, cost, and quality, and LLM where it wins on coverage and contextual understanding.
 
 **Q: How do you handle language detection failures on very short messages?**
-**Short:** Combine fastText with script analysis and the sender's historical language, because accuracy drops from about 97% to under 72% on messages shorter than 10 characters.
+**Short:** Combine fastText with script analysis and the sender's historical language, because accuracy drops from about 97% to about 72% on messages shorter than 10 characters.
 
-Short messages (under 10 characters) drop fastText accuracy from about 97% to about 72% on this platform's chat corpus, and to about 68% below 5 characters. The system uses a three-tier approach: fastText statistical detection combined with character script analysis (Cyrillic, CJK, Arabic scripts narrow the candidate set) and a Bayesian prior from the user's profile language setting. The prior boosts detection accuracy on short text from 68% to 89%. For single-word messages where detection confidence remains below 0.4, the system falls back to the user's profile language. This is almost always correct because users rarely switch languages mid-conversation without context.
+Short messages (under 10 characters) drop fastText accuracy from about 97% to about 72% on this platform's chat corpus, and to about 68% below 5 characters. The system uses a three-tier approach: fastText statistical detection combined with character script analysis (Cyrillic, CJK, Arabic scripts narrow the candidate set) and a Bayesian prior from the user's profile language setting. The prior boosts detection accuracy on short text from 72% to 89%. For single-word messages where detection confidence remains below 0.4, the system falls back to the user's profile language. This is almost always correct because users rarely switch languages mid-conversation without context.
 
 **Q: What is the hardest part about maintaining consistent terminology across conversation turns?**
 **Short:** NMT translates each sentence independently, so a per-conversation term memory extracts term pairs and feeds them back as glossary constraints on later turns.

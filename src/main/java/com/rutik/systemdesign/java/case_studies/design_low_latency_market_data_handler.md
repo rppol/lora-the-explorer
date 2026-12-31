@@ -593,10 +593,10 @@ flags and native-access grants.
 
 ## 9. Common Pitfalls & War Stories
 
-**War story 1 — the false-sharing regression from an "innocent" field addition.** A team
+**War story 1 — a suspected false-sharing regression from an "innocent" field addition.** A team
 added a `volatile long lastHeartbeatSeq` field to the same class as `writeSeq`, placed
-immediately after it, to track a liveness heartbeat separately from the main sequence. This
-silently reintroduced false sharing between `writeSeq` and the new field — not between
+immediately after it, to track a liveness heartbeat separately from the main sequence. The
+team put the slowdown down to false sharing between `writeSeq` and the new field — not between
 `writeSeq` and `readSeq`, which were still correctly separated by the existing padding, but
 between two *producer-side* fields that had never needed padding before because only one
 thread touched them. The heartbeat, however, was read by a monitoring thread every 100 ms, and
@@ -606,7 +606,9 @@ potential false-sharing source, not just the fields already known to be cross-th
 pad the new field or move it to its own class. **Quantified impact:** p99 producer decode
 latency rose from roughly 2 µs to roughly 3.5 µs (a 75% increase) after the field was added,
 traced via the JFR-based per-tick histogram in §8, and returned to baseline once the
-heartbeat field was moved into its own padded holder.
+heartbeat field was moved into its own padded holder. Only that p99 change was measured. The
+cause is inferred: no cache-line counter (`perf c2c`) was read, and 10 reads a second against
+500,000 ticks are too rare to explain a p99 shift on their own.
 
 **War story 2 — an allocation that only appeared under a specific JIT profile.** The
 `decode()` broken example in §4.5 shipped, passed every unit test (which run far below

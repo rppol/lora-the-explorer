@@ -142,7 +142,7 @@ Blackwell's partitions map onto the two dies. Nsight Compute's
 
 Every generation's SM/occupancy math from the parent module's §6 still applies per-SM, unchanged — the two-die split is a fact about the memory hierarchy sitting *above* the SM, not about how any individual SM schedules warps.
 
-### The compute-capability fan-out — one architecture name, four numbers
+### The compute-capability fan-out — one architecture name, four groups
 
 ```mermaid
 flowchart LR
@@ -159,12 +159,12 @@ flowchart LR
     B --> CC121["cc 12.1<br/>GB10 (DGX Spark)<br/>compact superchip"]
 
     class B arch
-    class CC100,CC103 cons
+    class CC100,CC103 dc
     class CC110 edge
     class CC120,CC121 cons
 ```
 
-Four compute-capability numbers under one marketing name; a build targeting only `sm_100` silently excludes every consumer, edge, and compact-superchip Blackwell device, and a build targeting only `sm_120` silently excludes every data-center part.
+Four compute-capability groups (10.0, 10.3, 11.0, and 12.x) under one marketing name; a build targeting only `sm_100` silently excludes every consumer, edge, and compact-superchip Blackwell device, and a build targeting only `sm_120` silently excludes every data-center part.
 
 ### Blackwell -> Rubin: what actually changes generation-to-generation
 

@@ -132,7 +132,7 @@ flowchart LR
     E(["Full fine-tune or CPT<br/>weeks, big blast radius"]):::mathOp
     F(["Base pre-training<br/>months"]):::frozen
 
-    A --> B --> C --> D --> E --> F
+    A --> C --> B --> D --> E --> F
 ```
 
 Each step to the right is slower, more durable and harder to reverse. A fix should enter at the leftmost tier that can hold it and be promoted rightward only when the knowledge has proven stable and shared.
@@ -538,7 +538,9 @@ def choose_home(k: Knowledge) -> Home:
         return Home.RAG
     if k.is_behaviour:
         return Home.ADAPTER
-    return Home.CPT if k.corpus_tokens > 1_000_000_000 else Home.PROMPT
+    if k.corpus_tokens > 1_000_000_000:
+        return Home.CPT
+    return Home.PROMPT if k.corpus_tokens <= 200_000 else Home.RAG
 ```
 
 The order is the point: privacy and volatility veto weights before capability is even considered. Letta's current docs describe the memory side of this boundary: agents keep memory in a git-backed filesystem (MemFS) they can inspect and edit, and a "dreaming" step runs background subagents that review recent conversations, consolidate lessons and update memory, triggered after a set number of agent steps or when the context is compacted. Anthropic's Dreams is the provider-run equivalent, described in [Agent Memory](../agents_and_tool_use/agent_memory.md). In both, consolidation changes the notebook and leaves the weights alone, so it carries no forgetting risk; it carries staleness and contradiction risk instead.
@@ -694,7 +696,7 @@ FIX: LoRA reduces forgetting, it does not remove it (Biderman: forgets less than
 ```python
 def release_ok(scores: dict[str, float], base: dict[str, float]) -> bool:
     return (scores["billing_f1"] > 0.80
-            and all(scores[s] >= base[s] - 1.0 for s in ("mmlu_subset", "gsm8k_subset"))
+            and all(scores[s] >= base[s] - 0.01 for s in ("mmlu_subset", "gsm8k_subset"))
             and scores["safety_refusal"] >= base["safety_refusal"])
 ```
 

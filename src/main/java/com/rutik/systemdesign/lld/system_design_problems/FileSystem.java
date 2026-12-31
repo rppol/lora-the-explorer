@@ -12,7 +12,7 @@ import java.util.function.Predicate;
 // =============================================================================
 //  IN-MEMORY FILE SYSTEM - Low-Level Design
 //  Patterns used:
-//    - Composite : FsDirectory and FsFile share FsNode; size() recurses
+//    - Composite : FsDirectory and FsFile share FsNode; size() sums a subtree
 //    - Iterator  : find() walks the tree depth-first with an explicit stack
 //  Paths are absolute; "." and ".." are resolved lexically before lookup.
 //  One ReentrantReadWriteLock guards the whole tree: reads (ls, cat, find, du)
@@ -37,9 +37,9 @@ sealed abstract class FsNode permits FsFile, FsDirectory {
     abstract long size();
 
     String path() {
-        if (parent == null) return "/";
-        String parentPath = parent.path();
-        return (parentPath.equals("/") ? "" : parentPath) + "/" + name;
+        Deque<String> names = new ArrayDeque<>();   // no recursion: a deep tree cannot overflow
+        for (FsNode n = this; n.parent != null; n = n.parent) names.addFirst(n.name);
+        return "/" + String.join("/", names);
     }
 }
 
@@ -75,7 +75,12 @@ final class FsDirectory extends FsNode {
     @Override
     long size() {
         long total = 0;
-        for (FsNode child : children.values()) total += child.size();
+        Deque<FsNode> pending = new ArrayDeque<>(children.values());
+        while (!pending.isEmpty()) {
+            FsNode node = pending.pop();
+            if (node instanceof FsDirectory d) pending.addAll(d.children.values());
+            else total += node.size();   // a file
+        }
         return total;
     }
 }

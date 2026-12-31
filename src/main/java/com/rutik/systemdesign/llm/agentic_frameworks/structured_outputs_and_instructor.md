@@ -212,10 +212,6 @@ class CustomerIntent(BaseModel):
     extracted_topic: str = Field(description="Specific topic mentioned by customer")
     suggested_queue: str = Field(description="Which support queue to route to")
 
-    class Config:
-        # Ensure the response strictly matches one of the Literal values
-        use_enum_values = True
-
 intent = client.chat.completions.create(
     model="gpt-5.4-nano",   # cheaper model fine for classification; overrides the bound model
     response_model=CustomerIntent,
@@ -352,7 +348,7 @@ people = asyncio.run(extract_concurrently(text_list))
 
 ## 7. Real-World Examples
 
-**Invoice processing at scale**: Finance companies extract line items, vendor names, totals, and due dates from PDF invoices. Instructor with `Invoice` model replaces fragile regex. With GPT-4o Vision + Instructor: extract from scanned PDFs with 94% accuracy vs 71% with regex.
+**Invoice processing at scale**: Finance companies extract line items, vendor names, totals, and due dates from PDF invoices. Instructor with `Invoice` model replaces fragile regex. With a vision model + Instructor: extract from scanned PDFs with 94% accuracy vs 71% with regex.
 
 **Resume screening**: ATS (Applicant Tracking Systems) use Instructor to extract structured candidate profiles: skills (list), years_experience (int), education (nested model). Pydantic validators enforce business rules ("at least one skill required").
 
@@ -396,7 +392,7 @@ people = asyncio.run(extract_concurrently(text_list))
 - Downstream errors from malformed LLM output are costly (financial data, medical data)
 
 **Use OpenAI native structured outputs when:**
-- Using GPT-4o (2024-08-06+) — guaranteed valid JSON, no retries
+- Using an OpenAI model with strict structured outputs (GPT-5.x, GPT-6) — schema-valid JSON, no retries for structure
 - Schema is simple enough to express in JSON Schema (no custom validators)
 - Need maximum reliability with minimum latency
 
@@ -489,7 +485,7 @@ except InstructorRetryException as e:
 ```
 
 **Pitfall 3: Expensive models for simple classification**
-Using GPT-4o for binary classification (spam/not-spam) when GPT-4o-mini costs 20x less with identical accuracy on simple tasks. Benchmark your classification task on both models; use the cheaper one unless GPT-4o is demonstrably better.
+Using GPT-6.2 Sol for binary classification (spam/not-spam) when GPT-6 Luna costs 20x less per token. Benchmark your classification task on both models; use the cheaper one unless GPT-6.2 Sol is demonstrably better.
 
 **Pitfall 4: Missing Optional for truly optional fields**
 ```python
@@ -566,15 +562,15 @@ Add `@field_validator` methods to enforce business rules. Instructor calls Pydan
 
 **Q: How do you design Pydantic schemas for complex nested document extraction?**
 **Short:** Mirror the document's own hierarchy with nested models and rich `Field(description=...)` text, reserving deep nesting for stronger models.
-Start from the document's logical structure, not the LLM's limitations. Design nested models that mirror the document hierarchy: `Invoice` contains `List[LineItem]`, `Vendor`, and `ShippingAddress`. Use `Field(description="...")` extensively — descriptions are injected into the prompt. For lists of items, add `min_length`/`max_length` constraints. For polymorphic extraction: use `Union[TypeA, TypeB]` with a discriminator field. Test schema complexity: complex schemas increase prompt length and can confuse smaller models; use GPT-4o for complex nested extraction.
+Start from the document's logical structure, not the LLM's limitations. Design nested models that mirror the document hierarchy: `Invoice` contains `List[LineItem]`, `Vendor`, and `ShippingAddress`. Use `Field(description="...")` extensively — descriptions are injected into the prompt. For lists of items, add `min_length`/`max_length` constraints. For polymorphic extraction: use `Union[TypeA, TypeB]` with a discriminator field. Test schema complexity: complex schemas increase prompt length and can confuse smaller models; use a frontier model such as GPT-6.2 Sol for complex nested extraction.
 
 **Q: How do you handle extraction failures gracefully in production?**
 **Short:** Layer Instructor's own retries, a caught exception routing to human review, and post-extraction business validation on top of each other.
 Three-layer approach: (1) `max_retries=3` in Instructor — handles transient model failures and most validation errors; (2) `try/except InstructorRetryException` — catch extraction failures after all retries; route to human review queue or fallback logic; (3) Validation post-extraction — even with successful Instructor extraction, run domain-specific business validation (is the extracted total consistent with line items?). For high-stakes data (financial, medical): require human review of all extractions above a confidence threshold. Log all failures with the raw input for analysis.
 
-**Q: When should you use a cheaper model vs GPT-4o for extraction?**
+**Q: When should you use a cheaper model vs a frontier model for extraction?**
 **Short:** Use a cheaper model for flat schemas on structured documents, and a frontier model for deep nesting, messy input, or cross-field reasoning.
-Use GPT-4o-mini when: binary or multi-class classification, simple flat schemas with few fields, source documents are well-structured (form data, templated documents). Use GPT-4o when: complex nested schemas (3+ levels), unstructured source documents (handwritten notes, informal emails), cross-field reasoning required (derive total from line items), or when GPT-4o-mini error rate on validation is >5%. Benchmark both: extract 100 documents with each model; compare accuracy (human-verified) and cost. GPT-4o costs 10-20x more than GPT-4o-mini — only pay that premium for tasks where it demonstrably matters.
+Use GPT-6 Luna when: binary or multi-class classification, simple flat schemas with few fields, source documents are well-structured (form data, templated documents). Use GPT-6.2 Sol when: complex nested schemas (3+ levels), unstructured source documents (handwritten notes, informal emails), cross-field reasoning required (derive total from line items), or when the GPT-6 Luna error rate on validation is >5%. Benchmark both: extract 100 documents with each model; compare accuracy (human-verified) and cost. GPT-6.2 Sol costs 20x more per token than GPT-6 Luna ($2/$10 against $0.10/$0.50 per 1M) — only pay that premium for tasks where it demonstrably matters.
 
 **Q: How do Instructor and OpenAI structured outputs handle missing fields differently?**
 **Short:** Instructor raises a Pydantic validation error and retries; native structured outputs make a missing required field structurally impossible.
@@ -594,7 +590,7 @@ Three-level versioning: (1) Schema versioning — use versioned Pydantic models 
 
 **Q: How do you extract structured data from PDFs and images (multimodal)?**
 **Short:** Send a base64-encoded page to a vision-capable model with the same schema, accepting higher per-page latency and cost than text extraction.
-Use GPT-4o Vision or Claude 3.5 Sonnet (both multimodal). Pass the image as a base64-encoded data URL in the messages. Instructor works identically — the model processes the image and extracts according to the schema. Pattern: encode PDF page as PNG → send to multimodal LLM with extraction schema → get structured output. LlamaParse is a managed alternative for complex PDFs with tables. Performance: vision extraction is slower (2-5s per page) and more expensive than text extraction; cache extracted results and only re-extract when the document changes.
+Use GPT-6.2 Sol or Claude Sonnet 5.5 (both multimodal). Pass the image as a base64-encoded data URL in the messages. Instructor works identically — the model processes the image and extracts according to the schema. Pattern: encode PDF page as PNG → send to multimodal LLM with extraction schema → get structured output. LlamaParse is a managed alternative for complex PDFs with tables. Performance: vision extraction is slower (2-5s per page) and more expensive than text extraction; cache extracted results and only re-extract when the document changes.
 
 **Q: How do you handle schema evolution when your structured output format changes in production?**
 **Short:** Add new fields as optional with defaults, never rename or remove required fields in place, and replay real queries before shipping changes.
@@ -608,8 +604,8 @@ Schema evolution requires backward-compatible changes to avoid breaking existing
 2. **Use `Optional` for fields not always present** — prevents hallucination of missing fields.
 3. **Set `max_retries=3`** — handles most transient failures; cap to prevent infinite retry loops.
 4. **Catch `InstructorRetryException`** — have a fallback (human review queue, partial extraction) for persistent failures.
-5. **Use GPT-4o-mini for simple classification** — 20x cheaper, comparable accuracy for simple schemas.
-6. **Use native structured outputs (GPT-4o 2024-08-06+) for high-volume production** — no retry latency for structural issues.
+5. **Use GPT-6 Luna for simple classification** — 20x cheaper per token than GPT-6.2 Sol; check accuracy on your own schema.
+6. **Use native structured outputs (GPT-5.x and GPT-6) for high-volume production** — no retry latency for structural issues.
 7. **Test schema against diverse documents** — extract from 20-50 real documents before deploying; find edge cases early.
 8. **Version schemas alongside prompts** — never break existing extraction pipelines silently.
 9. **Log raw inputs for failed extractions** — enables debugging and improving the schema.
@@ -724,7 +720,7 @@ async def process_batch(pdf_paths: list[Path]) -> list[Invoice | None]:
 | Confidence "high" | N/A | 81% (auto-approved) |
 | Confidence "medium/low" | N/A | 19% (human review) |
 | Human review time | 3 hours/day | 25 minutes/day |
-| Cost per invoice | ~$1.50 (labor) | $0.038 (GPT-4o + infrastructure) |
+| Cost per invoice | ~$1.50 (labor) | $0.038 (model + infrastructure) |
 
 **What this actually says.** "The pipeline is not replacing humans — it is sorting invoices into a large pile nobody has to look at and a small pile that still needs eyes, and the confidence split is what decides the ratio."
 

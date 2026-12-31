@@ -249,7 +249,7 @@ public final class AdmissionTokenService {
 
 A **4-minute TTL** is deliberate: long enough to select seats and enter payment details, short enough that a buyer who is admitted but abandons the tab returns their effective "slot" to the system quickly (the slot is never explicitly reclaimed — inventory is what's actually scarce, and the hold in §4.d has its own, shorter TTL — but a short admission window bounds how long a distracted buyer can sit inside the purchase tier without transacting, keeping that tier's concurrency close to the planned 30,000 from §2).
 
-**Single-use enforcement.** JWT verification (above) proves the token is authentic and unexpired, but does not by itself stop the *same* valid token being presented twice — e.g., a buyer who opens the sale page in two tabs. Before changing inventory, verify the token and bind its `jti` to the checkout attempt. The purchase sample in §4.d omits this check. This guard shows the initial claim:
+**Single-use enforcement.** JWT verification (above) proves the token is authentic and unexpired, but does not by itself stop the *same* valid token being presented twice — e.g., a buyer who opens the sale page in two tabs. Before changing inventory, verify the token and bind its `jti` to the checkout attempt. The purchase sample in §4.d omits this check. Two admissions give two tokens with two `jti` values, so only the per-account cap (§1) stops that. This guard shows the initial claim:
 
 ```java
 public final class TokenReplayGuard {
@@ -406,10 +406,17 @@ public final class InventoryPreloader {
      *  appended to the outbox (§4.f) so this reconciliation has a log to replay. */
     public void reconcile(String saleId) {
         for (SoldEvent event : outboxReader.pollUnreconciled(saleId)) {
-            jdbc.update(
-                "UPDATE inventory SET remaining = remaining - ? WHERE tier_id = ? AND remaining >= ?",
-                event.quantity(), event.tierId(), event.quantity());
-            outboxReader.markReconciled(event.id());
+            // One transaction (the outbox is in the same database): both writes or neither.
+            tx.executeWithoutResult(status -> {
+                int rows = jdbc.update(
+                    "UPDATE inventory SET remaining = remaining - ? WHERE tier_id = ? AND remaining >= ?",
+                    event.quantity(), event.tierId(), event.quantity());
+                if (rows == 0) {
+                    log.error("Oversold tier {}", event.tierId());
+                    return; // keep the event unreconciled; the others still run
+                }
+                outboxReader.markReconciled(event.id());
+            });
         }
     }
 }
@@ -438,7 +445,7 @@ public final class PurchaseController {
             throw new ConcurrentRetryException("Purchase already in flight for this key");
         }
 
-        PurchaseResult result = purchaseSeatFixed(tierId, quantity); // §4.b
+        PurchaseResult result = purchaseSeatInCache(tierId, quantity); // the §4.b Lua script; §4.c copies it to SQL
         idempotencyStore.record(idempotencyKey, result, Duration.ofHours(24));
         return result;
     }
@@ -504,7 +511,7 @@ public OrderAck checkout(CheckoutRequest req) {
 }
 ```
 
-The sample calls payment and order creation again if the reservation is replayed. Production checkout needs a stable payment idempotency key and a unique order per attempt.
+The sample calls payment and order creation again if the reservation is replayed. Production checkout needs a stable payment idempotency key and a unique order per attempt. A refused payment must also add the seats back to the count, once per attempt. The sample does not do this.
 
 Everything downstream — PDF ticket rendering, barcode generation, confirmation email/SMS ([`./design_notification_system.md`](./design_notification_system.md)), analytics, loyalty credit — drains from the outbox through [`../message_queues/message_queues.md`](../message_queues/message_queues.md) at a rate decoupled from checkout's peak. The buyer's UI polls the order-status endpoint (or receives a push) and flips from "Confirming your order..." to "You're going!" seconds later — a UX cost, but a bounded and honest one, versus holding the HTTP connection open through every downstream side effect and multiplying checkout's peak latency by however many of those steps are synchronous.
 
@@ -706,7 +713,7 @@ public final class KillSwitchController {
     /** Level 3 -- the sale itself stops; reserved for genuine emergencies (§8). */
     public void pauseSale(String saleId, String reason) {
         saleConfig.setStatus(saleId, SaleStatus.PAUSED);
-        tokenIssuer.revokeAll(saleId); // in-flight tokens no longer verify
+        // Tokens are checked by signature alone, so the purchase path must also read this status.
         auditLog.record(saleId, "SALE_PAUSED", reason);
         pagerService.page(OnCallRoles.INCIDENT_COMMANDER, saleId, reason);
     }
@@ -936,8 +943,8 @@ A: Yes, and that's exactly why those polls are answered by the waiting room's ow
 A: §8 assigns kill-switch authority to the on-call engineer directly, against pre-agreed numeric triggers (e.g., checkout error rate over a threshold for 30 seconds) decided days before the sale — the decision isn't "should we pull it," which would require real-time judgment and escalation, it's "has the pre-agreed condition been met," which is a mechanical check. Escalation to an incident commander only happens *after* the switch is pulled, for coordinating what comes next, not as a precondition for pulling it — putting an approval step in front of the switch itself would reintroduce exactly the reaction-time problem autoscaling has (§11, first question) in a different form.
 
 **Q: A buyer opens the sale in two browser tabs and gets admitted in both — what stops them from checking out twice with the same admission?**
-**Short:** Checkout must bind the verified token’s jti to one attempt before changing inventory.
-A: At checkout entry, verify the token and use its `jti` to claim one checkout attempt. A different attempt with the same token must fail before it changes inventory. A retry of the same attempt can recover its state. The purchase sample in §4.d omits the token check.
+**Short:** Binding each token's jti to one attempt stops reuse of that token, but two tabs can hold two tokens, so a per-account cap must stop the second purchase.
+A: At checkout entry, verify the token and use its `jti` to claim one checkout attempt. A different attempt with the same token must fail before it changes inventory. A retry of the same attempt can recover its state. Two admitted tabs can hold two tokens with two `jti` values, and this check passes both. The per-account purchase cap (§1) is what limits them. The purchase sample in §4.d omits the token check.
 
 **Q: Why does the design distinguish between the edge/CDN tier's peak (110,000 req/sec in the first 5 seconds) and the 60-second average (17,000 req/sec), instead of just capacity-planning off one number?**
 **Short:** The 60-second average suits total-volume questions, but the edge tier must handle the instantaneous peak, which runs about 6x higher in the first five seconds after T+0.
@@ -945,7 +952,7 @@ A: Because they're the correct sizing input for two different tiers. The 60-seco
 
 **Q: If the admission gate and inventory system are both correctly implemented per §4, what's actually left that can still cause an oversell?**
 **Short:** Regressions outside the mechanism can still oversell, such as a deploy that restores check-then-act, a manual database fix, or a wrong pre-load count, which is why an outcome detector exists.
-A: Everything outside the code path itself: a deployment that regresses the atomic decrement back to the broken check-then-act form (§4.b) without anyone noticing until load reveals it; a manual database intervention during an incident that bypasses the application layer entirely; a bug in the pre-load step (§4.c) that seeds a tier with a wrong starting count, so every subsequent "atomic" decrement is atomic against the wrong number. This is why §9's `OversellDetector` exists as a second, independent check on the *outcome* (confirmed orders vs. stated capacity) rather than trusting the mechanism alone, however correct it is believed to be.
+A: Everything outside the code path itself: a deployment that regresses the atomic decrement back to the broken check-then-act form (§4.b) without anyone noticing until load reveals it; a manual database intervention during an incident that bypasses the application layer entirely; a bug in the pre-load step (§4.c) that seeds a tier with a wrong starting count, so every subsequent "atomic" decrement is atomic against the wrong number; a failover of the in-memory primary (§9 War Story 2), which can lose the last decrements not yet copied to a replica and sell those seats again. This is why §9's `OversellDetector` exists as a second, independent check on the *outcome* (confirmed orders vs. stated capacity) rather than trusting the mechanism alone, however correct it is believed to be.
 
 ---
 

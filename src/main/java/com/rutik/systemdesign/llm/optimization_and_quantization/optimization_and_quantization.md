@@ -921,8 +921,8 @@ If an expert is at capacity when a token routes to it:
             --moe-expert-capacity-factor unset by default
 
 Load balancing loss coefficient controls the imbalance penalty:
-  Too high: all tokens routed to same 1-2 experts (expert collapse)
-  Too low: expert load becomes very uneven (some idle, some overwhelmed)
+  Too high: routing is forced toward uniform load and experts stop specializing
+  Too low: a few experts take nearly all tokens (expert collapse)
   Typical: 0.01 × auxiliary_loss added to main training loss
 ```
 
@@ -1088,7 +1088,7 @@ With checkpointing:
   Save only activations at "checkpoint" boundaries (e.g., every N layers)
   Recompute non-saved activations during backward pass
   Memory: O(√layers × batch × seq × d_model) — 3-5× memory reduction
-  Speed: ~30-40% slower (recomputes ~N/2 layers on average)
+  Speed: ~30-40% slower (recomputes each non-saved layer once, about one extra forward pass)
 
 Selective checkpointing:
   Checkpoint only memory-intensive operations (attention) not cheap ones (norm)
@@ -1167,7 +1167,7 @@ Train a small student model to mimic a large teacher (deep dive: [Knowledge Dist
 
 ```
 Standard distillation:
-  Loss = α × cross_entropy(student, labels) + (1-α) × KL(student, teacher)
+  Loss = α × cross_entropy(student, labels) + (1-α) × T² × KL(teacher, student)   (T = softmax temperature)
   Teacher outputs: soft probability distribution (richer signal than hard labels)
   Example: DistilBERT (66M) → retains 97% of BERT's language-understanding
            performance, 40% smaller and 60% FASTER than BERT-base (110M)
@@ -1190,7 +1190,7 @@ The second term is where distillation earns its keep. A hard label says "the ans
 |--------|---------------------|
 | `α` | Mixing weight. `α=1` is plain fine-tuning; `α=0` is pure teacher-mimicry. Typically 0.1-0.5 |
 | `cross_entropy(student, labels)` | The ordinary loss: "did you get the ground-truth token right?" |
-| `KL(student, teacher)` | Distance between two probability distributions. Zero when identical, grows as they diverge |
+| `KL(teacher, student)` | Distance between two probability distributions. Zero when identical, grows as they diverge |
 | soft targets | The teacher's full probability vector, usually temperature-softened to expose small values |
 
 **Walk one example — 4-way classification, one training sample.**
@@ -1205,28 +1205,27 @@ The second term is where distillation earns its keep. A hard label says "the ans
       CE = -log(student[B]) = -log(0.50) = 0.693
       Notice: this term is BLIND to classes A, C, D. It only reads index B.
 
-  --- TERM 2: KL(student || teacher) across ALL four classes ---
-      KL = Σ student_i × log(student_i / teacher_i)
+  --- TERM 2: KL(teacher || student) across ALL four classes, T = 1 ---
+      KL = Σ teacher_i × log(teacher_i / student_i)
 
-        class   student   teacher   ratio   log(ratio)   contribution
-          A      0.20      0.10     2.000     +0.693       +0.1386
-          B      0.50      0.70     0.714     -0.336       -0.1682
-          C      0.10      0.18     0.556     -0.588       -0.0588
-          D      0.20      0.02    10.000     +2.303       +0.4605
-                                                     KL =  +0.3721
+        class   teacher   student   ratio   log(ratio)   contribution
+          A      0.10      0.20     0.500     -0.693       -0.0693
+          B      0.70      0.50     1.400     +0.336       +0.2355
+          C      0.18      0.10     1.800     +0.588       +0.1058
+          D      0.02      0.20     0.100     -2.303       -0.0461
+                                                     KL =  +0.2260
 
-      Class D dominates: the student puts 20% on an option the teacher
-      considers essentially impossible (2%). The hard-label CE term never
-      noticed this. The KL term punishes it hard.
+      Classes B and C dominate: the student puts too little on the answer and
+      on the near-miss the teacher sees. The hard-label CE term never noticed C.
 
   --- COMBINED, α = 0.3 ---
-      Loss = 0.3 × 0.693 + 0.7 × 0.3721
-           = 0.2079 + 0.2605
-           = 0.4684
+      Loss = 0.3 × 0.693 + 0.7 × 0.2260
+           = 0.2079 + 0.1582
+           = 0.3661
 
-  The teacher-matching term contributes MORE than the label term here, which is
-  the intent: the student learns class C is a plausible near-miss and class D is
-  not — a distinction absent from the label entirely.
+  The teacher-matching term is a large part of the loss: the student learns
+  class C is a plausible near-miss and class D is not, a distinction absent
+  from the label entirely.
 ```
 
 **Why the KL term exists — the failure mode without it.** Set `α = 1` and you are doing ordinary supervised fine-tuning on the teacher's argmax, throwing away everything except one token per example. Empirically that needs far more data to reach the same quality, because each example now carries ~log₂(vocab) bits instead of a full distribution. The DistilBERT result quoted above — 97% of BERT's quality at 60% of the size — depends on this term; the hard-label-only ablation lands several points lower.
@@ -1723,6 +1722,7 @@ async def latency_benchmark(
     params = SamplingParams(temperature=0.0, max_tokens=max_new_tokens)
     ttfts: list[float] = []
     decode_rates: list[float] = []
+    run_start = time.monotonic()
 
     for prompt in prompts:
         t_start = time.monotonic()
@@ -1731,19 +1731,20 @@ async def latency_benchmark(
         async for output in engine.generate(prompt, params, random_uuid()):
             if output.outputs:
                 if first_token:
-                    ttfts.append((time.monotonic() - t_start) * 1000)
+                    t_first = time.monotonic()
+                    ttfts.append((t_first - t_start) * 1000)
                     first_token = False
                 token_count = len(output.outputs[0].token_ids)
         if token_count > 1:
-            total_time = (time.monotonic() - t_start)
-            decode_rates.append(total_time / token_count * 1000)  # ms/token
+            decode_time = time.monotonic() - t_first
+            decode_rates.append(decode_time / (token_count - 1) * 1000)  # ms/token
 
     return LatencyBenchmark(
         p50_ttft_ms=statistics.median(ttfts),
         p99_ttft_ms=sorted(ttfts)[int(len(ttfts) * 0.99)],
         p50_decode_ms_per_token=statistics.median(decode_rates),
         p99_decode_ms_per_token=sorted(decode_rates)[int(len(decode_rates) * 0.99)],
-        throughput_rps=len(prompts) / sum(t / 1000 for t in ttfts),
+        throughput_rps=len(prompts) / (time.monotonic() - run_start),
         mbpp_score=0.0,  # set from separate MBPP eval
     )
 ```

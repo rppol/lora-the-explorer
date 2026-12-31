@@ -174,10 +174,9 @@ CREATE TABLE ledger_entries (
     description     TEXT
 );
 -- INVARIANT, checked nightly (§8): for every transaction_id with entry_type
--- in ('P2P_TRANSFER'), SUM(CASE direction WHEN 'D' THEN amount_minor
--- ELSE -amount_minor END) = 0  (top-up/withdrawal entries are single-sided
--- by design, §4.4 -- their "other side" is the external bank rail, not
--- another wallet)
+-- in ('P2P_TRANSFER', 'WITHDRAWAL'), SUM(CASE direction WHEN 'D' THEN amount_minor
+-- ELSE -amount_minor END) = 0  (a withdrawal credits PENDING_WITHDRAWALS, §4.4;
+-- top-up entries are single-sided, their "other side" is the external bank rail)
 CREATE INDEX idx_ledger_wallet ON ledger_entries (wallet_id, created_at DESC);
 CREATE INDEX idx_ledger_txn ON ledger_entries (transaction_id);
 ```
@@ -233,6 +232,13 @@ public class WalletLedgerService {
                 throw new InsufficientFundsException(fromWallet, amountMinor, currency);
             }
 
+            // Update the two rows in wallet_id order, so that A->B and B->A
+            // running at the same time cannot deadlock.
+            boolean creditFirst = toWallet < fromWallet;
+            if (creditFirst) {
+                addToBalance(toWallet, currency, amountMinor);
+            }
+
             // Optimistic conditional UPDATE: succeeds only if `version` is
             // STILL what we just read. If another transfer committed in
             // between, version has moved on and rowsUpdated == 0.
@@ -248,19 +254,14 @@ public class WalletLedgerService {
                 // between our SELECT and our UPDATE. Re-read and retry.
                 // This is the OPTIMISTIC-LOCK RETRY at the heart of §5's
                 // chosen concurrency strategy.
+                if (creditFirst) {
+                    addToBalance(toWallet, currency, -amountMinor); // undo
+                }
                 continue;
             }
 
-            int credited = jdbc.update("""
-                UPDATE wallets
-                SET balance_minor = balance_minor + ?, version = version + 1
-                WHERE wallet_id = ? AND currency = ?
-                """, amountMinor, toWallet, currency);
-
-            if (credited != 1) {
-                // Missing wallet or wrong currency: throw so the transaction
-                // rolls back the debit above instead of losing the money.
-                throw new WalletNotFoundException(toWallet, currency);
+            if (!creditFirst) {
+                addToBalance(toWallet, currency, amountMinor);
             }
 
             long fromBalanceAfter = from.balanceMinor() - amountMinor;
@@ -283,6 +284,10 @@ public class WalletLedgerService {
                 VALUES (?, ?, 'C', ?, ?, 'P2P_TRANSFER', ?, 'Transfer in')
                 """, transactionId, toWallet, amountMinor, currency, toBalanceAfter);
 
+            // Same transaction as the money move, so the event cannot be lost.
+            jdbc.update("INSERT INTO outbox (aggregate_id, event_type) VALUES (?, 'WalletCredited')",
+                transactionId);
+
             return new TransferResult(transactionId, fromBalanceAfter, toBalanceAfter);
         }
 
@@ -291,6 +296,20 @@ public class WalletLedgerService {
         // common for, e.g., a giveaway/promo wallet sending to thousands
         // of recipients -- §9 War Story 1 covers this case).
         throw new TransferContentionException(fromWallet, MAX_RETRIES);
+    }
+
+    private void addToBalance(long wallet, String currency, long deltaMinor) {
+        int updated = jdbc.update("""
+            UPDATE wallets
+            SET balance_minor = balance_minor + ?, version = version + 1
+            WHERE wallet_id = ? AND currency = ?
+            """, deltaMinor, wallet, currency);
+
+        if (updated != 1) {
+            // Missing wallet or wrong currency: throw so the transaction
+            // rolls back instead of losing the money.
+            throw new WalletNotFoundException(wallet, currency);
+        }
     }
 
     public record WalletRow(long balanceMinor, long version, String status) {
@@ -423,7 +442,7 @@ sequenceDiagram
     Note over WLS: SELECT balance, version (Alice)
     Note over WLS: UPDATE wallets SET balance -= 50, version += 1<br/>WHERE version=7 AND balance ≥ 50 - 1 row
     Note over WLS: UPDATE wallets SET balance += 50<br/>WHERE id=Bob
-    Note over WLS: INSERT ledger (D, Alice, 50)<br/>INSERT ledger (C, Bob, 50)<br/>COMMIT
+    Note over WLS: INSERT ledger (D, Alice, 50)<br/>INSERT ledger (C, Bob, 50)<br/>INSERT outbox, COMMIT
     WLS-->>C: 200 OK {balances}
     WLS-->>B: publish WalletCredited<br/>(outbox to Kafka to push notification)
 ```

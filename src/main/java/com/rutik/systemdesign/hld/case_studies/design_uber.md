@@ -873,7 +873,7 @@ Trip state and payments sit in the upper-left: they change only a handful of tim
 - Kafka cluster: 500K events/sec / 50K/sec/broker = **~10 brokers** + replication factor 3 + headroom = **~30 brokers**.
 
 ### Trip Storage (Schemaless / MySQL)
-- **25M rides/day** × ~5KB/trip (route polyline, timestamps, pricing, ratings) = **125 GB/day** raw.
+- **25M rides/day** × ~5KB/trip (the 500-byte record of §2 plus route polyline, price breakdown, ratings and state history) = **125 GB/day** raw.
 - With RF=3 across multiple DCs: **375 GB/day**.
 - Annual: **~135 TB/year** replicated; 7-year regulatory retention: **~1 PB**.
 - Sharded by trip_id hash across ~100 MySQL shards.

@@ -31,7 +31,7 @@ An LLM agent is a system where a language model acts as the reasoning engine tha
 
 The key insight: LLMs are exceptional reasoners but poor executors (they can't run code, access the internet, or call APIs). Tools bridge this gap. By giving an LLM access to tools and a loop to keep acting until a task is complete, we get a system that can accomplish tasks no single LLM call could handle.
 
-Agents have been the frontier of LLM application development since 2024 and remain so, powering systems like Claude Code, Devin, Cursor Composer, OpenHands, and countless enterprise automation workflows.
+Agents have been the frontier of LLM application development since 2024 and remain so, powering systems like Claude Code, Devin, Grok Build (formerly Cursor) Composer, OpenHands, and countless enterprise automation workflows.
 
 ---
 
@@ -312,7 +312,7 @@ Guardrails are external safety layers that sit around agents: input filters (PII
 
 ### 4.8 Code Agents
 
-Agents specialized for software engineering tasks: writing, executing, debugging, and iterating on code. The execution loop is tighter than standard ReAct — the primary tool is a code sandbox; feedback is structured (test results, stack traces); termination is programmatic (tests pass). Powers tools like Claude Code, Devin, Cursor Composer, and SWE-agent. See [Code Generation](../code_generation/code_generation.md) for evaluation benchmarks (SWE-bench), security considerations, and architecture.
+Agents specialized for software engineering tasks: writing, executing, debugging, and iterating on code. The execution loop is tighter than standard ReAct — the primary tool is a code sandbox; feedback is structured (test results, stack traces); termination is programmatic (tests pass). Powers tools like Claude Code, Devin, Grok Build Composer, and SWE-agent. See [Code Generation](../code_generation/code_generation.md) for evaluation benchmarks (SWE-bench), security considerations, and architecture.
 
 ### 4.9 Agentic Frameworks
 

@@ -92,7 +92,7 @@ xychart-beta
 
 ### Couriers and Tracking
 - **15,000 couriers** online at peak, location ping every **4 s**: 3,750 pings/s.
-- Tracking viewers: ~ 1 active order per 10 DAU at peak = ~60,000 open tracking screens. See [`./design_nearby_friends.md`](./design_nearby_friends.md) for the moving-point fan-out pattern.
+- Tracking viewers: 60,000 orders in the busiest hour, each open for about 30 minutes, is ~30,000 active orders, so ~30,000 open tracking screens. See [`./design_nearby_friends.md`](./design_nearby_friends.md) for the moving-point fan-out pattern.
 
 ---
 
@@ -378,22 +378,33 @@ FROM (VALUES (:sku1, :q1), (:sku2, :q2), (:sku3, :q3)) AS v(sku_id, qty);
 COMMIT;
 ```
 
-***Fix (in-memory hot path, optional):*** for DCs with heavy promotions, the per-DC counters can live in Redis or Valkey with a Lua script that checks every line before changing any, which gives the same all-or-nothing semantics in one atomic step. The ledger write follows asynchronously through an outbox and is reconciled, the same front-and-backstop pattern as [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §4.c.
+***Fix (in-memory hot path, optional):*** for DCs with heavy promotions, the per-DC counters can live in Redis or Valkey with a Lua script that checks every line before changing any, which gives the same all-or-nothing semantics in one atomic step. The script also appends each hold to a stream on the same shard, and a relay writes it to the ledger and reconciles it, the same front-and-backstop pattern as [`./design_flash_sale_ticketing.md`](./design_flash_sale_ticketing.md) §4.c.
 
 ```lua
--- KEYS: one hash per SKU at this DC, e.g. "stock:{dc42}:sku:1001" with fields on_hand, reserved, safety
--- ARGV: qty for each key, in the same order; ARGV[#KEYS+1] = checkout_id
-for i, key in ipairs(KEYS) do
+-- KEYS[1..n]: one hash per SKU at this DC, e.g. "stock:{dc42}:sku:1001" with fields on_hand, reserved, safety
+-- KEYS[n+1]: claim key "claim:{dc42}:<checkout_id>"; KEYS[n+2]: stream "holds:{dc42}"
+-- ARGV[1..n]: qty for each SKU key, in the same order; ARGV[n+1] = checkout_id
+local n = #KEYS - 2
+if redis.call('EXISTS', KEYS[n + 1]) == 1 then
+  return {'OK', ARGV[n + 1]}       -- a retry: already reserved
+end
+for i = 1, n do
+  local key = KEYS[i]
   local v = redis.call('HMGET', key, 'on_hand', 'reserved', 'safety')
   local sellable = tonumber(v[1]) - tonumber(v[2]) - tonumber(v[3])
   if sellable < tonumber(ARGV[i]) then
     return {'SHORT', key}          -- nothing has been changed yet
   end
 end
-for i, key in ipairs(KEYS) do
-  redis.call('HINCRBY', key, 'reserved', tonumber(ARGV[i]))
+local hold = {'checkout_id', ARGV[n + 1]}
+for i = 1, n do
+  redis.call('HINCRBY', KEYS[i], 'reserved', tonumber(ARGV[i]))
+  table.insert(hold, KEYS[i])
+  table.insert(hold, ARGV[i])
 end
-return {'OK', ARGV[#KEYS + 1]}
+redis.call('SET', KEYS[n + 1], 1, 'EX', 86400)
+redis.call('XADD', KEYS[n + 2], '*', unpack(hold))
+return {'OK', ARGV[n + 1]}
 ```
 
 The hash tag `{dc42}` keeps every key of one DC in the same Redis Cluster slot, which is required for a multi-key script and is the in-memory equivalent of "shard by DC".
@@ -405,7 +416,7 @@ CREATE TABLE reservation (
     checkout_id UUID        PRIMARY KEY,          -- idempotency key from checkout
     dc_id       INT         NOT NULL,
     status      TEXT        NOT NULL CHECK (status IN
-                  ('HELD','COMMITTED','RELEASED','EXPIRED','PICKED','SHORT','REFUNDED')),
+                  ('HELD','COMMITTED','RELEASED','EXPIRED')),
     expires_at  TIMESTAMPTZ NOT NULL,
     zone_version BIGINT     NOT NULL              -- the serviceability table the cart was built on
 );
@@ -413,6 +424,8 @@ CREATE TABLE reservation_line (
     checkout_id UUID   NOT NULL REFERENCES reservation (checkout_id),
     sku_id      BIGINT NOT NULL,
     qty         INT    NOT NULL CHECK (qty > 0),
+    status      TEXT   NOT NULL DEFAULT 'OPEN' CHECK (status IN
+                  ('OPEN','PICKED','SHORT','REFUNDED')),
     PRIMARY KEY (checkout_id, sku_id)
 );
 CREATE INDEX reservation_expiry ON reservation (expires_at) WHERE status = 'HELD';
@@ -435,8 +448,10 @@ stateDiagram-v2
     REFUNDED --> [*]
 ```
 
+The header holds HELD, COMMITTED, RELEASED and EXPIRED. PICKED, SHORT and REFUNDED are states of one line, so a half-picked order stays COMMITTED while each picked line leaves OPEN.
+
 - **HELD to EXPIRED**: a sweeper releases expired holds every 30 s with `UPDATE ... WHERE status='HELD' AND expires_at < now()` and decrements `reserved` in the same transaction. The status predicate makes it idempotent against a payment success arriving at the same moment: whichever commits first wins the row.
-- **COMMITTED to PICKED**: one transaction decrements both `on_hand` and `reserved` by the picked quantity.
+- **COMMITTED to PICKED**: one transaction decrements both `on_hand` and `reserved` by the picked quantity and marks the line PICKED.
 - **Payment and reservation ordering**: reserve first, then authorize payment. Authorizing first and then failing to reserve means voiding an authorization, which customers see as a phantom charge on their banking app for days.
 
 ### (d) Shelf Reality: Short Picks, Substitutions and Cycle Counts
@@ -498,7 +513,7 @@ public Optional<Integer> chooseDc(List<ZoneEntry> candidates, List<CartLine> car
 
 The zone builder adds the DC’s prep time to road travel time and stores the resulting ETA band. The app displays that band. With six pickers and three minutes per order, a queue of 24 orders adds 12 minutes to prep.
 
-When prep time rises, the promise widens; when it crosses the product limit (for example 45 minutes), the **zone controller** shrinks the DC's zone: it removes the outermost ring of cells (the longest travel times) from the published table. Fewer new orders arrive, the queue drains, and the zone grows back. The controller runs every 60 s with hysteresis (shrink at 40 minutes, grow back at 30) so the zone does not flap.
+When prep time rises, the promise widens; when it crosses the product limit (for example 40 minutes), the **zone controller** shrinks the DC's zone: it removes the outermost ring of cells (the longest travel times) from the published table. Fewer new orders arrive, the queue drains, and the zone grows back. The controller runs every 60 s with hysteresis (shrink at 40 minutes, grow back at 30) so the zone does not flap.
 
 ```mermaid
 flowchart LR
@@ -583,7 +598,7 @@ Stock in the van belongs to neither DC's sellable count, which is correct: it ca
 
 ### (j) Reconciliation: Proving the Counters
 
-Three checks run per DC:
+Checks 1 and 2 run per DC. Check 3 needs the movements of both DCs:
 
 ```sql
 -- 1. reserved must equal open holds plus committed-but-unpicked lines
@@ -592,7 +607,7 @@ FROM stock s
 LEFT JOIN (
     SELECT rl.sku_id, SUM(rl.qty) AS open_qty
     FROM reservation r JOIN reservation_line rl USING (checkout_id)
-    WHERE r.dc_id = :dc AND r.status IN ('HELD', 'COMMITTED')
+    WHERE r.dc_id = :dc AND r.status IN ('HELD', 'COMMITTED') AND rl.status = 'OPEN'
     GROUP BY rl.sku_id
 ) h ON h.sku_id = s.sku_id
 WHERE s.dc_id = :dc AND s.reserved <> COALESCE(h.open_qty, 0);
@@ -608,7 +623,8 @@ JOIN (
 ) m USING (sku_id)
 WHERE s.dc_id = :dc AND s.on_hand <> m.total;
 
--- 3. compare transfer quantities across source and destination shards
+-- 3. compare transfer quantities across source and destination shards. One shard holds one side only,
+--    so run this on a copy of all movements, fed by change data capture.
 SELECT ref AS transfer_id, sku_id
 FROM stock_movement
 WHERE kind IN ('TRANSFER_OUT', 'TRANSFER_IN')
@@ -720,7 +736,7 @@ Both owned-inventory operators above treat the store as the unit of the business
 
 ### Pre-Promotion Checklist
 1. Identify the DCs that stock the promoted SKU and their current sellable counts.
-2. Move those DCs' counters for the SKU to the Redis Lua reservation path and verify the outbox drain to the ledger.
+2. Move those DCs' counters for the SKU to the Redis Lua reservation path and verify that the relay drains the hold stream to the ledger.
 3. Raise `safety` by 1 for the promoted SKU (high-theft, high-attention items short more).
 4. Stagger the push notification by metro over 10 minutes, so checkouts do not land in one second.
 5. Pre-compute substitutes for the promoted SKU, so a short pick has an answer ready.
@@ -780,7 +796,7 @@ The zone builder's publish step failed silently for 9 hours after a credentials 
 - Promotion burst: 3 checkouts/s on one counter, 180 in a minute. A single Postgres row handles this with conditional updates. The Redis path is for DCs running several simultaneous promotions, where many hot rows share one shard.
 
 ### Tracking
-- 3,750 courier pings/s, 60,000 viewers. Fan-out per order (1 courier to about 1 viewer) is trivial; the tracking tier is sized by socket count: **2 gateway nodes** plus headroom.
+- 3,750 courier pings/s, 30,000 viewers. Fan-out per order (1 courier to about 1 viewer) is trivial; the tracking tier is sized by socket count: **2 gateway nodes** plus headroom.
 
 | Component | Driver | Plan |
 |---|---|---|
@@ -789,7 +805,7 @@ The zone builder's publish step failed silently for 9 hours after a credentials 
 | Inventory ledger | 500 writes/s peak, blast radius | 8 shards x 75 DCs |
 | Event bus | 7.2 M/day | 64 partitions by `dc_id` |
 | Zone builder | 600 isochrones per 15 min | batch, 1 worker |
-| Tracking gateways | 60,000 sockets | 2 + headroom |
+| Tracking gateways | 30,000 sockets | 2 + headroom |
 
 ### Worked Check: What Does Shrinking One Ring Buy?
 - A 60 km² zone at res 9 is about 570 cells. A ring of H3 neighbours around a roughly hexagonal zone of radius k cells has about 6k cells; a zone of 570 cells has k of about 13, so the outer ring is about **78 cells, ~14% of the zone**.

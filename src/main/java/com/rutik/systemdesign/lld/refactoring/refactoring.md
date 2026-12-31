@@ -313,7 +313,7 @@ record Regular() implements DiscountRule {}
 record Premium() implements DiscountRule {}
 record VIP() implements DiscountRule {}
 record Employee() implements DiscountRule {}
-record Student(double orderAmount) implements DiscountRule {}
+record Student() implements DiscountRule {}
 
 class OrderProcessor {
     double calculateDiscount(DiscountRule rule, double orderAmount) {
@@ -322,7 +322,7 @@ class OrderProcessor {
             case Premium _ -> orderAmount * 0.10;
             case VIP _ -> orderAmount * 0.20;
             case Employee _ -> orderAmount * 0.30;
-            case Student s -> s.orderAmount() > 100 ? 15.0 : orderAmount * 0.05;
+            case Student _ -> orderAmount > 100 ? 15.0 : orderAmount * 0.05;
             // no default: the compiler rejects this switch if DiscountRule ever
             // gains a sixth permitted type and this arm isn't added.
         };
@@ -599,7 +599,7 @@ public class OrderProcessor {
 
 ---
 
-### Example 2: Scattered `new` → Factory Method
+### Example 2: Scattered `new` → Simple Factory
 
 **Smell**: Hard-coded instantiation scattered throughout the codebase
 
@@ -617,7 +617,7 @@ DatabaseConnection conn = new MySQLConnection("localhost", 3306, "orders");
 // Need to switch to PostgreSQL? Find and replace 47 occurrences...
 ```
 
-**After** (Factory Method — full mechanics in §6.6):
+**After** (a simple factory, not the GoF Factory Method; full mechanics in §6.6):
 ```java
 interface DatabaseConnection { void connect(); void query(String sql); }
 class MySQLConnection    implements DatabaseConnection { /* ... */ }
@@ -1155,12 +1155,12 @@ A 600-line `OrderProcessor` class accumulated discount calculation (if-else chai
 
 **Step 2 — Extract Method on the discount branches, then Replace Conditional with Polymorphism.** Following §6.3, each `else if` branch became a `DiscountStrategy` implementation (Example 1, §7). Tests from Step 1 stayed green throughout; each extraction was its own commit.
 
-**Step 3 — Extract Class + State on the boolean flags.** The five booleans (`isPending`, `isPaid`, `isShipped`, `isCancelled`, `isDelivered`) were Refused-Bequest-adjacent: many method bodies existed only to guard against invalid combinations of them. Following §7 Example 5, they became an `OrderState` hierarchy — the invalid combination `isPaid=true && isCancelled=true` became structurally unrepresentable rather than merely guarded against.
+**Step 3 — Extract Class + State on the boolean flags.** The five booleans (`isPending`, `isPaid`, `isShipped`, `isCancelled`, `isDelivered`) were a state machine hidden in flags: many method bodies existed only to guard against invalid combinations of them. Following §7 Example 5, they became an `OrderState` hierarchy — the invalid combination `isPaid=true && isCancelled=true` became structurally unrepresentable rather than merely guarded against.
 
 **Step 4 — Move Method + Observer on the inline side effects.** `markAsPaid()` called `emailService`, `warehouseService`, and `analyticsService` directly inline (Shotgun Surgery: the "add notify accounting" feature would have meant a fourth inline call in the same spot). Following §7 Example 3, each side effect became an `OrderObserver` implementation, registered once at startup.
 
 **Step 5 — the two originally-requested features, as two clean commits.** With the refactor done and merged, "add SENIOR discount" was one new `SeniorDiscount` class (§6.8's "easy change"); "notify accounting" was one new `AccountingObserver` class. Neither touched `OrderProcessor`, `Order`, or any existing state or discount class.
 
-**Outcome**: `OrderProcessor` shrank from 600 lines to roughly 40 (orchestration only); the two features that previously took a sprint each took under a day, because the refactor — not the feature work — was where the real cost had been hiding. The lesson generalizes: a God Class is rarely one smell, it's several compounding (§4's Divergent Change, Refused Bequest via flags, and Shotgun Surgery, together) — and the fix is the smell catalog applied one row at a time, not one big rewrite.
+**Outcome**: `OrderProcessor` shrank from 600 lines to roughly 40 (orchestration only); the two features that previously took a sprint each took under a day, because the refactor — not the feature work — was where the real cost had been hiding. The lesson generalizes: a God Class is rarely one smell, it's several compounding (§4's Divergent Change, state hidden in boolean flags, and Shotgun Surgery, together) — and the fix is the smell catalog applied one row at a time, not one big rewrite.
 
 **Related reading**: [Anti-Patterns — God Object](../anti_patterns/GodObject.md) for the smell this case study starts from; [Pattern Comparisons](../pattern_comparisons/pattern_comparisons.md) for how Strategy, State, and Observer relate to and differ from each other once all three are in play in one codebase.

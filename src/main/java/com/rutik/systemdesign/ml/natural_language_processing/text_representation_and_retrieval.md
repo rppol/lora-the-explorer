@@ -15,7 +15,7 @@ Modern IR has three paradigms:
 
 1. **Sparse retrieval (BM25):** Lexical matching over inverted indexes. Fast, interpretable, no training needed. Still competitive for factual queries.
 2. **Dense retrieval (bi-encoder):** Encode queries and documents into dense vector representations; find nearest neighbors. Handles semantic similarity and paraphrase.
-3. **Late interaction (ColBERT):** Compute token-level similarity between query and document representations. Best quality but higher storage cost.
+3. **Late interaction (ColBERT):** Compute token-level similarity between query and document representations. Finer-grained matching than one vector per text, at higher storage cost.
 
 Understanding all three — and when to combine them — is a critical senior ML engineer skill for search, recommendation, and RAG system design interviews.
 

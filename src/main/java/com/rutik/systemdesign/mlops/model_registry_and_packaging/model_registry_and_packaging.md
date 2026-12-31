@@ -1,8 +1,8 @@
 # Model Registry and Packaging
 
-> **Version anchor (2026-11-25).** MLflow 3.18.0 (2026-11-04). Kubeflow Hub v0.3.18
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** MLflow 3.18.0 (2026-11-04). Kubeflow Hub v0.3.18
 > (2026-10-22); the project was renamed from Kubeflow Model Registry at v0.3.9 and added an MCP
-> catalog in v0.3.14 and an Agents catalog in v0.3.16. Kubernetes 1.37 (1.37.2 on 2026-10-13);
+> catalog in v0.3.14 and an Agents catalog in v0.3.16. Kubernetes 1.38 (1.38.0 on 2026-12-16);
 > the OCI image volume source has been GA since 1.36. ModelPack model-spec v0.0.7 (git tag of
 > 2025-07-21, no GitHub release objects); ModelPack is a CNCF Sandbox project, accepted
 > 2025-05-13. KitOps v1.17.0 (2026-11-06), repo `kitops-ml/kitops`, CNCF Sandbox since
@@ -754,7 +754,7 @@ the digest, not the tag, on the registry version.
 | KitOps | Packaging CLI | v1.17.0; Kitfile, `kit pack --use-model-pack`, init-container integration |
 | ORAS | Generic OCI artifact CLI | `oras push`, `oras copy`, referrers |
 | Harbor | Self-hosted OCI registry | Replication, tag immutability, tag retention |
-| Kubernetes | Image volume source | Mounts OCI objects read-only; GA since 1.36, pinned 1.37 |
+| Kubernetes | Image volume source | Mounts OCI objects read-only; GA since 1.36, pinned 1.38 |
 
 ---
 

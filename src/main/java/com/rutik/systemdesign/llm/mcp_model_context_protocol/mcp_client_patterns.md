@@ -4,7 +4,7 @@
 
 ## 1. Concept Overview
 
-An MCP client is the component in an LLM application that connects to MCP servers, discovers their capabilities, and proxies tool/resource/prompt requests from the LLM. Claude Desktop, Cursor, and most agent frameworks all include MCP client implementations. For custom agents, building an MCP client (or using the SDK's ClientSession) is the standard way to access the growing MCP ecosystem.
+An MCP client is the component in an LLM application that connects to MCP servers, discovers their capabilities, and proxies tool/resource/prompt requests from the LLM. Claude Desktop, Grok Build (formerly Cursor), and most agent frameworks all include MCP client implementations. For custom agents, building an MCP client (or using the SDK's ClientSession) is the standard way to access the growing MCP ecosystem.
 
 This deep-dive covers client implementation: connecting to servers (stdio subprocess vs HTTP), capability negotiation, tool discovery and caching, sampling roundtrip (server requests an LLM call back from the client), multi-server orchestration (Claude Desktop's "connect N servers, prefix tools by server name" pattern), and reconnection/error handling. Wire-level framing lives in [MCP Transports & JSON-RPC](mcp_transports_and_jsonrpc.md); the threat model for untrusted servers lives in [MCP Security](mcp_security.md).
 
@@ -18,7 +18,7 @@ This deep-dive covers client implementation: connecting to servers (stdio subpro
 
 **Why it matters**: Without a robust client, MCP integration becomes ad-hoc per server (Slack server uses HTTP, GitHub server uses stdio, etc). A good client abstracts these differences — the agent code doesn't care how the server runs, only that tools work.
 
-**Key insight**: Tool name collisions are inevitable when connecting multiple servers. Standard solution: prefix tool names with server name (`github_create_issue` instead of just `create_issue`). Claude Desktop, Cursor, and most production clients do this automatically. The same `<server>_<verb>_<object>` namespacing rule — and what to do when the merged catalogue grows past ~50 tools — is covered in [Tool Selection at Scale](../agents_and_tool_use/tool_selection_at_scale.md).
+**Key insight**: Tool name collisions are inevitable when connecting multiple servers. Standard solution: prefix tool names with server name (`github_create_issue` instead of just `create_issue`). Claude Desktop, Grok Build, and most production clients do this automatically. The same `<server>_<verb>_<object>` namespacing rule — and what to do when the merged catalogue grows past ~50 tools — is covered in [Tool Selection at Scale](../agents_and_tool_use/tool_selection_at_scale.md).
 
 **What this actually says.** "Your agent's tool catalogue is not the number of servers you
 connected — it is servers times tools-per-server, and that product crosses the manageable
@@ -269,7 +269,7 @@ class MCPClientManager:
     async def call_tool(self, prefixed_name: str, args: dict) -> str:
         """Route call to correct server based on prefix."""
         # Find matching server (longest prefix wins for accuracy)
-        for server_name in self.sessions:
+        for server_name in sorted(self.sessions, key=len, reverse=True):
             prefix = f"{server_name}_"
             if prefixed_name.startswith(prefix):
                 original_name = prefixed_name[len(prefix):]
@@ -372,7 +372,7 @@ async def use_remote_server():
 
 **Claude Desktop**: most-deployed MCP client. Reads `claude_desktop_config.json` listing servers; manages stdio subprocesses; prefixes tools.
 
-**Cursor**: similar pattern for IDE-integrated MCP.
+**Grok Build**: similar pattern for IDE-integrated MCP.
 
 **Custom agent frameworks**: LangChain MCP adapter, smolagents `ToolCollection.from_mcp`, Mastra `MCPClient` from `@mastra/mcp` — all wrap ClientSession differently.
 
@@ -399,7 +399,7 @@ async def use_remote_server():
 - Need consistent error handling across servers
 
 **Skip building one when:**
-- Using off-the-shelf clients (Claude Desktop, Cursor)
+- Using off-the-shelf clients (Claude Desktop, Grok Build)
 - Single-tool integration (just import the tool's SDK directly)
 
 ---
@@ -439,7 +439,7 @@ try:
     result = await asyncio.wait_for(session.call_tool(...), timeout=30)
 except (asyncio.TimeoutError, ConnectionError):
     await self.reconnect(server_name)  # Restart subprocess
-    result = await session.call_tool(...)  # Retry
+    result = await self.sessions[server_name].call_tool(...)  # Retry on the new session
 ```
 
 **War story**: A team's internal AI tool used MCP without timeout. When one of 8 connected servers hung, the entire agent froze — every subsequent tool call queued behind the dead one. After per-call timeout + isolation (use separate event loop per server), one bad server no longer brought down others.
@@ -468,7 +468,7 @@ The `2026-07-28` revision made MCP stateless and removed `initialize`/`notificat
 
 **Q: How do you avoid tool name collisions across multiple MCP servers?**
 **Short:** Prefix each tool with its server's logical name, like `github_create_issue`, and route calls by parsing that prefix.
-Prefix each tool name with the server's logical name: `github_create_issue` from GitHub server, `gitlab_create_issue` from GitLab server. Routes calls by parsing the prefix. Standard pattern in Claude Desktop, Cursor.
+Prefix each tool name with the server's logical name: `github_create_issue` from GitHub server, `gitlab_create_issue` from GitLab server. Routes calls by parsing the prefix. Standard pattern in Claude Desktop, Grok Build.
 
 **Q: When should the client re-list tools?**
 **Short:** Cache the list for the `ttlMs` the server returns, and refresh early when a `notifications/tools/list_changed` arrives on your listen stream.

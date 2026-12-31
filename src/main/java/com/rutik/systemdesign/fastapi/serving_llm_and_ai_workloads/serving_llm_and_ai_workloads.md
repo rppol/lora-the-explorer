@@ -324,8 +324,9 @@ the OpenAI-compatible shape and the sidecar becomes swappable**, which is what m
 §6.4 cheap to build. It does not make the models equivalent — only the wire format.
 
 vLLM's continuous batching is core to its design and needs nothing from you. Prefix caching is a
-separate feature you is ON by default in v0.27.1 (`enable_prefix_caching: bool = True`); the flag to know is `--no-enable-prefix-caching`
-because a benchmark you read had it enabled.
+separate feature and is on by default in v0.32.0 (`enable_prefix_caching: bool = True`). The flag
+`--no-enable-prefix-caching` turns it off, so check that a benchmark you read ran with the same
+setting.
 
 ### 6.2 The timeout budget, expressed as code
 
@@ -340,6 +341,8 @@ async with httpx.AsyncClient(timeout=30.0) as client:      # a 45s generation di
 
 ```python
 # FIX: separate the connect, the idle gap, and the app-level total budget
+from collections.abc import Awaitable, Callable
+
 import anyio
 import httpx
 
@@ -350,12 +353,14 @@ TIMEOUTS = httpx.Timeout(
 APP_BUDGET_S = 280.0     # strictly less than the ingress's 300s
 
 
-async def call_upstream(client: httpx.AsyncClient, payload: dict):
+async def call_upstream(client: httpx.AsyncClient, payload: dict,
+                        handle: Callable[[str], Awaitable[None]]) -> None:
+    # A callback, because a cancel scope must not wrap the `yield` of an async generator
     with anyio.fail_after(APP_BUDGET_S):
         async with client.stream("POST", "/chat/completions", json=payload) as resp:
             resp.raise_for_status()
             async for line in resp.aiter_lines():
-                yield line
+                await handle(line)
 ```
 
 The two bounds do different jobs and you need both. `read=20.0` catches the upstream that accepted
@@ -438,7 +443,7 @@ async def admit(request: Request, tenant: str = Depends(current_tenant)) -> "Lea
     bucket = budget_for(tenant)
     if not bucket.try_reserve(reserved):
         raise HTTPException(429, "Token budget exhausted", headers={"Retry-After": "10"})
-    return Lease(bucket=bucket, reserved=reserved)
+    return Lease(bucket=bucket, reserved=reserved, input_tokens=estimated)
 ```
 
 Reserving `max_tokens` for output — not zero, and not the estimate — is what stops a caller from
@@ -447,7 +452,7 @@ The reservation is optimistic and usually too large, which is exactly why `settl
 
 ```python
 lease = ...                       # from the dependency above
-actual = 0
+actual = lease.input_tokens       # the input is billed too
 try:
     async for chunk in stream_upstream(...):
         actual += chunk.token_count
@@ -634,8 +639,8 @@ async def instrumented(stream, model: str):
 ```
 
 **Label with `model`, never with `tenant` or `user_id`.** Prometheus stores one series per distinct
-label combination, so a tenant label on three histograms with seven buckets each turns 500 tenants
-into hundreds of thousands of series. Per-tenant cost belongs in a ledger — a database row or a log
+label combination. Three histograms with seven buckets each are about 30 series per model, so a
+tenant label with 500 tenants makes that about 15,000 per model. Per-tenant cost belongs in a ledger — a database row or a log
 line — not in a metric. The general cardinality argument is in
 [`../observability_and_monitoring/observability_and_monitoring.md`](../observability_and_monitoring/observability_and_monitoring.md)
 §6.4.
@@ -806,8 +811,8 @@ and no cost ceiling. That is a `httpx` call with a timeout, and everything above
 async def generate(payload: dict) -> str:
     async with client.stream("POST", "/chat/completions", json=payload) as r:
         return "".join([c async for c in r.aiter_text()])
-# Fails at token 3,000 of 4,000 -> retries the WHOLE generation, twice.
-# You pay for 3,000 + 4,000 + 4,000 tokens and the caller gets one answer.
+# A failure at token 3,000 of 4,000 retries the WHOLE generation.
+# Two such failures, then success: you pay for 3,000 + 3,000 + 4,000 tokens for one answer.
 ```
 
 ```python
@@ -826,8 +831,8 @@ async def generate(payload: dict):
                     yield chunk
                 return
         except RETRYABLE_BEFORE_FIRST_BYTE:
-            if emitted:
-                raise                       # never restart a partially-served stream
+            if emitted or attempt == 2:
+                raise                       # never restart a served stream; never fail silently
             await anyio.sleep(2 ** attempt)
 ```
 
@@ -856,7 +861,8 @@ invoice.
   httpx read (idle gap)       = 20s
 ```
 
-Every generation over 60 seconds dies with a 504 the client sees and your application never logs,
+Every generation that sends nothing for 60 seconds, such as a non-streaming call that runs longer,
+dies with a 504 the client sees and your application never logs,
 because from the app's point of view the socket simply closed. Teams chase this for days in the
 wrong service. The fix is ordering, not bigger numbers: **outermost longest**, and put the four
 values in one reviewed place.
@@ -895,7 +901,9 @@ async def stream(...):
             total += chunk.token_count
             yield chunk
     finally:
-        await ledger.record(tenant, total)  # runs on success, error, and GeneratorExit
+        # A disconnect cancels the task, so an unshielded await here does not finish
+        with anyio.CancelScope(shield=True):
+            await ledger.record(tenant, total)
 ```
 
 Abandoned streams are not rare — in a chat UI, a user who reads the first sentence and closes the
@@ -975,7 +983,7 @@ RPM treats a 20-token completion and a 4,000-token one identically, so a caller 
 **Q: A client closes the tab mid-stream. What must happen, and what usually does not?**
 **Short:** The disconnect must close the upstream connection and still record the tokens already consumed.
 
-Starlette throws `GeneratorExit` into the response generator on disconnect. If the upstream call is inside that generator's own scope, unwinding exits the `async with client.stream(...)` block, closes the connection, and the provider abandons the generation. What usually does not happen is the accounting: teams record usage after the loop, on the success path, so an abandoned stream is billed by the provider and recorded as zero by you. Put the reconciliation in a `finally` block. This matters more than it sounds, because abandonment is normal user behaviour in a chat UI, and the better your time to first token, the earlier users leave and the larger the gap grows.
+Starlette throws `GeneratorExit` into the response generator on disconnect. If the upstream call is inside that generator's own scope, unwinding exits the `async with client.stream(...)` block, closes the connection, and the provider abandons the generation. What usually does not happen is the accounting: teams record usage after the loop, on the success path, so an abandoned stream is billed by the provider and recorded as zero by you. Put the reconciliation in a `finally` block, and shield any `await` in it with `anyio.CancelScope(shield=True)`, because a disconnect cancels the task. This matters more than it sounds, because abandonment is normal user behaviour in a chat UI, and the better your time to first token, the earlier users leave and the larger the gap grows.
 
 **Q: Why can you not simply retry a failed LLM request the way you retry a failed database call?**
 **Short:** A generation that failed partway already consumed budget, so a retry pays twice and returns different text.
@@ -1030,7 +1038,7 @@ In-process via `lifespan` is correct only when the model is small enough that a 
 **Q: Why does the ordering of timeouts across layers matter more than their values?**
 **Short:** The smallest timeout in the chain wins, and when it is the outermost one your application never logs the failure.
 
-A request passes through a load balancer, an ingress, the ASGI server, an HTTP client and the provider, each with its own limits. If the load balancer's idle timeout is 60 seconds and your application's budget is 280, every longer generation dies with a 504 the client sees and your application never records, because from the app's point of view the socket simply closed. Teams chase that in the wrong service for days. Set them outermost-longest in one reviewed place. Note that a streaming response is not idle while it emits, so keep-alive-pinged SSE survives a short idle timeout that kills an identical-duration non-streaming call — which is why this bites hardest on the endpoint nobody thought was risky.
+A request passes through a load balancer, an ingress, the ASGI server, an HTTP client and the provider, each with its own limits. If the load balancer's idle timeout is 60 seconds and your application's budget is 280, every longer non-streaming generation dies with a 504 the client sees and your application never records, because from the app's point of view the socket simply closed. Teams chase that in the wrong service for days. Set them outermost-longest in one reviewed place. Note that a streaming response is not idle while it emits, so keep-alive-pinged SSE survives a short idle timeout that kills an identical-duration non-streaming call — which is why this bites hardest on the endpoint nobody thought was risky.
 
 **Q: What happens to your accounting when a tool-calling loop runs away?**
 **Short:** One client request becomes many upstream calls, and every request-based metric still shows exactly one.
@@ -1038,9 +1046,9 @@ A request passes through a load balancer, an ingress, the ASGI server, an HTTP c
 A tool-calling exchange is multi-turn: the model asks for a function, you execute it, the result goes back for another round. A tool returning an error the model does not understand produces a loop that calls it again and again, and a single client request can consume a tenant's daily budget in a minute while appearing as one entry in every request-counting metric you own. Bound the rounds explicitly, sum the token usage across the whole loop rather than the first call, and increment a dedicated counter when the ceiling is hit so the failure is visible rather than merely expensive.
 
 **Q: Why should you not label LLM metrics by tenant, and where does per-tenant cost go instead?**
-**Short:** Prometheus stores one series per label combination, so a tenant label multiplies three histograms into hundreds of thousands of series.
+**Short:** Prometheus stores one series per label combination, so a tenant label multiplies every histogram series by the number of tenants.
 
-Cardinality is multiplication. Three histograms with seven buckets each, labelled by 500 tenants, is hundreds of thousands of resident series, and Prometheus keeps each one in memory for hours after it stops receiving data. That is a classic way to end a Prometheus server. Label by model and by outcome, which are bounded sets. Per-tenant cost belongs in a ledger — a database row or a structured log line — where high cardinality is free and where you can actually run the aggregation finance needs. The same argument applies to user id, request id, and prompt hash.
+Cardinality is multiplication. Three histograms with seven buckets each are about 30 series per model, and 500 tenants make that about 15,000 per model, and Prometheus keeps each one in memory for hours after it stops receiving data. That is a classic way to end a Prometheus server. Label by model and by outcome, which are bounded sets. Per-tenant cost belongs in a ledger — a database row or a structured log line — where high cardinality is free and where you can actually run the aggregation finance needs. The same argument applies to user id, request id, and prompt hash.
 
 **Q: Your `/v1/extract` endpoint constrains the model to a JSON schema and it sometimes returns invalid JSON. Is that a 500?**
 **Short:** Usually not — a response truncated at max_tokens mid-object is a 422 with a fixable cause, not an outage.
@@ -1066,7 +1074,7 @@ A constrained model can still hit its `max_tokens` ceiling mid-object, producing
 4. **Bound the gap between tokens, never only the total duration.** `httpx.Timeout(10.0, read=20.0)`
    makes `read` per-chunk. Keep an outer total budget as well for the slow-dribble case.
 
-5. **Put usage accounting in a `finally` block.** Abandoned streams are normal behaviour, not an
+5. **Put usage accounting in a `finally` block, and shield its `await`.** Abandoned streams are normal behaviour, not an
    edge case, and they are the largest source of unbilled cost in a chat product.
 
 6. **Never restart a stream that has already emitted a byte.** Retry connection failures before the
@@ -1120,13 +1128,13 @@ path that is not instrumented, not that something is failing.
 *Abandoned streams, ~19%.* The ledger write sat after the `async for` loop. Every user who read the
 first paragraph and closed the tab produced a provider charge and no ledger row. The UI's median
 answer was 340 tokens and its median *read* was under 90, so abandonment was the normal case rather
-than the exception. Moving the write into a `finally` block closed it, and the accumulator's value at
+than the exception. Moving the write into a shielded `finally` block closed it, and the accumulator's value at
 that point is the true consumed count — not zero, and not the reservation.
 
 *Retried generations, ~11%.* A `tenacity` decorator added during an unrelated provider incident
 wrapped the generation call. It retried on `httpx.HTTPError`, which includes read timeouts, so any
-generation that stalled near the end was regenerated from scratch — twice, on the default three
-attempts. The successful third attempt was the only one recorded. Restricting retries to connection
+generation that stalled near the end was regenerated from scratch — twice, with three attempts
+configured. The successful third attempt was the only one recorded. Restricting retries to connection
 errors *before the first emitted byte* closed it.
 
 *Prompt-cache invalidation, ~4%.* A request id had been interpolated into the system prompt's header

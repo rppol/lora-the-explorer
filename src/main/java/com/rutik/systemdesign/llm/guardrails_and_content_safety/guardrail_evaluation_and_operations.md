@@ -215,7 +215,7 @@ Two consequences. First, the widely-repeated "label 500 messages" advice cannot 
 ```python
 from dataclasses import dataclass
 
-# Score bands and how hard to over-sample each, relative to its traffic share.
+# Score bands and a sample-size multiplier for each. A band takes a fixed count, whatever its traffic.
 # The band straddling the live threshold (0.70) gets the labelling budget:
 # messages far from tau contribute almost nothing to the FPR estimate.
 BANDS: list[tuple[float, float, int]] = [
@@ -421,7 +421,7 @@ def weekly_retune(threshold: float) -> float:
     return threshold - 0.02          # "no complaints — we have headroom"
 ```
 
-The bug is structural, not numerical. The numerator counts only wrongly-blocked users who bothered to complain (realistically a single-digit percentage of them); the denominator is a quantity you control by moving the very knob you are tuning. Loosening reduces complaints *by reducing blocks*, which the loop reads as improvement. And tightening produces no counter-signal at all, because a false negative never files a ticket — so on every quiet week the `else` branch fires and the threshold ratchets down. Over a year of quiet weeks the filter drifts 1.0 in the tightening direction with no measurement having ever objected.
+The bug is structural, not numerical. The numerator counts only wrongly-blocked users who bothered to complain (realistically a single-digit percentage of them); the denominator is a quantity you control by moving the very knob you are tuning. Loosening reduces complaints *by reducing blocks*, which the loop reads as improvement. And tightening produces only a weak counter-signal: if 5% of wrongly blocked users complain, `fp_proxy` passes 0.02 only when over 40% of all blocks are wrong. So on each quiet week the `else` branch fires and the threshold ratchets down. A year of quiet weeks moves it 1.0 in the tightening direction.
 
 ```python
 # FIXED: measure against a fixed labelled denominator; complaints become an alarm.
@@ -635,7 +635,7 @@ A rising **overturn rate** is the strongest single signal that a threshold is to
 
 ## 10. Common Pitfalls
 
-1. **Tuning on the complaint stream.** The ratchet in §6.6. Silence is read as headroom, the threshold walks one direction, and nothing in the loop can object. Measure against a fixed labelled denominator; keep complaints as a page.
+1. **Tuning on the complaint stream.** The ratchet in §6.6. Silence is read as headroom, the threshold walks one direction, and the loop objects very late. Measure against a fixed labelled denominator; keep complaints as a page.
 2. **A 500-example eval set for a 0.1% FPR target.** The rule of three caps what 500 samples can prove at 0.6%. The set is not "small but indicative"; it is arithmetically incapable of answering the question being asked of it.
 3. **Reporting the sample FPR without re-weighting.** If the over-sampled band has a higher FPR, the unweighted rate can overstate production FPR.
 4. **A single global block rate.** It averages over languages, categories and surfaces with wildly different rates. A self-harm classifier failing to zero and a hate classifier tripling cancel out perfectly in the aggregate.
@@ -673,8 +673,8 @@ A rising **overturn rate** is the strongest single signal that a threshold is to
 ## 12. Interview Questions with Answers
 
 **Q: Why is the user complaint rate a bad way to tune a guardrail threshold?**
-**Short:** Its numerator counts only wrongly-blocked users who complained and its denominator is the block count you control, so tightening produces no counter-signal and the threshold ratchets one way forever.
-A: Because the loop has no restoring force. Complaints over blocks is not the false-positive rate: the numerator captures only the fraction of wrongly-blocked users who bothered to report, typically single-digit percent, and the denominator is total blocks, a quantity you change every time you move the threshold. Loosening reduces complaints by reducing blocks, which the loop reads as improvement. Tightening produces no signal at all, because a false negative never files a ticket — so every quiet week reinforces tightening and the threshold walks in one direction indefinitely. Fix it by measuring against a fixed labelled benign set with a known denominator and re-weighting for stratified sampling, and demote the complaint ratio to a tripwire alert that pages on a 3x spike.
+**Short:** Its numerator counts only wrongly-blocked users who complained and its denominator is the block count you control, so tightening produces little counter-signal and the threshold ratchets one way.
+A: Because the loop has no restoring force. Complaints over blocks is not the false-positive rate: the numerator captures only the fraction of wrongly-blocked users who bothered to report, typically single-digit percent, and the denominator is total blocks, a quantity you change every time you move the threshold. Loosening reduces complaints by reducing blocks, which the loop reads as improvement. Tightening produces little signal, because only a few percent of wrongly blocked users complain and missed harm never files a ticket, so every quiet week reinforces tightening. Fix it by measuring against a fixed labelled benign set with a known denominator and re-weighting for stratified sampling, and demote the complaint ratio to a tripwire alert that pages on a 3x spike.
 
 **Q: How many labelled examples do you need to verify a 0.1% false-positive rate?**
 **Short:** About 3,000 benign examples merely to bound it at 0.1% with zero observed errors, and roughly 15,000 to estimate it with a plus-or-minus 0.05% confidence interval.
@@ -791,9 +791,9 @@ A: Never put raw content in the application log. Emit a SHA-256 of the text as t
 1. **Contained** by routing pt-BR to the vendor's multilingual moderation model (which does cover Portuguese) within four hours, at a temporary threshold of 0.55 pending measurement.
 2. **Built the missing slice.** 4,100 pt-BR messages sampled stratified by score, labelled by two native-speaker annotators with adjudication on disagreement. Cohen's kappa 0.81. The set had 1,435 benign-but-scary, 615 true positive, 615 adversarial, and 1,435 boring negatives.
 3. **Swept per category** on the new slice. Cost-optimal Portuguese threshold came out at 0.62, not the 0.70 used for English — the Portuguese model's score distribution simply sits lower.
-4. **Shadowed for 9 days.** 412,000 pt-BR requests. `new_block` 3,180, `new_allow` 41. Sampling 400 of the new blocks found 61% genuinely violating. The candidate blocked 0.762 percentage points more traffic than the incumbent in this sample.
-5. **Canaried at 5% of pt-BR traffic for 48 hours**, gated on `min_blocks: 200` and a per-category delta of 0.15pp. Appeal rate rose from 19 to 34 per thousand blocks — below the 45 guard, so the ramp proceeded.
-6. **Ramped** 25/50/100 over four days. Steady-state pt-BR block rate settled at 0.44%.
+4. **Shadowed for 9 days.** 412,000 sampled pt-BR requests, about 17% of that traffic. The 0.55 containment served the traffic, and the shadow compared the candidate with the old English-only path. `new_block` 3,180, `new_allow` 41. Sampling 400 of the new blocks found 61% genuinely violating. The candidate blocked 0.762 percentage points more traffic than the incumbent in this sample.
+5. **Canaried at 5% of pt-BR traffic for 48 hours**, gated on `min_blocks: 200` and, per category, a block rate at most 0.15pp above its shadow figure. Appeal rate rose from 19 to 34 per thousand blocks — below the 45 guard, so the ramp proceeded.
+6. **Ramped** 25/50/100 over four days. Steady-state pt-BR block rate settled at 0.79%, above the cohort, as the shadow run predicted.
 
 **Retrospective actions.** Per-language block rate became a first-class alert with a static floor (any language below 0.25× the trailing cohort median pages), not just a dashboard panel. The coverage matrix became a checked-in artifact reviewed on every vendor or feature change. And a synthetic canary now fires one known-violating message per language per category every fifteen minutes and asserts it is blocked — the cheapest possible detector for a hole that produces no errors.
 

@@ -360,6 +360,7 @@ class FdFeedService {
     private final int celebrityThreshold;
     private final int inboxCapacity;
     private final Map<String, FdInbox> inboxes = new ConcurrentHashMap<>();
+    private final Set<String> pulledAuthors = ConcurrentHashMap.newKeySet();   // have unpushed posts
     private final FdFeedCache cache;
     private final List<FdFeedFilter> filters = new ArrayList<>();
     private final AtomicLong sessionSeq = new AtomicLong();
@@ -396,10 +397,12 @@ class FdFeedService {
         return graph.followersOf(author).size() > celebrityThreshold;
     }
 
-    /** Write path: push to followers' inboxes unless the author is a celebrity. */
+    /** Write path: push to followers' inboxes; a celebrity's post is marked for pull instead. */
     FdPost publish(String author, int likes, int comments, String text) {
         FdPost post = posts.create(author, clock.now(), likes, comments, text);
-        if (!isCelebrity(author)) {
+        if (isCelebrity(author)) {
+            pulledAuthors.add(author);
+        } else {
             for (String follower : graph.followersOf(author)) {
                 inboxes.computeIfAbsent(follower, k -> new FdInbox(inboxCapacity)).push(post.id());
                 inboxWrites.incrementAndGet();
@@ -421,7 +424,7 @@ class FdFeedService {
             }
         }
         for (String author : graph.followingOf(viewer)) {
-            if (isCelebrity(author)) {
+            if (pulledAuthors.contains(author)) {
                 for (FdPost p : posts.recentByAuthor(author, CELEBRITY_PULL_LIMIT)) {
                     byId.put(p.id(), p);
                 }

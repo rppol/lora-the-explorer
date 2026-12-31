@@ -306,7 +306,7 @@ buy the same silicon, and reserved pricing typically drops it 30-60%.
 
 **Infrastructure overhead:** Networking (InfiniBand for multi-node, 10-25Gbps for single node),
 NVMe storage for model weights and KV cache spill, and cooling (on-premises only) add 20-30%
-on top of raw GPU costs. A $20K/month GPU bill carries $4-6K in infrastructure overhead.
+on top of raw GPU costs. On your own hardware, a $20K/month GPU bill carries $4-6K of this overhead. A cloud lease includes most of it in the GPU price, so the example below books only storage.
 
 **Personnel:** At minimum 0.5 FTE of an ML/infrastructure engineer for monitoring, incident
 response, capacity planning, and optimization. Compensation bands are not something any vendor or
@@ -331,7 +331,7 @@ utilization, vLLM metrics endpoint, alerting for throughput drops and latency sp
 
 ```
 Monthly TCO = GPU lease
-            + Infrastructure overhead (20-30% of GPU)
+            + Infrastructure overhead (20-30% of GPU on your own hardware)
             + Personnel (salary / N_models_managed)
             + Monitoring and tooling
             + Opportunity cost of engineering time
@@ -692,10 +692,10 @@ How many reuses repay the write surcharge:
 
 **Why the write surcharge exists, and the failure mode when you ignore it.** The 25% premium prices
 the compute of materializing and storing the KV blocks. It is invisible at a 97% hit rate and
-brutal at a 0% one: a prefix that changes on every request pays `$0.0075` instead of `$0.0060`
+brutal at a 0% one: a prefix that changes on every request pays `$0.005` instead of `$0.004`
 forever — caching enabled, never hit, a 25% cost *increase*. This is exactly the shape of the
 war story later in this file, where a one-sentence prompt edit invalidated every cached prefix at
-once and every request paid write price for five minutes.
+once and each request that missed paid the write price.
 
 Structure prompts so the static prefix comes first and the dynamic query comes last. The cache
 boundary is at the end of the longest repeated prefix.
@@ -929,11 +929,10 @@ r = redis.Redis()
 
 def check_and_consume_budget(user_id: str, estimated_tokens: int, daily_limit: int = 100_000) -> bool:
     key = f"token_budget:{user_id}:{date.today().isoformat()}"
-    current = r.get(key)
-    used = int(current) if current else 0
-    if used + estimated_tokens > daily_limit:
+    used = r.incrby(key, estimated_tokens)  # atomic, returns the new total
+    if used > daily_limit:
+        r.decrby(key, estimated_tokens)
         return False  # reject or queue for batch
-    r.incrby(key, estimated_tokens)
     r.expire(key, 86400)
     return True
 ```
@@ -1043,7 +1042,7 @@ At the modeled capacity of 200M tokens/day, the API costs $31,200/month compared
 - System prompt exceeds the provider's per-model minimum (1,024 tokens on OpenAI and Claude Sonnet 5; 512 on Opus 5.5, Sonnet 5.5 and Haiku 5.5; 4,096 on Haiku 4.5) and is reused across requests
 - RAG system has a stable context prefix
 - Few-shot examples are the same across users
-- You are using Anthropic or OpenAI (the two providers with automatic caching)
+- You are using Anthropic or OpenAI (both cache prompts: OpenAI automatically, Anthropic with `cache_control`)
 
 ### Do NOT use prompt caching when:
 - Each request has a fully dynamic context (no repeated prefix)
@@ -1554,7 +1553,7 @@ enhancement 8%. The document summarization feature — processing uploaded PDFs 
 largest cost driver and a perfect batch API candidate.
 
 **Step 2 — Batch API for document summarization (Week 2).** Document summarization has no
-real-time requirement: users upload PDFs and receive summaries within an hour. Moving to OpenAI
+real-time requirement: users upload PDFs and read the summaries the next day. Moving to OpenAI
 Batch API at 50% discount reduces this feature from ~$21,000/month to ~$10,500/month immediately,
 with one week of engineering effort. No quality change.
 
@@ -1581,7 +1580,7 @@ Combined effect on customer support: from ~$16,000/month to ~$5,000/month.
 **Step 5 — Output length constraints and prompt compression (Week 3).** Audit output token
 distributions. Writing assistant: p90 output is 800 tokens, max_tokens was unbounded. Setting
 max_tokens=1200 (p99) and adding "be concise and focused" to the prompt drops average output from
-1,100 tokens to 680 tokens — a 38% output token reduction on a high-cost feature.
+700 tokens to 435 tokens — a 38% output token reduction on a high-cost feature.
 
 Query enhancement: prompts contained 400 tokens of explanation for a task that could be described
 in 80 tokens. Compression reduces input tokens by 80% on this feature.

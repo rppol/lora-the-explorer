@@ -24,7 +24,7 @@ For how PyO3 bindings are written on the Rust side, see [FFI and Language Intero
 
 ## 2. Intuition
 
-> `pydantic-core` is a compiler back-end: Python writes the source code (your type annotations), the metaclass compiles it to IR (CoreSchema), and Rust JITs it into a native validator. Every request validation is a hot-loop execution in native code, not an interpreter walk.
+> `pydantic-core` is a compiler back-end: Python writes the source code (your type annotations), the metaclass compiles it to IR (CoreSchema), and Rust builds a validator tree from it. Every request validation is a hot-loop execution in native code, not an interpreter walk.
 
 **Key insight**: The class body you write is never the bottleneck. The bottleneck in v1 was that validation was a recursive Python function call for every field on every request. In v2, that recursion was moved into compiled Rust. The Python interpreter is involved only to cross the FFI boundary — one call in, one call back.
 
@@ -159,7 +159,7 @@ The speedup from `model_validate_json` comes from two sources:
 1. Pydantic-core parses JSON with **jiter**, its own Rust JSON parser (`pydantic/jiter`), tuned to Pydantic's needs rather than to producing generic Python objects.
 2. The parsed JSON is never materialised as a Python `dict` — values are read directly from the JSON token stream into field slots.
 
-**In plain terms.** "Two aggregate timings over the same 100 000 events divide down to a per-event price, and the difference between those two prices — 3.7 microseconds — is what one avoided Python `dict` allocation costs you."
+**In plain terms.** "Two aggregate timings over the same 100 000 events divide down to a per-event price, and the difference between those two prices — 3.7 microseconds — is what the `json.loads` pass and its Python `dict` cost you."
 
 Benchmark totals are unbudgetable; per-event costs are. Convert first, then decide whether the change is worth making.
 
@@ -192,7 +192,7 @@ a code change:
 
 At 1 000 events/s the change buys back four thousandths of a core and is not worth
 a migration on its own. At the 50 000 events/s of the Section 14 pipeline it is a
-fifth of a core per worker; at half a million it is nearly two cores. This is the
+fifth of a core across the whole pipeline; at half a million it is nearly two cores. This is the
 number that decides whether "2x faster" is a headline or a rounding error — the
 multiplier is roughly constant, but the money it represents scales entirely with
 volume.
@@ -657,10 +657,10 @@ class ClientStrict(BaseModel):
 
 ### 7.1 FastAPI Request Parsing
 
-FastAPI hands the raw request body to Pydantic rather than to `json.loads` first: for a `BaseModel`
-body parameter with `Content-Type: application/json` it routes through the `validate_json` path, so
-the HTTP bytes reach the Rust JSON parser without an intermediate Python `dict`. This is the single
-most-executed instance of the §4.4 fast path in the ecosystem — you get it without asking.
+For a `BaseModel` body parameter, FastAPI parses the body with `await request.json()` (the standard
+`json.loads`) and then validates the resulting `dict`. It does not take the §4.4 fast path. To use it,
+read `await request.body()` and call `model_validate_json()` yourself; the parameter then drops out of
+the generated request schema.
 
 ### 7.2 Queue and Batch Deserialization
 
@@ -701,7 +701,7 @@ at import; every later config comparison is a hash.
 
 **Use `model_validate_json`** when:
 - Parsing HTTP request bodies, Kafka/SQS messages, or any byte-stream JSON input.
-- Throughput is a concern and payload size is > 200 bytes.
+- Throughput is a concern. The gain holds down to tiny payloads.
 
 **Use `model_validate`** when:
 - Data comes from an ORM (`from_attributes=True` mode), an in-process function call, or a Python dict you own.
@@ -709,7 +709,7 @@ at import; every later config comparison is a hash.
 
 **Use `model_construct`** when:
 - You are copying fields between two already-validated Pydantic models.
-- You are in a tight loop reading from a trusted internal source (e.g., a pre-validated in-memory cache).
+- The instance must skip its own validators, and the source is trusted.
 - Never for data from external systems.
 
 **Use `TypeAdapter`** when:
@@ -758,12 +758,14 @@ from pydantic import BaseModel, ConfigDict
 class Node(BaseModel):
     model_config = ConfigDict(defer_build=True)
     value: int
-    children: list["Node"] = []
+    children: list["Leaf"] = []    # Leaf is not defined yet
 
-# With defer_build=True and a forward reference, Pydantic defers schema build.
-# The first call to model_validate() resolves the reference and compiles.
-# If "Node" is not yet defined in the module namespace at that point (circular import),
-# this raises PydanticUserError: "Node" is not defined.
+# With defer_build=True, the first model_validate() resolves the reference and compiles.
+# If "Leaf" cannot be resolved by then (a call above its definition, or a circular
+# import), this raises PydanticUserError: `Node` is not fully defined.
+class Leaf(BaseModel):
+    name: str
+
 # FIX: call Node.model_rebuild() explicitly after all referenced types are defined.
 Node.model_rebuild()
 ```
@@ -844,7 +846,7 @@ d = e.model_dump(mode="json")   # {"ts": "2024-01-15T12:00:00", "name": "deploy"
 | `pydantic[email]` | Email validation (`EmailStr`) | User-facing forms requiring RFC 5322 validation |
 | `annotated-types` | Constraint metadata (`Gt`, `Lt`, `Len`) | Shared constraint types across models |
 | `instructor` | Structured LLM outputs via Pydantic | Parsing LLM JSON responses into typed models |
-| `FastAPI` | HTTP framework using Pydantic for I/O | REST APIs; calls `model_validate_json` internally |
+| `FastAPI` | HTTP framework using Pydantic for I/O | REST APIs; validates the `json.loads` result of the body |
 | `SQLModel` | Combines SQLAlchemy + Pydantic v2 | ORM models that double as Pydantic schemas |
 | `msgspec` | Alternative: faster for pure serialization | When you do NOT need custom validators; its maintainer's published benchmarks put it well ahead of Pydantic on pure encode/decode — benchmark on your own schema before switching |
 
@@ -865,7 +867,7 @@ d = e.model_dump(mode="json")   # {"ts": "2024-01-15T12:00:00", "name": "deploy"
 **Q: Why is `model_validate_json(raw_bytes)` faster than `model_validate(json.loads(raw_bytes))`?**
 **Short:** model_validate_json uses a Rust JSON parser and skips the intermediate Python dict allocation entirely.
 
-Two reasons: (1) `model_validate_json` uses pydantic-core's built-in Rust JSON parser, **jiter**, instead of CPython's `json.loads`. (2) The parsed values are never materialised as a Python `dict` — they flow directly from the JSON token stream into the Rust field validators and then into the model instance. The two-step path allocates a Python `dict` and then copies every value through the FFI boundary a second time. The speedup is approximately 2x for large payloads and 30–40% for small ones.
+Two reasons: (1) `model_validate_json` uses pydantic-core's built-in Rust JSON parser, **jiter**, instead of CPython's `json.loads`. (2) The parsed values are never materialised as a Python `dict` — they flow directly from the JSON token stream into the Rust field validators and then into the model instance. The two-step path allocates a Python `dict` and then copies every value through the FFI boundary a second time. The speedup is about 2x, a little higher on small payloads (~2.1x at 73 B) than on large ones (~1.7x at 2.3 KB).
 
 **Q: When should you use `model_construct()` and what are the risks?**
 **Short:** model_construct() skips validation entirely and can silently store invalid data, so use it only for trusted input.
@@ -1018,7 +1020,7 @@ class EventEnvelope(BaseModel):
     session_id: str
     ts: int
     payload: AnyEvent
-# Throughput: 24k → 31k events/s (+29%)
+# Throughput: 24k → 25.4k events/s (+6%)
 ```
 
 Step 3 — Move validators to `Annotated` types:
@@ -1034,7 +1036,7 @@ class EventEnvelope(BaseModel):
     session_id: str
     ts: Timestamp
     payload: AnyEvent
-# Throughput: 31k → 38k events/s (+23%); all validators now in Rust
+# Throughput: 25.4k → 30k events/s (+18%); all validators now in Rust
 ```
 
 Step 4 — Response serialization via `model_dump_json`:
@@ -1046,20 +1048,20 @@ response_bytes = json.dumps(event.dict()).encode()
 # model_dump_json() returns a `str`; encode it if the transport wants bytes.
 response_bytes = event.model_dump_json().encode()
 # Response serialization: ~1.9 us -> ~0.8 us per event (measured on a comparable
-# 4-field model). Per event that is invisible; at 38 000 events/s it is ~42 ms of
+# 4-field model). Per event that is invisible; at 30 000 events/s it is ~33 ms of
 # CPU per second per worker.
 ```
 
-**Final throughput**: ~38 000 events/s per worker at 85% CPU — a 2.1x improvement over the v1 baseline with no additional hardware. That halves the worker count needed for the same peak load, from 6 processes to 3; price the saving against your own instance type rather than carrying a dollar figure from someone else's.
+**Final throughput**: ~30 000 events/s per worker at 85% CPU — a 1.7x improvement over the v1 baseline with no additional hardware. That takes the worker count for 50 000 events/s from 3 processes to 2; price the saving against your own instance type rather than carrying a dollar figure from someone else's.
 
-**Stated plainly.** "Percentage gains stack by multiplying, not by adding — +33%, +29% and +23% do not make +85%, they make 2.1x. And each successive percentage is worth less real time than the one before it."
+**Stated plainly.** "Percentage gains stack by multiplying, not by adding — +33%, +6% and +18% do not make +57%, they make 1.67x. And the same percentage is worth less real time the later it comes."
 
-Both halves matter. The first is why the four steps beat what you would guess from the headline numbers; the second is why the team stopped after four.
+Both halves matter. The first is why the steps beat what you would guess from the headline numbers; the second is why the team stopped after four.
 
 | Symbol | What it is |
 |--------|------------|
-| `R_0 … R_3` | Throughput after each step: 18k, 24k, 31k, 38k events/s |
-| `R_i / R_i-1` | The step's multiplier — the "+33%", "+29%", "+23%" quoted above |
+| `R_0 … R_3` | Throughput after each step: 18k, 24k, 25.4k, 30k events/s |
+| `R_i / R_i-1` | The step's multiplier — the "+33%", "+6%", "+18%" quoted above |
 | `prod(R_i / R_i-1)` | Total speedup; equals `R_3 / R_0` |
 | `1e6 / R` | CPU microseconds spent per event at throughput `R` |
 | `d(1e6 / R)` | Microseconds actually removed by a step — the thing that shrinks |
@@ -1070,20 +1072,20 @@ Both halves matter. The first is why the four steps beat what you would guess fr
   step                       throughput      multiplier    us per event   us removed
   baseline (v1, untagged)     18 000 /s          --           55.56          --
   1  model_validate_json      24 000 /s        1.333x         41.67         13.89
-  2  discriminated union      31 000 /s        1.292x         32.26          9.41
-  3  Annotated constraints    38 000 /s        1.226x         26.32          5.94
+  2  discriminated union      25 400 /s        1.058x         39.37          2.30
+  3  Annotated constraints    30 000 /s        1.181x         33.33          6.04
 
-  total = 1.333 x 1.292 x 1.226 = 2.11x        (check: 38 000 / 18 000 = 2.11x)
-  additive would have said 33 + 29 + 23 = +85%, i.e. only 1.85x -- wrong
+  total = 1.333 x 1.058 x 1.181 = 1.67x        (check: 30 000 / 18 000 = 1.67x)
+  additive would have said 33 + 6 + 18 = +57%, i.e. only 1.57x -- wrong
 ```
 
 The right-hand column is the one that ends the project. Step 1 removed 13.89 us
-per event, step 3 removed 5.94 us — less than half as much — for what the section
+per event, step 3 removed 6.04 us, less than half as much, for what the section
 calls "the most tedious" work. A hypothetical step 4 at another +20% would return
-only `26.32 - 26.32/1.2 = 4.39 us`. Percentages flatter late optimizations; the
-microsecond column tells you the truth, and it is monotonically shrinking.
+only `33.33 - 33.33/1.2 = 5.55 us`. Percentages flatter late optimizations; the
+microsecond column tells you the truth.
 
-This is also the Amdahl trap in miniature. Once the four steps are done, `26.32 us`
+This is also the Amdahl trap in miniature. Once the four steps are done, `33.33 us`
 per event is what remains, and any *further* Pydantic work is bounded by the share
 of that which is still validation. Making the validator infinitely fast would
 change the total only by whatever fraction it still occupies — which is why the
@@ -1091,6 +1093,6 @@ team moved on to reducing worker count instead of chasing a fifth step.
 
 **Key lessons**:
 - The single highest-impact change was switching to `model_validate_json` (+33%).
-- Discriminated unions were the second-highest impact change (+29%) because the untagged form evaluated all five event models on every single event — including the four that could never match — rather than the one the `event_type` field already identified.
-- Moving `@validator` decorators to `Annotated` types was the most tedious but added a meaningful 23% on top.
-- `model_dump_json` more than halves response serialization cost — but read the units: it is ~1 microsecond per event, worth ~42 ms of CPU per second only because the pipeline does it 38 000 times a second.
+- Discriminated unions gave the smallest validation gain (+6%, about 2.3 us an event with pydantic 2.13.4 on CPython 3.13): the untagged form evaluated all five event models on every event, and each of these models is small.
+- Moving `@validator` decorators to `Annotated` types was the most tedious but added a meaningful 18% on top.
+- `model_dump_json` more than halves response serialization cost — but read the units: it is ~1 microsecond per event, worth ~33 ms of CPU per second only because the pipeline does it 30 000 times a second.

@@ -94,6 +94,8 @@ $1.42/GPU-hour; g5.xlarge is $1.006/hour; spot runs ~$0.65-1.09/GPU-hour):
 This is the number Section 10 uses. A per-GPU-hour figure computed from
 19,643 GPU-hours instead of the provisioned 21,600 GPU-hours understates the
 bill by ~10% -- always budget the provisioned fleet, not the busy hours.
+The 900 GPUs are the 24h average. At the 78 videos/second peak the work is
+78 * 33 = ~2,600 busy GPUs (~3,700 at 70% utilization), so autoscale for the peak.
 ```
 
 ### Storage and CDN Estimates
@@ -234,11 +236,11 @@ fixed-length embedding, then conditions the TTS model on that embedding at infer
 
 **Broken pattern**: generate the full 60-second audio file before returning any bytes to the next
 pipeline stage. The lip-sync renderer cannot start until the full audio file is available, adding
-10 seconds of unnecessary wait time at the front of the pipeline.
+2 seconds of unnecessary wait time at the front of the pipeline.
 
 **Fix**: stream audio in 3-second chunks. Each chunk is handed to the lip-sync renderer immediately.
-The TTS and lip-sync stages now overlap, cutting wall-clock pipeline latency by 30-40% for typical
-60-second videos.
+The TTS and lip-sync stages now overlap, saving up to 2 seconds of wall-clock time on a typical
+60-second video.
 
 ```python
 import asyncio
@@ -347,8 +349,8 @@ HIGH        SadTalker   15 ms            4.1            Paid tier
 PREMIUM     DiffTalk    50 ms            4.6            Enterprise tier
 ```
 
-The renderer processes audio in 3-second segments that match TTS chunk boundaries, maintaining
-audio-visual sync alignment every 30 frames (1 second at 30 fps).
+The renderer processes audio in 3-second segments that match TTS chunk boundaries, and re-anchors
+the video to the audio every 30 seconds (Section 9).
 
 ```python
 import asyncio
@@ -376,7 +378,7 @@ class VideoSegment:
 class LipSyncRenderer:
     FPS: int = 30
     SYNC_DRIFT_THRESHOLD_MS: int = 33   # one frame at 30 fps
-    SYNC_ANCHOR_INTERVAL_S: float = 1.0  # re-anchor every 30 frames
+    SYNC_ANCHOR_INTERVAL_S: float = 30.0
 
     def __init__(self, models: dict[RenderQuality, Any]) -> None:
         self.models = models
@@ -387,10 +389,13 @@ class LipSyncRenderer:
         base_frames: list[np.ndarray],
         quality: RenderQuality,
         segment_index: int,
+        offset_ms: int,  # audio time before this chunk
     ) -> VideoSegment:
         model = self.models[quality]
         audio_array = self._decode_pcm(audio_chunk.audio_bytes)
-        n_frames = int(audio_chunk.duration_ms / 1000 * self.FPS)
+        # Count frames from the running total so fractions carry to the next chunk
+        end_ms = offset_ms + audio_chunk.duration_ms
+        n_frames = end_ms * self.FPS // 1000 - offset_ms * self.FPS // 1000
 
         # Align frame count to audio duration; avatar loops so padding is safe
         if len(base_frames) < n_frames:
@@ -402,12 +407,11 @@ class LipSyncRenderer:
             source_frames=np.stack(base_frames),
         )
 
-        start_ms = segment_index * audio_chunk.duration_ms
         return VideoSegment(
             segment_index=segment_index,
             frames=list(rendered_frames),
-            start_ms=start_ms,
-            end_ms=start_ms + audio_chunk.duration_ms,
+            start_ms=offset_ms,
+            end_ms=end_ms,
         )
 
     def _decode_pcm(self, raw: bytes) -> np.ndarray:
@@ -517,7 +521,9 @@ class AvatarAssetManager:
         Hot path: in-memory frame cache. Warm path: NVMe. Cold path: S3.
         """
         cache_key = f"{avatar_id}_{resolution}"
-        if cache_key not in self._frame_cache:
+        if cache_key in self._frame_cache:  # move to the end: most recently used
+            self._frame_cache[cache_key] = self._frame_cache.pop(cache_key)
+        else:
             local_path = self.LOCAL_CACHE_DIR / f"{cache_key}.npy"
             if not local_path.exists():
                 await self._download_from_s3(avatar_id, resolution, local_path)
@@ -648,7 +654,7 @@ class DeepfakeAbuseDetector:
 
 | Decision | Chosen Approach | Alternative Considered | Rationale | Consequence |
 |---|---|---|---|---|
-| Pipeline execution model | Streaming overlap (TTS chunks feed lip-sync in real time) | Full sequential (wait for TTS to finish) | Cuts wall-clock latency 30-40% for 60s video | More complex orchestration; segment boundary alignment required |
+| Pipeline execution model | Streaming overlap (TTS chunks feed lip-sync in real time) | Full sequential (wait for TTS to finish) | Saves up to 2s of wall-clock time on a 60s video | More complex orchestration; segment boundary alignment required |
 | Lip-sync model tier | Three-tier (Wav2Lip / SadTalker / DiffTalk) mapped to subscription | Single model for all users | Quality-cost tradeoff must match price tier; Wav2Lip is 5x faster than SadTalker | Free users have visibly lower quality — drives upgrade pressure |
 | Avatar base video | Pre-rendered looping clip cached on NVMe | Render avatar from static image per job | Caching eliminates 60% of GPU work for stock avatars; image-to-video is slow | Custom avatars still need per-user rendering; 10x cost vs stock |
 | TTS provider | Hybrid: self-hosted Piper/Coqui for standard, ElevenLabs API for premium | All self-hosted or all ElevenLabs | Self-hosted at $0.0001/s audio is 10x cheaper than ElevenLabs at $0.001/s | Quality gap is visible; premium upsell covers ElevenLabs margin |
@@ -921,7 +927,7 @@ required_gpus = 670 A10Gs for lip-sync
 
 Add TTS fleet:        100 A10Gs
 Add compositor fleet: 130 A10Gs
-Total:                900 A10Gs
+Total:                900 A10Gs (24h average; the 3x peak needs ~3,700 at 70%)
 
 Daily GPU cost: 900 GPUs * 24 hours * $1.30/GPU-hour = $28,080/day
 Monthly GPU cost: $28,080 * 30 = $842,400/month
@@ -931,7 +937,7 @@ family runs ~$0.65-1.09/GPU-hour and would cut this roughly in half.)
 ```
 
 **Scaling levers at 3x current volume (4.5M videos/day)**:
-- Switch free-tier lip-sync from SadTalker to Wav2Lip (3 ms/frame vs 15 ms/frame) — reduces free-tier GPU requirement by 5x; free-tier typically 60% of volume so overall GPU requirement drops 40%
+- Size the free-tier share, which already runs Wav2Lip, at 3 ms/frame instead of 15 ms/frame. With 60% of volume on the free tier, the lip-sync fleet at today's volume drops from 670 to ~348 GPUs
 - Introduce fractional GPU sharing for TTS. **MIG is not an option on the A10G** (NVIDIA supports MIG on A100/A30/H100/H200/H20/Blackwell only, and 3x 10 GB would exceed the A10G's 24 GB anyway) — use the GPU Operator's time-slicing or CUDA MPS instead, or move the TTS fleet onto A30/A100 parts if hard partitioning is required. Either way the goal is to lift TTS GPU utilization from ~40% to ~85%, halving the TTS fleet from 100 to 50 GPUs
 - Pre-render common "intro/outro" script segments (company name, call-to-action phrases) shared across customers — reduces unique lip-sync compute by estimated 15%
 
@@ -953,12 +959,12 @@ lip-sync stage immediately begins rendering that segment while TTS generates the
 different stages run at the same time on different chunks.
 
 **Q: How does streaming TTS enable pipeline pipelining, and what is the latency benefit?**
-**Short:** Lip-sync starts after the first 3-second chunk instead of the full 10 s of TTS, saving about 7 s and cutting p50 from ~30 s to ~23 s for a 60-second video.
-Without streaming, a 60-second video requires 10 seconds of TTS compute to complete before
+**Short:** Lip-sync starts after the first 3-second chunk instead of the full 2 s of TTS, saving under 2 s on a 60-second video.
+Without streaming, a 60-second video requires 2 seconds of TTS compute to complete before
 lip-sync can begin. With streaming in 3-second chunks, lip-sync starts rendering the first chunk
-after only 3 seconds of TTS compute. The two stages overlap for the remaining 57 seconds of audio.
-For a 60-second video the wall-clock saving is approximately 7 seconds (70% of the TTS stage
-duration), reducing p50 pipeline time from ~30s to ~23s.
+after about 0.1 seconds of TTS compute. The two stages overlap for the rest of the TTS run.
+For a 60-second video the wall-clock saving is under 2 seconds, a small part of the ~33s paid-tier
+compute time.
 
 **Q: Why is the choice between Wav2Lip and SadTalker a business tier decision, not a quality decision?**
 **Short:** The licence decides first (Wav2Lip is non-commercial without a paid licence); after that, a 5x cheaper model for free users is an economics and upsell lever.
@@ -967,8 +973,8 @@ personal/research/non-commercial use only, so putting it in a free tier of a com
 requires a paid licence from its authors — that gate comes first. Given a licence, the economics
 follow: Wav2Lip at 3 ms/frame costs 5x less GPU than SadTalker at 15 ms/frame. The ~900-GPU,
 $28,080/day fleet in Section 10 is already sized for *all* traffic on SadTalker; moving the ~60%
-free-tier share onto a 3 ms/frame model cuts the lip-sync fleet from ~670 to ~295 GPUs and the
-total fleet bill to roughly $16,600/day. Offering the cheap model to free-tier users lets the
+free-tier share onto a 3 ms/frame model cuts the lip-sync fleet from ~670 to ~348 GPUs and the
+total fleet bill to roughly $18,000/day. Offering the cheap model to free-tier users lets the
 platform acquire users at low marginal cost while using the quality gap as an upsell lever. This is the same tiering logic as
 compression quality tiers in image platforms (JPEG quality 60 vs 90).
 
@@ -993,9 +999,9 @@ uploaded video. A cosine similarity score > 0.85 between the two FaceNet embeddi
 reasonable confidence that the uploader and the video subject are the same person.
 
 **Q: How does chroma key compositing fail when clothing matches the key color, and how is it detected?**
-**Short:** Chroma key removes every pixel near the key hue, including green clothing; sample the avatar region's hue and warn when it is within 15 degrees of the key.
-The FFmpeg chromakey filter removes pixels whose HSV hue falls within a configurable similarity
-radius of the key color. It has no concept of "foreground" vs "background" — it removes any pixel
+**Short:** Chroma key removes every pixel near the key color, including green clothing; sample the avatar region's hue and warn when it is within 15 degrees of the key.
+The FFmpeg chromakey filter removes pixels whose YUV chroma (U and V) falls within a configurable
+similarity radius of the key color. It has no concept of "foreground" vs "background" — it removes any pixel
 matching the key color regardless of position. If a user wears green clothing against a green screen,
 the clothing pixels are removed along with the background, leaving a floating head. Detection requires
 sampling the average hue within the avatar bounding box (the lower 60% of the frame) and computing
@@ -1038,8 +1044,7 @@ infrastructure to operate reliably at scale: GPU
 provisioning, job queuing, CDN delivery, storage management, consent verification, abuse detection,
 and multi-language support must all be built and maintained. HeyGen's value is the integrated
 platform — a single API call that handles the full pipeline with 99.9% uptime SLA, content safety,
-and enterprise compliance (SOC 2, GDPR). The proprietary lip-sync model (trained on 50K hours of
-internal video data) also produces visibly higher quality than open-source Wav2Lip, which matters
+and enterprise compliance (SOC 2, GDPR). The proprietary lip-sync model also produces visibly higher quality than open-source Wav2Lip, which matters
 for enterprise customers whose training videos represent their brand. Additionally, HeyGen's
 integrations with Salesforce, HubSpot, and major CRM platforms create switching costs that
 open-source tools cannot replicate.

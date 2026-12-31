@@ -25,7 +25,7 @@ subsystem, which changes what those benchmarks measure.
 seeing a trend, because the query that took the photo is itself gone a millisecond later. A
 wait-event *sampler* is a movie made of thousands of those photographs, taken automatically
 and cheaply, and a movie is what lets you say "this session spent 80% of the last five
-minutes waiting on `WALWriteLock`," a sentence a single snapshot can never support.
+minutes waiting on `WALWrite`," a sentence a single snapshot can never support.
 
 A benchmark is a race, and the entire discipline in §4 and §10 is the difference between a
 timed hundred-meter dash — over before the runner's body has settled into its real pace —
@@ -37,7 +37,7 @@ actually sustain the effort.
 ## 3. Core Principles
 
 **A wait event tells you *what* the backend is waiting for, not *why*.** `Lock` on a
-`transactionid` means one specific thing; `LWLock` on `WALWriteLock` means something
+`transactionid` means one specific thing; `LWLock` on `WALWrite` means something
 completely different, and the fix for one does nothing for the other. Reading the type
 before the specific event name is the discipline — the type tells you which subsystem to
 investigate.
@@ -73,7 +73,7 @@ builds with test injection points enabled):
 | Type | Means the backend is waiting on… | Example `wait_event` | What it usually points to |
 |---|---|---|---|
 | `Lock` | A heavyweight lock protecting a SQL-visible object | `relation`, `tuple`, `transactionid` | A blocking transaction — the parent module's blocking query (§6 there) targets exactly this class |
-| `LWLock` | A lightweight lock protecting an in-memory shared-memory structure | `WALInsert`, `WALWriteLock`, `LockManager` | Internal contention: too many backends hammering the same WAL insert point, WAL write, or lock table |
+| `LWLock` | A lightweight lock protecting an in-memory shared-memory structure | `WALInsert`, `WALWrite`, `LockManager` | Internal contention: too many backends hammering the same WAL insert point, WAL write, or lock table |
 | `IO` | A physical I/O operation to complete | `DataFileRead`, `WalWrite`, `DataFileSync` | The storage layer itself — disk latency, not contention |
 | `IPC` | Coordination with another PostgreSQL process | `SyncRep`, `BufferIo`, `CheckpointDone` | Cross-process handoffs — a synchronous replica acknowledging, or waiting on another backend's I/O |
 | `Client` | Activity on the socket to the client application | `ClientRead`, `ClientWrite` | Usually **not a database problem** — the server is waiting on the application or the network, not the other way around |
@@ -414,16 +414,15 @@ while the server has idle headroom. The fix is raising `-j` to match the client'
 count (or running the driver from a separate, more powerful machine), not concluding the
 database has hit its ceiling.
 
-**Using `-t` instead of `-T`.** A fixed transaction count (`-t`) means a *slower* system
-finishes faster — fewer total transactions executed, run terminates sooner — which is the
-opposite of what a benchmark should reward. `-T` runs for a fixed wall-clock duration
-instead, so a slower system runs *longer* and the throughput number it produces is
-comparable to a faster system's over the same clock time. Never quote a `-t`-based result
-as a throughput comparison between two configurations.
+**Using `-t` instead of `-T`.** A fixed transaction count (`-t`) makes the run length depend
+on the speed of the system. A fast run can end before one checkpoint fires, so it never pays
+that cost. `-T` runs every configuration for the same wall-clock time, which you choose long
+enough to span several checkpoints, and a slower system completes fewer transactions. Never
+quote a `-t`-based result as a throughput comparison between two configurations.
 
 **Confusing `LWLock` contention with `Lock` contention.** The parent module's blocking
 query (`database_performance_tuning` §6) filters specifically for
-`wait_event_type = 'Lock'` — a session stuck on `LWLock` (say, `WALWriteLock` contention
+`wait_event_type = 'Lock'` — a session stuck on `LWLock` (say, `WALWrite` contention
 from too many concurrent commits) never shows up in that query at all, and an engineer who
 only knows the `Lock`-filtered query will conclude, incorrectly, that nothing is blocking
 anything. The full taxonomy in §4 is what closes that gap.
@@ -473,19 +472,18 @@ and is what a blocking-session query built on `pg_blocking_pids()` finds. `LWLoc
 lightweight locks protecting internal shared-memory structures — a buffer's content, the
 WAL insert point, the lock manager's own tables — and no blocking-session query written
 against `Lock` will ever surface it. A backend spending most of its time on `LWLock:
-WALWriteLock` has a WAL-throughput contention problem, not a blocking-transaction problem,
+WALWrite` has a WAL-throughput contention problem, not a blocking-transaction problem,
 and the fix (batching commits, faster storage, `synchronous_commit` tuning) is entirely
 different from anything that resolves a `Lock` wait.
 
 **Q: Why should a `pgbench` run always use `-T` rather than `-t`?**
-**Short:** -T runs for a fixed duration so a slower configuration takes visibly longer, which -t cannot show.
+**Short:** -T runs every configuration for the same time, long enough to span checkpoints, while a fixed -t count can end before one fires.
 
-`-t` fixes the transaction *count* per client, so a slower system simply finishes sooner
-with fewer total transactions completed in less wall-clock time — the opposite of what a
-throughput comparison needs. `-T` fixes the *duration* instead: every configuration under
-test runs for the same wall-clock window, so a slower system visibly completes fewer
-transactions in that window, which is the actual comparison a benchmark exists to make.
-Never quote a `-t`-based number as a cross-configuration throughput comparison.
+`-t` fixes the transaction *count* per client, so the run length depends on speed: a fast
+configuration can finish before a single checkpoint fires. `-T` fixes the *duration* instead:
+every configuration runs for the same wall-clock window, long enough to include checkpoints,
+and a slower one completes fewer transactions in it. That is the comparison a benchmark exists
+to make. Never quote a `-t`-based number as a cross-configuration throughput comparison.
 
 **Q: Why is benchmarking against a freshly created database misleading, even with the
 same schema and row count as production?**
@@ -682,7 +680,7 @@ switches storage from a network-attached SSD to local NVMe. Two weeks later, P99
 latency has quietly grown 30%, and nobody can say which change caused it.
 
 **Step 1 — Sample, don't guess.** `pg_wait_sampling_profile`, queried over the two weeks
-since the change, shows `LWLock: WALWriteLock` at 41% of all sampled waits — previously
+since the change, shows `LWLock: WALWrite` at 41% of all sampled waits — previously
 under 5% in the pre-upgrade baseline the team had been running continuously (§13's "run it
 continuously" advice paying off here: without a baseline, 41% has no comparison point).
 
@@ -694,18 +692,23 @@ storage, and runs the identical workload.
 **Step 3 — Benchmark each variable independently.**
 
 ```bash
-# Same workload, same duration, same warm cache, io_method held constant across
-# every run -- only one variable changes at a time
-pgbench -f order_lookup.sql -c 50 -j 8 -T 900 orders_bench
+# A write script, because a read-only one writes no WAL
+cat <<'SQL' > order_insert.sql
+\set uid random(1, 5000000)
+INSERT INTO orders (user_id, amount, created_at) VALUES (:uid, 10, now());
+SQL
+
+# Same workload, same duration, same warm cache -- only one variable changes at a time
+pgbench -f order_insert.sql -c 50 -j 8 -T 900 -n orders_bench
 ```
 
 Four runs: (a) PG17 + network storage (the old baseline, rerun for a fair comparison), (b)
 PG18 + network storage, (c) PG17 + local NVMe, (d) PG18 + local NVMe (production's current
-state). Each run spans multiple checkpoint intervals per §10's rule, and `io_method` is
-pinned to `worker` in every run so the new PG18 async-I/O subsystem is not itself a hidden
-fifth variable.
+state). Each run spans multiple checkpoint intervals per §10's rule, and `io_method` stays
+at `worker`, the default, in both PostgreSQL 18 runs. PostgreSQL 17 has no such setting, so
+the version change includes the new async-I/O subsystem.
 
-**Step 4 — Read the result.** Runs (a) and (b) show near-identical `WALWriteLock`
+**Step 4 — Read the result.** Runs (a) and (b) show near-identical `WALWrite`
 proportions; runs (c) and (d) both show the elevated 40%+ figure. The storage swap, not the
 version upgrade, is the cause — the network-attached SSD's write latency was masking a
 WAL-write contention pattern that local NVMe's much lower latency exposed by removing the
@@ -715,11 +718,11 @@ bottleneck that used to sit in front of it.
 `commit_delay`/`commit_siblings` (both covered in
 [`database_performance_tuning`](database_performance_tuning.md) §6's write-heavy OLTP
 tuning) rather than reverting the storage upgrade, then reruns the same `pgbench` script
-for the same duration to confirm `WALWriteLock`'s share of the profile has returned toward
+for the same duration to confirm `WALWrite`'s share of the profile has returned toward
 baseline before calling the incident closed.
 
 **Result.** The wait-event profile identified *what* was contended
-(`WALWriteLock`); the controlled, single-variable benchmark identified *which* of two
+(`WALWrite`); the controlled, single-variable benchmark identified *which* of two
 simultaneous changes actually caused it. Neither tool alone would have gotten there —
 the profile cannot distinguish two confounded causes, and a benchmark run without a
 wait-event hypothesis to test has no idea which of dozens of possible configuration

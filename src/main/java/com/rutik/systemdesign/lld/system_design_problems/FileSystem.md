@@ -3,11 +3,11 @@ A tree of directories and files with `mkdir -p`, write and append, `cat`, `ls`, 
 
 ## Intuition
 
-> **Design intuition**: a file system is a tree where every node answers the same few questions (what is your name, who is your parent, how big are you) and only directories have children. That is the Composite pattern exactly: `size()` on a file returns its length, `size()` on a directory sums its children, and `du /` is one call on the root.
+> **Design intuition**: a file system is a tree where every node answers the same few questions (what is your name, who is your parent, how big are you) and only directories have children. That is the Composite pattern exactly: `size()` on a file returns its length, `size()` on a directory sums everything below it, and `du /` is one call on the root.
 
 **Key insight**: almost every bug in this problem is a path bug, not a tree bug. Normalize the path once (`/home/bob/../alice/./docs` becomes `[home, alice, docs]`), then walk the tree with that list. Every operation shares one resolver, so `..` handling, "not a directory" errors and missing-path errors are written once. The second trap is `mv` of a directory into its own subtree, which silently detaches a cycle from the tree unless you check the ancestors of the destination.
 
-**Full runnable implementation:** [`FileSystem.java`](FileSystem.java), one file, `main()` on `FileSystem`. It demonstrates the sealed `FsNode` Composite with recursive `size()` (`du`), `TreeMap` children so `ls` is sorted with no extra work, lexical `..` resolution, a non-recursive depth-first `find` with a predicate, `mv` rejecting a move into the node's own subtree, `rm` refusing a non-empty directory without the recursive flag, and one `ReentrantReadWriteLock` that lets reads run in parallel.
+**Full runnable implementation:** [`FileSystem.java`](FileSystem.java), one file, `main()` on `FileSystem`. It demonstrates the sealed `FsNode` Composite with `size()` (`du`), `TreeMap` children so `ls` is sorted with no extra work, lexical `..` resolution, a non-recursive depth-first `find` with a predicate, `mv` rejecting a move into the node's own subtree, `rm` refusing a non-empty directory without the recursive flag, and one `ReentrantReadWriteLock` that lets reads run in parallel.
 
 ---
 
@@ -21,7 +21,7 @@ fs.write("/home/alice/docs/notes.txt", "hello", false);
 fs.write("/home/alice/docs/notes.txt", " world", true);       // append
 fs.cat("/home/alice/docs/notes.txt");                          // "hello world"
 fs.ls("/home/alice");                                          // [docs/]
-fs.du("/home");                                                // total size, recursive
+fs.du("/home");                                                // total size of the subtree
 fs.mkdirs("/home/bob");
 fs.mv("/home/alice/docs", "/home/bob/docs");
 fs.rm("/home/bob", true);
@@ -94,19 +94,19 @@ classDiagram
     FsDirectory o-- FsNode : children
 ```
 
-`FsNode` is `sealed`, so `instanceof FsDirectory d` checks and pattern-matching `switch` over node types are exhaustive and checked by the compiler. A `Symlink` added later would have to be named in `permits`, and every exhaustive `switch` would fail to compile until it handled it.
+`FsNode` is `sealed`, so the compiler checks that a pattern-matching `switch` over node types is exhaustive. It does not check an `instanceof` chain. A `Symlink` added later would have to be named in `permits`, and every exhaustive `switch` would fail to compile until it handled it.
 
 ---
 
 ## Patterns Used
 
 ### 1. Composite: `FsNode`, `FsFile`, `FsDirectory`
-**Why**: callers treat a file and a directory the same way for name, path, size, delete and move. `FsDirectory.size()` sums `child.size()`, so `du` on any node is one call, with no type check. See [Composite](../structural/composite/composite.md).
+**Why**: callers treat a file and a directory the same way for name, path, size, delete and move. `size()` is on the base type, so `du` on any node is one call, and the caller makes no type check. See [Composite](../structural/composite/composite.md).
 
 **Where it's the wrong fit**: operations that only make sense on one type (`read` on a file, `children` on a directory) do not belong on the shared base; putting `read()` on `FsNode` and throwing in directories is the "transparent Composite" that trades type safety for uniformity. This design keeps them on the concrete types.
 
 ### 2. Iterator: `find`
-**Why**: `find` walks the tree with an explicit `ArrayDeque` stack instead of recursion, so a 100,000-level deep tree cannot throw `StackOverflowError`, and the predicate decides what to collect. See [Iterator](../behavioral/iterator/iterator.md).
+**Why**: `find` walks the tree with an explicit `ArrayDeque` stack instead of recursion, so `find` on a 100,000-level deep tree cannot throw `StackOverflowError`, and the predicate decides what to collect. `size()` and `path()` also loop instead of recursing, so `du` is safe on that tree too. See [Iterator](../behavioral/iterator/iterator.md).
 
 ### 3. Visitor, as an alternative for many operations
 If the operations multiply (size, count files, serialize, permissions audit), a Visitor or a pattern-matching `switch` over the sealed `FsNode` keeps each operation in one place instead of adding a method to every node class. See [Visitor](../behavioral/visitor/visitor.md).
@@ -187,9 +187,9 @@ sealed abstract class FsNode permits FsFile, FsDirectory {
     FsDirectory parent;
     abstract long size();
     String path() {
-        if (parent == null) return "/";
-        String parentPath = parent.path();
-        return (parentPath.equals("/") ? "" : parentPath) + "/" + name;
+        Deque<String> names = new ArrayDeque<>();   // no recursion: a deep tree cannot overflow
+        for (FsNode n = this; n.parent != null; n = n.parent) names.addFirst(n.name);
+        return "/" + String.join("/", names);
     }
 }
 
@@ -197,7 +197,12 @@ final class FsDirectory extends FsNode {
     final Map<String, FsNode> children = new TreeMap<>();
     long size() {
         long total = 0;
-        for (FsNode child : children.values()) total += child.size();   // Composite recursion
+        Deque<FsNode> pending = new ArrayDeque<>(children.values());
+        while (!pending.isEmpty()) {
+            FsNode node = pending.pop();
+            if (node instanceof FsDirectory d) pending.addAll(d.children.values());
+            else total += node.size();   // a file
+        }
         return total;
     }
 }
@@ -293,9 +298,9 @@ after rm -r /home/bob, ls /home -> [alice/], du / -> 9
 Moving `/a` to `/a/b/c` would make `/a` a child of its own descendant: the subtree detaches from the root and forms a cycle, and every later walk over it either loops forever or loses data. Checking the destination's ancestors costs O(depth) and is the only check needed. Linux `rename(2)` returns `EINVAL` for this case.
 
 **Q: Why is the Composite pattern a good fit for a file system?**
-**Short:** Files and directories share name, path, size and delete operations, and a directory's size is the sum of its children, so one recursive size() call gives du on any node.
+**Short:** Files and directories share name, path, size and delete operations, and a directory's size is the sum of its children, so one size() call gives du on any node.
 
-Client code never checks whether a node is a file to compute size, delete it or move it. Leaf behavior lives in `FsFile` and the recursion in `FsDirectory`. Operations that apply only to one kind (reading content, listing children) stay on the concrete class, which avoids methods that throw `UnsupportedOperationException` on the other type.
+Client code never checks whether a node is a file to compute size, delete it or move it. Leaf behavior lives in `FsFile` and the subtree walk in `FsDirectory`. Operations that apply only to one kind (reading content, listing children) stay on the concrete class, which avoids methods that throw `UnsupportedOperationException` on the other type.
 
 **Q: How do you resolve `..` and `.` in a path?**
 **Short:** Split on slashes, skip empty parts and dots, and pop the last kept component on each double dot, staying at the root if nothing is left to pop.

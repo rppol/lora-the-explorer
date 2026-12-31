@@ -463,8 +463,13 @@ public class CarRental {
         void cancel(String reservationId) {
             Reservation r = reservations.get(reservationId);
             r.moveTo(ReservationStatus.CANCELLED);
-            calendars.get(r.vehicleId).remove(r);
+            VehicleCalendar calendar = calendars.get(r.vehicleId);
+            calendar.remove(r);
             publish("CANCELLED", r);
+            Reservation next = calendar.nextAfter(r);
+            if (next != null && !calendar.locationAt(next.period.start()).equals(next.pickupBranch)) {
+                publish("NEXT_PICKUP_AT_RISK", next);           // the car no longer gets there
+            }
         }
 
         ReturnInvoice returnVehicle(String reservationId, Instant actualReturn, int fuelEighthsMissing) {

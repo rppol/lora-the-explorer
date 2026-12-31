@@ -76,12 +76,13 @@ CRM sync operations:
   Salesforce API limit: 100,000 calls/org/day (edition- and licence-dependent; 100K is
   the working assumption for a mid-size Enterprise Edition org)
   Max active prospects per Salesforce org: 100,000 / 0.286 = 350,000 (matches Section 10)
-  Mitigation: batch CRM updates, coalesce multiple state changes per prospect per hour
+  Mitigation: batch CRM updates, many prospects per API call, once per hour
 
 Email sending:
   1.2M emails/day across 500 customers = 2,400 emails/customer/day
   Per sending domain limit (warmed): 5,000-10,000 emails/domain/day
-  Required: 1 sending domain per customer (well within per-domain limits)
+  Required: 1 sending domain per customer on an average day; the 3x peak (7,200)
+  also needs a backup domain under the 5,000/day warmed cap
 
 Reply volume (reply rate is measured against emails SENT, not against opens):
   1.2M emails/day x 5% reply rate = 60,000 replies/day
@@ -165,7 +166,7 @@ flowchart LR
   | DNCScrubber (compliance)   |    | DeliverabilityManager       |
   | - Federal DNC Registry API |    | - SPF/DKIM/DMARC check      |
   | - State DNC lists          |    | - Domain warmup scheduler   |
-  | - Internal opt-out Redis   |    | - Bounce rate monitor       |
+  | - Opt-outs: Postgres+Redis |    | - Bounce rate monitor       |
   | - GDPR consent records     |    | - Domain rotation on degrad.|
   +----------------------------+    +-----------------------------+
 
@@ -187,7 +188,7 @@ See also: [Tenant Isolation Patterns](./cross_cutting/tenant_isolation_patterns.
 
 ### 4.1 Durable Sequence State Machine
 
-A prospect sequence has 15+ states and runs for weeks. The naive implementation stores all in-flight sequence state in process memory.
+A prospect sequence has 6 statuses and runs for weeks. The naive implementation stores all in-flight sequence state in process memory.
 
 ```python
 # BROKEN: state stored in process memory
@@ -231,6 +232,7 @@ class SequenceEvent(str, Enum):
     TOUCHPOINT_SENT = "TOUCHPOINT_SENT"; REPLY_RECEIVED = "REPLY_RECEIVED"
     MEETING_BOOKED = "MEETING_BOOKED"; OPT_OUT = "OPT_OUT"; HARD_NO = "HARD_NO"
     SEQUENCE_EXHAUSTED = "SEQUENCE_EXHAUSTED"; HUMAN_TAKEOVER = "HUMAN_TAKEOVER"
+    REP_RESUME = "REP_RESUME"
 
 
 def _now() -> str:
@@ -256,7 +258,10 @@ _TRANSITIONS: dict[tuple[SequenceStatus, SequenceEvent], SequenceStatus] = {
     (_S.ACTIVE, _E.TOUCHPOINT_SENT): _S.ACTIVE,      (_S.ACTIVE, _E.REPLY_RECEIVED): _S.ACTIVE,
     (_S.ACTIVE, _E.MEETING_BOOKED): _S.MEETING_BOOKED, (_S.ACTIVE, _E.OPT_OUT): _S.OPTED_OUT,
     (_S.ACTIVE, _E.HARD_NO): _S.HARD_NO,             (_S.ACTIVE, _E.SEQUENCE_EXHAUSTED): _S.COMPLETED,
-    (_S.ACTIVE, _E.HUMAN_TAKEOVER): _S.PAUSED,       (_S.PAUSED, _E.TOUCHPOINT_SENT): _S.ACTIVE,
+    (_S.ACTIVE, _E.HUMAN_TAKEOVER): _S.PAUSED,       (_S.PAUSED, _E.TOUCHPOINT_SENT): _S.PAUSED,
+    (_S.PAUSED, _E.REPLY_RECEIVED): _S.PAUSED,       (_S.PAUSED, _E.MEETING_BOOKED): _S.MEETING_BOOKED,
+    (_S.PAUSED, _E.OPT_OUT): _S.OPTED_OUT,           (_S.PAUSED, _E.HARD_NO): _S.HARD_NO,
+    (_S.PAUSED, _E.REP_RESUME): _S.ACTIVE,
 }
 
 
@@ -313,9 +318,10 @@ class SequenceStateMachine:
     def pause_all_for_account(self, account_id: str) -> int:
         """Bulk-pause every ACTIVE sequence for an account (rep takeover, TCPA complaint)."""
         with self._pg.cursor() as cur:
-            cur.execute("""UPDATE prospect_sequences SET status = 'PAUSED', updated_at = NOW()
-                           WHERE account_id = %s AND status = 'ACTIVE' RETURNING prospect_id""",
-                        (account_id,))
+            cur.execute("""UPDATE prospect_sequences SET updated_at = NOW(),
+                               state_json = jsonb_set(state_json::jsonb, '{status}', to_jsonb(%s::text))::text
+                           WHERE account_id = %s AND state_json::jsonb ->> 'status' = %s
+                           RETURNING prospect_id""", (_S.PAUSED.value, account_id, _S.ACTIVE.value))
             paused = [row[0] for row in cur.fetchall()]
         self._pg.commit()
         if paused:
@@ -359,7 +365,7 @@ class BrokenDNCScrubber:
 ```
 
 ```python
-# FIX: opt-out written to Redis immediately + checked from Redis before every send
+# FIX: opt-out in Redis and on the Postgres primary; every send reads the primary before it is allowed
 
 from __future__ import annotations
 
@@ -395,9 +401,9 @@ class Prospect:
 class DNCScrubber:
     """
     Do-Not-Contact enforcement.
-    All checks read from Redis (single-digit ms) to eliminate replication lag windows.
-    Any lookup error or Redis unavailability defaults to BLOCK — never to allow.
-    Opt-outs are written to Redis synchronously before Postgres to eliminate the lag window.
+    Redis can only block (fast path). The Postgres primary decides whether a send is allowed,
+    because a Redis failover can lose an acknowledged key.
+    Any lookup error, Redis or Postgres, defaults to BLOCK — never to allow.
     """
 
     OPT_OUT_KEY_PREFIX = "dnc:optout:"
@@ -405,7 +411,7 @@ class DNCScrubber:
 
     def __init__(self, redis_client: redis.Redis, pg_conn) -> None:
         self._redis = redis_client
-        self._pg = pg_conn
+        self._pg = pg_conn          # primary, never a replica
 
     def is_contactable(self, prospect: Prospect, channel: Channel) -> bool:
         """
@@ -413,7 +419,7 @@ class DNCScrubber:
         Any exception or lookup failure returns False (block-on-error policy).
         """
         try:
-            # 1. Check internal opt-out (Redis, no replication lag)
+            # 1. Internal opt-out, fast path (Redis)
             opt_out_key = f"{self.OPT_OUT_KEY_PREFIX}{prospect.prospect_id}"
             if self._redis.exists(opt_out_key):
                 return False
@@ -424,17 +430,24 @@ class DNCScrubber:
                 if self._redis.exists(email_key):
                     return False
 
-            # 3. GDPR: EU data subjects require explicit consent
+            # 3. Internal opt-out, deciding check (Postgres primary)
+            with self._pg, self._pg.cursor() as cur:
+                cur.execute("SELECT 1 FROM dnc_records WHERE prospect_id = %s OR email = %s LIMIT 1",
+                            (prospect.prospect_id, prospect.email.lower()))
+                if cur.fetchone():
+                    return False
+
+            # 4. GDPR: EU data subjects require explicit consent
             if prospect.country in EU_COUNTRIES and not prospect.gdpr_consent:
                 return False
 
-            # 4. SMS / Phone: TCPA requires express written consent
+            # 5. SMS / Phone: TCPA requires express written consent
             if channel in (Channel.SMS, Channel.PHONE) and prospect.phone:
                 tcpa_key = f"dnc:tcpa_consent:{prospect.prospect_id}"
                 if not self._redis.exists(tcpa_key):
                     return False  # no consent record = cannot contact via SMS/phone
 
-            # 5. National DNC Registry (phone): external API call with local cache
+            # 6. National DNC Registry (phone): external API call with local cache
             if channel in (Channel.SMS, Channel.PHONE) and prospect.phone:
                 federal_key = f"dnc:federal:{prospect.phone}"
                 federal_cached = self._redis.get(federal_key)
@@ -464,14 +477,15 @@ class DNCScrubber:
     ) -> None:
         """
         Immutable opt-out record.
-        Redis write happens FIRST (synchronous) to eliminate the replication-lag window.
-        Postgres write is the durable audit record.
-        This method must complete in under 100ms — legally required for unsubscribe.
+        Redis write happens first, so every worker blocks at once.
+        The Postgres row is the record that decides. If its commit fails, this call raises
+        and the caller must keep the reply queued and retry.
+        Target: under 100ms (CAN-SPAM allows up to 10 business days).
         """
         if timestamp is None:
             timestamp = time.time()
 
-        # 1. Write to Redis immediately (eliminates lag window)
+        # 1. Write to Redis immediately
         opt_out_key = f"{self.OPT_OUT_KEY_PREFIX}{prospect_id}"
         self._redis.set(opt_out_key, b"1")  # no TTL — opt-outs are permanent
 
@@ -479,16 +493,15 @@ class DNCScrubber:
             email_key = f"{self.EMAIL_SUPPRESSION_PREFIX}{email.lower()}"
             self._redis.set(email_key, b"1")
 
-        # 2. Write to Postgres for durable audit trail (async-safe — Redis already blocks sends)
-        with self._pg.cursor() as cur:
+        # 2. Commit on the Postgres primary before returning
+        with self._pg, self._pg.cursor() as cur:
             cur.execute(
                 """INSERT INTO dnc_records
                    (prospect_id, email, channel, reason, opted_out_at)
                    VALUES (%s, %s, %s, %s, to_timestamp(%s))
                    ON CONFLICT (prospect_id, channel) DO NOTHING""",
-                (prospect_id, email, channel.value, reason, timestamp)
+                (prospect_id, email.lower(), channel.value, reason, timestamp)
             )
-            self._pg.commit()
 
     def _check_federal_dnc_registry(self, phone: str) -> bool:
         # Production: call FTC DNC registry API or use a licensed DNC data provider
@@ -496,7 +509,7 @@ class DNCScrubber:
         raise NotImplementedError
 ```
 
-Concrete numbers: the DNC check adds 5-15ms per send (Redis lookup with warm cache); the block-on-error policy means any Redis timeout (default 100ms) results in the send being blocked, not allowed. The federal DNC registry result is cached for 24 hours because the registry updates daily. For SMS and phone channels, the absence of a positive TCPA consent record is itself a block signal — not just the presence of an opt-out record.
+Concrete numbers: the DNC check adds 5-15ms per send (Redis lookups plus one indexed read on the Postgres primary); the block-on-error policy means any Redis or Postgres timeout (default 100ms) results in the send being blocked, not allowed. The federal DNC registry result is cached for 24 hours because the registry updates daily. For SMS and phone channels, the absence of a positive TCPA consent record is itself a block signal — not just the presence of an opt-out record.
 
 ### 4.3 Email Personalization with Prospect Research
 
@@ -598,7 +611,7 @@ class ReplyCategory(str, Enum):
     SOFT_NO = "SOFT_NO"                       # "not now": continue at reduced cadence
     HARD_NO = "HARD_NO"                       # stop immediately
     OBJECTION = "OBJECTION"; OOO = "OOO"; REFERRAL = "REFERRAL"; QUESTION = "QUESTION"
-    UNSUBSCRIBE = "UNSUBSCRIBE"               # legal opt-out: honor within 100 ms
+    UNSUBSCRIBE = "UNSUBSCRIBE"               # legal opt-out: target 100 ms
 
 
 @dataclass
@@ -613,6 +626,7 @@ class ReplyClassifier:
     """Compliance-critical labels never depend on the LLM alone: hard-coded patterns run
     first, and any LLM label that disagrees with an opt-out signal is overridden."""
 
+    # Excerpt of the full list.
     HARD_NO_PATTERNS = ("not interested", "no thanks", "please remove", "take me off",
                         "unsubscribe", "stop emailing", "do not contact", "not a fit",
                         "never contact", "remove me", "opt out", "leave me alone")
@@ -622,7 +636,8 @@ class ReplyClassifier:
 
     async def classify(self, reply: str, prospect: "Prospect",
                        opportunity_value_usd: float = 0.0) -> ReplyClassification:
-        lower = reply.lower()
+        # Skip quoted lines: our own footer says "unsubscribe".
+        lower = "\n".join(l for l in reply.splitlines() if not l.startswith(">")).lower()
         if any(p in lower for p in self.HARD_NO_PATTERNS):       # fast path, no LLM
             self._opt_out(prospect)
             return ReplyClassification(ReplyCategory.HARD_NO, 1.0)
@@ -780,11 +795,11 @@ Concrete numbers: a new sending domain is limited to 20 emails per day during th
 
 | Decision | Chosen Approach | Alternative | Rationale |
 |----------|----------------|-------------|-----------|
-| Sequence state storage | Redis (hot) + Postgres (durable) | Temporal workflow engine | Temporal provides superior durability and built-in versioning; chosen for >500K sequences. Redis+Postgres wins for simplicity at <500K sequences. At 5M sequences, Temporal is the right answer but adds 2-3 months of migration complexity |
-| State recovery | Passive (load-on-first-access from Postgres) | Eager (replay all state into Redis on startup) | Eager replay of 5M sequences at startup takes 25 minutes (5M x 4KB / 50MB/s Postgres throughput); passive recovery adds 50ms to the first access per sequence post-restart but does not block startup |
+| Sequence state storage | Redis (hot) + Postgres (durable) | Temporal workflow engine | Temporal provides superior durability and built-in versioning, but adds a cluster to run and 2-3 months of migration work. This design keeps Redis+Postgres at 5M sequences and moves to Temporal at 50M |
+| State recovery | Passive (load-on-first-access from Postgres) | Eager (replay all state into Redis on startup) | Eager replay of 5M sequences at startup takes about 7 minutes (5M x 4KB / 50MB/s Postgres throughput); passive recovery adds 50ms to the first access per sequence post-restart but does not block startup |
 | Email generation | Full LLM-generated body | Template + AI-personalized inserts | Full generation: most personalized, higher variance, harder to compliance-review; template + inserts: consistent structure, predictable length, easier legal review. Enterprise customers chose templates; SMB customers chose full generation |
 | Sending domains | Multiple domains per account (primary + 2 backup) | Single domain per account | Single domain: simpler DNS management, reputation concentration risk; if primary domain is blacklisted, all sequences stop. Multiple domains: rotation on degradation, domain warmup management complexity. Multiple domains wins at scale |
-| Reply classification | LLM with hard-coded HARD_NO pattern override | LLM only | Pure LLM: 97% accuracy on clear positives/negatives, 85% accuracy on ambiguous; but 3% HARD_NO miss rate means 3 out of 100 "stop emailing me" replies continue the sequence — unacceptable. Hard-coded patterns for opt-out signals guarantee zero misses |
+| Reply classification | LLM with hard-coded HARD_NO pattern override | LLM only | Pure LLM: 97% accuracy on clear positives/negatives, 85% accuracy on ambiguous; but 3% HARD_NO miss rate means 3 out of 100 "stop emailing me" replies continue the sequence — unacceptable. Hard-coded patterns catch every listed opt-out phrase; other phrasings still depend on the LLM |
 | Research timing | Research at sequence start + news refresh per touchpoint | Research just-in-time before each touchpoint | JIT: freshest context, adds 1.5s latency before each scheduled touchpoint send during batch window; at-start + refresh: 1.2s only for news API at touchpoint time, core context stays current because LinkedIn and company info changes slowly |
 | Human handoff threshold | POSITIVE_INTEREST OR opportunity value > $50K | Always AI until meeting confirmed | Enterprise deals above $50K need human nuance; AI can book a meeting but cannot negotiate contract terms or navigate political dynamics. Hard threshold at $50K triggers immediate rep notification |
 
@@ -839,7 +854,7 @@ selecting from a fixed set of canned objection handlers.
 | Max sequence length | No limit (Postgres archival) | No limit (history compaction) | Limited by context window |
 | Versioning support | Manual (state schema migrations) | Built-in (workflow versioning API) | None |
 | Operational complexity | Low | High (requires Temporal cluster) | Low |
-| Best at scale | Under 500K active sequences | Over 500K active sequences | Prototypes and small deployments |
+| Best at scale | Up to about 5M active sequences | Tens of millions of active sequences | Prototypes and small deployments |
 | Cost | Low (Redis + Postgres managed) | High (Temporal Cloud or self-hosted) | Low |
 
 ### Email Sending Platform Comparison
@@ -926,7 +941,7 @@ Reference [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_for_llm_app
 
 **TCPA violation complaint received**: immediately halt all sequences for the affected account via `SequenceStateMachine.pause_all_for_account(account_id)`. Pull the full contact audit log for the complained prospect from Postgres. Place all records related to this prospect in legal hold (immutable, no deletion). Root cause investigation: was the DNCScrubber bypassed? Was TCPA consent record missing? Did an SMS channel send without a positive consent key in Redis? Cooperate with regulatory inquiry. Only resume sequences after a compliance review confirms the root cause is resolved and the fix is deployed and tested.
 
-**Domain blacklisted**: detected when `DomainHealth.blacklisted = True` in the 15-minute health check or when bounce rate exceeds 10% (SendGrid webhook). Trigger `DeliverabilityManager.rotate_sending_domain(account_id, degraded_domain)`. Pause all sends from the blacklisted domain immediately. Audit the email content sent from the domain in the previous 72 hours for spam signals (excessive promotional language, missing unsubscribe links, high link density). Warm up a fresh backup domain. Re-engage affected prospects from the new domain starting at touchpoint N+1 — never replay touchpoints already sent.
+**Domain blacklisted**: detected when `DomainHealth.blacklisted = True` in the 15-minute health check or when bounce rate exceeds 5% (SendGrid webhook). Trigger `DeliverabilityManager.rotate_sending_domain(account_id, degraded_domain)`. Pause all sends from the blacklisted domain immediately. Audit the email content sent from the domain in the previous 72 hours for spam signals (excessive promotional language, missing unsubscribe links, high link density). Warm up a fresh backup domain. Re-engage affected prospects from the new domain starting at touchpoint N+1 — never replay touchpoints already sent.
 
 **Salesforce API limit exhausted**: Salesforce enforces 100,000 API calls per organization per day. When the limit is hit, all CRM writes return 403. Queue all CRM updates in a Postgres buffer table with `(account_id, prospect_id, payload, created_at, synced_at nullable)`. Alert the customer's account manager. Prioritize the flush order on quota reset at midnight Pacific: meeting booked events first (revenue impact), opt-outs second (compliance), general state updates third. Do not pause sequences — sequences can run without CRM sync for up to 24 hours safely.
 
@@ -948,7 +963,7 @@ from law rather than invented.
 
 **CRM data poisoning blocking sequences**: a sequence personalization step read `last_contact_date` from Salesforce to avoid re-contacting recently engaged prospects (skip if contacted within 14 days). A Salesforce data quality issue — a batch import job with a bug — overwrote 2,000 prospect records with `last_contact_date = today()` when the actual last contact was 2+ years ago. The sequence engine interpreted all 2,000 prospects as "recently contacted" and paused their sequences. No emails were sent for 14 days while the pause condition persisted. Lost pipeline: estimated 20 meetings that would have been booked in that window. Resolution: `last_contact_date` is used for pacing adjustments only, never as a hard block. Hard blocks require explicit status flags (`OPTED_OUT`, `HARD_NO`) set by the sequence state machine itself — never by raw CRM field values.
 
-**Reply misclassification cascade causing negative PR**: a prospect replied "I'm not interested, please stop." The LLM classifier, given the polite phrasing and lack of aggressive language, classified this as `SOFT_NO` (continue with reduced cadence) instead of `HARD_NO` (stop immediately). Three more emails were sent over the following 10 days. The prospect forwarded the entire 5-email thread to their LinkedIn network with the caption "This AI will not take no for an answer." The post received 50,000 impressions. The customer's brand appeared in 12 news articles about AI spam. Resolution: any variation of "not interested" in the reply text — regardless of tone — is classified as `HARD_NO` by hard-coded pattern matching before the LLM is even consulted. The pattern list was expanded from 8 phrases to 47 phrases. Human review is required for any reply with ambiguous opt-out signal (confidence < 0.75) above a $10,000 opportunity value.
+**Reply misclassification cascade causing negative PR**: a prospect replied "I'm not interested, please stop." The LLM classifier, given the polite phrasing and lack of aggressive language, classified this as `SOFT_NO` (continue with reduced cadence) instead of `HARD_NO` (stop immediately). Three more emails were sent over the following 10 days. The prospect forwarded the entire 5-email thread to their LinkedIn network with the caption "This AI will not take no for an answer." The post received 50,000 impressions. The customer's brand appeared in 12 news articles about AI spam. Resolution: any variation of "not interested" in the reply text — regardless of tone — is classified as `HARD_NO` by hard-coded pattern matching before the LLM is even consulted. The pattern list was expanded from 8 phrases to 47 phrases. Human review is required for any reply with a confidence below 0.75 or an opportunity value above $50,000.
 
 **Temporal sequence drift after process restart**: the sequence scheduler calculated `next_scheduled_datetime` at runtime by adding the configured gap (4 days) to `datetime.now()` each time a sequence was loaded. A restart at 2 am loaded 3,000 sequences and set the next send to four days after restart. This delayed sequences whose previous touchpoint occurred before restart. Resolution: `next_scheduled_datetime` is always stored as an absolute ISO8601 UTC timestamp in the durable state record. The sequence scheduler never recalculates it at load time. A sequence advances to the next touchpoint only via an explicit state machine transition, not by re-evaluating the gap formula. Reference [Agent Durability Patterns](./cross_cutting/agent_durability_patterns.md) for safe state recovery patterns.
 
@@ -1001,13 +1016,14 @@ Active Redis cluster:
   Replication factor: 2 (each key on primary + 1 replica)
   Eviction policy: noeviction (never evict sequence state — serve from Postgres on miss)
 
-Postgres primary:
+Postgres primary (RDS Multi-AZ, synchronous standby, so a failover keeps committed opt-outs):
   25M sequences * 4 KB = 100 GB
   Indexes: (prospect_id PK), (account_id, status), (next_scheduled_datetime, status='ACTIVE')
   Index size estimated: 30 GB
-  Total Postgres storage: 130 GB (fit on 256 GB RDS instance)
+  DNC records: 100M rows * 200 bytes with both indexes = 20 GB (1 read per send, 41.7/sec at peak)
+  Total Postgres storage: 150 GB (fit on 256 GB RDS instance)
 
-DNC Redis set:
+DNC Redis set (fast block path, rebuilt from Postgres if lost):
   100M opted-out records * 50 bytes (key + value) = 5 GB
   Separate Redis cluster (6 GB) with noeviction and no TTL
 ```
@@ -1029,8 +1045,8 @@ Max active prospects within Salesforce limit:
 
 Recommendation: customers with over 10,000 active prospects per day should
 use batch CRM sync (hourly batches instead of real-time per-event writes).
-Batch sync reduces CRM API calls by 8x through coalescing multiple state
-changes per prospect into a single API call per sync window.
+Batch sync cuts CRM API calls sharply because one Salesforce sObject
+Collections call writes up to 200 records per sync window.
 ```
 
 ---
@@ -1043,14 +1059,14 @@ changes per prospect into a single API call per sync window.
 A sales sequence runs for 3-6 weeks. A single dropped state transition — failing to record that touchpoint 4 was sent — can result in the prospect receiving touchpoint 4 twice, which reads as "this AI has no memory." Worse, a lost HARD_NO state means a prospect who said "stop emailing me" receives more emails, which is a CAN-SPAM violation and a reputational disaster. LLM response quality affects reply rates marginally (the difference between a good and great email is 1-2 percentage points in reply rate). Lost state transitions affect legal compliance and brand reputation permanently. A sales AI agent that writes mediocre emails but never loses state is far more valuable than one that writes excellent emails and occasionally sends two touchpoints in one day.
 
 **Q: How is TCPA compliance enforced at the architecture level, not just at the policy level?**
-**Short:** The do-not-contact check blocks by default: any error or timeout means no send, opt-outs are written synchronously, and every channel passes the same scrubber.
+**Short:** The do-not-contact check blocks by default: any error or timeout means no send, opt-outs are committed before the call returns, and every channel passes the same scrubber.
 
-TCPA compliance is enforced by a block-by-default architecture in the `DNCScrubber`. Three design decisions make this architectural: first, any exception or Redis timeout in the DNC check returns `False` (block), never `True` (allow) — the error handling itself enforces compliance. Second, for SMS and phone channels, the check requires a positive TCPA consent key to be present in Redis — the absence of an opt-out record is not sufficient. Third, opt-outs are written to Redis synchronously before the function returns, ensuring that a concurrent send that starts 50ms later will read the opt-out. Policy documents say "do not contact opted-out prospects"; architecture means the software cannot contact them even if a bug exists in the calling code.
+TCPA compliance is enforced by a block-by-default architecture in the `DNCScrubber`. Three design decisions make this architectural: first, any exception or timeout in the DNC check returns `False` (block), never `True` (allow) — the error handling itself enforces compliance. Second, for SMS and phone channels, the check requires a positive TCPA consent key to be present in Redis — the absence of an opt-out record is not sufficient. Third, an opt-out is in Redis and committed on the Postgres primary before the function returns, and every send reads the primary, so a send that starts 50ms later sees the opt-out even if Redis has just failed over. Policy documents say "do not contact opted-out prospects"; architecture means the software cannot contact them even if a bug exists in the calling code.
 
 **Q: Why must the opt-out be written to Redis before Postgres, rather than both simultaneously?**
-**Short:** A replica-read Postgres write leaves a 50-200 ms replication window in which another worker can still send; writing Redis first closes that window for all workers.
+**Short:** Redis blocks all workers at once; the Postgres primary row, committed before the call returns and read before every send, keeps the opt-out if a Redis failover loses the key.
 
-The ordering matters because of replication lag. If the opt-out is written only to Postgres, a second concurrent send worker reading from a Postgres replica will not see the opt-out for 50-200ms (typical async replication lag). During that window, a second email or SMS can be dispatched. Redis is a single primary node; any value written to it is immediately visible to all readers (within the same data center). By writing to Redis first — synchronously before returning from `record_opt_out` — and then writing to Postgres for durability, the replication lag window is eliminated. Even if the Postgres write fails, the Redis write ensures no further contacts occur. The Postgres write can be retried asynchronously.
+A send worker that reads a Postgres replica will not see the opt-out for 50-200ms (typical async replication lag), and during that window a second email or SMS can go out. The Redis write is visible to all workers at once, so it goes first and blocks sends while Postgres commits. Redis alone is not enough: its replication is asynchronous, so a failover can lose an acknowledged key, and an opt-out is a legal duty. The Postgres row therefore decides: `record_opt_out` returns only after the commit on the primary, and `is_contactable` reads the primary before it allows a send. If the commit fails, the call raises and the reply stays queued for retry.
 
 **Q: How is email deliverability maintained at scale when sending 1.2 million emails per day?**
 **Short:** Warm each new domain over 30 days, cap 5,000-10,000 sends per domain per day, rotate domains when bounces pass 5%, and require SPF, DKIM and DMARC before sending.
@@ -1060,12 +1076,12 @@ Four mechanisms work together. Domain warmup: new sending domains start at 20 em
 **Q: What happens if a prospect who was classified as HARD_NO on touchpoint 1 sends a new inbound inquiry 3 months later?**
 **Short:** The opt-out never expires, so the inbound inquiry goes to a human rep as a new conversation and automated sequences stay blocked for that prospect.
 
-The HARD_NO classification and the opt-out record in Redis are permanent and have no TTL — they do not expire. However, an inbound inquiry is a new context: the prospect is proactively reaching out. The correct handling is to route the inbound inquiry to a human rep immediately, bypassing the AI agent entirely. The AI agent should never send outbound to this prospect again — the opt-out remains in effect. The human rep handles the inbound lead manually and can create a new CRM opportunity. The key distinction: the opt-out applies to outbound AI-initiated contact, not to the prospect's own inbound queries. This is why the handoff to human rep is triggered for inbound signals from HARD_NO prospects.
+The HARD_NO classification and the opt-out record in Postgres are permanent; the Redis copy has no TTL either. However, an inbound inquiry is a new context: the prospect is proactively reaching out. The correct handling is to route the inbound inquiry to a human rep immediately, bypassing the AI agent entirely. The AI agent should never send outbound to this prospect again — the opt-out remains in effect. The human rep handles the inbound lead manually and can create a new CRM opportunity. The key distinction: the opt-out applies to outbound AI-initiated contact, not to the prospect's own inbound queries. This is why the handoff to human rep is triggered for inbound signals from HARD_NO prospects.
 
 **Q: What is the difference between a CAN-SPAM opt-out legal requirement and production best practice?**
 **Short:** CAN-SPAM allows 10 business days to honor an opt-out; production systems honor it within about 100 ms, because every later email in that gap damages trust and reputation.
 
-CAN-SPAM requires honoring opt-out requests within 10 business days. This is the legal minimum. Production best practice is immediate — opt-outs are honored within 100ms of receipt, which is when `record_opt_out` writes to Redis. The gap between the legal requirement and best practice is significant: an organization that takes 9 business days to honor opt-outs is technically compliant but will face consumer complaints, poor deliverability reputation, and potential regulatory scrutiny. At scale (1.2M emails per day), even a 1-day opt-out processing delay can result in dozens of additional unwanted contacts. The architecture makes immediate opt-out the default behavior, not a compliance checkbox.
+CAN-SPAM requires honoring opt-out requests within 10 business days. This is the legal minimum. Production best practice is immediate — opt-outs are honored within about 100ms of receipt, the target for `record_opt_out` to write Redis and commit to Postgres. The gap between the legal requirement and best practice is significant: an organization that takes 9 business days to honor opt-outs is technically compliant but will face consumer complaints, poor deliverability reputation, and potential regulatory scrutiny. At scale (1.2M emails per day), even a 1-day opt-out processing delay can result in dozens of additional unwanted contacts. The architecture makes immediate opt-out the default behavior, not a compliance checkbox.
 
 **Q: How are email subject lines A/B tested at the sequence platform level without contaminating the sequence state?**
 **Short:** Record the variant ID with each send in a separate analytics table, so the sequence advances the same way whichever variant was sent and the test never touches state.
@@ -1080,7 +1096,7 @@ Mailbox providers (Gmail, Outlook) rate deliverability signals per domain. If a 
 **Q: How is the handoff from AI to human rep triggered, and what state is transferred?**
 **Short:** Positive interest, a booked meeting or a high deal value pauses the sequence and hands the rep the full thread, research context and classification history.
 
-Handoff is triggered by three signals: POSITIVE_INTEREST reply classification, a MEETING_BOOKED event, or the opportunity value exceeding the configured threshold (default $50K). When triggered, `SequenceStateMachine.advance(prospect_id, SequenceEvent.HUMAN_TAKEOVER)` transitions the sequence to `PAUSED` status, preventing any further automated touchpoints. Simultaneously, a Slack notification is sent to the assigned rep with a full context packet: prospect name, company, role, all prior touchpoints and their send dates, the prospect's reply verbatim, the reply classification and confidence, and a link to the Salesforce opportunity. The CRM is updated with a task assigned to the rep. The sequence remains in `PAUSED` status until the rep either marks it as won, lost, or explicitly restarts the AI sequence (which transitions back to `ACTIVE`).
+Handoff is triggered by three signals: POSITIVE_INTEREST reply classification, a MEETING_BOOKED event, or the opportunity value exceeding the configured threshold (default $50K). When triggered, `SequenceStateMachine.advance(prospect_id, SequenceEvent.HUMAN_TAKEOVER)` transitions the sequence to `PAUSED` status, preventing any further automated touchpoints. Simultaneously, a Slack notification is sent to the assigned rep with a full context packet: prospect name, company, role, all prior touchpoints and their send dates, the prospect's reply verbatim, the reply classification and confidence, and a link to the Salesforce opportunity. The CRM is updated with a task assigned to the rep. The sequence remains in `PAUSED` status until the rep either marks it as won, lost, or explicitly restarts the AI sequence (`REP_RESUME`, which transitions back to `ACTIVE`).
 
 **Q: How do you evaluate sequence effectiveness when the B2B sales cycle is 6+ months?**
 **Short:** Use three horizons: open and reply rates weekly, meeting-booked rate monthly, and pipeline influence on closed-won deals quarterly, with alerts only on the weekly signals.

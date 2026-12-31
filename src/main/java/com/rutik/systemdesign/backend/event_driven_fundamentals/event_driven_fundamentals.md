@@ -310,7 +310,7 @@ public class OrderPlacedIntegrationEvent {
 @KafkaListener(topics = "orders.placed", groupId = "inventory-service")
 public void onOrderPlaced(OrderPlacedIntegrationEvent event) {
     inventoryService.reserve(event.getOrderId(), event.getItems());
-    // publishes InventoryReservedEvent or InventoryFailedEvent
+    // publishes InventoryReservedEvent
     eventPublisher.publish(new InventoryReservedEvent(event.getOrderId()));
 }
 
@@ -431,7 +431,7 @@ producer, not its output.
 
 ```
 1. CHAOTIC EXPLORATION (60 min)
-   - Everyone writes Domain Events on orange stickies (past tense, verb-noun)
+   - Everyone writes Domain Events on orange stickies (past tense, noun then verb)
    - No discussion, no order, just dump all events onto the wall
    - "OrderPlaced", "PaymentFailed", "ItemShipped", "AccountBlocked"
 

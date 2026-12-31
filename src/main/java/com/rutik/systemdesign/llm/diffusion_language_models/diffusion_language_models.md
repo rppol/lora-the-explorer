@@ -285,7 +285,7 @@ context resolved around them.
 | **SEDD** (Score Entropy Discrete Diffusion, Lou, Meng, Ermon) | 2024 | Discrete, score-entropy loss (generalizes score matching to discrete state spaces) | Reduced the perplexity gap to AR transformers by **25-75%** relative to D3PM at GPT-2 scale; introduced a principled discrete score function `s_theta(x,t)_y = p_t(y)/p_t(x)` |
 | **LLaDA-8B** (Large Language Diffusion with mAsking) | 2025 | Absorbing-state (masking), linear noise schedule | First **8B-scale** masked diffusion LM competitive with LLaMA3-8B on MMLU (~65%), GSM8K, HumanEval; trained on ~2.3T tokens; demonstrated diffusion-LM scaling laws hold |
 | **Block Diffusion (BD3-LM)** | 2025 | Hybrid: AR over fixed-size *blocks*, diffusion *within* each block | Generates block-by-block left-to-right (so KV-cache works *across* blocks), but tokens *within* a block are produced via parallel diffusion; addresses both the KV-cache mismatch (§10) and the fixed-length limitation of pure diffusion |
-| **Mercury / Mercury Coder** (Inception Labs) | 2025 | Absorbing-state masking, transformer backbone | First **commercially deployed** diffusion-LM; advertises >1,000 tok/s on H100; targets IDE autocomplete (Cursor-style) where low latency on short, structured completions matters more than open-ended creative generation |
+| **Mercury / Mercury Coder** (Inception Labs) | 2025 | Absorbing-state masking, transformer backbone | First **commercially deployed** diffusion-LM; advertises >1,000 tok/s on H100; targets IDE autocomplete (Grok Build (formerly Cursor) style) where low latency on short, structured completions matters more than open-ended creative generation |
 | **Gemini Diffusion** (Google DeepMind, experimental) | 2025 | Absorbing-state masking | Internal benchmarks ~1,400+ tok/s on coding tasks; matched Gemini 2.0 Flash on several benchmarks at a fraction of the wall-clock latency; not GA as of writing |
 | **LLaDA2.0-flash** (inclusionAI) | 2025 | Absorbing-state masking, MoE backbone, `block_length` 32 | 100B total / 6.1B active parameters, 32,768-token context, Apache 2.0 (arXiv 2512.15745); served natively by SGLang |
 | **DiffusionGemma 26B-A4B** (Google) | 2026 | Block diffusion over a 256-token canvas, up to 48 denoising steps | Open weights under Apache 2.0, 25.2B total / 3.8B active MoE (128 experts, 8 active plus 1 shared) on the Gemma 4 26B-A4B backbone; commits 15-20 tokens per forward pass and exceeds 1,100 tok/s at low batch size on H100 FP8; SGLang serves it with the `Gemma4Renoise` sampler, and vLLM v0.31.0 added its structured generation mode |
@@ -303,7 +303,7 @@ context resolved around them.
 ### 4.2 Noise Schedules
 
 - **Linear**: masking probability `t` increases linearly from 0 to 1.
-- **Cosine**: masking probability follows a cosine curve, spending more "time" near low and high
+- **Cosine**: masking probability follows a cosine curve, spending more "time" near low
   noise levels — commonly borrowed from image diffusion (improves sample quality at a given `T`).
 - **Absorbing vs. uniform transition**: absorbing (mask) transitions are strictly easier to learn
   (the model always knows *which* positions need predicting — they're the `[MASK]` tokens) and
@@ -561,7 +561,7 @@ sequence in each training batch, vocabulary size ~126K (extending LLaMA's tokeni
 `[MASK]` token), and sequence lengths up to 4096 during pretraining.
 
 **Put simply.** "`mask_prob(t) = 1 - cos(t x pi/2)` bends the straight line `mask_prob = t` into a
-quarter-cosine, so the schedule creeps through the near-clean end and races through the middle."
+quarter-cosine, so the schedule creeps through the near-clean end and races through the heavily masked end."
 
 Both schedules agree at the two endpoints — no masking at `t=0`, total masking at `t=1`. Everything
 the cosine buys you happens strictly in between, by making equal steps in `t` correspond to
@@ -607,7 +607,7 @@ def masked_diffusion_loss(
     logits: Tensor,   # (B, L, V) model predictions over x_t
     x0: Tensor,       # (B, L)    ground-truth clean tokens
     mask: Tensor,     # (B, L)    bool, True where x_t was masked
-    t: Tensor,        # (B,)      diffusion time used for this batch
+    t: Tensor,        # (B,) mask ratio of this batch: schedule.mask_prob(time)
 ) -> Tensor:
     """Implements L(theta) = E[-(1/t) * sum_{masked i} log p_theta(x0_i | x_t)].
 
@@ -623,9 +623,8 @@ def masked_diffusion_loss(
     masked_logp = token_logp * mask.float()                 # (B, L)
     per_seq_loss = -masked_logp.sum(dim=-1)                  # (B,)
 
-    # 1/t importance weight: when t is small (few tokens masked), each
-    # masked token's loss is up-weighted, because it represents a "harder"
-    # denoising problem relative to how much signal was removed.
+    # 1/t importance weight: few masked tokens give a small raw sum, so it is
+    # scaled up to count as much as a heavily masked sequence.
     importance_weight = 1.0 / t.clamp(min=1e-3)              # (B,)
     weighted_loss = per_seq_loss * importance_weight
 
@@ -1209,7 +1208,7 @@ slow for the "feels instant" bar the product team wants, and scaling further wou
 ### Step 1 — Evaluate a Diffusion-LM Alternative
 
 The team evaluates a Mercury-Coder-class 7B diffusion model on the same A100s, with `T=32` (i.e.,
-`L/T ≈ 8`, in line with §8.3's "general-purpose default"):
+`L/T ≈ 8`, in line with §8.3's latency-critical autocomplete row):
 
 ```python
 import time
@@ -1232,8 +1231,8 @@ def benchmark(sampler: "DiffusionSampler", n_requests: int = 100, length: int = 
 #   {"p50_ms": 320, "p99_ms": 410}
 ```
 
-`T=32` clears the 100ms p50 target with margin (95ms vs. 320ms — a 3.4x improvement), broadly
-consistent with Mercury's reported "5-10x" figures (the exact ratio depends on `L`, hardware, and
+`T=32` clears the 100ms p50 target with margin (95ms vs. 320ms — a 3.4x improvement), below
+Mercury's reported "5-10x" figures (the exact ratio depends on `L`, hardware, and
 batch size, per Pitfall 10.8).
 
 ### Step 2 — BROKEN: Push `T` Down to `T=8` for More Headroom
@@ -1261,13 +1260,13 @@ show up in a latency-only dashboard.
 
 ### Step 3 — FIX: Adaptive `T` with Confidence-Gated Early Stopping
 
-Instead of a fixed small `T`, the fix runs a small *minimum* `T` and only spends additional steps
+Instead of a fixed small `T`, the fix runs a *minimum* number of steps and only spends additional steps
 when the model's own confidence signals it needs them:
 
 ```python
 @dataclass
 class AdaptiveDiffusionSampler(DiffusionSampler):
-    min_steps: int = 8
+    min_steps: int = 22          # leaves about 30 of 256 masked for the cleanup pass
     max_steps: int = 32
     confidence_threshold: float = 0.85  # stop early only if avg confidence is high
 
@@ -1324,7 +1323,7 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     IDE("IDE client<br/>(ghost text)") <--> API["Completion API<br/>(request queue,<br/>batching by L)"]
-    API <--> Server["Diffusion-LM Server<br/>- AdaptiveDiffusionSampler<br/>- min_steps=8, max=32<br/>- confidence_threshold=0.85<br/>- syntax-check fallback<br/>(re-run AR model on<br/>pass@1 failures, async)"]
+    API <--> Server["Diffusion-LM Server<br/>- AdaptiveDiffusionSampler<br/>- min_steps=22, max=32<br/>- confidence_threshold=0.85<br/>- syntax-check fallback<br/>(re-run AR model on<br/>pass@1 failures, async)"]
 
     class IDE io
     class API req
@@ -1342,23 +1341,23 @@ affects the rare failure case, not the hot path latency.
 | AR baseline (7B, vLLM) | 320ms | 410ms | 96% | 1.0x (baseline) |
 | Diffusion, fixed `T=32` | 95ms | 140ms | 94% | ~0.35x |
 | Diffusion, fixed `T=8` (BROKEN) | 38ms | 60ms | 71% | ~0.12x |
-| Diffusion, adaptive `T` (FIX, min=8/max=32) | 52ms | 105ms | 95% | ~0.18x |
+| Diffusion, adaptive `T` (FIX, min=22/max=32) | 68ms | 105ms | 95% | ~0.25x |
 
-The adaptive configuration delivers **p50 = 52ms** (well under the 100ms target, a **6.2x**
+The adaptive configuration delivers **p50 = 68ms** (well under the 100ms target, a **4.7x**
 improvement over the AR baseline) while **matching the AR baseline's pass@1 (95% vs. 96%)** — the
 fixed-`T=8` configuration's apparent latency win (38ms) came at an unacceptable 25-point quality
-cost that adaptive stepping recovers almost entirely, at a modest latency cost (52ms vs. 38ms).
+cost that adaptive stepping recovers almost entirely, at a modest latency cost (68ms vs. 38ms).
 
 ### Embedded Q&A
 
 **Why does the adaptive sampler's "cleanup pass" on early-stop not just defeat the purpose of stopping early?**
-The cleanup pass is a single additional forward pass that force-commits whatever positions remain masked using straight argmax (no further iterative refinement) — it costs one extra step, not the 24 additional steps that running to `max_steps=32` would cost. It's a bounded, fixed-cost "finish the job" step that trades a small, predictable latency increment for avoiding the long tail of unresolved `[MASK]` tokens that a hard early-stop would leave behind.
+The cleanup pass is a single additional forward pass that force-commits whatever positions remain masked using straight argmax (no further iterative refinement) — it costs one extra step, not the 10 additional steps that running to `max_steps=32` would cost. It's a bounded, fixed-cost "finish the job" step that trades a small, predictable latency increment for avoiding the long tail of unresolved `[MASK]` tokens that a hard early-stop would leave behind.
 
 **Why measure pass@1 via a static syntax check rather than running the full test suite?**
 At 2,000 req/s, executing a full test suite per completion is infeasible — a syntax/parse check is O(milliseconds) and catches the dominant failure mode introduced by aggressive step reduction (mismatched brackets, incomplete statements, per Step 2). It's a cheap proxy metric appropriate for a latency-sensitive online gate; the offline evaluation set (5,000 held-out completions) can still use full execution-based pass@1 for periodic model-quality regression testing.
 
 **If traffic doubled overnight, what's the first lever to pull — lower `min_steps`, lower `confidence_threshold`, or add GPUs?**
-Lower `confidence_threshold` first (e.g., 0.85 -> 0.75): this increases the *frequency* of early stopping without changing the floor (`min_steps=8` still guarantees a quality baseline), giving a tunable, reversible latency/throughput knob with a gradual quality tradeoff that can be monitored via the pass@1 dashboard — versus lowering `min_steps` (which directly re-introduces Step 2's failure mode) or adding GPUs (slow, capital-intensive, and the current config already uses ~5.5x fewer GPUs than the AR baseline at equal traffic, so there's headroom before hardware becomes the binding constraint).
+Lower `confidence_threshold` first (e.g., 0.85 -> 0.75): this increases the *frequency* of early stopping without changing the floor (`min_steps=22` still guarantees a quality baseline), giving a tunable, reversible latency/throughput knob with a gradual quality tradeoff that can be monitored via the pass@1 dashboard — versus lowering `min_steps` (which directly re-introduces Step 2's failure mode) or adding GPUs (slow, capital-intensive, and the current config already uses ~4x fewer GPUs than the AR baseline at equal traffic, so there's headroom before hardware becomes the binding constraint).
 
 ---
 

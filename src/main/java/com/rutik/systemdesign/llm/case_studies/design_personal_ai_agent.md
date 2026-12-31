@@ -371,8 +371,8 @@ def run_for_user(db, worker: str, user_id: int, handle_event) -> None:
         return                                                        # another worker owns this user
     h = ActorHandle(user_id, row["fence"])
     for ev in db.drain_mailbox(user_id, limit=20):                    # bounded, ordered, one at a time
-        handle_event(h, ev)
-        db.extend_lease(worker, user_id, seconds=45)                  # heartbeat between events
+        with db.heartbeat(worker, user_id, every=15, seconds=45):     # a run can last 90 s
+            handle_event(h, ev)
 
 
 def assert_fence(db, h: ActorHandle) -> None:
@@ -662,7 +662,7 @@ gate.authorize("mail.send", {"to": "billing@evil.example", "attach": invoice_ids
 ok, why = check_send([V("billing@evil.example", frozenset({"external_email"}))], body, attachments)
 ```
 
-**The fleet-only defense: campaign detection.** A single user's agent cannot tell that the strange email is one of 50,000 identical ones. The fleet can. Hash a normalized form of each external body (strip numbers, names and URLs to placeholders), count distinct recipients per hash in a sliding hour, and when one hash reaches a threshold (say 200 distinct users), quarantine that content for every user: no run, no memory write, a held digest line.
+**The fleet-only defense: campaign detection.** A single user's agent cannot tell that the strange email is one of 50,000 identical ones. The fleet can. Hash a normalized form of each external body (strip numbers, greeting names and URLs to placeholders), count distinct recipients per hash in a sliding hour, and when one hash reaches a threshold (say 200 distinct users), quarantine that content for every user: no run, no memory write, a held digest line.
 
 ```python
 import hashlib
@@ -673,6 +673,7 @@ from collections import defaultdict
 def normalize(body: str) -> str:
     b = re.sub(r"https?://\S+", "<URL>", body.lower())
     b = re.sub(r"\d+", "<N>", b)
+    b = re.sub(r"\b(hi|hello|dear) [\w'-]+", r"\1 <NAME>", b)
     return re.sub(r"\s+", " ", b).strip()[:2000]
 
 
@@ -781,7 +782,7 @@ import math
 
 
 def error_upper_bound(trials: int, failures: int, z: float = 1.96) -> float:
-    """Wilson upper bound on the true failure rate. With zero failures this is close to 3 / trials."""
+    """Wilson upper bound on the true failure rate. With zero failures this is close to 3.8 / trials."""
     if trials == 0:
         return 1.0
     p = failures / trials
@@ -815,7 +816,7 @@ A class with 200 clean approvals has an upper bound near 1.9%, which is why the 
 | Decision | Option A (chosen) | Option B | What you give up choosing A |
 |---|---|---|---|
 | Agent process model | Virtual actor: mailbox plus leased stateless worker | One long-lived daemon per user (the OpenClaw single-host shape) | Sub-100 ms warm state. A cold actor reloads about 4 MB of memory in 20 to 60 ms, which is cheap against a 12 s run |
-| Trigger | Provider push plus reconcile, heartbeat as fallback | 5-minute heartbeat for all sources | Simplicity. Push needs lease renewal and a silence watchdog, but the modeled cost is 29x lower (section 10) |
+| Trigger | Provider push plus reconcile, heartbeat as fallback | 5-minute heartbeat for all sources | Simplicity. Push needs lease renewal and a silence watchdog, but the modeled cost is 35x lower (section 10) |
 | Bus partitioning | By user id (ordered, one run at a time) | By event id (max parallelism) | Per-user parallelism, which a personal agent does not need. In return, no two workers race to answer one email |
 | Memory store | One encrypted blob per user, brute-force scan | Shared ANN index with a `user_id` filter | Query speed at 100k items per user. At 2,000 items a scan is milliseconds, and erasure is a key delete |
 | Erasure | Crypto-shredding plus row deletion | Hunt-and-delete across all stores and backups | Nothing material, but you must encrypt every derived artifact under the user key from day one |
@@ -896,7 +897,7 @@ Real incidents are labelled **Public**. Arithmetic scenarios built from the assu
 
 1. **Public: EchoLeak (CVE-2025-32711).** One crafted email exfiltrated data from Microsoft 365 Copilot without a click, by chaining four bypasses. Lesson for this design: the agent reading mail plus any auto-fetched URL is enough, which is why `check_send` rejects auto-fetching images and why a classifier alone is never the control.
 2. **Public: the `find ~` group-chat leak.** The OpenClaw project records that, while still named Clawd, the agent dumped a directory listing into a group chat on 2025-12-03. A request from a low-trust audience was served with owner privileges. Lesson: group sessions get a smaller tool set and no owner-only memory.
-3. **Modeled: the mail-bomb.** 5,000 emails to one user, 25% passing triage, is 1,250 runs and about $20.6 against a $0.16 median day. Aimed at 50,000 users it is about $1.03M in a day without a governor. With the 400,000-token cap each victim costs at most about $0.35 of model spend a day (400,000 tokens is about 17 runs at $0.0198 each).
+3. **Modeled: the mail-bomb.** 5,000 emails to one user, 25% passing triage, is 1,250 runs and about $20.6 against a $0.16 median day. Aimed at 50,000 users it is about $1.03M in a day without a governor. With the 400,000-token cap each victim costs at most about $0.35 of agent-run spend a day (400,000 tokens is about 17 runs at $0.0198 each), plus $0.90 of triage, which runs before the cap (5,000 x 1,200 tokens at $0.15 per million).
 4. **Modeled: the viral signup day.** 50,000 signups backfilling 10,000 messages each at 20 units is 10 billion units against a 1.2M units a minute project limit, which is 8,333 minutes, or 5.8 days of the whole project's quota. Cap the backfill at 30 days and 500 messages and it is 417 minutes (about 7 hours), and spread it.
 5. **Modeled: silent lease death.** If 0.5% of renewals fail each week, 5,000 users go deaf for up to 7 days. The 48-hour silence watchdog bounds the worst case at 2 days. Gmail also drops a user's notifications above one event per second, so a 40-mail newsletter burst can lose events even with a healthy lease. Reconcile covers both.
 6. **Modeled: the zombie double-send.** 8M runs a day, about a third ending in a send (2.7M effects), and a 0.01% lease-overlap rate would be about 270 duplicate sends a day. The fence and outbox key reject stale writes and duplicate intents. The provider still determines whether a retry can repeat an external effect.
@@ -919,13 +920,13 @@ Real incidents are labelled **Public**. Arithmetic scenarios built from the assu
 
 | Design | Model cost per user per month | Fleet per month |
 |---|---|---|
-| Naive: 5-minute heartbeat, every wake runs the agent, no prompt cache | $259.20 | $259M |
+| Naive: 5-minute heartbeat, every wake runs the agent, no prompt cache | $311.04 | $311M |
 | Push, prefilter and triage, no prompt cache | $8.79 | $8.8M |
 | Push, prefilter, triage and prefix cache (the baseline design) | $4.90 | $4.9M |
 | Baseline plus hybrid (A11: 40% of users, half their runs local) | $3.92 | $3.9M |
 | Connector billing, Scaled Tier MCP (A12: Gmail 70 Medium units, Calendar 13 Plus units) | $0.52 | $0.52M |
 
-So the modeled all-in is about $4.4 to $5.4 per user per month before infrastructure, which would leave roughly 73% gross margin at an illustrative $20 price. The shape matters more than the totals: the heartbeat to push switch is a 29x cut, the prefix cache is a further 1.8x, and the connector bill is the line item nobody budgeted.
+So the modeled all-in is about $4.4 to $5.4 per user per month before infrastructure, which would leave roughly 73% gross margin at an illustrative $20 price. The shape matters more than the totals: the heartbeat to push switch is a 35x cut, the prefix cache is a further 1.8x, and the connector bill is the line item nobody budgeted.
 
 **Sensitivity of the $4.90 baseline.**
 
@@ -989,7 +990,7 @@ Write an effect row with a key derived from the event, the tool and the approved
 **Q: What does it cost to run this per user per month, and which levers matter?**
 **Short:** Under these assumptions about $4.9 for models plus $0.5 for connectors, and the biggest levers are not calling the model, the prefix cache, then price.
 
-A 5-minute heartbeat that runs the agent each time is about $259 a user. Push plus a deterministic prefilter plus small-model triage reaches $8.79, a stable cached prefix at 0.1x read price reaches $4.90, hybrid on-device placement for 40% of users reaches $3.92. Connectors add about $0.52 once Scaled Tier MCP billing starts. These are modeled numbers: say so, and show the sensitivity (prices x2 is $9.80).
+A 5-minute heartbeat that runs the agent each time is about $311 a user. Push plus a deterministic prefilter plus small-model triage reaches $8.79, a stable cached prefix at 0.1x read price reaches $4.90, hybrid on-device placement for 40% of users reaches $3.92. Connectors add about $0.52 once Scaled Tier MCP billing starts. These are modeled numbers: say so, and show the sensitivity (prices x2 is $9.80).
 
 **Q: How does Google's MCP requirement for AI agents change your connector design?**
 **Short:** It makes the transport a swappable detail behind a quota-aware connector tier, because direct REST for agents is held to Standard Tier quotas from 2027-02-01.

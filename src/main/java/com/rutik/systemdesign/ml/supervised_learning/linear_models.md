@@ -1041,7 +1041,7 @@ flowchart TD
     raw(["Raw claim JSON"]) --> fe["Feature Engineering<br/>log(claim_amount) — right-skewed<br/>days_since_policy_start<br/>prior_claims_count (capped at 10)<br/>filing_delay_days<br/>claim_type (OHE, 11 categories)<br/>region (target-encoded, 50 states)"]
     fe --> scaler["StandardScaler<br/>fit on 80% training portion<br/>of 2-year window"]
     scaler --> lr["LogisticRegression<br/>C=0.01, l1_ratio=0 (L2), max_iter=1000<br/>class_weight=balanced, solver=lbfgs"]
-    lr --> thresh["Threshold calibration: 0.30<br/>FP=$200 investigator time<br/>FN=$4,500 avg fraud loss"]
+    lr --> thresh["Threshold on the balanced score: 0.60<br/>FP=$200 investigator time<br/>FN=$4,500 avg fraud loss"]
 
     class raw io
     class fe req
@@ -1052,9 +1052,10 @@ flowchart TD
 
 **Results**:
 - AUC-ROC: 0.87 on held-out test set (temporal split: train on years 1-2, test on year 3)
-- Precision at threshold 0.30: 0.42
-- Recall at threshold 0.30: 0.81
-- Expected value gain vs. no model: +$3.1M per quarter
+- Precision at threshold 0.60: 0.13
+- Recall at threshold 0.60: 0.70
+- Expected value gain vs. no model: +$4.1M per quarter (each fraud caught saves $4,500, each flagged claim costs $200)
+- Why 0.60: `class_weight="balanced"` multiplies the odds by about 97/3, so the score is not a probability. A claim is worth a check above a fraud probability of 200/4,500 = 0.044, which is 0.60 on the balanced score
 
 <!-- clip alert-bar-moves-precision-recall -->
 

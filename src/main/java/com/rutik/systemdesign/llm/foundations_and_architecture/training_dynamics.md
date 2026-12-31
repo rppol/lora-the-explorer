@@ -168,7 +168,7 @@ Linear warmup (~2,000 steps) to peak, then a flat stable phase that can be exten
 
 ```mermaid
 xychart-beta
-    title "Loss spike from a bad batch (numbers from the section 14 incident)"
+    title "Loss spike from a bad batch with no rollback (section 14 spike values)"
     x-axis "training step" ["51200", "51342 (grad spike)", "51343 (loss spike)", "51400", "51600", "51843"]
     y-axis "loss / grad norm" 0 --> 9
     line "loss" [2.77, 2.76, 8.3, 4.9, 3.1, 2.76]
@@ -352,7 +352,7 @@ works unchanged under muP, where each group has a different base LR (§6, `get_m
 | `min_lr_ratio` | The floor as a fraction of peak (`0.1`). LR decays toward it, never to zero |
 | `min_lr_ratio + (1 - min_lr_ratio) * (1+cos)/2` | Remaps the `1 -> 0` cosine onto `1.0 -> min_lr_ratio` |
 
-**Walk one example.** Run the §14 config through it — `peak_lr = 3e-4`, `warmup_steps = 2000`,
+**Walk one example.** Run the §14 numbers through cosine for comparison (§14 itself uses WSD) — `peak_lr = 3e-4`, `warmup_steps = 2000`,
 `total_steps = 1e12 / 4,194,304 = 238,418`, `min_lr_ratio = 0.1`:
 
 ```
@@ -1137,7 +1137,7 @@ config = {
 # For 7B, 1T tokens: total_steps = 1T / (4M tokens/step) = 250K steps
 #   warmup = max(1000, 2500) = 2500 steps
 # For 70B, 2T tokens: total_steps = 2T / (4M tokens/step) = 500K steps
-#   warmup = max(2000, 5000) = 5000 steps
+#   warmup = max(1000, 5000) = 5000 steps (the function below floors 70B at 7000)
 
 def recommended_warmup_steps(total_steps: int, model_size_b: float) -> int:
     """
@@ -1286,7 +1286,7 @@ Each domain in the training data teaches different capabilities, so the mix is e
 **Q: What causes BF16 accumulation errors in gradient AllReduce and how do you fix them?**
 **Short:** BF16's 7 mantissa bits round many small gradients to the same value during AllReduce across many GPUs, so gradients should be upcast to FP32 first.
 
-In data-parallel training, each GPU computes gradients for its mini-batch, then all GPUs aggregate gradients via AllReduce. If gradients are in BF16 during AllReduce, the accumulation has low precision. BF16 has 7 mantissa bits — only 128 distinct values between adjacent powers of 2. When summing 1024 GPU gradients, many values round to the same BF16 representation, introducing systematic bias in the aggregate gradient. The error magnitude: for gradients of magnitude ~0.01 accumulated across 1024 GPUs, worst-case rounding is ~0.01/128 per add, so ~0.08 absolute against a sum of 0.01 × 1024 = 10.24 — a ~0.8% relative error in the aggregate gradient, and it compounds across every layer and step. Fix: upcast gradients to FP32 before AllReduce (NCCL supports FP32 AllReduce), then downcast back to BF16. Framework handling: PyTorch FSDP automatically upcasts during AllReduce; DeepSpeed handles this in its ZeRO stages. Manual implementation: call `.float()` on gradients before `dist.all_reduce`, then `.bfloat16()` after.
+In data-parallel training, each GPU computes gradients for its mini-batch, then all GPUs aggregate gradients via AllReduce. If gradients are in BF16 during AllReduce, the accumulation has low precision. BF16 has 7 mantissa bits — only 128 distinct values between adjacent powers of 2. When summing 1024 GPU gradients, many values round to the same BF16 representation, introducing systematic bias in the aggregate gradient. The error depends on the reduce order, because each add rounds at the spacing of the running sum. Adding 1024 values of 0.01 one by one in BF16 stalls at 4.0 instead of 10.24, since 0.01 is then under half the spacing (1/32). A tree reduce of the same values gives 10.25. Fix: upcast gradients to FP32 before AllReduce (NCCL supports FP32 AllReduce), then downcast back to BF16. Framework handling: PyTorch FSDP automatically upcasts during AllReduce; DeepSpeed handles this in its ZeRO stages. Manual implementation: call `.float()` on gradients before `dist.all_reduce`, then `.bfloat16()` after.
 
 **Q: How would you design the training monitoring system for a billion-parameter training run?**
 **Short:** Layer real-time loss and gradient-norm alerts with periodic validation PPL checks, data-distribution monitoring, and hardware health tracking.
@@ -1299,9 +1299,9 @@ Five monitoring tiers: (1) Real-time metrics (every step): loss, gradient norm, 
 Cosine decay continuously decreases the learning rate from peak to minimum over the full training duration. At step T/2 (halfway), the LR is at ~50% of peak. Adding new data at step T/2 means the model learns it at a reduced LR — not ideal for learning new information. At step 9T/10, LR is near minimum — practically not learning. The training run is "committed" to its endpoint. WSD's stable phase maintains constant peak LR indefinitely. If new data is added at any point during the stable phase, the model learns it at maximum LR. The final decay (10-20% of total steps) then consolidates all learned representations at a rapidly decreasing LR, locking in stability. The structural consequence — and this is the argument, not a measured result to quote: because the LR is identical at every point of the stable phase, when you inject a new data domain does not change the rate at which the model can absorb it, whereas under cosine the same injection at step 100K and at step 500K meets very different learning rates. MiniCPM (2024) is the reference for the schedule itself; verify any absorption-rate claim on your own run.
 
 **Q: What is the "critical batch size" and how does it relate to the training compute budget?**
-**Short:** The critical batch size is where gradient noise scale equals one, so batches larger than it waste compute on redundant gradient signal.
+**Short:** The critical batch size is about equal to the gradient noise scale, so batches much larger than it waste compute on redundant gradient signal.
 
-The critical batch size (S_crit) is the batch size at which the gradient noise scale equals 1 — meaning the noise in the gradient estimate is as large as the gradient itself. Below S_crit, larger batches reduce noise and improve convergence per step. Above S_crit, batches are redundant. For GPT-3-class models (Kaplan et al., 2020), S_crit ≈ 1-2M tokens early in training and grows to ~4-8M tokens as training progresses (as the loss landscape becomes smoother). Relationship to compute budget: if you have a fixed compute budget C and a batch size B, total gradient steps = C / (B × cost_per_step). If B >> S_crit, you're wasting compute on redundant gradient computations. Optimal batch size: start at S_crit and increase it as the model trains and the loss landscape smoothens. In practice: most production LLM training uses 4-8M tokens per batch (gradient step), which is near S_crit for 7-70B models. Going above 16M tokens per batch shows diminishing returns for standard Adam.
+The critical batch size (S_crit) is about equal to the gradient noise scale (McCandlish et al., 2018), where the noise in the gradient estimate is as large as the gradient itself. Below S_crit, larger batches reduce noise and improve convergence per step. Above S_crit, batches are redundant. For GPT-3-class models (Kaplan et al., 2020), S_crit ≈ 1-2M tokens early in training and grows to ~4-8M tokens as training progresses (as the loss landscape becomes smoother). Relationship to compute budget: if you have a fixed compute budget C and a batch size B, total gradient steps = C / (B × cost_per_step). If B >> S_crit, you're wasting compute on redundant gradient computations. Optimal batch size: start at S_crit and increase it as the model trains and the loss landscape smoothens. In practice: most production LLM training uses 4-8M tokens per batch (gradient step), which is near S_crit for 7-70B models. Going above 16M tokens per batch shows diminishing returns for standard Adam.
 
 **Q: How does muP's width scaling interact with depth? Can you transfer hyperparameters across both?**
 **Short:** muP has a validated rule for width transfer but none for depth, so practitioners keep depth fixed between proxy and target and only scale width.
@@ -1393,7 +1393,7 @@ for i, doc in enumerate(batch['documents']):
 1. Roll back from step 51,343 to checkpoint 51,200. At 20 s per step, 143 lost steps take about 48 minutes.
 2. Block document from training: `filtered_shards.add("shard_0847.jsonl:doc_91234")`
 3. Resume with LR at 50% for 200 steps then return to schedule
-4. Add binary content filter: `is_binary = sum(ord(c) > 127 for c in doc) / len(doc) > 0.3`
+4. Add binary content filter: `is_binary = sum(c == "\ufffd" or not (c.isprintable() or c.isspace()) for c in doc) / len(doc) > 0.1`
 
 **Post-fix data quality improvements:**
 
@@ -1401,8 +1401,8 @@ for i, doc in enumerate(batch['documents']):
 def data_quality_filter(doc: str, ppl_model) -> bool:
     """Multi-stage document quality filter."""
     # 1. Binary content check
-    non_ascii_frac = sum(1 for c in doc if ord(c) > 127) / max(len(doc), 1)
-    if non_ascii_frac > 0.3:
+    junk = sum(1 for c in doc if c == "\ufffd" or not (c.isprintable() or c.isspace()))
+    if junk / max(len(doc), 1) > 0.1:
         return False
 
     # 2. Repetition check (same 5-gram repeating > 10 times)

@@ -240,13 +240,9 @@ Focus on specific errors, not general principles."""
 
 def evaluate_code(code: str, test_cases: list[dict]) -> tuple[bool, str]:
     """Run test cases against generated code. Returns (passed, feedback)."""
-    import subprocess, textwrap, json
+    import subprocess, json
 
-    test_code = textwrap.dedent(f"""
-    {code}
-
-    results = []
-    """)
+    test_code = f"import json\n\n{code}\n\nresults = []\n"
     for tc in test_cases:
         test_code += f"""
 try:
@@ -500,7 +496,7 @@ A: Sycophancy is the tendency of RLHF-trained models to agree with human-express
 A: Each failed attempt produces a reflection that is appended to a list of past reflections. Before the next attempt, the actor reads all stored reflections. The reflections explicitly describe what failed and what to try instead ("on attempt 2, using a dict for lookup was too slow — next time use a set"). This is more reliable than relying on the model's implicit memory of the conversation history because the reflections are compressed, actionable summaries rather than raw conversation turns. A sliding window (typically last 3 reflections) prevents context overflow.
 
 **Q: How many retries does Reflexion use, and why not more?**
-**Short:** Reflexion typically caps at three retries because gains diminish sharply and each extra attempt roughly doubles cost.
+**Short:** Reflexion typically caps at three retries because gains diminish sharply and each extra attempt adds about one more attempt of cost.
 A: Typically 3 retries (4 total attempts). Beyond 3 retries, empirical gains diminish rapidly — most problems solvable by Reflexion are solved within 3 attempts; problems that persist beyond that usually require capabilities the model does not have. Each retry adds roughly one attempt's worth of cost plus a reflection call, so a 5-retry budget costs about 6× the single-attempt baseline. The published Reflexion curves show the same shape on every benchmark: the largest jump lands on the first one or two retries and the curve flattens after that, so measure your own per-retry deltas rather than assuming a fixed schedule.
 
 **Q: Describe how you would implement CRITIC for a SQL query generation task.**
@@ -525,7 +521,7 @@ A: Each Reflexion retry adds approximately 2 LLM calls (reflector + actor) plus 
 
 **Q: How do you decide which tasks should have self-correction enabled?**
 **Short:** Enable self-correction only with an objective evaluator and a baseline pass rate roughly between 50 and 85 percent.
-A: Apply a two-factor test: (1) Is there an objective evaluator? If not, sycophancy risk makes self-correction unreliable. (2) Is the baseline pass rate in the range where improvement is possible? If baseline is already >95%, the cost of retries exceeds the quality benefit. If baseline is <40%, the model likely lacks the capability — retries will not fix a fundamental capability gap. The sweet spot is 50-85% baseline pass rate with an objective evaluator. Also consider latency tolerance: users waiting for a chat response cannot afford 3 retry cycles; batch jobs can.
+A: Apply a two-factor test: (1) Is there an objective evaluator? If not, sycophancy risk makes self-correction unreliable. (2) Is the baseline pass rate in the range where improvement is possible? If baseline is already >95%, the cost of retries exceeds the quality benefit. If baseline is <40%, the model likely lacks the capability — retries will not fix a fundamental capability gap. The sweet spot is 60-85% baseline pass rate with an objective evaluator. Also consider latency tolerance: users waiting for a chat response cannot afford 3 retry cycles; batch jobs can.
 
 **Q: How does Reflexion differ from chain-of-thought prompting?**
 **Short:** Chain-of-thought improves one attempt's reasoning; Reflexion adds an outer retry loop driven by evaluator feedback across attempts.
@@ -667,4 +663,4 @@ The range implies 0.57 to 0.64 extra actor calls and as many reflection calls pe
 
 Retry one adds 16 points and clears 50% of the remaining failures. Retries two and three add seven points together and clear 43.8% of the failures left by retry one. The table gives no separate rate for either later retry.
 
-**Why the budget still stops at 1 here.** Each retry costs a roughly constant amount, while the points it can return are bounded above by the residual. Retry 1 runs for 32% of tasks and buys 16 points, 0.50 new passes per extra actor call. Retry 2 runs for 16% of tasks and retry 3 for 9% to 16%. Together they buy 7 points, 0.22 to 0.28 new passes per extra call, about half as good. When analyst time is the thing being bought back, that is the crossover, and it lands at a budget of 1 for this workload.
+**Why a budget of 1 would capture most of the value here.** Each retry costs a roughly constant amount, while the points it can return are bounded above by the residual. Retry 1 runs for 32% of tasks and buys 16 points, 0.50 new passes per extra actor call. Retry 2 runs for 16% of tasks and retry 3 for 9% to 16%. Together they buy 7 points, 0.22 to 0.28 new passes per extra call, about half as good. When analyst time is the thing being bought back, that is the crossover, and it lands at a budget of 1 for this workload. The deployed budget of 3 pays for the last 7 points.

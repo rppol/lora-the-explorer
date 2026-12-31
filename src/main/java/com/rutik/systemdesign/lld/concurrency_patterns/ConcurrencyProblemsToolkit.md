@@ -251,7 +251,7 @@ class Gate {
 
 <!-- clip signal-comes-before-the-wait -->
 
-**Livelock.** Two threads each hold one resource, see a conflict, release, and retry, in lockstep, forever. Unlike deadlock, both threads are RUNNABLE and burn CPU, so a thread dump shows no BLOCKED threads. The fix is asymmetry: a global lock order, or randomized back-off so the retries drift apart.
+**Livelock.** Two threads each hold one resource, see a conflict, release, and retry, in lockstep, forever. Unlike deadlock, both threads keep running and retrying, so a thread dump shows no BLOCKED threads. The fix is asymmetry: a global lock order, or randomized back-off so the retries drift apart.
 
 ```java
 // BROKEN: livelock. Both threads back off for the same fixed time and retry together.
@@ -613,7 +613,7 @@ protected void compute() {
 5. **Unsynchronized `BitSet` behind a Bloom filter.** Concurrent `set()` calls on the same word lost bits; the filter then said "definitely not present" for 0.3% of existing usernames, and the signup service let duplicates through. Use CAS on an `AtomicLongArray`, or Guava 23.0+.
 6. **Comparing `nanoTime` values with `>=`.** `System.nanoTime()` has an arbitrary origin and can be negative; `now >= deadline` misbehaves near overflow. Compare `now - deadline >= 0`.
 7. **Lost wakeup in signalling.** `notify()` sent before the other thread called `wait()` vanished, and the waiter hung. Record the event in a field and wait on the field.
-8. **Livelock from symmetric back-off.** Two transfer threads each took one account lock with `tryLock`, failed on the second, released, slept exactly 10 ms, and retried, for 40 minutes, at 100% of two cores, with no BLOCKED threads in any dump. Add jitter, or order locks by account id.
+8. **Livelock from symmetric back-off.** Two transfer threads each took one account lock with `tryLock`, failed on the second, released, slept exactly 10 ms, and retried, for 40 minutes, with no BLOCKED threads in any dump. Add jitter, or order locks by account id.
 
 The single most common bug, shown as a pair:
 
@@ -654,7 +654,7 @@ public void bar(Runnable printBar) throws InterruptedException {
 | Caffeine | TTL and size-bounded caches | `Ticker` for tests, `Scheduler` for prompt expiry |
 | Guava `BloomFilter` | Probabilistic membership | Lock-free since Guava 23.0 |
 | jcstress | Testing concurrent code for memory-model violations | OpenJDK harness for small concurrency tests |
-| `jstack` / `jcmd Thread.print` | Diagnosing deadlock and livelock | Deadlocks are reported; livelock shows as RUNNABLE threads in retry loops |
+| `jstack` / `jcmd Thread.print` | Diagnosing deadlock and livelock | Deadlocks are reported; livelock shows as threads in retry loops, not BLOCKED |
 
 ---
 
@@ -683,7 +683,7 @@ A: `ReentrantLock.unlock()` from a non-owner throws `IllegalMonitorStateExceptio
 **Q: What is livelock, and how is it different from deadlock?**
 **Short:** In livelock threads keep running and reacting to each other but make no progress, typically retrying in lockstep; in deadlock they are blocked forever. Fix livelock with randomized back-off or a fixed lock order.
 
-A: Two threads each `tryLock` their first lock, fail on the second, release, wait the same fixed delay, and retry at the same moment, forever. Both are RUNNABLE, CPU is high, and a thread dump shows no BLOCKED threads, so deadlock detection in `jstack` finds nothing. Breaking the symmetry fixes it: random jitter on the back-off, exponential back-off with jitter, or a global acquisition order (for example by account id) so that the conflict cannot arise at all.
+A: Two threads each `tryLock` their first lock, fail on the second, release, wait the same fixed delay, and retry at the same moment, forever. Both keep running but make no progress, and a thread dump shows no BLOCKED threads, so deadlock detection in `jstack` finds nothing. Breaking the symmetry fixes it: random jitter on the back-off, exponential back-off with jitter, or a global acquisition order (for example by account id) so that the conflict cannot arise at all.
 
 **Q: Why is a plain `long[]` unsafe as the bit array of a concurrent Bloom filter, and how do you fix it without locks?**
 **Short:** Two threads setting different bits in the same 64-bit word both read, OR and write, so one bit is lost and the filter returns a false negative; a CAS loop on AtomicLongArray fixes it.

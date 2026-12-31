@@ -217,13 +217,15 @@ public final class LoggingFramework {
                     if (r != null) delegate.append(r);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (RuntimeException e) {
+                    System.err.println("log append failed: " + e); // keep the only worker alive
                 }
             }
         }
 
         public void close() {
             running = false;
-            try { worker.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { worker.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             delegate.close();
         }
     }

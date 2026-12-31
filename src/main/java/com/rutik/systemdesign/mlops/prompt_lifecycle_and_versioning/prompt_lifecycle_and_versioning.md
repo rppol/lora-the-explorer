@@ -729,7 +729,7 @@ overwrote it and the jailbreak returned. Fix: CI refuses to promote when the reg
 production hash is not one CI registered, and pages the owner.
 
 **Judge moved under the gate.** The judge was referenced by a moving model alias. The provider
-updated it, the judge became stricter, champion and candidate scores both fell 3 points, and the
+updated it, the judge became more lenient, champion and candidate scores both rose 3 points, and the
 gate passed a real 2-point regression because the threshold was absolute. Fix: pin the judge
 snapshot and judge prompt; compare deltas against a champion rescored by the same judge.
 

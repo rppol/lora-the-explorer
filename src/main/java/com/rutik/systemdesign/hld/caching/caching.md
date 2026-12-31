@@ -468,21 +468,21 @@ That is the whole economic argument for caching. If reads were spread uniformly 
 | `s` | Bytes per cached entry, including data-structure overhead (not just the raw payload) |
 | `memory` | Cache capacity needed: `D x p x s` |
 
-**Walk one example.** Using the case study's 500M registered users and its ~12KB per cached timeline (800 IDs plus sorted-set overhead), decimal units:
+**Walk one example.** Using the case study's 500M registered users and its ~80KB per cached timeline (800 IDs at about 100 bytes each in the sorted set), decimal units:
 
 ```
   entities cached : D x p = 500,000,000 x 0.20 = 100,000,000 entries
-  memory needed   : 100,000,000 x 12KB         = 1.2 TB
+  memory needed   : 100,000,000 x 80KB         = 8 TB
 
   latency at h = 0.80 :  0.80 x 1ms + 0.20 x 100ms
                       =  0.80ms     + 20.00ms     = 20.80 ms
 
   compare: caching all 200M daily-active users instead
-  memory needed   : 200,000,000 x 12KB         = 2.4 TB
+  memory needed   : 200,000,000 x 80KB         = 16 TB
   -- 2x the memory to chase the last slice of reads
 ```
 
-So the first 1.2TB removes 80% of database load, and the second 1.2TB is what you spend to push past it. Whether that second half is worth buying is exactly the tradeoff the effective-latency formula in Section 3 lets you price.
+So the first 8TB removes 80% of database load, and the second 8TB is what you spend to push past it. Whether that second half is worth buying is exactly the tradeoff the effective-latency formula in Section 3 lets you price.
 
 ### Do NOT Use When:
 - Data changes every request (real-time financial tickers, live sensor streams).
@@ -608,7 +608,7 @@ A: The replication log is the one record every writer must pass through, so no c
 **Q: How would you estimate the memory footprint of a distributed timeline cache?**
 **Short:** Estimate cache memory by multiplying per-entity size by active entities, then adding overhead and retention buffers.
 
-A: Multiply the per-entity cache size by the number of active entities, then add headroom for data-structure overhead and burst or retention buffers. In the Twitter case study, each user's timeline caps at 800 tweet IDs (Key Design Decision #3); at 8 bytes per ID that's 6.4KB raw, but Redis sorted-set overhead brings it to roughly 12KB per user, and multiplying by 200M DAU gives a 2.4TB theoretical minimum. Yet the design provisions a 50TB/200-node cluster (38TB actually used, 76% utilization) to cover celebrity-merge buffers and 30 days of inactive-user retention. Compute the theoretical minimum first, then size the real cluster several times higher once you account for overhead, replication, and retention beyond the "active" set — provisioning exactly to the minimum leaves no room for growth or failover.
+A: Multiply the per-entity cache size by the number of active entities, then add headroom for data-structure overhead and burst or retention buffers. In the Twitter case study, each user's timeline caps at 800 tweet IDs (Key Design Decision #3); at 8 bytes per ID that's 6.4KB raw, but a Redis sorted set of 800 members takes about 100 bytes per member, roughly 80KB per user, and multiplying by 200M DAU gives a 16TB theoretical minimum. Yet the design provisions a 50TB/200-node cluster (38TB actually used, 76% utilization) to cover celebrity-merge buffers and 30 days of inactive-user retention. Compute the theoretical minimum first, then size the real cluster well above it once you account for overhead, replication, and retention beyond the "active" set — provisioning exactly to the minimum leaves no room for growth or failover.
 
 **Q: Would you still pick Redis for a new cache tier, or Valkey?**
 **Short:** Pick Valkey for a new cache tier: it is BSD-3 under the Linux Foundation, wire-compatible with Redis, and cheaper on managed services.
@@ -863,7 +863,7 @@ The cap is the load-bearing decision. Without `ZREMRANGEBYRANK` holding each fee
 | `b` | Bytes per ID — `8` (a 64-bit snowflake ID) |
 | `raw` | Payload per user: `n x b` |
 | `overhead factor` | Redis sorted-set bookkeeping (ordered index, hash index, pointers) on top of raw |
-| `s` | Realistic bytes per user after overhead: about `12KB` |
+| `s` | Realistic bytes per user after overhead: about `80KB` |
 | `U` | Users kept warm — `200,000,000` DAU |
 | `floor` | Theoretical minimum cluster memory: `U x s` |
 
@@ -871,15 +871,15 @@ The cap is the load-bearing decision. Without `ZREMRANGEBYRANK` holding each fee
 
 ```
   raw per user   : 800 x 8 bytes            =  6,400 bytes  =  6.4 KB
-  with overhead  : ~12 KB per user          (roughly 1.9x raw)
+  with overhead  : ~80 KB per user          (roughly 12.5x raw, ~100 bytes per member)
 
-  cluster floor  : 200,000,000 x 12 KB      =  2.4 TB
-  actually used  :                             38   TB   (~16x the floor)
+  cluster floor  : 200,000,000 x 80 KB      =  16 TB
+  actually used  :                             38   TB   (~2.4x the floor)
   provisioned    :                             50   TB
   utilization    : 38 / 50                  =  0.76  =  76%
 ```
 
-The 16x gap between floor and reality is the point of the exercise. Celebrity-merge buffers, replication, and 30 days of inactive-user retention are not rounding errors on top of the floor — they are the majority of the bill. Compute the floor to sanity-check the order of magnitude, never to size the purchase order.
+The 2.4x gap between floor and reality is the point of the exercise. Celebrity-merge buffers, replication, and 30 days of inactive-user retention are not rounding errors on top of the floor — they are the majority of the bill. Compute the floor to sanity-check the order of magnitude, never to size the purchase order.
 
 **Stated plainly.** "Hit rate converts directly into backend QPS: whatever fraction misses is the fraction of peak traffic the database still has to answer."
 
@@ -935,7 +935,7 @@ Write-through synchronously updates cache on every write, blocking the producer.
 Each shard has a replica; Redis Cluster promotes it after the primary misses `cluster-node-timeout` (15s by default) plus about a second for the replica election. During failover, timeline reads on affected users fall back to DB reconstruction, protected by the per-key mutex to prevent stampede. The 800-tweet cap keeps reconstruction queries bounded.
 
 **Q: What's the memory cost per user timeline?**
-800 tweet IDs at 8 bytes each = 6.4KB raw, ~12KB with sorted-set overhead. 200M active users x 12KB = 2.4TB minimum. The cluster uses 38 TB of its 50 TB budget, including celebrity-merge buffers and 30 days of inactive user retention.
+800 tweet IDs at 8 bytes each = 6.4KB raw. A sorted set of 800 members is past `zset-max-listpack-entries` (default 128), so it takes about 100 bytes per member, ~80KB per user. 200M active users x 80KB = 16TB minimum. The cluster uses 38 TB of its 50 TB budget, including celebrity-merge buffers and 30 days of inactive user retention.
 
 **Q: How do you decide the celebrity threshold of 10k?**
 Empirically: at 10k followers, fan-out completes in < 500ms with our Kafka throughput. Beyond 1M followers, fan-out latency exceeds the user's expected freshness window, and storage cost becomes prohibitive. Between 10k and 1M, fan-out is degraded (async, lower priority) but still pre-computed.

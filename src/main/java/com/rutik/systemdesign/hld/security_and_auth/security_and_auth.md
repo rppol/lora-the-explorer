@@ -662,10 +662,10 @@ Both mistakes were made for convenience, and they multiplied rather than added. 
 
   but the cookie change attacks the OTHER factor:
     JavaScript cannot read an httpOnly cookie ->
-    affected users from this XSS class = 0 -> exposure = 0
+    tokens this XSS class can steal = 0 -> stolen-token exposure = 0
 ```
 
-The ordering matters when you have limited time: the TTL cut is a 96x improvement, while moving to `httpOnly` cookies removes the attack path entirely. Shortening the TTL alone would have left the same script stealing the same tokens, just 96 times less usefully.
+The ordering matters when you have limited time: the TTL cut is a 96x improvement, while moving to `httpOnly` cookies means the token cannot be stolen. A script on the page can still send requests while the page is open, so fixing the XSS stays the first step. Shortening the TTL alone would have left the same script stealing the same tokens, just 96 times less usefully.
 
 **War Story 3 — Missing Audience Validation: Token Confusion Across Services**
 
@@ -813,7 +813,7 @@ A: Default to synced for consumer sign-in and require device-bound only where th
 
 **8. Apply least privilege to every identity, including service accounts and CI/CD pipelines — scope IAM roles to exactly what's needed, nothing more.**
 
-**Cross-references:** [Spring Security Architecture](../../spring/spring_security_architecture/spring_security_architecture.md), [Spring Security: JWT & OAuth2](../../spring/spring_security_jwt_oauth/spring_security_jwt_oauth.md), [Backend: Auth & Authorization Systems](../../backend/auth_and_authorization_systems/auth_and_authorization_systems.md) (JWT internals, OAuth2 flows, OIDC, RBAC vs ABAC, token revocation), [Backend Security & OWASP](../../backend/backend_security_owasp/backend_security_owasp.md) (OWASP Top 10, injection, broken access control), [Microservices](../microservices/microservices.md) (§6.4 Security — service-to-service identity propagation), [Resilience Patterns](../resilience_patterns/resilience_patterns.md) (rate limiting and circuit breakers as defense against credential-stuffing and abuse). Related HLD pages: [Design Instagram Photo Sharing](../case_studies/design_instagram_photo_sharing.md) (signed media URLs and signing-key secrets), [Design Video Conferencing](../case_studies/design_video_conferencing.md) (hop-by-hop vs. end-to-end media encryption and meeting access).
+**Cross-references:** [Spring Security Architecture](../../spring/spring_security_architecture/spring_security_architecture.md), [Spring Security: JWT & OAuth2](../../spring/spring_security_jwt_oauth/spring_security_jwt_oauth.md), [Backend: Auth & Authorization Systems](../../backend/auth_and_authorization_systems/auth_and_authorization_systems.md) (JWT internals, OAuth2 flows, OIDC, RBAC vs ABAC, token revocation), [Backend Security & OWASP](../../backend/backend_security_owasp/backend_security_owasp.md) (OWASP Top 10, injection, broken access control), [Microservices](../microservices/microservices.md) (§6.10 Security — service-to-service identity propagation), [Resilience Patterns](../resilience_patterns/resilience_patterns.md) (rate limiting and circuit breakers as defense against credential-stuffing and abuse). Related HLD pages: [Design Instagram Photo Sharing](../case_studies/design_instagram_photo_sharing.md) (signed media URLs and signing-key secrets), [Design Video Conferencing](../case_studies/design_video_conferencing.md) (hop-by-hop vs. end-to-end media encryption and meeting access).
 
 ---
 

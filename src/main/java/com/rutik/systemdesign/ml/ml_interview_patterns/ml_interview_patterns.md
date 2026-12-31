@@ -415,7 +415,7 @@ quadrantChart
     quadrant-3 Avoid
     quadrant-4 Linear / rules baseline
     Deep NN DLRM: [0.20, 0.85]
-    GBT XGBoost: [0.55, 0.80]
+    GBT XGBoost: [0.45, 0.80]
     Logistic Regression: [0.85, 0.45]
     Rule-based: [0.90, 0.25]
 ```

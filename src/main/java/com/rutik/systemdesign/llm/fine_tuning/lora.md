@@ -404,7 +404,7 @@ If r=64 still insufficient, switch to full fine-tuning.
 | `r` in the denominator | The normalizer. Divides out that growth so the scaled update no longer tracks the rank |
 | `alpha` in the numerator | Your one free knob for how loud the adapter is, now independent of `r` |
 | `alpha / r` | The net multiplier. `> 1` amplifies the adapter, `= 1` is neutral, `< 1` damps it |
-| `alpha = 2r` convention | Pins the multiplier at `2.0` for every rank, so a rank sweep needs no LR retuning at all |
+| `alpha = 2r` convention | Pins the multiplier at `2.0` for every rank, so the raw sum still grows with `r`: check the LR when you sweep rank |
 
 **Walk one example.** Hold `alpha = 16` and sweep the rank. Suppose each of the `r` rank-1 terms contributes about `0.05` to a given output entry, so the raw sum is `0.05 × r`:
 

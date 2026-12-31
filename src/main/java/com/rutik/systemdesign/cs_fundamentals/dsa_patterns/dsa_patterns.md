@@ -118,7 +118,7 @@ The single highest-leverage habit: **look at the input size constraint before th
 | n ≤ 10^5 | O(n log n) | sort, binary search, heap, balanced BST, merge sort, segment tree |
 | n ≤ 5 x 10^5 | O(n log n) | same; constant factor matters — prefer arrays over linked structures |
 | n ≤ 10^6 | O(n) | sliding window, two pointers, prefix sum, hashing, counting sort, linear DP |
-| n ≤ 10^7 | O(n) tight | linear scan, sieve of Eratosthenes (n/ln n), Radix sort |
+| n ≤ 10^7 | O(n) tight | linear scan, sieve of Eratosthenes (O(n log log n)), Radix sort |
 | n ≤ 10^8 | O(n) or O(log n) | math / formula, binary search on answer |
 | n > 10^9 | O(log n) or O(1) | binary search on answer, modular arithmetic, matrix exponentiation |
 
@@ -154,7 +154,7 @@ budget:
   10           O(n!)             3.6 * 10^6  comfortable
   12           O(n!)             4.8 * 10^8  at the ceiling -- 12 is the wall
   20           O(2^n)            1.0 * 10^6  comfortable
-  25           O(2^(n/2))        4.1 * 10^3  trivial (vs 2^25 = 3.4 * 10^7)
+  25           O(2^(n/2))        5.8 * 10^3  trivial (vs 2^25 = 3.4 * 10^7)
   500          O(n^3)            1.3 * 10^8  at the ceiling
   5,000        O(n^2)            2.5 * 10^7  comfortable
   10^4         O(n^2)            1.0 * 10^8  exactly at the ceiling
@@ -168,8 +168,8 @@ budget:
 **Why the table reads as a staircase.** Notice how the borderline rows cluster
 at 10^8: `n = 12` with `O(n!)`, `n = 500` with `O(n^3)`, `n = 10^4` with
 `O(n^2)`, `n = 10^8` with `O(n)`. Those are the same constraint expressed four
-different ways — each row is the largest `n` at which that complexity class
-still fits the budget. The rows below the ceiling (`n = 20` at 10^6,
+different ways — each row sits near the largest `n` at which that complexity
+class still fits the budget, give or take a factor of 5. The rows below the ceiling (`n = 20` at 10^6,
 `n = 10^5` at 1.7 * 10^6) exist because problem-setters leave headroom for
 constant factors, and because the next class down would be a much harder
 algorithm for no benefit. This is why the practical rule is "read `n`, find its

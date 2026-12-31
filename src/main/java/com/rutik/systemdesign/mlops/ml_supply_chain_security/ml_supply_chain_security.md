@@ -1,9 +1,9 @@
 # ML Supply Chain Security
 
-> **Version anchor (2026-11-25).** model-transparency (OpenSSF Model Signing) v1.1.1
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** model-transparency (OpenSSF Model Signing) v1.1.1
 > (2025-10-10), the `model_signing` CLI and library. CycloneDX specification 1.7 (repo tag 1.7.2,
 > 2026-09-17). LiteLLM v1.111.0 (2026-11-25); stdio MCP servers have been disabled by default
-> since v1.106.0 (#44066). Kubernetes 1.37 (1.37.2 on 2026-10-13); the OCI image volume source has been GA
+> since v1.106.0 (#44066). Kubernetes 1.38 (1.38.0 on 2026-12-16); the OCI image volume source has been GA
 > since 1.36. Scanner, PyTorch and cosign versions in §11 were read from their GitHub release
 > pages on 2026-11-25; Kyverno v1.20.0 (2026-11-12) was read on 2026-11-25. Every version claim below is checked against this anchor.
 
@@ -1014,7 +1014,7 @@ Cold start for the 120B model (about 240 GB in BF16) grows by at most 15 seconds
 
 **Numbers.** Hashing the 120B model's 240 GB at about 12 GB/s takes about 20 seconds, which
 would break the 15-second budget if done per pod. Done once per node on cache fill, it adds
-nothing to pod cold start after the first; the small-file re-hash takes under a second. The
+nothing to pod cold start after the first (the first waits too, unless the cache is filled before it is scheduled); the small-file re-hash takes under a second. The
 intake queue added a median of one working day from request to production eligibility, almost
 all of it in eval and code review. The first scan of existing assets found 41 adapters stored as
 pickle, which were converted and re-signed, and 3 internal notebooks that loaded hub models by

@@ -29,7 +29,7 @@ Two rows of that table are worth dwelling on before moving to requirements, beca
 - **Opt-in, per-friend location sharing**: a user chooses to share their live location, and separately chooses *with whom* — sharing is never global-to-all-friends by default; it is a named, revocable subset, mirroring the mechanism Facebook's own Nearby Friends shipped (§6).
 - **Mutual consent**: User A only sees User B's location if **both** have location sharing turned on **and** both have each other in their active sharing set. A one-directional "I want to see them but they haven't agreed to see me" state does not exist in this design.
 - **Live position of nearby friends on a map or list**: an active sharer sees the current (or recently-current) position of every friend who is mutually sharing back, updating without a manual refresh.
-- **Distance display with precision tied to closeness**: a friend 8 miles away shows an approximate distance ("~8 mi"); a friend a few blocks away shows a tighter approximation; nobody sees raw lat/lng by default (§4.f).
+- **Distance display with precision tied to closeness**: a friend 8 miles away shows only the city or region; a friend 2 miles away shows "~2 mi"; a friend a few blocks away shows a tighter approximation; nobody sees raw lat/lng by default (§4.f).
 - **Ghost Mode / pause**: a one-tap, immediate, system-wide stop to broadcasting location, distinct from turning individual friends off — the user's Bitmoji/avatar-equivalent disappears from every friend's view at once.
 - **Automatic staleness handling**: a friend who closes the app, loses connectivity, or goes out of range stops updating, and the UI must reflect "last seen 12 minutes ago" rather than silently freezing a stale pin on the map forever.
 - **No historical trail by default**: the product does not offer "where was my friend at 3pm yesterday" — only "where are they now, or very recently" (§4.d, §5).
@@ -80,7 +80,7 @@ Every ingested update must be delivered to that sender's currently-online mutual
 Restated as the number worth defending in an interview: **the system does 6x more delivery work than ingest work**, and that ratio is not a tuning knob, it is a direct function of the friend-count and online-fraction assumptions above — a viral spike in adoption that doubles average online-friend-count to 12 doubles fan-out QPS without touching ingest QPS at all, which is exactly the kind of load Redis Pub/Sub's O(subscribers) publish cost (§4.c) has to be capacity-planned against, not the ingest rate alone.
 
 ### Total Daily Volume, for Perspective
-Sustaining §2's blended-average rates across a full day: `137,500 x 86,400 ~= 11.9 billion` location updates ingested/day, and `825,000 x 86,400 ~= 71.3 billion` friend-facing pushes delivered/day. These totals sit in the same order of magnitude as Ticketmaster's own reported **3.5 billion total system requests** across the entire Eras Tour on-sale campaign ([Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §2) — worth noting not because the two systems are comparable in shape (a flash sale is a single-day spike; this design runs the same volume continuously, every day), but because it calibrates that this design's headline QPS numbers, while individually modest compared to [Uber](./design_uber.md)'s 375K/sec, compound into a genuinely large system at the scale of a full day.
+Sustaining §2's blended-average rates across a full day: `137,500 x 86,400 ~= 11.9 billion` location updates ingested/day, and `825,000 x 86,400 ~= 71.3 billion` friend-facing pushes delivered/day. These totals are about 3 and 20 times Ticketmaster's own reported **3.5 billion total system requests** across the entire Eras Tour on-sale campaign ([Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §2) — worth noting not because the two systems are comparable in shape (a flash sale is a single-day spike; this design runs the same volume continuously, every day), but because it calibrates that this design's headline QPS numbers, while individually modest compared to [Uber](./design_uber.md)'s 375K/sec, compound into a genuinely large system at the scale of a full day.
 
 ### Live-Location Store — Memory Footprint (Trivial, Same Pattern as the Other Geo Case Studies)
 - One live record per connected sharer: `{lat, lng, geohash7, accuracy_tier, updated_at}`. Estimate ~40 bytes of raw field data plus Redis hash/key overhead (~150-160 bytes for a small hash under typical Redis object overhead) -> **~200 bytes/user**.
@@ -141,7 +141,7 @@ flowchart LR
 *Ingest checks Ghost Mode, stores the fix in a self-expiring record, and publishes eligible updates to the sender's channel. Gateways build subscriptions from the friend graph and check recipient consent before forwarding.*
 
 ### Why There Is No Geo-Search Query Anywhere on the Hot Path
-Every other geo case study in this section (§1's table) puts a "find candidates near this point" query on its hot path. This one deliberately does not: the recipient set for any given update is **already known at publish time** — it's the sender's mutual-friend list intersected with who is currently online, both of which the ingest service resolves as ordinary lookups against the friend graph and the connection-routing table, not a spatial query. The geohash/S2 machinery this design does use (§4.e) exists for two narrower jobs — **suppressing redundant pushes when a friend hasn't materially moved**, and **choosing how much precision to reveal** — not for discovering who's nearby, because nobody is being discovered; they're already friends.
+Every other geo case study in this section (§1's table) puts a "find candidates near this point" query on its hot path. This one deliberately does not: the recipient set for any given update is **already known before publish time** — it's the sender's mutual-friend list intersected with who is currently online, which gateways resolve from the friend graph and presence registry when they build subscriptions (§4.a), not with a spatial query. The geohash/S2 machinery this design does use (§4.e) exists for two narrower jobs — **suppressing redundant pushes when a friend hasn't materially moved**, and **choosing how much precision to reveal** — not for discovering who's nearby, because nobody is being discovered; they're already friends.
 
 ### Sticky Routing and the Cross-Server Fan-Out Problem
 A connection gateway instance (§2: 240 of them) only knows about the WebSocket connections it personally holds. When User A's update needs to reach User B, and B's connection lives on a *different* gateway instance than A's, the fan-out has to cross that boundary — this is exactly the problem Redis Pub/Sub (§4.c) is inserted to solve: every gateway instance subscribes, on behalf of its own connected users, to the channels of those users' online friends, regardless of which instance published the original update. [`../consistent_hashing/consistent_hashing.md`](../consistent_hashing/consistent_hashing.md)'s ring assignment is what makes "which gateway holds user X's connection" a deterministic, cheaply-computed lookup rather than a broadcast search.
@@ -179,26 +179,46 @@ public final class ConnectionRouter {
 ```java
 public final class FriendSubscriptionManager {
     private final PubSubClient pubsub;
+    // friendId -> users on this gateway who watch that friend
+    private final ConcurrentHashMap<String, Set<String>> viewers = new ConcurrentHashMap<>();
 
     /** Called once a user's WS connection is established -- subscribes this
      *  gateway instance to every mutual, currently-active friend's channel. */
     public void onConnect(String userId, List<String> mutualOnlineFriendIds) {
-        for (String friendId : mutualOnlineFriendIds) {
-            pubsub.subscribe("loc:" + friendId, message -> forwardToClient(userId, message));
-        }
+        mutualOnlineFriendIds.forEach(friendId -> watch(userId, friendId));
     }
 
     /** Called on disconnect, and incrementally whenever the friend-online-set
      *  changes (a friend opens/closes the app) -- keeps subscription count
      *  bounded to this user's actual online mutual friends, not their whole graph. */
     public void onFriendWentOnline(String userId, String friendId) {
-        pubsub.subscribe("loc:" + friendId, message -> forwardToClient(userId, message));
+        watch(userId, friendId);
     }
 
     public void onDisconnect(String userId, List<String> subscribedFriendIds) {
         for (String friendId : subscribedFriendIds) {
-            pubsub.unsubscribe("loc:" + friendId);
+            viewers.computeIfPresent(friendId, (id, users) -> {
+                users.remove(userId);
+                if (!users.isEmpty()) {
+                    return users; // another user on this gateway still needs the channel
+                }
+                pubsub.unsubscribe("loc:" + id);
+                return null;
+            });
         }
+    }
+
+    private void watch(String userId, String friendId) {
+        viewers.compute(friendId, (id, users) -> {
+            if (users == null) {
+                Set<String> first = ConcurrentHashMap.newKeySet();
+                pubsub.subscribe("loc:" + id,
+                        message -> first.forEach(viewer -> forwardToClient(viewer, message)));
+                users = first;
+            }
+            users.add(userId);
+            return users;
+        });
     }
 }
 ```
@@ -215,6 +235,13 @@ public final class LocationIngestService {
     private final LiveLocationStore liveStore;   // TTL-backed record, §4.d
     private final GeoSuppressionFilter suppression; // §4.e -- skip redundant pushes
     private final PubSubClient pubsub;
+
+    /** Takes the user off every map at once, not after the record's TTL. */
+    public void enableGhostMode(String userId) {
+        consent.setGhostMode(userId, true);
+        liveStore.delete(userId);
+        pubsub.publish("loc:" + userId, LocationFix.GONE_MESSAGE); // clients drop the pin
+    }
 
     public void ingest(String userId, LocationFix fix) {
         if (consent.isGhostMode(userId)) {
@@ -314,6 +341,10 @@ public final class LiveLocationStore {
         redis.expire(key, STALENESS_TTL); // reset on every write, per Redis EXPIRE semantics
     }
 
+    public void delete(String userId) {
+        redis.delete("loc:live:" + userId);
+    }
+
     /** Used by the client-facing read path to distinguish "friend went quiet
      *  10 seconds ago" from "record doesn't exist" -- both look like a miss
      *  to a naive GET, but the UI's copy ("Live" vs "Last seen 4m ago") needs
@@ -327,7 +358,7 @@ public final class LiveLocationStore {
 }
 ```
 
-A 10-minute TTL is a deliberate middle point: short enough that "Ghost Mode" (§4.f) and simply closing the app produce the same visible outcome to friends within a bounded, short window, long enough that a momentary network drop (a subway tunnel, an elevator) doesn't flicker a friend's pin to "offline" and back every few minutes.
+A 10-minute TTL is a deliberate middle point: short enough that a friend who simply closes the app drops off within a bounded, short window (Ghost Mode does not wait for it, §4.b), long enough that a momentary network drop (a subway tunnel, an elevator) doesn't flicker a friend's pin to "offline" and back every few minutes.
 
 For location deletion, remove the server’s live fix and send an invalidation to clients that received it. Clients must clear their cached fix on invalidation or expiry, including after reconnect.
 
@@ -453,7 +484,7 @@ Three distinct controls, each closing a different exposure:
 
 1. **Mutual, per-friend opt-in**: Gateways build subscriptions from the consent graph. A revoked subscription can persist until the gateway processes its removal. Before forwarding a fix, verify that the recipient still has permission.
 2. **Ghost Mode** — an immediate, system-wide broadcast stop, independent of any per-friend setting, for the case where a user wants to be unreachable to everyone at once without renegotiating fifteen individual toggles. The ingest service checks Ghost Mode before it stores or publishes a fix (§4.b).
-3. **Precision reduction** — the default view a friend sees is **not** raw coordinates, it's a distance bucket computed server-side from the two live positions and revealed at a granularity that shrinks as the friend gets closer, mirroring the real product behavior described in §6:
+3. **Precision reduction** — the default view a friend sees is **not** raw coordinates, it's a distance bucket computed server-side from the viewer's position and the friend's position snapped to a grid, and revealed at a granularity that shrinks as the friend gets closer, mirroring the real product behavior described in §6:
 
 | True distance | Displayed precision | Why |
 |---|---|---|
@@ -462,7 +493,7 @@ Three distinct controls, each closing a different exposure:
 | 0.1-1 mile | Rounded to nearest 0.1 mi | Enough for "we're close, let's meet up," still not a street address |
 | < 0.1 mile | Exact pin, **only if the friend has separately granted "precise location"** | The one tier where exact coordinates are shown, and it requires a second, explicit grant beyond ordinary Nearby Friends sharing — Facebook's own design made this same two-tier distinction (§6) |
 
-The point of bucketing by default is specifically **anti-triangulation**: a viewer who could query a friend's exact position repeatedly over time could, in principle, extract far more (patterns, home address, routine) than any single query reveals — coarsening the response removes the raw material triangulation needs, independent of any rate limit on the query itself. [`../rate_limiting/rate_limiting.md`](../rate_limiting/rate_limiting.md)'s per-identity limiting is layered on top of this, not instead of it, for the same defense-in-depth reasoning [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §4.e uses for bot defense — no single control is airtight, the combination is what raises the cost of misuse.
+The point of bucketing by default is specifically **anti-triangulation**: a viewer who could query a friend's exact position repeatedly over time could, in principle, extract far more (patterns, home address, routine) than any single query reveals — rounding the distance alone does not stop this: a viewer who sends false positions of their own can find the points where the shown number changes, and three such points give the exact place (Robert Heaton showed this on Bumble in 2021). So below the exact-pin tier, snap the friend's position to a grid as coarse as the tier's rounding step first, then compute the distance and draw the map pin from that snapped point. The answer then cannot say more than the grid cell, however often it is asked. [`../rate_limiting/rate_limiting.md`](../rate_limiting/rate_limiting.md)'s per-identity limiting is layered on top of this, not instead of it, for the same defense-in-depth reasoning [Flash-Sale Ticketing](./design_flash_sale_ticketing.md) §4.e uses for bot defense — no single control is airtight, the combination is what raises the cost of misuse.
 
 **Why this is worth taking as seriously as an authZ bug, not a UX nicety.** A location-sharing relationship is, by construction, granted between two people who trust each other at the moment the grant is made — the risk this design's controls exist for is what happens *after* that trust changes (a relationship ends badly, an account is compromised, a device is shared without the owner's knowledge) while the sharing grant is still technically active. Ghost Mode (§1, above) and immediate, symmetric revocation (§1's NFR) are the product-level answers; mutual consent checked by the gateway before forwarding (§4.f) and precision bucketing (this table) are the technical ones. This is the same category of risk the industry-level "Detecting Unwanted Location Trackers" cooperation between Apple and Google (§6) exists to address for a physical Bluetooth tag rather than an app-based share — a different mechanism, the same underlying concern that a location-sharing capability, once granted, can outlive the relationship that justified granting it.
 
@@ -471,6 +502,8 @@ The point of bucketing by default is specifically **anti-triangulation**: a view
 ### (g) The Battery Budget — Why the Client Design Is Not an Afterthought
 
 §2 already showed the wire-bandwidth cost of this feature is trivial (about half a megabyte a day at most). The real cost is that **acquiring a GPS fix wakes radios that idle-power modes deliberately keep asleep**, and that wake cost is paid once per fix regardless of how small the resulting payload is — sending 1,200 fixes/day at 60 bytes each is not "1,200 x 60 bytes of battery cost," it is roughly 1,200 radio-wake events, each dominated by acquisition and settling time, not transmission time. This is why the adaptive interval (§4.b) is a battery lever, not a bandwidth one: halving the stationary-state update rate from every 4 minutes to every 8 minutes barely moves §2's already-trivial data usage, but it roughly halves the number of GPS wake events during the 75% of the day this design assumes users are stationary.
+
+The presence heartbeat (§4.h) wakes the radio too: every 25 seconds is 3,456 wakes a day, more than the fixes, so it belongs only to a foreground app. With significant-change monitoring (below) iOS suspends the app between events, so it keeps no socket and sends no heartbeat then.
 
 Two platform-native mechanisms make the adaptive policy possible without hand-rolled sensor fusion, and this design uses the current, non-deprecated form of each:
 
@@ -508,9 +541,24 @@ public final class PresenceRegistry {
         }
     }
 
-    public void onDisconnect(String userId) {
-        redis.delete("presence:" + userId);
-        redis.publish("presence:offline:" + userId, "");
+    private static final String DELETE_IF_OWNER =
+            "if redis.call('HGET', KEYS[1], 'gateway') == ARGV[1] then "
+            + "return redis.call('DEL', KEYS[1]) end return 0";
+
+    /** A late close of an old socket must not remove the record of the new one. */
+    public void onDisconnect(String userId, String gatewayInstanceId) {
+        Long deleted = (Long) redis.execute(new DefaultRedisScript<>(DELETE_IF_OWNER, Long.class),
+                List.of("presence:" + userId), gatewayInstanceId);
+        if (deleted == 1) {
+            redis.publish("presence:offline:" + userId, "");
+        }
+    }
+
+    /** Fed by __keyevent@0__:expired (notify-keyspace-events Ex): a dead phone never disconnects. */
+    public void onKeyExpired(String key) {
+        if (key.startsWith("presence:")) {
+            redis.publish("presence:offline:" + key.substring("presence:".length()), "");
+        }
     }
 
     public boolean isOnline(String userId) {
@@ -651,7 +699,7 @@ It's also worth noting what these five examples *don't* converge on, since a rea
 
 ### Pre-Launch Readiness Checklist (Before Enabling for a New Cohort)
 1. **Load-test the fan-out multiplier, not just ingest** — a test that only measures ingest QPS misses §2's finding that fan-out runs at ~6x ingest; validate the Pub/Sub tier and gateway fleet against the *fan-out* number, not the ingest number.
-2. **Verify Ghost Mode and consent revocation take effect within one TTL cycle (§4.d), end to end** — including confirming an already-open WebSocket connection actually gets unsubscribed (§4.a's `onDisconnect`/consent-change path), not just that new connections respect the new state.
+2. **Verify Ghost Mode and consent revocation take effect at once (§4.b), end to end** — including confirming an already-open WebSocket connection actually gets unsubscribed (§4.a's `onDisconnect`/consent-change path), not just that new connections respect the new state.
 3. **Confirm the TTL expiry actually removes stale records under load** — a Redis `EXPIRE` reset on every write (§4.d) needs to be verified against a genuinely stopped client, not just a slow one, so "friend closed the app" and "friend's connection is just laggy" produce visibly different states within the TTL window.
 4. **Dry-run the adaptive-interval client logic against real accelerometer/GPS noise**, not a simulator — false "stationary" detection from a phone left on a moving train, or false "moving" detection from being carried while walking around a room, both degrade either battery or freshness in ways a scripted test won't surface.
 5. **Rate-limit the precise-location read path independently from the ordinary bucketed-distance path** (§4.f) — the anti-triangulation defense depends on this being a genuinely separate, more tightly limited endpoint, not a parameter on the same call.
@@ -836,8 +884,8 @@ A: Uber's driver-matching problem has no pre-existing relationship to filter by 
 A: Because only the client can observe whether the device is actually moving (§4.g's accelerometer/motion signals) — the server has no equivalent local signal, and a fixed interval tuned for the moving case burns battery unnecessarily during the (empirically larger, per §2's 75%/25% split) stationary case, while a fixed interval tuned for the stationary case is too slow once someone starts moving. §9 War Story 1 shows the measured cost of getting this wrong: roughly 2.4x more GPS-wake events than the adaptive policy produces.
 
 **Q: How does the precision-reduction default in §4.f actually defend against triangulation, given that it's just rounding a number?**
-**Short:** Bucketing removes the precise samples that triangulation needs, so it changes what leaks, while a rate limit alone only slows the leak of exact positions.
-A: Triangulation depends on collecting enough distinct, precise position samples over time to reconstruct a target's real movement — bucketing the displayed distance (§4.f's table) removes the raw material that attack needs, independent of any rate limit on how often the bucketed value can be queried. A rate limit alone would still leak exact positions, just more slowly; bucketing changes what's leaked, not just how fast.
+**Short:** Rounding the distance alone does not, so snap the friend's position to a grid before computing it, which caps what any number of queries can learn.
+A: Rounding alone does not. A viewer who fakes their own position can look for the points where the rounded number changes, and three such points give the friend's exact place. Snapping the friend's position to a grid before computing the distance (§4.f) means every answer is about the grid point, so more queries reveal nothing finer than the cell. A rate limit alone would still leak exact positions, just more slowly.
 
 **Q: What stops Redis Pub/Sub's lack of message durability from being a correctness problem, given that a friend could miss a location update entirely?**
 **Short:** Every reconnect re-fetches current state from the live-location store, and each new push supersedes the last, so a missed message never reaches the user.

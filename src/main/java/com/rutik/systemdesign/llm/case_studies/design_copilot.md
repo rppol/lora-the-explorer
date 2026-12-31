@@ -64,10 +64,10 @@ End-to-end budget: 300ms
 - Network round trip (edge proximity): 30ms
 - Request processing (auth, rate limit): 10ms
 - Context assembly (file parsing, token counting): 15ms
-- Inference (FIM completion model): 120ms  ← dominant cost
+- Inference (FIM completion model): 125ms  ← dominant cost (4.8)
 - Response decode + streaming: 10ms
 - IDE rendering: 20ms
-Total: ~280ms  ← under budget
+Total: ~285ms  ← under budget
 ```
 
 ---
@@ -143,7 +143,7 @@ What gets sent with each completion request:
 
 Priority 1 (always included):
   - Current file: content before cursor (prefix) + content after cursor (suffix)
-    Total: up to 1,000 tokens
+    Total: up to 900 tokens
   - Language + file extension
   - Cursor position (line, column)
   - Current function/class context (AST-derived)
@@ -152,7 +152,7 @@ Priority 2 (if budget allows):
   - Recently edited files (last 3 open tabs)
   - Content most similar to cursor location (BM25 similarity)
   - Import statements from other files
-  Total: additional ~500 tokens
+  Total: additional ~600 tokens
 
 Priority 3 (if budget still allows):
   - Repository-level context (agent mode)
@@ -243,12 +243,12 @@ Problem: A frontier chat model emitting 40 tokens takes 150ms+ even on an H100.
 
 Solution: Speculative decoding
 
-                Small draft model (1-3B params, same tokenizer)
+                Small draft model (130M params, same tokenizer)
                          |
          Generates 8 tokens speculatively (fast, ~10ms)
                          |
                          v
-                Large verifier model (the served frontier FIM model)
+                Large verifier model (the served 13B-class FIM model)
                          |
          Verifies all 8 tokens in single forward pass (parallel attention)
                          |
@@ -385,9 +385,9 @@ GitHub Copilot's FIM prompt wraps the code before and after the cursor in sentin
 The model generates tokens that fill the `<MID>` slot, terminating at `<EOT>` (end of infill). Context selection priority (from most to least important for completion quality):
 
 ```
-Priority 1: Current file, cursor-adjacent code (1,200 tokens: 800 prefix + 400 suffix)
-Priority 2: Open tabs in IDE (300 tokens total, most recently viewed files first)
-Priority 3: Imported file signatures (200 tokens: function signatures only, not bodies)
+Priority 1: Current file, cursor-adjacent code (900 tokens: 600 prefix + 300 suffix)
+Priority 2: Open tabs in IDE (450 tokens total, most recently viewed files first)
+Priority 3: Imported file signatures (150 tokens: function signatures only, not bodies)
 Priority 4: Repository-level context (agent mode only — excluded from the inline path)
 ```
 
@@ -399,15 +399,17 @@ Tokenization of context window               :   2ms
 Network RTT (user → CDN → inference cluster) :  18ms
 Queue wait (continuous batching scheduler)   :   8ms
 KV cache lookup (prefix match)               :   5ms
-Model inference (speculative decoding)       : 102ms  ← dominant
-  - Draft model (130M params, 4 tokens/step) :  22ms
-  - Verification pass (verify 4 candidates)  :  80ms
+Model inference, 40 output tokens            : 124ms  ← dominant
+  - Prefill of ~990 uncached tokens          :  26ms
+  - Draft, 13 cycles × 5 tokens (130M params):  33ms
+  - Verification, 13 passes × 5ms            :  65ms
 Detokenization                               :   3ms
-Network response streaming (first token)     :  12ms
+Network response streaming                   :  12ms
 ─────────────────────────────────────────────────────
-Total P50 TTFT                               : 150ms
+Total P50, full 40-token suggestion          : 172ms
+P50 TTFT (one 7.5ms cycle, not 13)           : ~82ms
 ─────────────────────────────────────────────────────
-Modeled time from last keystroke to ghost text: 75 + 150 = 225 ms
+Modeled time from last keystroke to full ghost text: 75 + 172 = 247 ms
 ```
 
 #### FIM Context Assembler — Production Python
@@ -441,7 +443,7 @@ class FIMPrompt:
 #     return f"<PRE>{prefix}<SUF>{''.join(open_files)}<MID>"  # NO truncation guard
 
 class FIMContextAssembler:
-    # Budget: 40% prefix, 20% suffix, 30% neighbor tabs, 10% RAG. Avg prompt: 2,800 tokens.
+    # Budget: 40% prefix, 20% suffix, 30% neighbor tabs, 10% RAG. Avg prompt: 1,500 tokens.
     BUDGET_RATIOS = {"prefix": 0.40, "suffix": 0.20, "neighbor": 0.30, "rag": 0.10}
     FIM_OVERHEAD_TOKENS = 8  # <PRE>, <SUF>, <MID>, <EOT>
 
@@ -451,11 +453,13 @@ class FIMContextAssembler:
     def _count(self, text: str) -> int:
         return len(self._enc.encode(text))
 
-    def _truncate_to_tokens(self, text: str, max_tokens: int, from_end: bool = False) -> str:
+    def _truncate_to_tokens(self, text: str, max_tokens: int, keep_start: bool = False) -> str:
         tokens = self._enc.encode(text)
         if len(tokens) <= max_tokens:
             return text
-        return self._enc.decode(tokens[-max_tokens:])  # keep nearest-to-cursor end
+        # keep the side nearest the cursor: a suffix starts there, a prefix ends there
+        kept = tokens[:max_tokens] if keep_start else tokens[-max_tokens:]
+        return self._enc.decode(kept)
 
     def assemble(
         self,
@@ -463,7 +467,7 @@ class FIMContextAssembler:
         suffix: str,
         cursor_file: str,
         open_files: list[str],
-        budget_tokens: int = 2800,
+        budget_tokens: int = 1500,
         rag_results: Optional[list[str]] = None,
     ) -> FIMPrompt:
         t0 = time.perf_counter()
@@ -471,7 +475,7 @@ class FIMContextAssembler:
         alloc = {k: int(usable * v) for k, v in self.BUDGET_RATIOS.items()}
 
         prefix_trimmed = self._truncate_to_tokens(prefix, alloc["prefix"])
-        suffix_trimmed = self._truncate_to_tokens(suffix, alloc["suffix"], from_end=True)
+        suffix_trimmed = self._truncate_to_tokens(suffix, alloc["suffix"], keep_start=True)
 
         # Neighbor context: most recently viewed tab first; truncate furthest content first
         neighbor_parts: list[str] = []
@@ -508,7 +512,7 @@ class FIMContextAssembler:
         return f"<PRE>{header}{p.prefix}<SUF>{p.suffix}<MID>"
 ```
 
-**Concrete numbers:** Average FIM prompt = 2,800 tokens (prefix 1,120 + suffix 560 + neighbor 840 + RAG 280); context assembly completes in <5ms client-side measured on a MacBook M2. Without the budget guard the overflow scenario pushes the FIM completion slot to 0 usable tokens, causing the model to emit `<EOT>` immediately — manifesting as blank ghost text with no error reported.
+**Concrete numbers:** Average FIM prompt = 1,500 tokens (prefix 600 + suffix 300 + neighbor 450 + RAG 150); context assembly completes in <5ms client-side measured on a MacBook M2. Without the budget guard the overflow scenario pushes the FIM completion slot to 0 usable tokens, causing the model to emit `<EOT>` immediately — manifesting as blank ghost text with no error reported.
 
 ### 4.9 Multi-Language Tokenizer Trade-offs
 
@@ -527,7 +531,7 @@ Copilot serves Python, JavaScript, TypeScript, Java, Go, Rust, C++, and 20+ othe
 
 ### 4.10 Speculative Decoder Implementation
 
-Code completions are highly predictable: after `for i in range(`, the next 4-6 tokens are almost always `10):` or `len(arr)):`. Speculative decoding exploits this: a small draft model (130M parameters, 20x cheaper per token) generates 4 candidate tokens; the large verification model checks all 4 in a single forward pass. For code completions the draft acceptance rate is ~72-78% (vs ~55% for general text), which is why speculative decoding pays off more for FIM than for chat.
+Code completions are highly predictable: after `for i in range(`, the next 4-6 tokens are almost always `10):` or `len(arr)):`. Speculative decoding exploits this: a small draft model (130M parameters, ~0.5ms per token against ~4ms) generates 5 candidate tokens; the large verification model checks all 5 in a single forward pass. For code completions the draft acceptance rate is ~72-78% (vs ~55% for general text), which is why speculative decoding pays off more for FIM than for chat.
 
 ```python
 from __future__ import annotations
@@ -553,9 +557,9 @@ class DecodingStats:
 
 
 class SpeculativeDecoder:
-    # Draft: 1-3B FIM code model, 22ms for 5 tokens.
-    # Target: 70B FIM model, single forward pass verification = 80ms.
-    # P50 latency: 185ms with vs 310ms without = 40% reduction. Acceptance: 72%.
+    # Draft: 130M FIM code model, 2.5ms for 5 tokens.
+    # Target: 13B FIM model, single forward pass verification = 5ms.
+    # Decoding 40 tokens: 98ms with vs 160ms without = 39% reduction. Acceptance: 72%.
     ACCEPTANCE_THRESHOLD = 0.85  # accept draft token if target probability ratio >= 0.85
 
     def __init__(
@@ -608,13 +612,13 @@ class SpeculativeDecoder:
         return "".join(output_tokens), stats
 ```
 
-**Concrete numbers:** P50 latency with speculative decoding = 185ms vs 310ms without (40% reduction). Acceptance rate in code completion context = 72% (higher than general text's 55% because code is locally predictable). At p = 0.72 with gamma = 5 drafts, expected tokens per cycle = (1 - 0.72^6)/0.28 = 3.1, so the target model runs ~3.1x fewer forward passes than plain autoregressive decoding — lowering GPU spend from an estimated $30,900/day to roughly $10,100/day on inference alone. (The tempting shorthand "0.72 × 5 = 3.6x" is wrong for the same reason as above: acceptance is sequential, not independent per slot.)
+**Concrete numbers:** P50 decode time for 40 tokens = 98ms with speculative decoding vs 160ms without (39% reduction). Acceptance rate in code completion context = 72% (higher than general text's 55% because code is locally predictable). At p = 0.72 with gamma = 5 drafts, expected tokens per cycle = (1 - 0.72^6)/0.28 = 3.1, so 40 tokens take 13 cycles of 7.5ms (2.5ms draft + 5ms verify), and the target model runs ~3.1x fewer forward passes than plain autoregressive decoding. This cuts decode time only; the prefill cost of a completion does not change. (The tempting shorthand "0.72 × 5 = 3.6x" is wrong for the same reason as above: acceptance is sequential, not independent per slot.)
 
 ### 4.11 Prefix Cache Hit Ratio
 
 vLLM Automatic Prefix Caching (APC) avoids recomputing the KV cache for the language instruction and
-file-type header when those tokens form an identical leading prefix. In the 2,800-token example,
-1,680 tokens are changing FIM context. At most 1,120 tokens can belong to the stable prefix,
+file-type header when those tokens form an identical leading prefix. In the 1,500-token prompt,
+900 tokens are changing FIM context. At most 600 tokens can belong to the stable prefix,
 and the cache can reuse only full matching blocks.
 
 ```python
@@ -622,7 +626,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-PREFIX_TOKENS, TOTAL_TOKENS = 1_120, 2_800
+PREFIX_TOKENS, TOTAL_TOKENS = 600, 1_500
 
 @dataclass
 class PrefixCacheTracker:
@@ -644,9 +648,9 @@ class PrefixCacheTracker:
         return self.hit_rate * PREFIX_TOKENS / TOTAL_TOKENS * 100
 ```
 
-At 20M requests per day and an 85% hit rate, 20M x 0.85 x 1,120 gives an upper bound of
-19.04B prefill tokens saved per day. At an assumed $1 per million prefill tokens, that is
-up to $19,040 per day in compute. See [Token Economics and Cost Optimization](../token_economics_and_cost_optimization/token_economics_and_cost_optimization.md).
+At 400M requests per day and an 85% hit rate, 400M x 0.85 x 600 gives an upper bound of
+204B prefill tokens saved per day. At ~38,000 prefill tokens/s on a $2.50/hour H100
+(~$0.018 per million tokens), that is up to ~$3,700 per day in GPU time. See [Token Economics and Cost Optimization](../token_economics_and_cost_optimization/token_economics_and_cost_optimization.md).
 
 ### 4.12 IDE Extension Architecture
 
@@ -666,7 +670,7 @@ User Typing
   - git blame context (who wrote this, when)
      |
      v
-[ContextPruner]  ── fit within 2,048 token budget
+[ContextPruner]  ── fit within 1,500 token budget
   priority: current file > similar files > symbols
      |
      v  (HTTP/2 POST, gzip compressed)
@@ -793,7 +797,7 @@ last 500 characters of prefix and first 200 of suffix is kept, for rate-limit de
 | IDE client | VS Code inline completions API, JetBrains, Visual Studio, Xcode, Eclipse plugins | ghost text where developers already work | a separate editor |
 | Debounce and cancel | 75ms debounce + request cancellation | ~10x fewer requests, no stale suggestions | request per keystroke |
 | Context assembly | token-budgeted FIM assembler (4.8), Tree-sitter, LSP symbols | the budget guard prevents blank ghost text | character-based truncation |
-| Inline model | 13B-class FIM model, FP8, self-hosted | < 200ms p99 at ~800 completions/s per H100 | hosted general chat model (no FIM, slower) |
+| Inline model | 13B-class FIM model, FP8, self-hosted | fits the 4.8 latency budget at ~30 completions/s per H100 | hosted general chat model (no FIM, slower) |
 | Serving | vLLM with prefix caching and speculative decoding | ~85% prefix-cache hits; ~3x fewer target forward passes | TensorRT-LLM |
 | Chat and agents | multi-provider gateway (Claude Sonnet 5.5, gpt-6.2-sol, Gemini 4 Neon) | per-model policy and usage-based billing | single provider |
 | Duplication filter | n-gram index of public code | suppress verbatim matches > 150 chars | no filter |
@@ -829,7 +833,7 @@ Every completion request carries a single OTel root span with child spans mirror
 ```
 completion_request [root]  lang, file_ext, cursor_position_type
   +-- fim_assembly          prefix_tokens, suffix_tokens, neighbor_tokens, rag_tokens, total_tokens  <5ms
-  +-- speculative_decode    draft_tokens_generated, accepted_tokens, acceptance_rate, fallback_count  <185ms P50
+  +-- speculative_decode    draft_tokens_generated, accepted_tokens, acceptance_rate, fallback_count  ~100ms P50
   +-- prefix_cache          cache_hit, prefix_tokens_saved, kv_cache_reuse_ratio                     <5ms
   +-- license_filter        ngrams_checked, match_found, matched_license                             <5ms
   +-- streaming             TTFT_ms, tokens_per_sec, completion_tokens, finish_reason   TTFT <200ms P50
@@ -842,8 +846,8 @@ Cross-reference: See [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_
 **Runbook 1 — Latency Spike (P99 TTFT > 500ms)**
 
 Symptom: `completion_latency_p99 > 500ms` sustained 3 minutes.
-Diagnosis: (1) Check `speculative_decode.duration` — is inference the bottleneck? (2) Check `prefix_cache.kv_cache_reuse_ratio` — if dropped from 0.85 to <0.5, the system prompt may have changed; check recent config deploys. (3) If `acceptance_rate < 0.4`, draft model is on a degraded node; reroute. (4) If `fim_assembly.total_tokens > 3,500`, budget guard may have regressed.
-Mitigation: Scale out replicas if GPU utilization > 80%; disable RAG context (Priority 4) to shed 280 input tokens/request.
+Diagnosis: (1) Check `speculative_decode.duration` — is inference the bottleneck? (2) Check `prefix_cache.kv_cache_reuse_ratio` — if dropped from 0.85 to <0.5, the system prompt may have changed; check recent config deploys. (3) If `acceptance_rate < 0.4`, draft model is on a degraded node; reroute. (4) If `fim_assembly.total_tokens > 1,500`, budget guard may have regressed.
+Mitigation: Scale out replicas if GPU utilization > 80%; disable RAG context (Priority 3) to shed 150 input tokens/request.
 Resolution: Root cause to — (a) system prompt change breaking prefix cache affinity, (b) draft model node failure, or (c) FIM context budget regression. Verify P99 < 400ms before close.
 
 **Runbook 2 — Acceptance Rate Drop (rolling 7-day average down >5pp)**
@@ -969,25 +973,26 @@ class CompletionHistory {
 ## 10. Capacity Planning
 
 ```
-Scenario: 1.4M paying seats (a modelling assumption; Microsoft last broke out
-paid Copilot subscribers at 1.8M in early 2024)
+Scenario: the 1M active developers of Section 2, each on a paid seat
+(a modelling assumption; Microsoft last broke out paid Copilot subscribers
+at 1.8M in early 2024)
 
 Completion request rate:
-  1.4M users x 120 active minutes/day = 168M user-minutes/day
-  One trigger per 3 s of typing after debounce = 20 per active minute
-  Daily completions: 168M x 20 = 3.36B/day; accepted at 31% = 1.04B/day
-  Average 38,889/s; business-hours peak 5x = 194,444/s
+  1M developers x 400 completions/day = 400M/day; accepted at 31% = 124M/day
+  Average 4,630/s; business-hours peak 4x = ~18,500/s
 
-Serving (13B-class FIM model, FP8, ~1,500 input + 65 output tokens):
-  Planning throughput: ~800 completions/s per H100 at p99 < 200ms, with
-    prefix caching on matching blocks (benchmark the throughput)
-  Peak GPUs: 194,444 / 800 = 243 H100s; with 40% headroom = ~405 H100s
-  Cost at $2.50/GPU-hour: 405 x $2.50 x 8,760 h = ~$8.9M/year
-  60 s completion dedup cache (15% hit rate): ~$7.5M/year
+Serving (13B-class FIM model, FP8, ~1,500 input + 40 output tokens):
+  Prefill: 990 uncached tokens x 26 GFLOP (2 x 13B) = ~26 TFLOP per completion
+  H100 SXM: 1,979 TFLOPS dense FP8; assume 50% reached = ~990 TFLOPS
+    -> ~38,000 prefill tokens/s, a ceiling of ~38 completions/s
+  Planning throughput with decode: ~30 completions/s per H100 (benchmark it)
+  Peak GPUs: 18,500 / 30 = 617 H100s; with 40% headroom = ~1,030 H100s
+  Cost at $2.50/GPU-hour: 1,030 x $2.50 x 8,760 h = ~$22.6M/year
+  60 s completion dedup cache (15% hit rate): ~$19.2M/year
 
-Revenue at the $19/seat Business price: 1.4M x $19 x 12 = ~$319M/year
-  Inline-completion GPUs are ~2-3% of that; at a $10 Pro price (~$168M/year)
-  ~5%. The seat mix moves margin more than the GPU fleet does.
+Revenue at the $19/seat Business price: 1M x $19 x 12 = $228M/year
+  Inline-completion GPUs are ~10% of that; at a $10 Pro price ($120M/year)
+  ~19%. The seat mix moves margin more than the dedup cache does.
 
 Chat and agents are the expensive tier: premium models are metered against
 per-plan request allowances and, beyond them, billed at provider list
@@ -997,10 +1002,10 @@ pricing under usage-based billing, so their cost passes through.
 | Metric | Value | Basis |
 |---|---|---|
 | Global acceptance rate | 30-35% | reported range; varies by language and developer |
-| p50 / p99 completion latency | 95ms / 195ms | design targets, IDE to first ghost-text character |
-| Completions served | ~3.4B/day | estimate above |
-| FIM serving GPUs | ~405 H100 at peak | estimate above |
-| Inline GPU cost as % of revenue | ~2-5% | depends on seat mix |
+| p50 / p99 completion latency | 150ms / 600ms | SLOs in Section 8, to first ghost-text character |
+| Completions served | ~400M/day | estimate above |
+| FIM serving GPUs | ~1,030 H100 at peak | estimate above |
+| Inline GPU cost as % of revenue | ~10-19% | depends on seat mix |
 
 ---
 
@@ -1012,7 +1017,7 @@ pricing under usage-based billing, so their cost passes through.
 Human typing speed is ~200ms between keystrokes. If completions appear within 300ms of stopping typing, they feel instantaneous. Above 500ms developers notice the delay; above 1s they move on before the suggestion appears, which is why acceptance falls sharply with TTFT (Section 9).
 
 **Q: How much context should an inline completion use?**
-**Short:** About 1,500-2,800 tokens, mostly from the current file and recently opened tabs; more repository context helps agents but adds latency for little inline gain.
+**Short:** About 1,500 tokens, mostly from the current file and recently opened tabs; more repository context helps agents but adds latency for little inline gain.
 
 More context gives better completions, but longer prompts mean higher latency and cost. A ~1,500-token budget (GitHub's 2023 model saw ~6,000 characters) is a deliberate balance: most useful context is in the current file and recently opened tabs, and repository-level retrieval has diminishing returns for inline completions while adding hundreds of milliseconds (Section 9).
 
@@ -1032,9 +1037,9 @@ If acceptance drops from 34% to 25%, the model may have degraded, context collec
 Instruction-tuned chat models are trained to follow natural-language instructions and produce complete replies. FIM training specifically teaches the model to predict a middle span given prefix and suffix, which is exactly inline completion. Chat models perform poorly here (they emit preamble or complete whole functions when the cursor is mid-line), and FIM training also teaches termination at natural boundaries: end of statement, end of block.
 
 **Q: How do inline completions and Copilot Chat differ architecturally?**
-**Short:** Inline uses a small self-hosted FIM model with ~2K-token context and < 200ms TTFT; chat uses frontier models from a picker with long context, history and a multi-second budget.
+**Short:** Inline uses a small self-hosted FIM model with ~1.5K-token context and < 200ms TTFT; chat uses frontier models from a picker with long context, history and a multi-second budget.
 
-Inline completions optimize for TTFT (< 200ms), use FIM models, short contexts (< 3,000 tokens) and no conversation history. Chat uses instruction-tuned frontier models selectable in a model picker (for example Claude Sonnet 5.5, gpt-6.2-sol, Gemini 4 Neon), long contexts with workspace retrieval, conversation history, and accepts a TTFT of up to ~3 s because the user explicitly asked. The two latency SLOs are incompatible, so they run on separate serving paths: a dedicated high-throughput FIM cluster for inline, and a multi-provider gateway for chat.
+Inline completions optimize for TTFT (< 200ms), use FIM models, short contexts (~1,500 tokens) and no conversation history. Chat uses instruction-tuned frontier models selectable in a model picker (for example Claude Sonnet 5.5, gpt-6.2-sol, Gemini 4 Neon), long contexts with workspace retrieval, conversation history, and accepts a TTFT of up to ~3 s because the user explicitly asked. The two latency SLOs are incompatible, so they run on separate serving paths: a dedicated high-throughput FIM cluster for inline, and a multi-provider gateway for chat.
 
 **Q: How would you measure acceptance rate at 15,000+ completions per second?**
 **Short:** Tag each completion with an ID, send accept or dismiss events in client-side batches to Kafka, and aggregate per language and model in one-minute Flink windows.
@@ -1064,4 +1069,4 @@ On file open the extension reads the package manifest (package.json, pom.xml, re
 **Q: How do you select context in a monorepo with 10,000 files and 5M lines?**
 **Short:** Rank files by similarity to the cursor context, retrieve only declarations of unresolved symbols, boost co-changed files and paired tests, then prune to the token budget.
 
-The window cannot hold 5M lines, so: (1) rank files by BM25 similarity to the cursor context and keep the top 5; (2) resolve unresolved symbols in the current file and include only their declarations (signatures, class definitions); (3) weight files frequently changed together with this one in git history; (4) pair `payment_service.py` with `test_payment_service.py`, because tests encode expected behaviour. The result is pruned to ~2,048 tokens in that priority order.
+The window cannot hold 5M lines, so: (1) rank files by BM25 similarity to the cursor context and keep the top 5; (2) resolve unresolved symbols in the current file and include only their declarations (signatures, class definitions); (3) weight files frequently changed together with this one in git history; (4) pair `payment_service.py` with `test_payment_service.py`, because tests encode expected behaviour. The result is pruned to ~1,500 tokens in that priority order.

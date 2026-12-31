@@ -16,7 +16,7 @@ This module is about the discipline, not the tools. [`performance_profiling`](..
 
 **Mental model**: every real method is a **complete enumeration over some domain**. USE enumerates *resources* — for every resource, check utilization, saturation, errors. RED enumerates *request signals* — for every service, check rate, errors, duration. Workload characterization enumerates *who is asking and for what*. Thread-state analysis enumerates *what every thread in the process is currently doing*. Completeness is what makes a method terminate: when you have walked the whole list and found nothing, that is a real result, not a failure. An ad-hoc checklist never terminates because it has no theory of what it left out.
 
-**Why it matters**: the cost of a bad method is not a wrong answer, it is a *plausible* answer. The database really is slow — it is downstream of everything, so it absorbs every upstream stall and shows up hot on almost every dashboard. Acting on that plausible answer buys a bigger RDS instance, the p99 does not move, and two weeks are gone. A method's job is to make you prove the causal direction before you spend money.
+**Why it matters**: the cost of a bad method is not a wrong answer, it is a *plausible* answer. The database looks guilty: it is downstream of everything and shows up on almost every dashboard. Acting on that plausible answer buys a bigger RDS instance, the p99 does not move, and two weeks are gone. A method's job is to make you prove the causal direction before you spend money.
 
 **Key insight**: **you are always looking at a symptom.** "Checkout p99 is 3 seconds" is a symptom. "DB CPU is 70%" is also a symptom. The entire craft is the descent from symptom to a *cause* — something whose change provably moves the symptom. Every measurement is worth exactly what it eliminates.
 
@@ -30,7 +30,7 @@ This module is about the discipline, not the tools. [`performance_profiling`](..
 - **The bottleneck moves.** Fixing one always exposes the next. "Done" means the SLO is met with margin, not that no bottleneck exists.
 - **Measurement costs something.** Overhead, safepoints, log volume, sampling bias, and — the biggest one — the wall-clock of the engineer taking it. Budget it like any other resource.
 - **Prefer the measurement that eliminates the most.** One 30-second wall-clock thread dump partitions the entire problem into CPU-bound / lock-bound / IO-bound. That is worth more than a perfect measurement of one component.
-- **Confirm the direction of causality before spending money.** Upstream stalls make downstream metrics look guilty.
+- **Confirm the direction of causality before spending money.** A downstream metric can look guilty when it is not.
 - **Reproduce the metric you promised to fix.** If the complaint was p99 latency, the before/after must be p99 latency on the same population, not a benchmark of the changed function.
 
 ---
@@ -307,7 +307,7 @@ The interpretation is a three-way fork, and it is worth more than any single num
 
 - **Mostly RUNNABLE, on-CPU** → CPU-bound. Now a CPU profile is the right next step.
 - **Mostly BLOCKED** → lock contention. Read the monitor names in the dump; the same lock will appear repeatedly.
-- **Mostly WAITING/TIMED_WAITING inside socket reads** → you are waiting on someone else. Go back up to the trace; a profiler will tell you nothing.
+- **Mostly RUNNABLE with a socket read or `epollWait` frame on top** → you are waiting on someone else. A platform thread shows as RUNNABLE there although it uses no CPU. Go back up to the trace; a profiler will tell you nothing.
 
 Then apply **Little's Law** to turn that into an actionable number. `L = lambda x W` — the number of items in a system equals arrival rate times time in system.
 
@@ -435,9 +435,9 @@ public List<Order> findByUser(long userId) {
              userId, out.size());                         // appender: a global lock
     return out;
 }
-// 40,000 calls/s x 5 us = 0.2 CPU-seconds per second = 20% of a core burned,
-// and every worker thread serialized on the appender's monitor. Thread dumps
-// showed 140 of 200 Tomcat threads BLOCKED on ch.qos.logback...OutputStreamAppender.
+// 40,000 calls/s x 5 us = 20% of one core over all nodes. The average is cheap,
+// but the appender's disk stalls. A stall under the monitor blocks every caller.
+// Thread dumps showed 140 of 200 Tomcat threads BLOCKED on ch.qos.logback...OutputStreamAppender.
 ```
 
 ```java
@@ -453,15 +453,15 @@ public List<Order> findByUser(long userId) {
 // aggregatable across instances, unlike a log line nobody greps.
 ```
 
-**Impact**: 20% of a core per node across 8 nodes, p99 inflated 2.5x, and three days spent investigating a regression the investigation had caused.
+**Impact**: 20% of one core in total across 8 nodes, p99 inflated 2.5x, and three days spent investigating a regression the investigation had caused.
 
 **Averaged away the incident.** A payments team's dashboard graphed `avg(response_time)` at 1-minute resolution. A 4-second stall every 30 seconds — affecting roughly 1.5% of requests — showed as a 60ms bump on a 45ms average. Users saw a 4-second checkout hang; the graph said everything was fine. It went unnoticed for **eleven weeks** and was found only when a customer sent a screen recording. Percentiles from histogram buckets, at 10-second resolution, made it obvious in one panel. An average is a summary of the requests you do not care about.
 
-**Blamed the database, bought the database (real, ~$14k/month).** Checkout p99 3.2s, DB CPU 70%, so the team resized RDS from `db.r6g.2xlarge` to `db.r6g.8xlarge`. DB CPU fell to 22%. **p99 did not move.** The database p99 remained at 4 ms. The 3.2 s came from queueing in the application’s connection pool (§14). The upgrade ran for four months before anyone reverted it. **Causality has a direction, and a busy downstream is the *expected* consequence of an upstream stall, not evidence of its cause.**
+**Blamed the database, bought the database (real, ~$14k/month).** Checkout p99 3.2s, DB CPU 70%, so the team resized RDS from `db.r6g.2xlarge` to `db.r6g.8xlarge`. DB CPU fell to 22%. **p99 did not move.** The database p99 remained at 4 ms. The 3.2 s came from queueing in the application’s connection pool (§14). The upgrade was reverted only after the real fix. **Causality has a direction, and a busy downstream is not evidence that it is the cause.**
 
 **Profiled the wrong process.** An engineer profiled the JVM at 90% CPU on a node where the *actual* latency came from the sidecar proxy's TLS handshakes. The JVM was busy because it was healthy and doing work. Rule: confirm the guilty process from the trace before profiling anything, and remember that in a mesh, `container` is not `pod`.
 
-**Fixed the widest bar.** A flame graph showed 34% of on-CPU time in JSON serialization. Two engineers spent a sprint moving to a binary codec. Serialization time dropped 70%; end-to-end p99 improved by 2.9%. Serialization was 34% of *CPU*, and CPU was 11% of *wall-clock latency*, so the ceiling on the entire sprint was `0.34 x 0.11 = 3.7%` — 89% of the request was spent waiting. **Amdahl's law is a stopping rule: the ceiling on any optimization is the fraction of the metric you promised to fix that it actually occupies.** Compute that fraction *before* the sprint, not after.
+**Fixed the widest bar.** A flame graph showed 34% of on-CPU time in JSON serialization. Two engineers spent a sprint moving to a binary codec. Serialization time dropped 70%; end-to-end p99 improved by 2.6%. Serialization was 34% of *CPU*, and CPU was 11% of *wall-clock latency*, so the ceiling on the entire sprint was `0.34 x 0.11 = 3.7%` — 89% of the request was spent waiting. **Amdahl's law is a stopping rule: the ceiling on any optimization is the fraction of the metric you promised to fix that it actually occupies.** Compute that fraction *before* the sprint, not after.
 
 **Never wrote down what was ruled out.** A recurring p99 spike was investigated by four different engineers across six months. Three of them independently checked GC, and three independently found it innocent. Nobody recorded it. Roughly 20 engineer-hours re-spent on the same eliminated hypothesis. A three-line "ruled out" note in the incident doc is the highest-leverage artifact the method produces.
 
@@ -550,7 +550,7 @@ A metrics counter costs 5-20ns and a Micrometer timer around 90ns — free at re
 **Q: What does thread-state analysis tell you that a CPU profile cannot?**
 **Short:** It shows time threads spend blocked or waiting, which is invisible to a CPU profiler and is where most backend latency actually lives.
 
-A CPU profiler samples on-CPU time only, so a service spending 900ms per request waiting on a socket read profiles as if that time did not exist. Wall-clock sampling (`async-profiler -e wall -t`) or ten thread dumps a second apart from `jcmd Thread.print` partitions the process three ways in under a minute: mostly RUNNABLE means CPU-bound and a CPU profile is now the right next step; mostly BLOCKED means lock contention and the dump names the contended monitor; mostly WAITING inside socket reads means you are waiting on someone else and no profiler will help. That single fork is the highest-value-per-second measurement available, and it needs no agent, which matters when you cannot attach one to a running production pod.
+A CPU profiler samples on-CPU time only, so a service spending 900ms per request waiting on a socket read profiles as if that time did not exist. Wall-clock sampling (`async-profiler -e wall -t`) or ten thread dumps a second apart from `jcmd Thread.print` partitions the process three ways in under a minute: mostly RUNNABLE and on-CPU means CPU-bound and a CPU profile is now the right next step; mostly BLOCKED means lock contention and the dump names the contended monitor; mostly RUNNABLE with a socket read or `epollWait` frame on top means you are waiting on someone else and no profiler will help. That single fork is the highest-value-per-second measurement available, and it needs no agent, which matters when you cannot attach one to a running production pod.
 
 **Q: How does Little's Law help you decide between adding threads and fixing latency?**
 **Short:** Little's Law gives required concurrency as throughput times latency, showing that halving hold time halves the resource need without pushing load downstream.
@@ -570,7 +570,7 @@ Three candidates, in order of likelihood. First, aggregation is hiding it: an av
 **Q: How do you prove a fix actually worked?**
 **Short:** Show the same SLI on the same population before and after, at the same load, rather than a microbenchmark of the code you changed.
 
-The measurement must be the metric you promised to fix. A microbenchmark showing serialization got 70% faster is not evidence that p99 improved — one real case had exactly that and moved end-to-end p99 by 2.9%, because serialization was 34% of CPU and CPU was 11% of wall-clock, capping the whole gain at 3.7%. Compare like for like: the same percentile, the same endpoints, the same traffic mix, ideally the same weekday and hour, and ideally with a canary carrying real traffic so both arms see the same load. State the predicted magnitude before deploying, so a small improvement caused by a coincidental traffic dip does not get claimed as the fix. And record what you ruled out — the eliminations are the durable artifact.
+The measurement must be the metric you promised to fix. A microbenchmark showing serialization got 70% faster is not evidence that p99 improved — one real case had exactly that and moved end-to-end p99 by 2.6%, because serialization was 34% of CPU and CPU was 11% of wall-clock, capping the whole gain at 3.7%. Compare like for like: the same percentile, the same endpoints, the same traffic mix, ideally the same weekday and hour, and ideally with a canary carrying real traffic so both arms see the same load. State the predicted magnitude before deploying, so a small improvement caused by a coincidental traffic dip does not get claimed as the fix. And record what you ruled out — the eliminations are the durable artifact.
 
 **Q: What is drill-down analysis and what is the trap in it?**
 **Short:** Drill-down descends layer by layer, and the trap is that the widest bar at each level is usually where work legitimately happens, not the cause.
@@ -595,7 +595,7 @@ Non-reproducible usually means low-frequency and load-dependent, which is exactl
 **Q: A CPU profile shows one method taking 34% — should you optimize it?**
 **Short:** Only after computing what fraction of the latency you promised to fix that method occupies, since that fraction is the hard ceiling on your gain.
 
-34% of the CPU profile means 34% of on-CPU time, and on-CPU time may be a small slice of wall-clock latency. In one real case serialization was 34% of CPU while CPU was 11% of request duration, so the theoretical ceiling on the whole optimization was `0.34 x 0.11 = 3.7%` — and a sprint of work delivered 2.9%, just under it. Amdahl's law is a stopping rule, not a piece of theory: compute the ceiling before committing the work. Get the fraction from a wall-clock profile or a trace-span breakdown, not from a CPU profile, because the CPU profile's denominator is the wrong quantity. If the ceiling is under about 10% of the SLI, the effort is almost always better spent on the thing occupying the other 89%.
+34% of the CPU profile means 34% of on-CPU time, and on-CPU time may be a small slice of wall-clock latency. In one real case serialization was 34% of CPU while CPU was 11% of request duration, so the theoretical ceiling on the whole optimization was `0.34 x 0.11 = 3.7%` — and a sprint of work delivered 2.6%, just under it. Amdahl's law is a stopping rule, not a piece of theory: compute the ceiling before committing the work. Get the fraction from a wall-clock profile or a trace-span breakdown, not from a CPU profile, because the CPU profile's denominator is the wrong quantity. If the ceiling is under about 10% of the SLI, the effort is almost always better spent on the thing occupying the other 89%.
 
 **Q: Your service p99 got worse but nothing in your service changed — where do you look?**
 **Short:** Look at what changed around you: a caller's traffic shape, a dependency's latency, a noisy neighbour, or your own position on the queueing curve.
@@ -652,10 +652,10 @@ per-node throughput  = 900 rps / 8 nodes            = 112.5 rps
 mean connection hold = 0.28 s   (from the acquire-to-release span)
 connections needed   = 112.5 x 0.28                 = 31.5
 pool size            = 20
-shortfall            = 11.5  ->  a permanent queue, growing under any burst
+shortfall            = 11.5  ->  a queue that grows while the burst lasts
 ```
 
-*Why the hold time was 280ms.* The flag had moved the fraud check inline, and it had been placed **inside** the `@Transactional` boundary — so every checkout held a database connection open across a remote HTTP call whose p99 was 1.8s.
+*Why the hold time was 280ms.* The flag had moved the fraud check inline, and it had been placed **inside** the `@Transactional` boundary — so every checkout held a database connection open across a remote HTTP call whose p99 was 1.8s. The fraud service was slow in bursts. The 280ms and the pool metrics above are from a burst. Between bursts the mean hold stayed under the 178ms that 20 slots can carry at 112.5 requests a second, so p50 stayed healthy.
 
 **Root cause and fix.**
 

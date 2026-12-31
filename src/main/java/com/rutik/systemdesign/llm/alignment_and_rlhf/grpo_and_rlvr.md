@@ -348,9 +348,11 @@ def math_reward_broken(response: str, gold: str) -> float:
 # FIX: extract a single canonical final answer, compare symbolically
 import re
 import sympy
+from sympy.parsing.latex import parse_latex   # needs antlr4-python3-runtime 4.11
 
 
-BOXED = re.compile(r"\\boxed\{([^{}]+)\}")
+# allows two levels of inner braces, as in \frac{\sqrt{2}}{2}
+BOXED = re.compile(r"\\boxed\{((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})+)\}")
 
 
 def math_reward(response: str, gold: str) -> float:
@@ -358,10 +360,10 @@ def math_reward(response: str, gold: str) -> float:
     if len(matches) != 1:          # zero or multiple answers -> no reward;
         return 0.0                 # kills the "enumerate everything" hack
     try:
-        pred = sympy.sympify(matches[0].replace("\\", ""))
+        pred = parse_latex(matches[0]).subs(sympy.Symbol("pi"), sympy.pi)   # \pi parses as a symbol
         target = sympy.sympify(gold)
         return 1.0 if sympy.simplify(pred - target) == 0 else 0.0
-    except (sympy.SympifyError, TypeError):
+    except Exception:              # LaTeX or sympy parse failure
         return 0.0
 
 

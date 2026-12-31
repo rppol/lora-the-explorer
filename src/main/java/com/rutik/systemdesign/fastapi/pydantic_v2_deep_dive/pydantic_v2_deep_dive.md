@@ -74,7 +74,7 @@ Run per-field validation logic with three modes:
 
 ### 4.3 Model Validators (`@model_validator`)
 
-Run after all field validators pass. Access `self` (mode `"after"`) or the raw dict (mode `"before"`). Use for cross-field constraints — e.g., `end_date > start_date`.
+Mode `"after"` runs after all fields validate and gets `self`. Mode `"before"` runs before any field validation and gets the raw input. Use for cross-field constraints — e.g., `end_date > start_date`.
 
 ### 4.4 ConfigDict
 
@@ -258,7 +258,7 @@ print(p.stock)    # 0 (default)
 **v1 syntax (legacy — do not write in new code):**
 
 ```python
-# BROKEN: v1 validator syntax, not valid in v2
+# BROKEN: v1 validator syntax; v2 runs it only with a deprecation warning
 from pydantic import validator  # v1 import
 
 class UserV1(BaseModel):
@@ -551,7 +551,7 @@ xychart-beta
 
 *Same benchmark as the table above, expressed on one axis — the bar length gap is the ~2.7x jump the Rust `pydantic-core` engine buys over v1's Cython-compiled field-by-field validation on a three-primitive-field model.*
 
-**The gap widens with the amount of work per call, not with model simplicity.** On the same machine, a flat 3-field model gains ~2.9x, a flat 30-field model ~5.4x, and an `Event` model carrying a 20-key `dict[str, str]` plus a 20-element `list[str]` gains ~13x (19.5 µs in v1 versus 1.5 µs in v2). The reason is fixed cost: every validation pays one Python call plus one FFI crossing regardless of engine, so the smaller the model the more that constant dominates and the less the Rust core can show. Do not expect a 3-field DTO to demonstrate the headline numbers.
+**The gap widens with the amount of work per call, not with model simplicity.** On the same machine, a flat 3-field model gains ~2.7x, a flat 30-field model ~5.4x, and an `Event` model carrying a 20-key `dict[str, str]` plus a 20-element `list[str]` gains ~13x (19.5 µs in v1 versus 1.5 µs in v2). The reason is fixed cost: every validation pays one Python call plus one FFI crossing regardless of engine, so the smaller the model the more that constant dominates and the less the Rust core can show. Do not expect a 3-field DTO to demonstrate the headline numbers.
 
 The Rust core (`SchemaValidator`) handles coercion and constraint checks; Python callbacks are invoked only when `@field_validator` or `@model_validator` decorators are present, and each such callback claws back part of the gain.
 
@@ -627,7 +627,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    subgraph PU["Plain Union — O(n) worst case"]
+    subgraph PU["Plain Union — O(n) every time"]
         direction LR
         P1(["Input dict"]) --> P2{"Evaluate Cat<br/>schema"}
         P2 --> P3{"Evaluate Dog<br/>schema"}
@@ -1077,7 +1077,7 @@ Use `@model_validator(mode="after")`. This runs after all individual field valid
 **Q5: How do nested Pydantic models work during validation and serialization?**
 **Short:** Nested models validate recursively from dicts and serialize back to nested dicts or one JSON call.
 
-Nested models are declared as field types directly: `address: Address`. During validation, the nested dict is automatically passed to `Address.__init__` and validated recursively. If validation fails in the nested model, the error path in `ValidationError` includes the nested field name (e.g., `address.city`). During serialization, `model_dump()` recursively converts nested models to dicts; `model_dump_json()` serializes the entire tree to JSON in one Rust call.
+Nested models are declared as field types directly: `address: Address`. During validation, pydantic-core validates the nested dict against the `Address` schema inside Rust, recursively; it calls `Address.__init__` only when the class defines its own. If validation fails in the nested model, the error path in `ValidationError` includes the nested field name (e.g., `address.city`). During serialization, `model_dump()` recursively converts nested models to dicts; `model_dump_json()` serializes the entire tree to JSON in one Rust call.
 
 **Q6: How do you create reusable field constraints in Pydantic v2?**
 **Short:** Use Annotated[T, Field(...)] to define reusable, stackable constraint type aliases without subclassing.

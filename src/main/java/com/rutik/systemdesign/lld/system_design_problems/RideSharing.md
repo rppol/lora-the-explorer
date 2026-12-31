@@ -6,7 +6,7 @@
 
 **Key insight**: Resist the urge to hardcode fare math or notification logic inside `Ride` or `RideSharingSystem`. Fare calculation varies by vehicle tier and demand (Strategy), every status change has multiple independent listeners — the rider's app, the driver's app, an ops dashboard (Observer) — and vehicle creation should not leak `new EconomyVehicle(...)` calls throughout the codebase (Factory). The matching algorithm itself (nearest available driver via a linear scan) is intentionally simple for an interview — call out that production systems replace the scan with a geospatial index (quadtree / geohash / H3), but the class structure around it should not need to change.
 
-**Full runnable implementation:** [`RideSharing.java`](RideSharing.java) — 589 lines, one file, `main()` at the bottom. It demonstrates `VehicleFactory` over Economy/Premium/XL, three `FareStrategy` implementations including surge, and three observers (`RiderNotifier`, `DriverNotifier`, `DispatchDashboard`) watching one ride's state machine.
+**Full runnable implementation:** [`RideSharing.java`](RideSharing.java) — 594 lines, one file, `main()` at the bottom. It demonstrates `VehicleFactory` over Economy/Premium/XL, three `FareStrategy` implementations including surge, and three observers (`RiderNotifier`, `DriverNotifier`, `DispatchDashboard`) watching one ride's state machine.
 
 ---
 
@@ -264,11 +264,13 @@ sequenceDiagram
         Sys->>R: requestTransition(IN_PROGRESS)
         R->>Obs: notifyObservers()
 
-        Dr->>Sys: completeRide(ride, distanceKm, durationMin)
-        Sys->>R: requestTransition(COMPLETED)
+        Dr->>Sys: completeRide(ride)
+        Sys->>R: getState().canTransitionTo(COMPLETED)
+        Sys->>R: calculateAndSetFare()
         R->>R: fare = fareStrategy.calculateFare(...)
-        Sys->>Dr: setAvailable(true)
+        Sys->>R: requestTransition(COMPLETED)
         R->>Obs: notifyObservers()
+        Sys->>Dr: setAvailable(true)
 
         Rd->>Dr: rate(stars)
         Dr->>Dr: addRating(stars)

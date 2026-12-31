@@ -444,7 +444,7 @@ public final class Session {
 
 ### Migration Story
 
-The initial renderer allocated a fresh `Glyph` object per character per frame — 600k allocations/second triggered minor GCs every 200ms, causing visible frame-time spikes (jitter from 16ms baseline to 80ms during GC). Profiling with Java Flight Recorder showed `Glyph.<init>` as the #1 allocation site. The team split intrinsic/extrinsic state (GlyphData vs GlyphInstance), introduced the `ConcurrentHashMap`-backed factory, and saw allocation rate fall from 600k/s to ~1k/s for in-game text. GC pauses disappeared from the frame-time histogram. The factory cache size stabilized at ~400 entries (covering the multilingual UI), confirming the upper bound was a function of distinct codepoints, not user activity.
+The initial renderer allocated a fresh `Glyph` object per character per frame — 60k allocations/second triggered minor GCs every 200ms, causing visible frame-time spikes (jitter from 16ms baseline to 80ms during GC). Profiling with Java Flight Recorder showed `Glyph.<init>` as the #1 allocation site. The team split intrinsic/extrinsic state (GlyphData vs GlyphInstance), introduced the `ConcurrentHashMap`-backed factory, and saw allocation rate fall from 60k/s to ~1k/s for in-game text. GC pauses disappeared from the frame-time histogram. The factory cache size stabilized at ~400 entries (covering the multilingual UI), confirming the upper bound was a function of distinct codepoints, not user activity.
 
 ---
 

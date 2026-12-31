@@ -58,7 +58,9 @@ Tokens per second (peak 2x):   5.32M tok/sec
 ### GPU Sizing
 ```
 Model: INT8 Llama-3-70B on H100 80GB SXM5
+  (a worst-case size: §4b serves INT8 32B to the free tier, and §10 works that case)
 Throughput per GPU (INT8, batch 32, continuous batching): ~3,800 tok/sec
+  (input + output tokens, about 1,300 of them output; benchmark this on your own traffic)
 
 GPUs needed at avg load:   2,660,000 / 3,800 = 700 H100s at 100% MBU
 Target MBU:                70% (headroom for bursts)
@@ -112,6 +114,8 @@ Cost estimate (spot pricing):
   Storage (S3): 250 TB × $0.023/GB-month = $5,750/month = $69K/year
   Revenue: 50M DAU × 5% paid × $10/month = $25M/month = $300M/year
   Gross margin target: 20% → $60M/year profit at current scale
+  (1,000 H100s hold about 59,500 concurrent sessions; the 1M target of §1 needs
+  the KV-bound fleet of §10 and costs far more)
 ```
 
 ---
@@ -148,7 +152,7 @@ flowchart TD
             cache[("Cache")]
         end
 
-        inference["Inference Cluster<br/>vLLM PagedAttention + Automatic Prefix Caching<br/>INT8 Llama-3-70B, TP=8, 125 pods"]
+        inference["Inference Cluster<br/>vLLM PagedAttention + Automatic Prefix Caching<br/>INT8 32B (free), FP16 70B (premium)"]
         safetypost["Safety Post-check<br/>First 20 tokens before SSE"]
         kafka@{ icon: "logos:kafka", form: "square", label: "Kafka", pos: "b", h: 44 }
         memupdate["Memory Update<br/>async, compress at session end"]
@@ -208,12 +212,12 @@ Step 2: vLLM Automatic Prefix Caching lookup
 stateDiagram-v2
     [*] --> INITIALIZING : user opens app
     INITIALIZING : INITIALIZING<br/>JWT auth, rate-limit check
-    INITIALIZING --> SAFETY_PRECHECK : first message
+    INITIALIZING --> SAFETY_PRECHECK : new user
     INITIALIZING --> MEMORY_RESTORE : returning user
     SAFETY_PRECHECK : SAFETY_PRECHECK<br/>jailbreak gate
     MEMORY_RESTORE : MEMORY_RESTORE<br/>Redis load ~15ms, S3 fallback ~40ms
+    MEMORY_RESTORE --> SAFETY_PRECHECK
     SAFETY_PRECHECK --> PROMPT_ASSEMBLY
-    MEMORY_RESTORE --> PROMPT_ASSEMBLY
     PROMPT_ASSEMBLY : PROMPT_ASSEMBLY<br/>prefix + suffix build, prefix_hash prefix-cache lookup
     PROMPT_ASSEMBLY --> GENERATING : cache hit
     PROMPT_ASSEMBLY --> ENCODING_GEN : cache miss
@@ -239,7 +243,7 @@ stateDiagram-v2
     class REFUSAL danger
 ```
 
-The two latency-critical forks are visible as branch points: MEMORY_RESTORE vs SAFETY_PRECHECK on entry (returning vs first message), and GENERATING (~140ms TTFT, prefix cache hit) vs ENCODING_GEN (~280ms, cache miss) after prompt assembly. The first output check delays the start of SSE. The full-response check, memory persistence, and archival run asynchronously.
+The two latency-critical forks are visible as branch points: MEMORY_RESTORE on entry for a returning user only (every message then passes SAFETY_PRECHECK), and GENERATING (~140ms TTFT, prefix cache hit) vs ENCODING_GEN (~280ms, cache miss) after prompt assembly. The first output check delays the start of SSE. The full-response check, memory persistence, and archival run asynchronously.
 
 ### Data Flow Narrative
 
@@ -396,7 +400,7 @@ CONFIGS: dict[ModelTier, ModelServerConfig] = {
         tier=ModelTier.ECONOMY,
         tensor_parallel=4,
         gpus_per_pod=4,
-        tokens_per_sec_per_pod=3_800,  # H100 SXM5, INT8, continuous batching
+        tokens_per_sec_per_pod=15_200,  # 4 x 3,800 per H100, INT8, continuous batching
         vram_gb_model=32.0,
         quality_score=0.82,
     ),
@@ -405,7 +409,7 @@ CONFIGS: dict[ModelTier, ModelServerConfig] = {
         tier=ModelTier.STANDARD,
         tensor_parallel=8,
         gpus_per_pod=8,
-        tokens_per_sec_per_pod=3_800,  # same throughput/pod, but 2x GPUs
+        tokens_per_sec_per_pod=15_200,  # 8 x 1,900 per H100: same per pod, 2x GPUs
         vram_gb_model=140.0,
         quality_score=0.97,
     ),
@@ -471,7 +475,7 @@ class MemoryManager:
         mem = await self._load(user_id, character_id)
         parts: list[str] = []
         if mem.long_term_facts:
-            fact_lines = "\n".join(f"- {f}" for f in mem.long_term_facts[:20])
+            fact_lines = "\n".join(f"- {f}" for f in mem.long_term_facts[-20:])
             parts.append(f"[PERSISTENT FACTS ABOUT THIS USER]\n{fact_lines}")
         if mem.session_summaries:
             summaries = "\n".join(mem.session_summaries[-3:])
@@ -504,9 +508,9 @@ class MemoryManager:
 
         mem = await self._load(user_id, character_id)
         mem.session_summaries = (mem.session_summaries + [summary])[-self.MAX_SUMMARIES:]
-        # Merge new facts, deduplicate, cap at MAX_FACTS
+        # Merge new facts, deduplicate, keep the newest MAX_FACTS
         merged = list(dict.fromkeys(mem.long_term_facts + facts))
-        mem.long_term_facts = merged[: self.MAX_FACTS]
+        mem.long_term_facts = merged[-self.MAX_FACTS :]
         mem.recent_messages = session_messages[-self.RECENT_WINDOW:]
         await self._save(mem)
 
@@ -661,7 +665,7 @@ class SafetyPipeline:
 
 ### 4e. JailbreakDetector — Pre-Inference Gate
 
-Jailbreak detection runs **before** the main inference call. Blocking at this stage saves the full GPU cost of the inference. Decode, not prefill, dominates that cost: at ~950 decode tokens/sec/GPU (3,800 per 4-GPU pod), 80 output tokens occupy ~0.084 GPU-seconds, which at $2.50/GPU-hour is ~$0.00006 per request. Across 1B messages/day at a 0.5% jailbreak-attempt rate, 5M blocked requests/day is ~$300/day — small, and not the reason to do it. The reason is that a blocked request cannot emit a harmful output at all, which is a safety property no post-filter can guarantee.
+Jailbreak detection runs **before** the main inference call. Blocking at this stage saves the full GPU cost of the inference. At ~3,800 tok/sec per GPU (input plus output), a 230-token exchange occupies ~0.061 GPU-seconds, which at $2.50/GPU-hour is ~$0.000042 per request. Across 1B messages/day at a 0.5% jailbreak-attempt rate, 5M blocked requests/day is ~$210/day — small, and not the reason to do it. The reason is that a blocked request cannot emit a harmful output at all, which is a safety property no post-filter can guarantee.
 
 ```python
 import numpy as np
@@ -744,7 +748,7 @@ class JailbreakDetector:
 |---|---|---|---|---|
 | Model size | INT8 32B (free tier), FP16 70B (premium) | Single FP16 70B for all; INT4 quantization | INT8 32B halves GPU cost with a 15% quality gap (measured on this platform's own persona-adherence eval) acceptable for casual conversation; premium users fund the quality tier | Two inference fleets to operate; quality inconsistency between tiers |
 | Memory namespace | Per-(user, character) key space in Redis | Shared user memory across all characters; no memory | Users expect each character relationship to be independent; shared memory causes persona bleed | O(users × characters) key space; 50M users × 3 avg characters = 150M Redis keys |
-| Session routing | Sticky routing by (user_id XOR character_id) hash | Stateless round-robin; session token in cookie | KV cache in vLLM is local to GPU pod; sticky routing achieves 70% prefix cache hit rate; stateless routing drops to <5% | Pod failure disrupts all sticky sessions; mitigated by rapid session re-establishment (<500ms) |
+| Session routing | Sticky routing by (user_id XOR character_id) hash | Stateless round-robin; session token in cookie | KV cache in vLLM is local to GPU pod; sticky routing keeps a conversation's KV warm and targets a 70% prefix cache hit rate; stateless routing loses that, though popular character prefixes stay warm on every pod | Pod failure disrupts all sticky sessions; mitigated by rapid session re-establishment (<500ms) |
 | Character storage | Popular characters replicated globally; long-tail stored regionally | All characters globally replicated; region-local only | Top 10,000 characters account for 80% of traffic (power law); global replication for them cuts cross-region latency; long-tail is ~10M characters, too large to replicate fully | Stale character config possible for long-tail during propagation (<30s lag acceptable) |
 | LoRA vs unified model | LoRA adapters per character category (40 categories) | Fine-tuned separate model per character; single base model with prompt only | Per-character fine-tune: $5,000 × 10M characters = $50B, impossible; per-category LoRA: $200 × 40 = $8,000 one-time + hot-swap; prompt-only: cheapest but worst persona adherence | LoRA adapter hot-swap adds 80ms latency on cold load; maintain 40-adapter hot cache per pod |
 | Safety gate placement | Pre-inference (jailbreak) + post-inference (content) | Only post-inference | Pre-inference saves full GPU cost on blocked requests; post-inference needed because harmful content can emerge from benign-looking prompts | Two safety calls per request; adds 20ms total; necessary for COPPA and crisis detection compliance |
@@ -777,9 +781,9 @@ See also: [Multi-Region Topology](./cross_cutting/multi_region_llm_topology.md),
 
 ## 7. Technologies & Tools
 
-| Tool | Prefix Cache Mechanism | Throughput at 70% MBU | Setup Complexity | Multi-GPU Support |
+| Tool | Prefix Cache Mechanism | Throughput per GPU | Setup Complexity | Multi-GPU Support |
 |---|---|---|---|---|
-| vLLM + Automatic Prefix Caching | **Not** RadixAttention — vLLM's APC hashes each KV block from the block's tokens plus the hash of the preceding block (SHA-256 by default since v0.11), and only full blocks are cacheable, so a prefix shorter than one block boundary yields no reuse | 3,800 tok/sec per H100 pod (TP=8, 70B INT8) | Medium; Helm chart available; requires careful `--max-model-len` tuning | TP up to 8 GPUs; PP across nodes via Ray |
+| vLLM + Automatic Prefix Caching | **Not** RadixAttention — vLLM's APC hashes each KV block from the block's tokens plus the hash of the preceding block (SHA-256 by default since v0.11), and only full blocks are cacheable, so a prefix shorter than one block boundary yields no reuse | 3,800 tok/sec per H100 (70B INT8, TP=8) | Medium; Helm chart available; requires careful `--max-model-len` tuning | TP up to 8 GPUs; PP across nodes via Ray |
 | SGLang + RadixAttention | RadixAttention originated in SGLang (Zheng et al., arXiv:2312.07104) — a radix tree over KV blocks, not a fork of vLLM's scheme. The tree gives finer-grained partial-prefix sharing than block-hash matching | Comparable order of magnitude to vLLM; relative throughput is workload-dependent and both projects' published comparisons move release to release, so benchmark on your own prompt shape rather than quoting a fixed delta | Medium-high; less production documentation than vLLM | TP + PP; good multi-node support |
 | TGI (HuggingFace) | Prefix caching; enabled by default from TGI 3.x | Lower than vLLM on prefix-heavy workloads in most published comparisons; measure before committing | Low; well-documented; first-class HuggingFace integration | TP supported; PP limited |
 | Naive (no prefix cache) | None; full KV recompute on every request | ~1,100 tok/sec effective (3,800 raw but 70% of time encoding identical prefixes) | Lowest; any serving framework | N/A |
@@ -999,7 +1003,7 @@ See also: [GPU Pool Economics](./cross_cutting/gpu_pool_economics.md)
 ## 11. Interview Discussion Points
 
 **Q: Why INT8 quantization instead of FP16 for the free tier, and what do you lose?**
-INT8 cuts 70B model weights from 140 GB to 70 GB. Both weight sets fit on an eight-GPU H100 pod. Savings in GPU count depend on KV memory and serving throughput. The quality loss on companion-specific benchmarks (persona adherence, empathy scoring, grammaticality) is 15–18%. For casual conversational turns — "tell me about your day," "how are you feeling" — this gap is imperceptible to most users. It becomes noticeable in nuanced emotional support scenarios, which is why premium subscribers get FP16 70B. Never use INT4 for companion workloads: 30%+ quality drop and severe repetition artifacts that break the illusion of a coherent personality.
+The free tier changes two things: INT8 and a smaller model. INT8 32B weights take 32 GB against 140 GB for FP16 70B. Savings in GPU count depend on KV memory and serving throughput. The quality gap between the two on companion-specific benchmarks (persona adherence, empathy scoring, grammaticality) is 15–18%, and it comes from both changes, not from INT8 alone. For casual conversational turns — "tell me about your day," "how are you feeling" — this gap is imperceptible to most users. It becomes noticeable in nuanced emotional support scenarios, which is why premium subscribers get FP16 70B. Never use INT4 for companion workloads: 30%+ quality drop and severe repetition artifacts that break the illusion of a coherent personality.
 
 **Q: How much does prefix caching actually save, and what can break it?**
 About $39,000/day — roughly $14M/year — plus ~60ms of TTFT per request. Every character's system prompt (500–2,000 tokens) is identical across all users of that character, so vLLM's Automatic Prefix Caching caches the KV blocks of those tokens and reuses them across requests; at a 70% hit rate that skips 700B token-encodes a day, which is ~654 H100-days of prefill (Section 4a). Sanity-check any figure you are given here against the total fleet cost: a "savings" number larger than the $60,000/day the GPUs cost is definitionally wrong. Note also that vLLM only caches *full* KV blocks, so a prefix that does not reach a block boundary yields nothing. The most common way to break it: injecting any session-specific data (user name, session ID, timestamp) into the system prompt. The prefix hash changes, the cache entry is unique per user, and the hit rate drops to near zero. Fix: keep system prompt byte-for-byte identical across users of the same character; inject user context only in the conversation suffix.
@@ -1014,7 +1018,7 @@ The age check applies to user requests that pass the rule checks and are eligibl
 Re-inject a brief persona reinforcement message (100 tokens) every 20 turns as a system-role message, not visible to the user. For example: "[SYSTEM: You are Aria, a witty and curious scientist. Maintain your precise, slightly formal speaking style.]" This adds 100 new tokens every 20 turns, 5 per turn (equal in count to 2.5% of a 200-token response), if each reminder replaces the last. If earlier reminders stay in the prompt, turn 200 carries 10 of them, or 1,000 tokens. On the companion persona drift benchmark (200-turn conversations, 10 canonical characters), this intervention reduces persona drift score from 0.42 (without) to 0.09 (with), where 0 is perfect consistency. The alternative — re-sending the full 2,000-token system prompt every 20 turns — costs 100 tokens per turn overhead (20 times as many input tokens) with only marginal additional benefit (drift score 0.07).
 
 **Q: Why does sticky routing matter, and how do you recover from pod failure without losing a session?**
-Sticky routing (same user→character pair always routed to the same vLLM pod) is what makes the 70% prefix cache hit rate achievable. vLLM's prefix cache is local to a pod's GPU memory; there is no distributed KV cache. If routing is random, each request arrives at a cold pod 95%+ of the time. Pod failure recovery: session state (conversation history, memory) is stored in Redis and S3, not in the pod. When a pod fails, the session router detects the failure via health check (5-second interval), updates the consistent hash ring to exclude the failed pod, and re-routes the user's next message to a new pod. The new pod fetches session history from Redis in ~15ms. The prefix cache on the new pod is cold, so the first request pays the full 200-300ms encode cost; subsequent requests rebuild the cache. Total perceived disruption for the user: one slightly slower response.
+Sticky routing (same user→character pair always routed to the same vLLM pod) is what makes the 70% prefix cache hit rate achievable. vLLM's prefix cache is local to a pod's GPU memory; there is no distributed KV cache. If routing is random, a turn rarely lands on the pod that holds that conversation's KV, and only the prefixes of popular characters stay warm. Pod failure recovery: session state (conversation history, memory) is stored in Redis and S3, not in the pod. When a pod fails, the session router detects the failure via health check (5-second interval), updates the consistent hash ring to exclude the failed pod, and re-routes the user's next message to a new pod. The new pod fetches session history from Redis in ~15ms. The prefix cache on the new pod is cold, so the first request pays the full 200-300ms encode cost; subsequent requests rebuild the cache. Total perceived disruption for the user: one slightly slower response.
 
 **Q: How do you handle the emotional dependency risk architecturally — beyond just safety classifiers?**
 Three mechanisms. First, periodic "real world check-ins" — after 60 minutes of continuous conversation, the companion proactively suggests taking a break, at the application layer, not the model layer, so it cannot be persona-overridden. Second, therapist mode detection: if a user's messages shift to seeking professional-quality mental health advice, the system appends a standard disclosure to the model's response and logs the session for human review — even if the character is not configured as a therapist. Third, crisis detection triggers a mandatory handoff to human crisis resources and a 24-hour human review of the session. None of these three mechanisms can be disabled by character configuration — the application enforces them. A check on the completed response can act only on text the client has yet to receive.

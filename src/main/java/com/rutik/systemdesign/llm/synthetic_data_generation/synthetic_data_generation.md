@@ -58,7 +58,7 @@ Quality filters applied:
   - Remove if response is too short (<3 words)
 ```
 
-Generated the original Alpaca 52K dataset using GPT-3. Later improved by using GPT-4 → **Alpaca-GPT4**.
+Generated the original Alpaca 52K dataset using text-davinci-003 (GPT-3.5). Later improved by using GPT-4 → **Alpaca-GPT4**.
 
 ### 4.2 Evol-Instruct (WizardLM, Xu et al. 2023)
 
@@ -466,8 +466,8 @@ Implication: Spend effort on data quality, not scale. Better to annotate 1000 ex
 
 ### Phi-1/Phi-2 (Microsoft, 2023)
 - "Textbooks Are All You Need" — trained on high-quality synthetic textbook data
-- 7B model outperforming much larger models on reasoning tasks
-- Data: ~6B tokens, mostly GPT-4-generated educational content
+- Phi-1 (1.3B parameters, code) and Phi-2 (2.7B) matched much larger models on their benchmarks
+- Phi-1 data: ~6B tokens of filtered web textbooks plus ~1B GPT-3.5-generated tokens
 - Proved quality of data >> quantity for small model reasoning
 
 ---
@@ -591,11 +591,11 @@ Generation from scratch draws every token from the generator's own distribution,
 
 **Q: What did the LIMA paper demonstrate about data quality vs quantity for fine-tuning?**
 **Short:** LIMA fine-tuned on 1,000 curated pairs was preferred over Alpaca's 52K examples 78% of the time, showing alignment is mostly about format, not new knowledge.
-LIMA (Less Is More for Alignment) showed that fine-tuning LLaMA 65B on just 1,000 carefully curated instruction-response pairs produced outputs preferred by humans over GPT-4 (DaVinci) in 43% of comparisons, and over Alpaca (52K examples) in 78% of comparisons. The key findings: (1) quality dominates quantity — 1K excellent examples beat 52K mediocre ones; (2) the base pre-trained model already has the knowledge; alignment is about format and style, not teaching new facts; (3) each example should demonstrate a different skill or knowledge type; (4) response style should be consistent (LIMA used a specific helpful, detailed style). Practical implication for synthetic data: invest effort in curating a small, high-quality dataset rather than generating massive amounts of unfiltered synthetic data. The "Superficial Alignment Hypothesis" from LIMA suggests that alignment teaches the model how to present knowledge it already has.
+LIMA (Less Is More for Alignment) showed that fine-tuning LLaMA 65B on just 1,000 carefully curated instruction-response pairs produced outputs equal to or preferred over GPT-4 outputs in 43% of comparisons, and over Alpaca (52K examples) in 78% of comparisons. The key findings: (1) quality dominates quantity — 1K excellent examples beat 52K mediocre ones; (2) the base pre-trained model already has the knowledge; alignment is about format and style, not teaching new facts; (3) each example should demonstrate a different skill or knowledge type; (4) response style should be consistent (LIMA used a specific helpful, detailed style). Practical implication for synthetic data: invest effort in curating a small, high-quality dataset rather than generating massive amounts of unfiltered synthetic data. The "Superficial Alignment Hypothesis" from LIMA suggests that alignment teaches the model how to present knowledge it already has.
 
 **Q: How do you use a strong model to generate training data for a weaker model without violating terms of service?**
 **Short:** Generating training data compliantly means using a permissively licensed teacher like Llama or Mistral, or generating with the same provider you'll fine-tune within.
-Using a strong model (e.g., GPT-4) to generate training data for a weaker model (knowledge distillation via synthetic data) requires careful attention to terms of service. OpenAI's terms prohibit using GPT-4 outputs to train competing models. Compliant approaches: (1) use models with permissive licenses as teachers — LLaMA (Llama Community License), Mistral (Apache 2.0), or DeepSeek (MIT) have no restrictions on using their outputs for training; (2) use the same provider — OpenAI allows using GPT-4 to fine-tune OpenAI models; (3) generate seed ideas with the strong model but write full responses with human annotators; (4) use the strong model only for evaluation/filtering, not generation. The Vicuna and Alpaca projects used ChatGPT outputs for training (before terms were clarified). Current best practice: use an Apache 2.0 or MIT-licensed model as the teacher, or obtain explicit permission from the API provider.
+Using a strong model (e.g., GPT-4) to generate training data for a weaker model (knowledge distillation via synthetic data) requires careful attention to terms of service. OpenAI's terms prohibit using GPT-4 outputs to train competing models. Compliant approaches: (1) use models with permissive licenses as teachers — LLaMA (Llama Community License), Mistral (Apache 2.0), or DeepSeek (MIT) have no restrictions on using their outputs for training; (2) use the same provider — OpenAI allows using GPT-4 to fine-tune OpenAI models; (3) generate seed ideas with the strong model but write full responses with human annotators; (4) use the strong model only for evaluation/filtering, not generation. Vicuna trained on shared ChatGPT conversations and Alpaca on text-davinci-003 outputs. Current best practice: use an Apache 2.0 or MIT-licensed model as the teacher, or obtain explicit permission from the API provider.
 
 **Q: How do you measure the diversity and coverage of a synthetic instruction dataset?**
 **Short:** Dataset diversity is measured via embedding-cluster balance, topic coverage against a taxonomy, vocabulary and n-gram counts, and a deduplication rate above 10%.
@@ -656,7 +656,7 @@ Model collapse occurs when a model trained on outputs from itself or similar mod
                                 v Step 3: Quality Filtering
   ┌──────────────────────────────────────────────────────────────┐
   │  Filters applied in sequence:                               │
-  │  1. Deduplication: SimHash, threshold=0.85 → remove 8,200   │
+  │  1. Deduplication: MinHash, threshold=0.85 → remove 8,200   │
   │  2. Length filter: prompt 20-500 tokens; response 20-1000   │
   │     → remove 3,100                                          │
   │  3. Legal accuracy: Mistral-7B-Legal-Instruct scores each   │
@@ -709,7 +709,7 @@ against.
   THE FUNNEL
                                       removed      remaining
     raw total (12,000 + 30,000 + 60,000)           102,000
-    1. dedup (SimHash >= 0.85)         -8,200       93,800
+    1. dedup (MinHash >= 0.85)         -8,200       93,800
     2. length filter                   -3,100       90,700
     3. legal accuracy (score < 0.6)    -4,800       85,900
     4. instruction-following judge     -6,200       79,700
@@ -820,7 +820,7 @@ Return JSON: {{"instruction": "...", "input_context": "...", "output": "..."}}""
 async def run_evol_instruct_pipeline(
     seeds: list[SeedExample],
     num_rounds: int = 3,
-    evolutions_per_seed: int = 3,
+    evolutions_per_seed: int = 5,
     concurrency: int = 20,
 ) -> list[EvolvedPair]:
     client = anthropic.AsyncAnthropic()
@@ -833,21 +833,14 @@ async def run_evol_instruct_pipeline(
             if pair:
                 all_pairs.append(pair)
 
-    current_gen = [(i, s) for i, s in enumerate(seeds)]
     for round_num in range(1, num_rounds + 1):
         tasks = []
-        for seed_id, seed_example in current_gen:
+        for seed_id, seed_example in enumerate(seeds):  # always the original seeds
             import random
             etypes = random.sample(EVOLUTION_TYPES, min(evolutions_per_seed, len(EVOLUTION_TYPES)))
             for etype in etypes:
                 tasks.append(evolve_with_sem(seed_example, etype, round_num, seed_id))
         await asyncio.gather(*tasks)
-        # Use evolved pairs as seeds for next round
-        current_gen = [
-            (p.seed_id, SeedExample(p.instruction, p.input_context, p.output))
-            for p in all_pairs
-            if p.generation == round_num
-        ]
 
     return all_pairs
 ```
@@ -920,9 +913,9 @@ Return only JSON: {{"instruction_clarity": 0.0, "response_accuracy": 0.0, "instr
         return QualityScore(0.5, 0.5, 0.5, 0.5, keep=False)
 
 
-def simhash_dedup(texts: list[str], threshold: float = 0.85) -> list[bool]:
+def minhash_dedup(texts: list[str], threshold: float = 0.85) -> list[bool]:
     """
-    Near-duplicate detection using SimHash.
+    Near-duplicate detection using MinHash with LSH.
     Returns boolean mask: True = keep, False = duplicate.
     Threshold 0.85: pairs with >85% similar shingles are duplicates.
     """
@@ -1011,6 +1004,7 @@ def broken_use_raw_edgar_context(contract_text: str) -> str:
 # Person names → [INDIVIDUAL]
 import re
 def fixed_anonymize_contract(contract_text: str) -> str:
+    # Toy name pattern: it also hits terms such as "Intellectual Property". Use an NER model.
     text = re.sub(r'\b[A-Z][a-z]+ [A-Z][a-z]+\b', '[INDIVIDUAL]', contract_text)
     text = re.sub(r'\$[\d,]+(?:\.\d{2})?', '[AMOUNT]', text)
     text = re.sub(r'\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}\b', '[DATE]', text)
@@ -1066,10 +1060,10 @@ def check_seed_coverage(seeds: list[dict], min_per_type: int = 15) -> dict[str, 
 def build_training_dataset(
     human_pairs: list[dict],         # 800 gold pairs
     synthetic_pairs: list[dict],     # 52,000 filtered synthetic
-    human_oversample_factor: int = 6,
+    human_oversample_factor: int = 14,
 ) -> list[dict]:
-    human_repeated = human_pairs * human_oversample_factor   # 4,800 samples
-    combined = human_repeated + synthetic_pairs               # 56,800 total
+    human_repeated = human_pairs * human_oversample_factor   # 11,200 samples (17.7%)
+    combined = human_repeated + synthetic_pairs               # 63,200 total
     import random
     random.shuffle(combined)
     return combined

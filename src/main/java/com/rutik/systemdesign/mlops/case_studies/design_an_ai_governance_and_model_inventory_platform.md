@@ -1,9 +1,9 @@
 # Case Study: Design an AI Governance and Model Inventory Platform
 
-> **Version anchor (2026-11-25).** **MLflow 3.18.0** (2026-11-04) is the registry for classic
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** **MLflow 3.18.0** (2026-11-04) is the registry for classic
 > models and prompts; version tags carry `inventory_id` and the bundle digest. **Kubeflow Hub
 > v0.3.18** (2026-10-22) holds the self-hosted model, MCP server and agent catalogs on Kubernetes.
-> **Kubernetes 1.37** (1.37.2 2026-10-13) runs the admission layer. **model-transparency v1.1.1**
+> **Kubernetes 1.38** (1.38.0 2026-12-16) runs the admission layer. **model-transparency v1.1.1**
 > (OpenSSF Model Signing, 2025-10-10) signs weights. **Langfuse v4.86.0** (2026-11-24) stores
 > GenAI traces stamped with the bundle digest. Sigstore cosign, OPA, Kyverno, OpenLineage,
 > PostgreSQL and Apache Iceberg are named without a version.
@@ -837,7 +837,7 @@ lineage from a decision back to its data snapshot is evidence, not engineering h
 |---|---|---|---|
 | Model and prompt registry | MLflow | 3.18.0 (2026-11-04) | Registered model versions, prompt versions, version tags with `inventory_id` |
 | Kubernetes catalogs | Kubeflow Hub | v0.3.18 (2026-10-22) | Self-hosted model, MCP server and agent catalogs |
-| Admission | Kubernetes, Kyverno | 1.37; Kyverno named without a version | Two `ValidatingWebhookConfiguration` objects by tier; Kyverno for the module's metadata policies |
+| Admission | Kubernetes, Kyverno | 1.38; Kyverno named without a version | Two `ValidatingWebhookConfiguration` objects by tier; Kyverno for the module's metadata policies |
 | Policy decision point | OPA | Named without a version | Separation-of-duties and expiry rules, sidecar per webhook |
 | Weight signing | model-transparency | v1.1.1 (2025-10-10) | OpenSSF Model Signing of weights and adapters |
 | Approval signing | Sigstore cosign | Named without a version | In-toto approval attestations on the bundle digest |
@@ -945,7 +945,7 @@ system card.
 used, 9 of them high tier and 32 medium. A snapshot change is structural, so the scheduler needed
 9 x 160 + 32 x 40 = 2,720 hours of full validation inside 30 days on top of booked work. Two
 high-tier systems moved to a qualified fallback model for six weeks.
-Fix: vendor concentration on the dashboard with a 25% alert, and a qualified fallback required
+Fix: vendor concentration on the dashboard, and a qualified fallback required
 for every high-tier system that calls a vendor API.
 
 **Shadow GenAI on personal subscriptions.** The expense scan found 23 teams paying for AI
@@ -1001,8 +1001,8 @@ validators and about 12 platform engineers. The infrastructure is under 1% of th
 ### Request paths
 
 Admission sees about 1,500 promotions and 3,000 config updates a month, about 150 webhook calls
-a day at p99 18 ms. The gateway check runs 625 decisions a second on average and about 2,000 at
-peak against an in-memory map. The reconciler clears 15,000 observations in under 10 minutes on
+a day at p99 18 ms. If all 54M daily decisions passed the gateway check, an upper bound, it would run 625 a second
+on average and about 2,000 at peak against an in-memory map. The reconciler clears 15,000 observations in under 10 minutes on
 one worker, and the evidence builder writes 70 packs a business day at about 40 s each.
 
 ### What changes at 2x

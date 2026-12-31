@@ -207,7 +207,7 @@ flowchart LR
     class JPA,MQ,Fake driven
 ```
 
-Every arrow points **into** the core. A driving adapter (REST, CLI, a scheduled job) calls
+The diagram arrows show the call flow. Source dependencies all point **into** the core: a driving adapter (REST, CLI, a scheduled job) calls
 the inbound port; the core calls the outbound port; a driven adapter (JPA, a message
 publisher, or an in-memory fake used only in tests) implements that port. Swapping JPA
 for a test fake, or adding a GraphQL adapter alongside REST, never touches the core.
@@ -329,7 +329,7 @@ public class PlaceOrderService implements PlaceOrderUseCase {
 }
 ```
 
-Nothing in `PlaceOrderService` can be recompiled against a different database, because
+Nothing in `PlaceOrderService` has to change for a different database, because
 nothing in it names one. A unit test constructs this class with an in-memory
 `OrderRepository` fake and an in-memory `PaymentGateway` fake — no Spring context, no
 database, no network call, and the test runs in milliseconds.
@@ -825,10 +825,10 @@ flowchart LR
     classDef driven   fill:#c678dd,stroke:#9b59b6,color:#fff
     classDef event    fill:#e06c75,stroke:#c0392b,color:#fff,font-weight:bold
 
-    REST(["Order<br/>Controller"]) --> UseCase("PlaceOrderUseCase<br/>#40;inbound port#41;")
+    REST(["Order<br/>Controller"]) --> UseCase("PlaceOrderService<br/>#40;implements PlaceOrderUseCase#41;")
     UseCase --> Agg(["Order Aggregate<br/>place#40;#41; -> OrderPlaced"])
-    Agg --> RepoPort("OrderRepository<br/>#40;outbound port#41;")
-    Agg --> EvtPort("DomainEventPublisher<br/>#40;outbound port#41;")
+    UseCase --> RepoPort("OrderRepository<br/>#40;outbound port#41;")
+    UseCase --> EvtPort("DomainEventPublisher<br/>#40;outbound port#41;")
 
     RepoPort --> JpaAdapter(["JPA<br/>Adapter"])
     EvtPort --> Outbox(["Outbox<br/>Table"])

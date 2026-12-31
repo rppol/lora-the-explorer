@@ -85,8 +85,8 @@ quadrantChart
 The winning model class tracks the diagonal: heuristics and linear models for
 small or regulated data, GBDT through the tabular mid-range, deep learning only
 once data is large and unstructured. Anything landing in the top-left
-"overfitting risk" quadrant (complex model, little data) is exactly the mistake
-§6.1 demonstrates.
+"overfitting risk" quadrant (complex model, little data) is the case §6.1 puts to
+the test: a 49,153-parameter network on 5,000 rows, which there only ties LightGBM.
 
 Below roughly 10k rows of tabular data, tree ensembles have been the reliable default. The strongest published evidence is Grinsztajn, Oyallon and Varoquaux (2022), who benchmarked 45 real tabular datasets and found tree-based models still state-of-the-art at around 10k samples, tracing the gap to their robustness to uninformative features and to the ease of fitting irregular, non-smooth target functions. Two caveats keep this from being a law. First, the classical "too many parameters for the data" variance argument is a screening heuristic, not a proof — over-parameterized networks often generalize better than capacity bounds predict. Second, the result no longer holds unconditionally: transformers pretrained on synthetic tabular tasks compete head-on. TabPFN-2.5 (arXiv 2511.08667, November 2025) is built for up to 50,000 rows and 2,000 features and reports a 100% win rate against default XGBoost on classification datasets of up to 10,000 rows and 500 features, and AutoGluon 1.6 (August 2026) ships TabICLv2 in its `extreme` preset and TabPFN-3 in its `noncommercial` preset. Treat "GBDT for small tabular" as a strong prior to be tested on your own data, not a settled fact.
 

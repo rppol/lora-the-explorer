@@ -75,16 +75,16 @@ peak tasks/sec   = 174 x 6                                 ≈ 1,050 tasks/sec
 
 **Retry multiplier.** At-least-once delivery plus a non-zero failure rate on external calls means
 the broker sees more enqueues than the business-logic task count. With a measured 4% first-attempt
-failure rate on the SAP call (the least reliable dependency) and roughly half of retries needing a
-second attempt:
+failure rate on the SAP call (the least reliable dependency, one third of the tasks) and roughly
+half of retries needing a second attempt:
 
 ```
-effective load  = 1,050 tasks/sec x 1.06                   ≈ 1,113 tasks/sec at peak
+effective load  = 1,050 tasks/sec x (1 + 0.06 / 3)         ≈ 1,071 tasks/sec at peak
 ```
 
-That 6% is small enough to absorb with existing headroom — it becomes material only when a
+That 2% is small enough to absorb with existing headroom. It becomes material only when a
 downstream outage pushes the failure rate to 100% for a window (covered in §9's thundering-herd
-war story, where the multiplier stops being 1.06 and becomes "the entire backlog retries").
+war story, where the multiplier stops being 1.02 and becomes "the entire backlog retries").
 
 **Required worker count — Little's Law.** Little's Law states `L = λ x W`: the number of tasks
 in flight (`L`, which determines concurrency needed) equals arrival rate (`λ`) times average time
@@ -98,7 +98,7 @@ weighted average W ≈ (300 + 1200 + 900) / 3 = 800 ms = 0.8 s
 ```
 
 ```
-L (concurrent tasks in flight at peak) = λ x W = 1,113 tasks/sec x 0.8 s ≈ 890 concurrent tasks
+L (concurrent tasks in flight at peak) = λ x W = 1,071 tasks/sec x 0.8 s ≈ 857 concurrent tasks
 ```
 
 With each async worker process running `max_jobs=50` concurrent coroutines (I/O-bound work, so
@@ -106,11 +106,11 @@ one event loop multiplexes many in-flight calls without thread overhead — see 
 number is 50 and not ARQ's default of 10):
 
 ```
-worker processes required = 890 / 50 ≈ 18 processes
+worker processes required = 857 / 50 ≈ 18 processes
 ```
 
 Round up for headroom and to survive one worker replica being drained during a deploy:
-**24 worker processes** at steady peak, split roughly 18 on the default queue and 6 on the
+**24 worker processes** at steady peak, split 12 on the default queue and 12 on the
 high-priority invoice queue (§5, §10).
 
 **Broker memory.** Each enqueued job is a small JSON payload — `order_id` (UUID, 36 bytes),
@@ -124,10 +124,10 @@ queue memory = 5,000 jobs x 550 bytes/job ≈ 2.75 MB
 ```
 
 Trivial at steady state. The number that matters is the **worst case**: a 30-minute SAP outage at
-peak load queues `1,113 tasks/sec x 1,800 s ≈ 2,000,000` backlogged jobs:
+peak load queues `1,071 tasks/sec x 1,800 s ≈ 1,900,000` backlogged jobs:
 
 ```
-worst-case queue memory = 2,000,000 x 550 bytes ≈ 1.1 GB
+worst-case queue memory = 1,900,000 x 550 bytes ≈ 1.0 GB
 ```
 
 That single number is why the Redis instance is sized in §10 with several GB of headroom above
@@ -518,6 +518,10 @@ async def _run_idempotent(
         result = await work()
         await store_result(redis, job_id, "success", (time.monotonic() - start) * 1000)
         return result
+    except asyncio.CancelledError:
+        # Shutdown or job_timeout. A claim left behind turns the re-run into a "duplicate".
+        await release(redis, order_id, task_name)
+        raise
     except Exception as exc:
         # The claim was taken before the work; drop it so the retry can run.
         await release(redis, order_id, task_name)
@@ -573,6 +577,8 @@ async def update_erp_inventory(ctx: dict[str, Any], order_id: str) -> str:
     return await _run_idempotent(ctx, order_id, "update_erp_inventory", work)
 
 # ── src/worker.py ─────────────────────────────────────────────────────────────
+import os
+
 import aiohttp
 import redis.asyncio as aioredis
 from arq.connections import RedisSettings
@@ -601,10 +607,9 @@ class WorkerSettings:
     job_timeout = 30                        # seconds; ARQ's own default is 300
     keep_result = settings.result_ttl_seconds
     max_tries = settings.task_max_retries   # backstop; ARQ's own default is 5
-    queue_name = "arq:queue"
-    # ARQ's default SIGTERM handling drains in-flight jobs up to job_timeout
-    # before force-cancelling — no extra code needed; see §8 for the deploy
-    # config this depends on and §9 for what breaks without it.
+    queue_name = os.getenv("ARQ_QUEUE", "arq:queue")  # invoice workers set arq:high
+    # ARQ cancels running jobs on SIGTERM unless this is set; see §8.
+    job_completion_wait = 30
 
 # Run with: python -m arq src.worker.WorkerSettings
 
@@ -676,6 +681,7 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..deps import get_arq_pool, get_redis
+from ..outbox_relay import HIGH_PRIORITY_TASKS
 
 admin_router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -697,7 +703,8 @@ async def requeue_dlq_item(
 ) -> dict[str, str]:
     """Remove idempotency key and re-enqueue a DLQ task."""
     await redis.delete(f"idem:{order_id}:{task_name}")
-    await arq_pool.enqueue_job(task_name, order_id)
+    queue = "arq:high" if task_name in HIGH_PRIORITY_TASKS else "arq:queue"
+    await arq_pool.enqueue_job(task_name, order_id, _queue_name=queue)
     return {"status": "requeued", "task": task_name, "order_id": order_id}
 
 @admin_router.get("/results/{job_id}")
@@ -885,9 +892,9 @@ audit before purging.
 
 ## 8. Operational Playbook
 
-**Deploying a worker fleet.** Roll worker deployments one region/AZ at a time. Because ARQ's
-default SIGTERM handling waits for in-flight jobs up to `job_timeout` (30 s here) before force
-cancelling, a rolling deploy with `terminationGracePeriodSeconds` set at or above `job_timeout`
+**Deploying a worker fleet.** Roll worker deployments one region/AZ at a time. ARQ cancels
+running jobs on SIGTERM by default. With `job_completion_wait` set to `job_timeout` (30 s here),
+it waits for them first, so a rolling deploy with `terminationGracePeriodSeconds` set at or above `job_timeout`
 drains cleanly — no in-flight ERP call is killed mid-request. Verify this in staging by starting
 a deploy while a synthetic long-running task is in flight and confirming it completes rather than
 appearing in the DLQ with a generic cancellation error.
@@ -911,11 +918,9 @@ oldest_ready_job_age = now_ms - ZRANGEBYSCORE arq:queue -inf <now_ms> LIMIT 0 1 
 `POST /admin/dlq/requeue`, confirm the dead-letter rate returns to zero, retain raw entries a
 week before purge.
 
-**Scheduled task safety.** The periodic sweep for stuck invoices (§1) must run from exactly one
-scheduler instance at a time — ARQ's `cron` jobs are scheduled per-worker-process, so running the
-sweep function in every worker replica's `WorkerSettings.cron_jobs` list would run it N times per
-tick. Use a single dedicated scheduler deployment (replica count 1, or a leader-election sidecar)
-rather than adding the cron job to the general worker fleet's settings.
+**Scheduled task safety.** ARQ's `cron` jobs are unique by default (`unique=True`): every worker
+schedules the periodic sweep for stuck invoices (§1), but all use the same job ID for a given tick,
+so it runs once. The sweep can stay in `WorkerSettings.cron_jobs`. Do not set `unique=False` on it.
 
 **Capacity review cadence.** Re-run the §2 arithmetic monthly against actual `task_executions_total`
 and P99 duration metrics; the 6x peak multiplier and 800 ms weighted average duration are
@@ -928,9 +933,9 @@ estimates that should be replaced with measured values as soon as they exist.
 **The poison message with no DLQ.** A malformed webhook payload from a legacy partner integration
 produced an ERP task whose handler threw an uncaught `KeyError` on every single attempt — not a
 transient failure, a permanent one. Before this system's DLQ ceiling existed, the retry policy was
-"retry forever," and that one message retried roughly **40,000 times over 6 hours**, consuming an
-estimated **80% of the worker fleet's capacity** and delaying every legitimate task behind it by
-an average of **25 minutes**. Fix: exactly §5.3's 3-attempt ceiling plus a DLQ — a permanently
+"retry forever," and that one message retried roughly **40,000 times over 6 hours**, about 2 wasted
+attempts every second. Nothing alerted, because no attempt ever ended in a dead-letter entry.
+Fix: exactly §5.3's 3-attempt ceiling plus a DLQ. A permanently
 failing task costs the system 3 attempts, then stops.
 
 **Retry without jitter — the thundering herd.** Before jitter existed, backoff was pure
@@ -942,9 +947,10 @@ Adding `random.uniform(0, 10)` jitter spreads that same burst across a 10-second
 800/second), comfortably under SAP's limit.
 
 **A queue that silently grew because nobody alerted on depth or age.** A Helm values typo shipped
-`max_jobs=5` instead of `50` for three days before anyone noticed — throughput dropped to a tenth
-of required capacity, and the queue grew by roughly **270,000 unprocessed jobs** before an
-unrelated on-call engineer happened to notice Redis memory climbing toward the eviction threshold.
+`max_jobs=5` instead of `50` for three days before anyone noticed. Throughput dropped to a tenth
+of configured capacity (150 tasks/sec, below even the 174 tasks/sec average), and the queue grew by
+more than **6 million unprocessed jobs** before an unrelated on-call engineer happened to notice
+Redis memory climbing toward the eviction threshold.
 There was no alert on depth or age at the time; §8's two-signal rule exists directly because of
 this incident.
 
@@ -972,14 +978,15 @@ prefer checking the idempotency key over blindly re-enqueueing.
 ## 10. Capacity Planning
 
 **Worker fleet, from §2's Little's Law result.** 24 worker processes at `max_jobs=50` gives
-1,200 concurrent task capacity against a required 890 at peak — roughly 35% headroom, enough to
+1,200 concurrent task capacity against a required 857 at peak, roughly 40% headroom, enough to
 absorb one worker replica being drained mid-deploy (§8) without falling under the required
-capacity. Split as 18 processes on `arq:queue` (default) and 6 on `arq:high` (invoice), matching
+capacity. Split as 12 processes on `arq:queue` (default) and 12 on `arq:high` (invoice, about 430
+tasks in flight at 1.2 s each, so at least 9 processes), matching
 the priority-lane design in §5.6.
 
 **Redis broker sizing.** Steady-state queue memory is trivial (~2.75 MB at a 5,000-job buffer,
 §2), so size against the **worst case**: a 30-minute downstream outage at peak produces roughly
-1.1 GB of backlogged jobs. Budget ~4 GB for that (3.5x), plus the idempotency key set (48-hour
+1.0 GB of backlogged jobs. Budget ~4 GB for that (about 4x), plus the idempotency key set (48-hour
 TTL, `15,000,000 x 2 x 80 bytes ≈ 2.4 GB` resident) and the 24-hour result backend (~3 GB, §2) —
 none of which may evict during exactly the outage that most needs the buffer to hold. One
 `cache.r7g.xlarge`-class instance (26 GB) covers all three; a Redis Cluster split
@@ -1063,7 +1070,7 @@ replays one after investigation, following §5.6's drain procedure.
 
 **Q: How do you scale the worker pool under load, and how did you size it?**
 Little's Law: concurrent tasks in flight equals arrival rate times average duration. At a peak
-of ~1,113 tasks/sec and ~800 ms average, roughly 890 tasks are in flight; at `max_jobs=50` per
+of ~1,071 tasks/sec and ~800 ms average, roughly 857 tasks are in flight; at `max_jobs=50` per
 worker that needs about 18 processes, rounded to 24 for deploy headroom (§2, §10). Scaling from
 there is horizontal — workers compete on the same queue with no coordination needed. Monitor
 with `ZCOUNT arq:queue -inf <now_ms>` (excludes retries still in backoff) rather than raw

@@ -176,12 +176,12 @@ quadrantChart
     Summarize calls: [0.80, 0.62]
     Tag ticket intent: [0.90, 0.30]
     Contract clause review: [0.35, 0.78]
-    Auto-approve refunds: [0.60, 0.12]
+    Auto-approve refunds: [0.45, 0.12]
     Forecast narrative: [0.25, 0.20]
 ```
 
 Net value on the y-axis is already net of review cost and undetected-error cost, so "auto-approve
-refunds" sits low even though its accuracy is high. The §6.2 code produces this ranking.
+refunds" sits low even though its accuracy is high. The §6.2 code ranks four of these candidates.
 
 ### Automate, augment or keep manual
 

@@ -1385,8 +1385,8 @@ async def hybrid_search(
                 "bool": {
                     "must": {"match": {"content": query}},
                     "filter": (
-                        [{"term": {"business_unit": user_business_unit}}]
-                        if user_business_unit else []
+                        [{"terms": {"business_unit": [user_business_unit, "global"]}}]
+                        if user_business_unit and user_business_unit != "global" else []
                     ),
                 }
             },
@@ -1625,6 +1625,8 @@ A search between deletion and insertion can miss the document. If reads need an 
 | Total p99 end-to-end | — | — | — | 2.8s |
 | Monthly infra cost | $8k | $22k | $28k | $31k |
 | Employee satisfaction | 2.8/5 | 3.6/5 | 4.0/5 | 4.3/5 |
+
+The 2.1% hallucination rate misses the goal of under 2% by 0.1 point.
 
 **Interview Q&As:**
 

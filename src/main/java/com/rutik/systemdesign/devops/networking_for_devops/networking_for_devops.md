@@ -2,7 +2,7 @@
 
 > Phase 1 — Foundations · Difficulty: Intermediate
 
-> **Version anchor (2026-11-25).** Kubernetes **1.37** is the current minor (latest patch 1.37.3, released 2026-11-25 per kubernetes.io/releases). Cluster DNS and certificate tools named on this page: **CoreDNS v1.15.0** (2026-10-21) and **cert-manager v1.21.3** (2026-10-23). AWS has charged **$0.005 per hour for every public IPv4 address** since 2024-02-01, the main cost driver behind IPv6 adoption covered in §6. Public TLS certificate limits follow CA/Browser Forum ballot SC-081v3 (passed 2025-04-11): maximum validity 200 days for certificates issued from 2026-03-15, 100 days from 2027-03-15 and 47 days from 2029-03-15. Let's Encrypt's default `classic` profile moves to 64-day certificates on 2027-02-10 and 45-day certificates on 2028-02-16. ACME Renewal Information (ARI) is RFC 9773 (June 2025).
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Kubernetes **1.38** (1.38.0, released 2026-12-16 per kubernetes.io/releases) is the current minor. Cluster DNS and certificate tools named on this page: **CoreDNS v1.15.0** (2026-10-21) and **cert-manager v1.21.3** (2026-10-23). AWS has charged **$0.005 per hour for every public IPv4 address** since 2024-02-01, the main cost driver behind IPv6 adoption covered in §6. Public TLS certificate limits follow CA/Browser Forum ballot SC-081v3 (passed 2025-04-11): maximum validity 200 days for certificates issued from 2026-03-15, 100 days from 2027-03-15 and 47 days from 2029-03-15. Let's Encrypt's default `classic` profile moves to 64-day certificates on 2027-02-10 and 45-day certificates on 2028-02-16. ACME Renewal Information (ARI) is RFC 9773 (June 2025).
 
 Networking is where "it works locally" goes to die. DNS resolution, CIDR planning, NAT, firewall rules, load-balancer health checks, and TLS termination are the layers a DevOps engineer debugs daily. This module covers the operational networking knowledge that underpins VPCs, Kubernetes Services, ingress, and service mesh — focused on *what breaks and how to find it*.
 
@@ -145,7 +145,7 @@ flowchart TD
     class be4 base
 ```
 
-Only edge termination leaves a plaintext hop (red) inside the network — every other strategy keeps the LB-to-backend leg encrypted, which is exactly the "plaintext inside the network" con called out in the table above.
+Only edge termination leaves a plaintext hop inside the network — every other strategy keeps the LB-to-backend leg encrypted, which is exactly the "plaintext inside the network" con called out in the table above.
 
 ### Certificate lifetime limits and ACME renewal
 

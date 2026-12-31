@@ -36,7 +36,7 @@ exits. Creating a new client per HTTP call is equivalent to spawning a new OS th
 request: it works for one request, fails spectacularly at 500 concurrent.
 
 **Why it matters:** In async Python, a mis-managed HTTP client has two failure modes: (1) socket
-exhaustion — the OS runs out of file descriptors, (2) event-loop starvation — blocking I/O inside
+exhaustion — the process runs out of file descriptors or local ports, (2) event-loop starvation — blocking I/O inside
 an `async def` freezes every concurrent coroutine. Both are silent at low load and catastrophic at
 peak.
 
@@ -55,7 +55,7 @@ header.
 
 2. **Every timeout is a budget.** Connect timeout guards the TCP handshake. Read timeout guards
    server processing. Write timeout guards upload. Pool-acquire timeout guards saturation.
-   Omitting any one of these allows an unlimited hang.
+   Setting any one of these to `None` allows an unlimited hang.
 
 3. **Retry the right errors.** 5xx and network errors are transient and retryable. 4xx errors
    (except 429) are permanent client-side failures — retrying does not fix them.
@@ -137,11 +137,15 @@ are willing to try again."
 Almost every "our p99 is fine but requests occasionally take 90 seconds" incident is this
 multiplication going unnoticed, because each individual number looks reasonable in isolation.
 
+`worst_call` here is for a server that goes silent, on a GET, so `write` is left out. It is not a
+cap: `read` and `write` limit each socket operation, not the whole transfer, so a reply that
+trickles in can run far longer. Only an outer `asyncio.timeout()` caps the call.
+
 | Symbol | What it is |
 |--------|------------|
 | `pool` | Seconds waiting for a free connection when all `max_connections` are busy |
 | `connect` | Seconds for TCP handshake + TLS negotiation |
-| `read` | Seconds waiting for the server's response body. Usually the dominant term |
+| `read` | Seconds waiting for each chunk of the response. Usually the dominant term |
 | `attempts` | Total tries, not retries. `max_attempts=3` means the budget is paid three times |
 | `sum(backoff_delays)` | Sleep between attempts — pure added latency, no work happening |
 
@@ -166,11 +170,13 @@ budget without a single error being logged.
 its `_fetch` helper retries 3 times with `connect=3.0` plus a per-provider read timeout:
 
 ```
-  market data  (read 1.0 s):  3 x (3.0 + 1.0) + (1.0 + 2.0)   =  15.0 s
-  news         (read 2.5 s):  3 x (3.0 + 2.5) + (1.0 + 2.0)   =  19.5 s
+  market data  (read 1.0 s):  3 x (1.0 + 3.0 + 1.0) + (1.0 + 2.0)   =  18.0 s
+  news         (read 2.5 s):  3 x (2.5 + 3.0 + 2.5) + (1.0 + 2.0)   =  27.0 s
 
-  the two run concurrently under gather, so worst case = max(15.0, 19.5) = 19.5 s
-  against a stated budget of                                              3.0 s   -> 6.5x over
+  (the first term is pool, which takes the same value as read)
+
+  the two run concurrently under gather, so worst case = max(18.0, 27.0) = 27.0 s
+  against a stated budget of                                              3.0 s   -> 9x over
 ```
 
 The budget is only met on the happy path. Enforcing it requires a ceiling *outside* the retry
@@ -337,7 +343,7 @@ Signature verification happens synchronously and the 200 is returned immediately
 ```python
 # BROKEN: creating AsyncClient per-request — no connection reuse, socket exhaustion
 # Each call opens a new TCP connection and immediately closes it.
-# Under 200 rps this exhausts the OS file descriptor limit (~1024 by default).
+# At a high rate the closed connections use up the local ports (TIME_WAIT).
 
 from fastapi import FastAPI
 import httpx
@@ -429,6 +435,8 @@ async def fetch_with_retry(
             return resp
 
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.HTTPStatusError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in retryable_status:
+                raise
             last_exc = exc
             if attempt == max_attempts - 1:
                 break
@@ -464,12 +472,11 @@ class CircuitBreaker:
     def call_allowed(self) -> bool:
         if self._state == State.CLOSED:
             return True
-        if self._state == State.OPEN:
-            if time.monotonic() - self._opened_at >= self.recovery_timeout:
-                self._state = State.HALF_OPEN
-                return True
-            return False
-        return True  # HALF_OPEN: allow one probe
+        if time.monotonic() - self._opened_at >= self.recovery_timeout:
+            self._state = State.HALF_OPEN
+            self._opened_at = time.monotonic()  # a lost probe is retried after the same wait
+            return True
+        return False  # OPEN, or the one probe is still out
 
     def record_success(self) -> None:
         self._failure_count = 0
@@ -492,7 +499,7 @@ async def protected_call(client: httpx.AsyncClient, url: str) -> dict:
         resp.raise_for_status()
         breaker.record_success()
         return resp.json()
-    except (httpx.ConnectError, httpx.HTTPStatusError) as exc:
+    except (httpx.TransportError, httpx.HTTPStatusError):
         breaker.record_failure()
         raise
 ```
@@ -582,13 +589,8 @@ class BearerTokenAuth(httpx.Auth):
             self._token = body["access_token"]
             self._expires_at = time.time() + body["expires_in"]
 
-    def auth_flow(self, request: httpx.Request):
-        # httpx auth_flow is a sync generator for sync, async generator for async
-        if self._is_expired():
-            yield from self._async_refresh_flow(request)
-        else:
-            request.headers["Authorization"] = f"Bearer {self._token}"
-            yield request
+    def sync_auth_flow(self, request: httpx.Request):
+        raise RuntimeError("BearerTokenAuth works with AsyncClient only")
 
     async def async_auth_flow(self, request: httpx.Request):
         if self._is_expired():
@@ -602,11 +604,13 @@ class BearerTokenAuth(httpx.Auth):
 ```python
 import hashlib
 import hmac
+import time
 from fastapi import FastAPI, Request, HTTPException
 import asyncio
 
 app = FastAPI()
 WEBHOOK_SECRET = b"super-secret-key"  # load from environment in production
+_tasks: set[asyncio.Task[None]] = set()  # asyncio holds only weak references
 
 @app.post("/webhooks/stripe")
 async def stripe_webhook(request: Request):
@@ -623,9 +627,13 @@ async def stripe_webhook(request: Request):
 
     if not hmac.compare_digest(expected, received_sig):
         raise HTTPException(status_code=400, detail="Invalid signature")
+    if abs(time.time() - int(timestamp)) > 300:
+        raise HTTPException(status_code=400, detail="Stale webhook")
 
     # Dispatch to background processing; return 200 immediately
-    asyncio.create_task(_process_event(raw_body))
+    task = asyncio.create_task(_process_event(raw_body))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
     return {"status": "accepted"}
 
 async def _process_event(body: bytes) -> None:
@@ -680,7 +688,7 @@ Stripe's Python SDK wraps `httpx` under the hood in newer versions. Key patterns
 ### 7.2 OpenAI API Streaming
 
 OpenAI streaming responses use chunked transfer encoding. The correct `httpx` configuration:
-- `timeout=httpx.Timeout(connect=5.0, read=None)` — `read=None` disables read timeout so the
+- `timeout=httpx.Timeout(5.0, read=None)` — `read=None` disables read timeout so the
   stream stays open for the full generation.
 - Use `client.stream("POST", url, json=payload)` context manager.
 - The `aiohttp` `ChunkedEncoding` response iterator performs ~15% better than `httpx` streaming
@@ -693,9 +701,10 @@ Internal calls between FastAPI microservices inside a Kubernetes cluster:
 - 99th percentile response time for read paths: <50ms. Use `read=5.0` with alerting at p99 >3s.
 - Connection pool: `max_keepalive_connections=50` — HTTP/1.1 keep-alive prevents DNS+TCP overhead
   on every call. Connections reused across ~95% of requests.
-- mTLS handled by Envoy sidecar; application layer uses plain HTTP.
+- mTLS handled by Envoy sidecar; application layer uses plain HTTP, and Envoy pools the TLS connections.
 
-That "~95% of requests" is the whole value of the pool, and it is priced by an expectation:
+Without a sidecar, where the application does TLS itself, that "~95% of requests" is the whole value
+of the pool, and it is priced by an expectation:
 
 ```
   avg_setup_cost = reuse_rate x ~0 + (1 - reuse_rate) x handshake_cost
@@ -842,51 +851,44 @@ header handling or want to integrate retry counters with your metrics system dir
 ### When NOT to create a new client per request
 
 Never. Creating `httpx.AsyncClient()` inside a route handler or per-request function skips
-connection pooling entirely. At 100 rps, each request opens and closes its own TCP connection,
-consuming 100 file descriptors concurrently and spending 3-10ms on each TCP+TLS handshake.
-The OS file descriptor limit (1024 by default on Linux) is exhausted in 10 seconds.
-
-"Exhausted in 10 seconds" is arithmetic, and the mechanism is not the concurrent requests:
+connection pooling entirely. At 100 rps, each request opens and closes its own TCP connection and
+spends 3-10ms on the TCP+TLS handshake. At higher rates the closed connections use up the local ports.
 
 ```
-  sockets_held = rps x TIME_WAIT      (closed sockets, not in-flight ones)
-  seconds_to_exhaustion = fd_limit / rps
+  ports_held = rps x TIME_WAIT      (closed connections to one destination IP and port)
+  max_rps    = port_range / TIME_WAIT
 ```
 
-**What the formula is telling you.** "A closed socket is not a free socket. The kernel parks every
-one you close in `TIME_WAIT` for a minute, so descriptors accumulate at your full request rate
-even though nothing is actually in flight."
+**What the formula is telling you.** "A closed socket holds no file descriptor, but the kernel
+keeps its local port in `TIME_WAIT` for a minute, so ports pile up at your full request rate."
 
-This is why the failure is a cliff rather than a slope, and why it never reproduces in tests: the
-accumulation only outruns the limit above a request rate you do not generate locally.
+This is why the failure never reproduces in tests: it needs a request rate that you do not
+generate locally.
 
 | Symbol | What it is |
 |--------|------------|
 | `rps` | Requests per second, each opening and closing its own connection |
-| `TIME_WAIT` | Kernel hold on a closed socket — 60 s on Linux (`2 x MSL`), not configurable per-app |
-| `sockets_held` | Steady-state descriptors consumed once accumulation saturates |
-| `fd_limit` | `ulimit -n`, 1024 by default. Shared with DB pools, log files, and inbound sockets |
+| `TIME_WAIT` | Kernel hold on a closed connection, 60 s on Linux |
+| `ports_held` | Local ports in `TIME_WAIT` once the rate is steady |
+| `port_range` | 28,232 ports by default on Linux (32768 to 60999) |
 
-**Walk one example.** 100 rps through a per-request client, from a cold start:
+**Walk one example.** A per-request client against one destination:
 
 ```
-  accumulation
-    100 sockets/s, none released for 60 s
-    t =  5 s  ->    500 descriptors      (still fine)
-    t = 10 s  ->  1,000 descriptors      (about to fail)
-    t = 10.24 s -> 1,024                 <- OSError: [Errno 24] Too many open files
-    steady state, had it survived: 100 x 60 = 6,000 descriptors -- 6x over the limit
+  100 rps x 60 s =  6,000 ports held      (fits)
+  max_rps        = 28,232 / 60 = about 470 rps
+  500 rps x 60 s = 30,000 ports needed    <- connect() fails: cannot assign requested address
 
   the same 100 rps through one shared pool
     concurrent in-flight = 100 rps x 0.050 s latency  =  5 sockets
     capped by max_connections = 100 regardless of rate
 ```
 
-Five descriptors versus six thousand, for identical traffic. Note also that the crash time is
-independent of how fast the downstream is — `seconds_to_exhaustion = 1024 / rps` — so a *faster*
-downstream fails just as quickly, and doubling traffic to 200 rps halves the fuse to 5.1 seconds.
-Raising `ulimit -n` buys proportionally more time and fixes nothing; the pool removes the
-accumulation term entirely.
+File descriptors (`ulimit -n`, 1024 by default) run out only when about 1,000 connections are open
+at once. A slow downstream does that to per-request clients: 200 rps x 6 s = 1,200 sockets. The
+shared pool caps both numbers.
+
+---
 
 ### When NOT to retry
 
@@ -903,11 +905,13 @@ accumulation term entirely.
 ### Pitfall 1: BROKEN — No Timeout Specified
 
 ```python
-# BROKEN: no timeout — a slow server hangs your coroutine indefinitely.
+# BROKEN: timeout=None turns off the 5 s default, so a silent server holds you forever.
 # Under load, 200 slow downstream calls consume 200 coroutine slots, starving the event loop.
 
-async def fetch(client: httpx.AsyncClient, url: str) -> dict:
-    resp = await client.get(url)  # No timeout — hangs forever
+client = httpx.AsyncClient(timeout=None)
+
+async def fetch(url: str) -> dict:
+    resp = await client.get(url)  # No timeout — can hang forever
     return resp.json()
 ```
 
@@ -942,9 +946,12 @@ async def fetch_retried(client: httpx.AsyncClient, url: str, body: dict) -> dict
 
 async def fetch_retried(client: httpx.AsyncClient, url: str, body: dict) -> dict:
     RETRYABLE = frozenset({500, 502, 503, 504})
+    # A POST can have done its work before the error. One key for all attempts
+    # lets a server that honours it drop the repeat.
+    headers = {"Idempotency-Key": str(uuid.uuid4())}
     for attempt in range(3):
         try:
-            resp = await client.post(url, json=body)
+            resp = await client.post(url, json=body, headers=headers)
         except (httpx.ConnectError, httpx.ReadTimeout):
             if attempt == 2:
                 raise
@@ -985,6 +992,8 @@ async def webhook(request: Request):
 
 import time
 
+_tasks: set[asyncio.Task[None]] = set()
+
 @app.post("/webhooks/payment")
 async def webhook(request: Request):
     body = await request.body()
@@ -996,7 +1005,9 @@ async def webhook(request: Request):
     expected = hmac.new(SECRET, payload, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, parts.get("v1", "")):
         raise HTTPException(400, "Invalid signature")
-    asyncio.create_task(_handle_event(body))
+    task = asyncio.create_task(_handle_event(body))
+    _tasks.add(task)  # a module-level set: asyncio holds only weak references
+    task.add_done_callback(_tasks.discard)
     return {"ok": True}
 ```
 
@@ -1045,12 +1056,12 @@ async def lifespan(app: FastAPI):
 ## 12. Interview Questions with Answers
 
 **Q1: Why is creating `httpx.AsyncClient()` inside a route handler a production bug, even if it seems to work in tests?**
-**Short:** It creates a fresh, cold connection pool per request, causing handshake overhead and FD exhaustion.
+**Short:** It creates a cold connection pool per request, causing handshake overhead and, at high rates, port exhaustion.
 
 Each instantiation creates a new connection pool with zero pre-warmed connections. At 100 rps,
 every request incurs a full TCP + TLS handshake (~5-20ms) instead of reusing a keep-alive
-connection (~0.1ms). At 200 rps the file descriptor limit (1024 by default) is exhausted —
-`OSError: [Errno 24] Too many open files`. Tests pass because test throughput is low. Fix by
+connection (~0.1ms). At several hundred rps to one destination, closed connections in `TIME_WAIT`
+use up the local ports, and new connections fail. Tests pass because test throughput is low. Fix by
 creating one shared client in the FastAPI `lifespan` context manager.
 
 **Q2: What are the four timeout types in `httpx.Timeout` and what does each guard against?**
@@ -1348,12 +1359,11 @@ class CircuitBreaker:
     def allow(self) -> bool:
         if self._state == CBState.CLOSED:
             return True
-        if self._state == CBState.OPEN:
-            if time.monotonic() - self._opened_at >= self.recovery_timeout:
-                self._state = CBState.HALF_OPEN
-                return True
-            return False
-        return True
+        if time.monotonic() - self._opened_at >= self.recovery_timeout:
+            self._state = CBState.HALF_OPEN
+            self._opened_at = time.monotonic()  # a lost probe is retried after the same wait
+            return True
+        return False  # OPEN, or the one probe is still out
 
     def success(self) -> None:
         self._failures = 0
@@ -1378,7 +1388,7 @@ async def lifespan(app: FastAPI):
             max_keepalive_connections=20,
             keepalive_expiry=60.0,
         ),
-        timeout=httpx.Timeout(connect=3.0, read=30.0, pool=5.0),
+        timeout=httpx.Timeout(30.0, connect=3.0, pool=5.0),
     )
     yield
     await app.state.client.aclose()
@@ -1404,13 +1414,16 @@ async def _fetch(
 
     for attempt in range(max_attempts):
         try:
-            resp = await client.get(url, timeout=httpx.Timeout(connect=3.0, read=timeout))
+            resp = await client.get(url, timeout=httpx.Timeout(timeout, connect=3.0))
             if resp.status_code in RETRYABLE:
                 raise httpx.HTTPStatusError("server error", request=resp.request, response=resp)
             resp.raise_for_status()
             cb.success()
             return resp.json()
         except (httpx.ConnectError, httpx.ReadTimeout, httpx.HTTPStatusError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in RETRYABLE:
+                cb.success()  # the provider answered: the request is at fault
+                return None
             cb.failure()
             if attempt == max_attempts - 1:
                 return None

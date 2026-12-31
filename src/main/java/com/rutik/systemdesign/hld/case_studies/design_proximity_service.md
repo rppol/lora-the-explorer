@@ -51,7 +51,7 @@
 - Status-toggle events: estimate **~50,000/day** globally (holidays, emergencies, manual "closing early today" toggles) -> roughly **~0.6/sec average**, but these are the highest-priority writes in the system because of the tight freshness SLA (§1)
 
 ### Geo-Index Size
-- Using geohash precision 6 (~1.2km x 0.6km cells, per the precision table in [Geospatial Indexing](../geospatial_indexing/geospatial_indexing.md) §6.2) as the baseline candidate-retrieval precision: 50M businesses, each indexed under its geohash cell -> a geo-index entry of `(geohash_string, business_id, lat, lng)` at roughly **24 bytes/entry** -> 50M x 24 bytes ~= **~1.2GB** for the raw geo-index — trivially small, and the reason this layer can live entirely in memory (Redis or an in-memory geo-grid)
+- Using geohash precision 6 (~1.2km x 0.6km cells, per the precision table in [Geospatial Indexing](../geospatial_indexing/geospatial_indexing.md) §6.2) as the stored cell key (a 2km search reads precision 5 cells, §4.1): 50M businesses, each indexed under its geohash cell -> a geo-index entry of `(geohash_string, business_id, lat, lng)` at roughly **24 bytes/entry** -> 50M x 24 bytes ~= **~1.2GB** of raw data. A Redis sorted set adds a skiplist node and a hash entry per member, so expect several times that — still small, and the reason this layer can live entirely in memory (Redis or an in-memory geo-grid)
 
 ### Search-Index (Attributes) Size
 - The richer per-business document used for filtering/ranking (category, price, rating, hours, description text for full-text matching, popularity signals) averages **~2KB/document** -> 50M x 2KB = **~100GB** — this is the Elasticsearch-style index, sharded across a cluster (§10)
@@ -302,8 +302,7 @@ Elasticsearch documents include a `geo_point` field, and a single query combines
       "filter": [
         { "geo_distance": { "distance": "2km", "location": { "lat": 37.7750, "lon": -122.4190 } } },
         { "term": { "category": "cafe" } },
-        { "range": { "rating": { "gte": 4.0 } } },
-        { "term": { "open_now": true } }
+        { "range": { "rating": { "gte": 4.0 } } }
       ],
       "should": [
         { "match": { "name": "best ramen" } }
@@ -316,6 +315,8 @@ Elasticsearch documents include a `geo_point` field, and a single query combines
   ]
 }
 ```
+
+The query does not filter on open now, because an owner's toggle goes only to the Status Cache (§4.5). Fetch more than 20 results and drop the closed ones with `isOpenNow`.
 
 **Strengths**: this is the *only* one of the three that natively combines geo-filtering, structured filters, full-text relevance, and custom ranking formulas (§4.3) in **one query** — exactly the "search businesses near me with filters and ranking" problem statement. Geo-sharding (documents bucketed by geohash precision into shards) keeps each shard's working set manageable even at 50M documents / 100GB (§2). **Weaknesses**: eventual consistency — a write isn't searchable until the next refresh interval (default ~1 second, often tuned to several seconds in high-write clusters for indexing throughput); not a system of record (Elasticsearch should sit alongside, not instead of, a primary datastore like PostgreSQL, §4.6); operationally heavier (cluster management, shard rebalancing, JVM heap tuning).
 
@@ -370,7 +371,7 @@ B: distance_score = 1 - (1.8/2)  = 0.10
            = 0.5325
 ```
 
-Despite B having a higher star rating *and* a sponsorship boost, A wins decisively (`0.835` vs. `0.5325`) — driven almost entirely by `w_distance = 0.40` and A being 4.5x closer. This illustrates the central tuning risk: **if `w_distance` is too high, the ranking degenerates into "just sort by distance," which defeats the purpose of having rating and relevance signals at all** — a 5-star restaurant 1.9km away would never outrank a 2-star one 100m away, no matter how bad the 2-star place is. Conversely, if `w_distance` is too low, users get results that are "technically the best match" but a 40-minute walk away, which feels broken for a "near me" query. Most production systems tune `w_distance` empirically via A/B testing against click-through and "did the user actually visit" conversion signals, and many also apply a **hard distance cutoff** (e.g., never show results beyond 1.5x the requested radius regardless of score) as a backstop against the weighting alone producing a far-away top result.
+Despite B having a higher star rating *and* a sponsorship boost, A wins decisively (`0.835` vs. `0.5325`) — driven almost entirely by `w_distance = 0.40` and A being 4.5x closer. This illustrates the central tuning risk: **if `w_distance` is too high, the ranking degenerates into "just sort by distance," which defeats the purpose of having rating and relevance signals at all** — at these weights and equal text match, a 5-star restaurant 1.9km away already loses to a 2-star one 100m away (distance plus rating: 0.32 against 0.455). Conversely, if `w_distance` is too low, users get results that are "technically the best match" but a 40-minute walk away, which feels broken for a "near me" query. Most production systems tune `w_distance` empirically via A/B testing against click-through and "did the user actually visit" conversion signals, and many also apply a **hard distance cutoff** (e.g., never show results beyond 1.5x the requested radius regardless of score) as a backstop against the weighting alone producing a far-away top result.
 
 ### 4.4 Dense vs. Sparse Regions — Adaptive Precision Selection
 
@@ -422,6 +423,8 @@ public class AdaptivePrecisionSelector {
 }
 ```
 
+The loop counts places before the Phase 2 filters, so a search for open sushi can find 900 places nearby and only 2 matches. Also widen when Phase 2 returns fewer than 20 results.
+
 The control flow behind `retrieveCandidates` is a two-branch feedback loop that always terminates back on the same cheap, in-memory Phase 1 lookup:
 
 ```mermaid
@@ -466,7 +469,7 @@ The fix is **two caches with different TTLs and different invalidation strategie
 
 | Cache | Contents | TTL | Invalidation |
 |---|---|---|---|
-| **Attributes Cache** | name, address, category, price tier, photos, description, *regular* hours-of-week | Hours (e.g., 6-24h) | Passive expiry, or active invalidation on listing update (§4.6) — low frequency, no urgency |
+| **Attributes Cache** | name, address, category, price tier, photos, description, *regular* hours-of-week | Hours (e.g., 6-24h) | Active invalidation on listing update (§4.6); the TTL is only a backstop |
 | **Status Cache** | `open_now` boolean, today's effective hours (accounting for holiday/temporary overrides), "temporarily closed" flag | **30-60 seconds** | Passive expiry **and** active invalidation via webhook/pub-sub when an owner toggles status |
 
 ```java
@@ -566,7 +569,7 @@ Downstream, the **Geo-Index Updater** only acts when `coordinatesChanged` is tru
 The rules that make deletes safe:
 
 - **Soft-delete in the system of record, hard-delete in the indexes.** The Listing Service sets `deleted_at` on the Postgres row rather than issuing `DELETE` — the row must survive for audit, for undo (owners re-open), and because the outbox event's payload is built from it. The `ListingChangedEvent` carries a `deleted` flag; downstream, the Geo-Index Updater issues `ZREM businesses <business_id>` (not `GEODEL`, §4.6) and the Search-Index Updater issues an Elasticsearch delete-by-id. A soft-deleted business must be *absent* from both indexes, not merely flagged — a `deleted != true` filter on every query is one forgotten clause away from a ghost.
-- **Deletes must be idempotent and order-independent.** `ZREM` on a missing member and a delete-by-id for an absent document are both no-ops, so a redelivered delete is harmless. The dangerous ordering is the reverse: a delete event overtaken by a *stale in-flight update* for the same business resurrects it. Guard with a monotonic `version` on the listing, carried in the event and applied as Elasticsearch's `external` versioning (`?version=N&version_type=external`), so an out-of-order older write is rejected by the index rather than silently winning.
+- **Deletes must be idempotent and order-independent.** `ZREM` on a missing member and a delete-by-id for an absent document are both no-ops, so a redelivered delete is harmless. The dangerous ordering is the reverse: a delete event overtaken by a *stale in-flight update* for the same business resurrects it. Guard with a monotonic `version` on the listing, carried in the event and applied as Elasticsearch's `external` versioning (`?version=N&version_type=external`), so an out-of-order older write is rejected by the index rather than silently winning. The index keeps a deleted document's version only for `index.gc_deletes` (60 seconds by default), so set it above the worst consumer lag. Redis has no version check, so the Geo-Index Updater must compare versions itself.
 - **Purge the caches, don't wait for TTL.** A delete invalidates both the Attributes Cache and the Status Cache via the same pub/sub channel as `onStatusToggle` (§4.5). Skipping this means the long-TTL Attributes Cache (hours) keeps serving the deleted business's document on any cache hit long after both indexes forgot it.
 - **"Permanently closed" is a delete; "temporarily closed" is not.** The fast path in §4.5 handles the temporary case and deliberately leaves the business in both indexes. Routing a permanent closure down the fast path instead is a common bug: the business keeps its geo-index entry and its search document, and simply reappears the moment the 45-second status entry expires.
 
@@ -605,7 +608,7 @@ Each region owns a full slice of the stack — its own geo-index shard(s) plus t
 
 **Boundary-crossing queries**: a search near a regional boundary (e.g., a user in El Paso, Texas, searching with a 50km radius that spans into Mexico, served by a different region's shard) is handled the same way as the 9-cell neighbor-expansion problem (§4.1) but one level up — the **Global Request Router** identifies all regions whose coverage area intersects the query's bounding circle and fans out to each, merging results before applying the final ranking (§4.3). This is rare in practice (most 1-50km radius searches stay within one region's coverage) but must be handled correctly, since "missing results near a national border" is the same class of support-ticket-generating bug as War Story 1's cell-boundary problem, just at a coarser granularity.
 
-**Replication for read availability**: because this system is overwhelmingly read-heavy (§2: ~500K QPS peak reads vs. ~6.6 writes/sec, §10), each region's search-index shards run with a replication factor of 2-3 (§10) primarily for **read-throughput scaling and availability**, not write durability — a replica falling behind by a few seconds of indexing lag is invisible to users, but a replica being unavailable would directly reduce read capacity at peak.
+**Replication for read availability**: because this system is overwhelmingly read-heavy (§2: ~500K QPS peak reads vs. ~6.6 writes/sec, §10), each region's search-index shards run many replicas (about 37 copies of each shard, §10) primarily for **read-throughput scaling and availability**, not write durability — a replica falling behind by a few seconds of indexing lag is invisible to users, but a replica being unavailable would directly reduce read capacity at peak.
 
 ### 4.8 Personalization and Re-Ranking Signals
 
@@ -726,7 +729,7 @@ public class PersonalizationReRanker {
 
 | Component | Representative Technologies | Notes |
 |---|---|---|
-| Geo-index (Phase 1) | Redis (`GEOADD`/`GEOSEARCH`), or a custom in-memory geohash-bucketed map | §4.1, §4.2 — ~1.2GB for 50M businesses at precision 6 |
+| Geo-index (Phase 1) | Redis (`GEOADD`/`GEOSEARCH`), or a custom in-memory geohash-bucketed map | §4.1, §4.2 — ~1.2GB raw (several GB in Redis) for 50M businesses at precision 6 |
 | Search/attributes index (Phase 2) | Elasticsearch **or** OpenSearch with `geo_point` fields | §4.2 — primary production choice; ~100GB sharded (§2, §10). These are two different products now, not interchangeable names — see "Elasticsearch vs. OpenSearch" below |
 | System of record | PostgreSQL + PostGIS | §4.6 — strong-consistency store for listing writes; PostGIS used for admin tooling and as the CDC source |
 | CDC / event propagation | Debezium-style CDC, or outbox table + poller | §4.6 — feeds Kafka |
@@ -813,7 +816,7 @@ managed there" or "Elasticsearch because we need feature X", not "Elasticsearch/
 
 **Broken**: The initial caching design (§4.5) used a **single cache with a 1-hour TTL** for the entire business document — name, address, category, hours, *and* the `open_now` computed flag — on the reasoning that "most of this data barely changes, so a long TTL maximizes cache hit rate and minimizes load on the search index."
 
-**Impact**: On a public holiday, a popular restaurant chain's locations were closed for the day — each location's owner (or the chain's central system) flipped a "temporarily closed today" flag well before opening hours. Searches shortly before the closure update cached `open_now = true` for many of those locations. Those entries could keep showing the old result for up to an hour after the closure update. Customers who searched "open now" near them, saw a result claiming to be open, and traveled there arrived to a locked door. The chain's social-media accounts and review pages saw a spike of 1-star reviews that morning specifically citing "drove here, it was closed despite the app saying open" — a direct, measurable reputational cost from a caching decision that had nothing to do with the restaurants' actual operations.
+**Impact**: On a public holiday, a popular restaurant chain's locations were closed for the day — each location's owner (or the chain's central system) flipped a "temporarily closed today" flag after that morning's opening time. Searches shortly before the closure update cached `open_now = true` for many of those locations. Those entries could keep showing the old result for up to an hour after the closure update. Customers who searched "open now" near them, saw a result claiming to be open, and traveled there arrived to a locked door. The chain's social-media accounts and review pages saw a spike of 1-star reviews that morning specifically citing "drove here, it was closed despite the app saying open" — a direct, measurable reputational cost from a caching decision that had nothing to do with the restaurants' actual operations.
 
 **Fixed**: Split the single cache into the two-tier structure described in §4.5: an **Attributes Cache** (name, address, category, regular weekly hours — TTL hours, since these genuinely don't change overnight) and a separate **Status Cache** (the computed `open_now` flag and any temporary-closure override — TTL 30-60 seconds). Critically, the fix also added **active invalidation**: when a business owner (or the chain's central system) toggles a "temporarily closed" flag, that write triggers an immediate pub/sub invalidation of the Status Cache entry for that business (the `onStatusToggle` method in §4.5's `OpenNowStatusResolver`), rather than waiting for any TTL to expire. The combination — a short TTL as a safety net, plus active invalidation for the common "owner just changed something" case — means a closure announced at any time is reflected in search results within seconds, not up to an hour.
 
@@ -841,7 +844,7 @@ Sharding by `hash(business_id)` scatters every query's geographically-clustered 
 
 ### Geo-Index (Phase 1) Sizing
 
-- 50M businesses, ~24 bytes/entry (geohash string + business ID + lat/lng, §2) -> **~1.2GB** total — fits in a single Redis instance's memory with significant headroom, or a small Redis Cluster for redundancy
+- 50M businesses, ~24 bytes/entry (geohash string + business ID + lat/lng, §2) -> **~1.2GB** of raw data, several times that with Redis sorted-set overhead — still fits in a single Redis instance's memory with significant headroom, or a small Redis Cluster for redundancy
 - At precision 6 (~1.2km x 0.6km cells), the number of distinct non-empty cells globally is far smaller than the theoretical grid size (most of the planet is ocean/uninhabited) — practically, on the order of a few million populated cells, each holding anywhere from 0 to several thousand businesses depending on density
 - `GEOSEARCH` latency at this scale: sub-millisecond per query — Phase 1 is never the bottleneck; Phase 2 (Elasticsearch) and network/serialization overhead dominate end-to-end latency
 
@@ -861,7 +864,7 @@ Sharding by `hash(business_id)` scatters every query's geographically-clustered 
 | 6 (~1.2km x 0.6km) | Medium | 1,000-5,000 | 50-300 | 0-5 |
 | 7 (~153m x 153m) | Small | 50-300 | 5-30 | 0-1 |
 
-The adaptive selector (§4.4) targets the `MIN_CANDIDATES=20` to `MAX_CANDIDATES=2000` band — for a 2km search radius, precision 6 is the right starting point in most suburban and many dense-urban contexts, but dense-urban queries will frequently trigger the dense-throttle (narrowing toward precision 7), and rural queries will frequently trigger the sparse-expansion (widening toward precision 5 or coarser).
+The adaptive selector (§4.4) targets the `MIN_CANDIDATES=20` to `MAX_CANDIDATES=2000` band — for a 2km search radius the code in §4.1 starts at precision 5 (a cell at least twice the radius), dense-urban queries will frequently trigger the dense-throttle (narrowing toward precision 6), and rural queries will frequently trigger the sparse-expansion (widening toward precision 4 or coarser).
 
 ### Cache Sizing and Hit-Rate Targets
 
@@ -892,7 +895,7 @@ Two consequences worth calling out for an interview:
 
 | Component | Sizing Basis | Estimated Footprint |
 |---|---|---|
-| Phase 1 geo-index (Redis) | 50M businesses x ~24 bytes | ~1.2GB, single instance + replicas |
+| Phase 1 geo-index (Redis) | 50M businesses x ~24 bytes | ~1.2GB raw, several GB in Redis; single instance + replicas |
 | Phase 2 search index (Elasticsearch) | 50M businesses x ~2KB across 20 primary shards; replica count set by QPS (~750 shard-replicas), not by size | ~100GB logical / ~3.8TB replicated, ~95-190 nodes |
 | Attributes Cache | Hot working-set of ~5-10M businesses x ~2KB | ~10-20GB |
 | Status Cache | ~2.5M businesses x ~50 bytes | ~125MB |
@@ -949,7 +952,7 @@ A: The per-listing CDC/outbox flow (§4.6) is designed for low-rate, individual 
 
 **Q: Why does the Attributes Cache use a long TTL when the underlying Elasticsearch index is itself only eventually consistent?**
 **Short:** Index lag and cache TTL are separate staleness budgets, and attribute changes are rare enough that hours of cached staleness costs far less than reading the index every time.
-A: These are two different staleness budgets stacked on top of each other, and that's fine because both are well within the "minutes" listing-freshness NFR (§1). Elasticsearch's indexing lag (seconds, §4.6) determines how quickly a *write* becomes visible in the search index; the Attributes Cache's TTL (hours) determines how quickly a *read* re-fetches from that index after a previous read cached it. A business that changes its category will be searchable-by-new-category within seconds (Elasticsearch lag) — but a user who searched and cached that business's old category won't see the update until their cache entry expires (up to hours). This is acceptable specifically *because* category/price/hours changes are rare (§4.5) — the rare case of "user sees slightly stale category for a business that just changed it" is a far smaller cost than re-fetching from Elasticsearch on every cache read for the 99.99% of businesses whose attributes haven't changed in months.
+A: These are two different staleness budgets stacked on top of each other, and that is within the "minutes" listing-freshness NFR (§1) only because a listing update also invalidates the cache (§4.5). An hours-long TTL alone would break it. Elasticsearch's indexing lag (seconds, §4.6) determines how quickly a *write* becomes visible in the search index; the Attributes Cache's TTL (hours) determines how quickly a *read* re-fetches from that index after a previous read cached it. A business that changes its category will be searchable-by-new-category within seconds (Elasticsearch lag) — but a user who searched and cached that business's old category won't see the update until their cache entry expires (up to hours). This is acceptable specifically *because* category/price/hours changes are rare (§4.5) — the rare case of "user sees slightly stale category for a business that just changed it" is a far smaller cost than re-fetching from Elasticsearch on every cache read for the 99.99% of businesses whose attributes haven't changed in months.
 
 **Q: What happens to search results during a regional Elasticsearch cluster outage?**
 **Short:** Cached business documents keep serving popular areas, and cache misses degrade to unranked Phase 1 Redis GEO results sorted by distance rather than failing.

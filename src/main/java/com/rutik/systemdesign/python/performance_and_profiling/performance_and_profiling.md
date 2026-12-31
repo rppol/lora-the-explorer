@@ -987,7 +987,7 @@ Use `py-spy` when you need to profile a running production process without modif
 **Q5: What is the performance difference between `sorted(key=lambda x: x.attr)` and `sorted(key=attrgetter("attr"))`, and why?**
 **Short:** attrgetter takes roughly 30% less time than an equivalent lambda in sorted(key=...), because it is a C callable with no Python frame per call.
 
-`attrgetter` is implemented in C and performs attribute access without creating a Python function frame. The lambda is a Python function, so each call pushes and pops a frame. `sorted` calls `key` once for each element, not once for each comparison. For 10,000 records on CPython 3.15 the sort took about 0.20 ms with `attrgetter` and 0.28 ms with the lambda. The saving in time grows with the list, and its share stays about the same.
+`attrgetter` is implemented in C and performs attribute access without creating a Python function frame. The lambda is a Python function, so each call pushes and pops a frame. `sorted` calls `key` once for each element, not once for each comparison. For 10,000 records on CPython 3.15 the sort took about 0.20 ms with `attrgetter` and 0.28 ms with the lambda. The saving in time grows with the list, but its share can fall, because the comparisons take more of the work.
 
 **Q6: How does `tracemalloc` differ from `memory_profiler`, and when would you use each?**
 **Short:** memory_profiler measures OS-level RSS deltas per line, while tracemalloc traces the Python allocator to attribute memory precisely.

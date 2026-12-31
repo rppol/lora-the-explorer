@@ -141,37 +141,33 @@ final class WorkerPool {
     }
 
     private void run(ScheduledTask task, TaskScheduler scheduler) {
-        if (task.status == TaskStatus.CANCELLED) {
+        if (!scheduler.start(task)) {
             return; // cancelled after poll() removed it from the queue, before this ran
         }
-        task.status = TaskStatus.RUNNING;
-        task.runningThread = Thread.currentThread();
         try {
             task.command.run();
-            task.status = TaskStatus.COMPLETED;
-            task.attempt = 0;
         } catch (Throwable failure) {
             task.attempt++;
             if (task.retryPolicy.shouldRetry(task.attempt, failure)) {
                 long backoffNanos = TimeUnit.MILLISECONDS.toNanos(task.retryPolicy.backoffMillis(task.attempt));
                 task.nextRunNanos = System.nanoTime() + backoffNanos;
-                task.status = TaskStatus.QUEUED;
                 scheduler.reinsert(task);
                 return;
             }
-            task.status = TaskStatus.FAILED;
-        } finally {
-            task.runningThread = null;
+            scheduler.finish(task, TaskStatus.FAILED);
+            return;
         }
-        if (task.status == TaskStatus.COMPLETED && task.isPeriodic() && !scheduler.isShutdown()) {
+        task.attempt = 0;
+        if (task.isPeriodic() && !scheduler.isShutdown()) {
             // fixed-rate: next start is measured from the PREVIOUS scheduled start, so a slow
             // run causes the next one to fire immediately if it's already overdue (catch-up,
             // never concurrent, never skipped). fixed-delay: next start is measured from NOW,
             // so a slow run just pushes everything after it later, permanently.
             long base = task.fixedDelay ? System.nanoTime() : task.nextRunNanos;
             task.nextRunNanos = base + task.periodNanos;
-            task.status = TaskStatus.QUEUED;
             scheduler.reinsert(task);
+        } else {
+            scheduler.finish(task, TaskStatus.COMPLETED);
         }
     }
 
@@ -232,8 +228,43 @@ public final class TaskScheduler {
         return new TaskHandle(task, this);
     }
 
+    // start, finish, reinsert and cancel share the lock, so a CANCELLED status is never overwritten.
+    boolean start(ScheduledTask task) {
+        lock.lock();
+        try {
+            if (task.status == TaskStatus.CANCELLED) {
+                return false;
+            }
+            task.status = TaskStatus.RUNNING;
+            task.runningThread = Thread.currentThread();
+            return true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void finish(ScheduledTask task, TaskStatus outcome) {
+        lock.lock();
+        try {
+            task.runningThread = null;
+            if (task.status != TaskStatus.CANCELLED) {
+                task.status = outcome;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
     void reinsert(ScheduledTask task) {
-        insert(task); // the same "signal if new head" rule applies to reschedules and retries
+        lock.lock();
+        try {
+            task.runningThread = null;
+            if (task.status != TaskStatus.CANCELLED) {
+                insert(task); // the same "signal if new head" rule applies to reschedules and retries
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void loop() {
@@ -270,18 +301,18 @@ public final class TaskScheduler {
                 task.status = TaskStatus.CANCELLED;
                 return true;
             }
+            if (task.status == TaskStatus.RUNNING) {
+                task.status = TaskStatus.CANCELLED;
+                Thread runner = task.runningThread;
+                if (mayInterruptIfRunning && runner != null) {
+                    runner.interrupt(); // cooperative — see Design Decisions
+                }
+                return true;
+            }
+            return false; // already COMPLETED, FAILED, or CANCELLED
         } finally {
             lock.unlock();
         }
-        if (task.status == TaskStatus.RUNNING) {
-            task.status = TaskStatus.CANCELLED;
-            Thread runner = task.runningThread;
-            if (mayInterruptIfRunning && runner != null) {
-                runner.interrupt(); // cooperative — see Design Decisions
-            }
-            return true;
-        }
-        return false; // already COMPLETED, FAILED, or CANCELLED
     }
 
     boolean isShutdown() {

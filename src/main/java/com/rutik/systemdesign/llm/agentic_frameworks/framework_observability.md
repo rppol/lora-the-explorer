@@ -220,8 +220,7 @@ result = answer_question(
 ### Langfuse — Universal Tracing
 
 ```python
-from langfuse import Langfuse
-from langfuse.decorators import observe, langfuse_context
+from langfuse import Langfuse, observe, propagate_attributes
 
 langfuse = Langfuse(
     public_key="pk-lf-...",
@@ -235,55 +234,55 @@ def retrieve_documents(query: str) -> list[str]:
 
 @observe(name="rag-pipeline")
 def answer_question(question: str) -> str:
-    # Add custom metadata to current trace
-    langfuse_context.update_current_trace(
+    # Attributes apply to every observation created inside this block
+    with propagate_attributes(
         user_id="user-123",
         session_id="session-456",
-        tags=["production", "v2.1"]
-    )
+        tags=["production", "v2.1"],
+    ):
+        docs = retrieve_documents(question)  # auto-traced as child span
 
-    docs = retrieve_documents(question)  # auto-traced as child span
-
-    # Manual LLM span with token tracking
-    with langfuse.start_as_current_generation(
-        name="synthesis",
-        model="gpt-6.2-sol",
-        input={"messages": [{"role": "user", "content": question}]},
-    ) as generation:
-        response = openai_client.chat.completions.create(
+        # Manual LLM span with token tracking
+        with langfuse.start_as_current_observation(
+            as_type="generation",
+            name="synthesis",
             model="gpt-6.2-sol",
-            messages=[{"role": "user", "content": question}]
-        )
-        generation.end(
-            output=response.choices[0].message.content,
-            usage=langfuse.create_usage(
-                input=response.usage.prompt_tokens,
-                output=response.usage.completion_tokens,
+            input={"messages": [{"role": "user", "content": question}]},
+        ) as generation:
+            response = openai_client.chat.completions.create(
+                model="gpt-6.2-sol",
+                messages=[{"role": "user", "content": question}]
             )
-        )
-        return response.choices[0].message.content
+            generation.update(
+                output=response.choices[0].message.content,
+                usage_details={
+                    "input": response.usage.prompt_tokens,
+                    "output": response.usage.completion_tokens,
+                },
+            )
+            return response.choices[0].message.content
 ```
 
 ### Langfuse — LangChain Integration
 
 ```python
-from langfuse.callback import CallbackHandler
+from langfuse import propagate_attributes
+from langfuse.langchain import CallbackHandler
 
-# Langfuse as LangChain callback handler
-langfuse_handler = CallbackHandler(
-    public_key="pk-lf-...",
-    secret_key="sk-lf-...",
+# Langfuse as LangChain callback handler (reads LANGFUSE_* env vars)
+langfuse_handler = CallbackHandler()
+
+# Pass as callback to chain invocation
+with propagate_attributes(
     trace_name="rag-answer",
     user_id=user_id,
     session_id=session_id,
-    tags=["production"]
-)
-
-# Pass as callback to chain invocation
-result = chain.invoke(
-    {"question": question},
-    config={"callbacks": [langfuse_handler]}
-)
+    tags=["production"],
+):
+    result = chain.invoke(
+        {"question": question},
+        config={"callbacks": [langfuse_handler]}
+    )
 ```
 
 ### OpenTelemetry — Auto-Instrumentation
@@ -293,12 +292,12 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-from openllmetry import Traceloop
+from traceloop.sdk import Traceloop
 
 # One-time setup: instruments OpenAI, Anthropic, LangChain automatically
 Traceloop.init(
     app_name="my-rag-app",
-    api_endpoint="https://api.openai.com",  # or your OTEL collector
+    api_endpoint="http://localhost:4318",  # your OTEL collector
     headers={"Authorization": f"Bearer {os.environ['OPENTELEMETRY_API_KEY']}"},
 )
 
@@ -357,10 +356,16 @@ from langfuse import Langfuse
 langfuse = Langfuse()
 
 # Fetch usage for last 7 days, grouped by model
-metrics = langfuse.get_usage(
-    from_timestamp="2024-01-01",
-    to_timestamp="2024-01-08",
-)
+metrics = langfuse.api.metrics.metrics(query="""
+{
+  "view": "observations",
+  "metrics": [{"measure": "totalCost", "aggregation": "sum"}],
+  "dimensions": [{"field": "providedModelName"}],
+  "filters": [],
+  "fromTimestamp": "2026-12-01T00:00:00Z",
+  "toTimestamp": "2026-12-08T00:00:00Z"
+}
+""")
 
 # Manual cost calculation if not using built-in pricing
 # Prices are per token (dollars-per-1M / 1e6). Claude rows checked 2026-10-19;
@@ -494,7 +499,7 @@ All three finite retention windows reach steady state. Without a limit, storage 
 **Why the daily rate matters more than the total.** Storage cost is usually the smaller
 worry; query performance is the real one. A ClickHouse or PostgreSQL trace table that grows
 0.2GB/day makes the "show me last week's slow traces" dashboard progressively slower, and
-that degradation arrives long before the storage bill does. Set retention: LangSmith allows 30/90/365-day retention per project. Langfuse: configure PostgreSQL/ClickHouse retention. Archive old traces to S3 for long-term analysis.
+that degradation arrives long before the storage bill does.
 
 **Pitfall 4: Missing cost model for new models**
 When switching to a new model (e.g., Claude 3.7 Sonnet), cost dashboard shows $0 until you update the price config. Teams made model switches and assumed costs were similar — actual costs 3x higher, not detected for a month. Always update cost configs before switching models.
@@ -573,7 +578,7 @@ LLM-as-judge uses a separate LLM to evaluate whether a production response meets
 
 **Q: How do you handle tracing in async production code?**
 **Short:** OpenTelemetry propagates trace context via `contextvars` automatically, but the trace client must be initialized before async tasks start.
-LangSmith and Langfuse both support async tracing. For LangChain: async callbacks work automatically with `chain.ainvoke()`. For Langfuse manual tracing: `@observe()` decorator works with async functions. For OpenTelemetry: OTEL SDK propagates context via Python `contextvars` through async code — no special handling needed. Critical: ensure the trace client is initialized before async tasks start; async tasks that outlive the request context may lose trace context if not explicitly propagated. For FastAPI: use `langfuse_context.get_current_trace_id()` at the start of a request and pass it to background tasks.
+LangSmith and Langfuse both support async tracing. For LangChain: async callbacks work automatically with `chain.ainvoke()`. For Langfuse manual tracing: `@observe()` decorator works with async functions. For OpenTelemetry: OTEL SDK propagates context via Python `contextvars` through async code — no special handling needed. Critical: ensure the trace client is initialized before async tasks start; async tasks that outlive the request context may lose trace context if not explicitly propagated. For FastAPI: use `langfuse.get_current_trace_id()` at the start of a request and pass it to background tasks.
 
 **Q: How do you correlate LLM traces with business metrics?**
 **Short:** Attach identifiers like `user_id` or `ticket_id` to every trace, then join trace data with warehouse business data on that key.
@@ -656,35 +661,27 @@ With Langfuse (Day 4 after implementing):
 ### Langfuse Setup
 
 ```python
-from langfuse import Langfuse
-from langfuse.decorators import observe, langfuse_context
-from langfuse.callback import CallbackHandler
+from langfuse import get_client, observe, propagate_attributes
+from langfuse.langchain import CallbackHandler
 
-langfuse = Langfuse()
+langfuse = get_client()
 
 @observe(name="shopping-assistant")
 def answer_product_question(question: str, user_id: str, session_id: str) -> str:
-    langfuse_context.update_current_trace(
+    with propagate_attributes(
         user_id=user_id,
         session_id=session_id,
-        tags=["production", "shopping-assistant"]
-    )
-
-    handler = CallbackHandler(
-        trace_id=langfuse_context.get_current_trace_id(),
-        root_observation_id=langfuse_context.get_current_observation_id(),
-    )
-
-    result = rag_chain.invoke(
-        {"question": question},
-        config={"callbacks": [handler]}
-    )
-
-    return result
+        tags=["production", "shopping-assistant"],
+    ):
+        # The handler nests its spans under the current observation
+        return rag_chain.invoke(
+            {"question": question},
+            config={"callbacks": [CallbackHandler()]}
+        )
 
 # Capture user feedback
 def record_feedback(trace_id: str, score: int, comment: str = ""):
-    langfuse.score(
+    langfuse.create_score(
         trace_id=trace_id,
         name="user-rating",
         value=score,  # 1-5

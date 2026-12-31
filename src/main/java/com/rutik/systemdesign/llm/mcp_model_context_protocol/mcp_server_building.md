@@ -3,7 +3,7 @@
 
 ## 1. Concept Overview
 
-MCP servers expose data, capabilities, and prompts to LLM clients (Claude Desktop, Cursor, custom agents) through a standardized protocol. A well-built MCP server is the canonical way to make a tool, dataset, or API LLM-accessible — any MCP-aware client can use it without bespoke integration code.
+MCP servers expose data, capabilities, and prompts to LLM clients (Claude Desktop, Grok Build (formerly Cursor), custom agents) through a standardized protocol. A well-built MCP server is the canonical way to make a tool, dataset, or API LLM-accessible — any MCP-aware client can use it without bespoke integration code.
 
 This deep-dive covers building MCP servers from scratch: the three server primitives (Resources, Tools, Prompts) plus the client-side features a server can call back into (Sampling, Roots, Elicitation), the lifecycle (initialize → operate → close the transport), the Python and TypeScript SDKs, common server patterns (filesystem, database, web search, internal API wrappers), and testing with MCP Inspector. A minimal Python MCP server is ~50 lines; a production server with auth, logging, and error handling is 200-400 lines.
 
@@ -17,7 +17,7 @@ See also: [Generative UI and Agent UI Protocols](../agents_and_tool_use/generati
 
 **Mental model**: Your MCP server is a long-running process (subprocess for local, HTTP service for remote) that listens for JSON-RPC requests. The client sends `tools/list`, `tools/call`, `resources/list`, `resources/read` requests; your server handles them and returns JSON-RPC responses. The SDK handles the protocol plumbing; you implement the business logic.
 
-**Why it matters**: Without MCP, every new tool requires writing per-client integration code — for Claude Desktop, for Cursor, for your custom agent. With MCP, one server works with all clients. The ecosystem effect is large: a Slack MCP server, written once, instantly usable by every MCP client.
+**Why it matters**: Without MCP, every new tool requires writing per-client integration code — for Claude Desktop, for Grok Build, for your custom agent. With MCP, one server works with all clients. The ecosystem effect is large: a Slack MCP server, written once, instantly usable by every MCP client.
 
 **Key insight**: Resources are for stateful data (files, records); Tools are for actions (calls with side effects). Conflating them produces awkward APIs — a `read_file` should be a Resource (URI-addressable), not a Tool (action). Get this distinction right, and your server feels natural to LLM clients.
 
@@ -43,7 +43,7 @@ Subprocess launched by client; communicates via stdin/stdout. Most secure (no ne
 
 ### 4.2 Remote HTTP Server (Streamable HTTP)
 
-HTTP service exposing one MCP endpoint that serves both POST and GET; clients connect via URL. Supports both stateless and stateful sessions. Best for cloud services accessed by many users. Validate the `Origin` header and bind to localhost when the server is not meant to be reachable off-box.
+HTTP service exposing one MCP endpoint; clients connect via URL. Under `2025-11-25` it serves POST and GET and can keep sessions; `2026-07-28` uses POST only and has no sessions. Best for cloud services accessed by many users. Validate the `Origin` header and bind to localhost when the server is not meant to be reachable off-box.
 
 ### 4.3 Resource-Focused Server (Read-Only Data)
 
@@ -144,6 +144,7 @@ A server exposes resources, tools, and prompts. In 2025-11-25, a server can requ
 import asyncio
 import logging
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from typing import Annotated
 from pydantic import Field
 
@@ -165,7 +166,7 @@ async def write_file(
             f.write(content)
         return f"Wrote {len(content)} chars to {path}"
     except Exception as e:
-        return f"Error: {e}"
+        raise ToolError(f"Write failed: {e}")
 
 
 # Resource: read-only data accessed by URI
@@ -245,6 +246,7 @@ import asyncio
 import logging
 import os
 from mcp.server.fastmcp import FastMCP, Context
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 import httpx
 
@@ -271,9 +273,9 @@ async def create_issue(
     """
     # Input validation
     if "/" not in repo or repo.count("/") != 1:
-        return "Error: repo must be in 'owner/repo' format"
+        raise ToolError("repo must be in 'owner/repo' format")
     if not title.strip():
-        return "Error: title cannot be empty"
+        raise ToolError("title cannot be empty")
     
     # Log with context
     logger.info(f"create_issue called: repo={repo}, title={title[:50]}")
@@ -294,10 +296,10 @@ async def create_issue(
             return f"Created issue #{issue['number']}: {issue['html_url']}"
         except httpx.HTTPStatusError as e:
             logger.error(f"GitHub API error: {e.response.status_code}")
-            return f"GitHub API error {e.response.status_code}: {e.response.text[:200]}"
+            raise ToolError(f"GitHub API error {e.response.status_code}: {e.response.text[:200]}")
         except Exception as e:
             logger.exception("Unexpected error in create_issue")
-            return f"Unexpected error: {e}"
+            raise ToolError(f"Unexpected error: {e}")
 
 
 if __name__ == "__main__":
@@ -606,7 +608,7 @@ MCP supports binary content via base64-encoded resources or tool results. For la
 
 **Internal Snowflake MCP Server at a Mid-Size Data Company**
 
-**Context**: Data team had 50+ analysts using Snowflake. AI initiative wanted to give Claude (via Claude Desktop and internal Cursor users) access to query data for ad-hoc analysis without each analyst maintaining their own LLM integration.
+**Context**: Data team had 50+ analysts using Snowflake. AI initiative wanted to give Claude (via Claude Desktop and internal Grok Build users) access to query data for ad-hoc analysis without each analyst maintaining their own LLM integration.
 
 **Architecture**:
 - Python MCP server using FastMCP

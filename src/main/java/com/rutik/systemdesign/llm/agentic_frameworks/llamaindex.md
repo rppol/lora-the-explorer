@@ -289,9 +289,9 @@ from llama_index.core.node_parser import HierarchicalNodeParser, get_leaf_nodes
 from llama_index.core.retrievers import AutoMergingRetriever
 from llama_index.core.storage.docstore import SimpleDocumentStore
 
-# Creates multi-level chunks: 512 (leaf) → 1024 (parent) → 2048 (root)
+# Creates multi-level chunks: 128 (leaf) → 512 (parent) → 2048 (root)
 parser = HierarchicalNodeParser.from_defaults(
-    chunk_sizes=[2048, 1024, 512]
+    chunk_sizes=[2048, 512, 128]
 )
 nodes = parser.get_nodes_from_documents(documents)
 leaf_nodes = get_leaf_nodes(nodes)
@@ -487,7 +487,7 @@ index = load_index_from_storage(storage_context)
 ```
 
 **Pitfall 3: Global Settings mutation in tests**
-`Settings.llm = OpenAI(...)` mutates global state. If tests run in parallel, one test's settings affect another. Fix: use `Settings` as a context manager or mock it with `unittest.mock.patch`.
+`Settings.llm = OpenAI(...)` mutates global state. If tests run in parallel, one test's settings affect another. Fix: pass `llm=` to the component under test, or patch `Settings` with `unittest.mock.patch`. `Settings` is not a context manager.
 
 **Pitfall 4: similarity_top_k too small for reranking**
 Common pattern: retrieve top-K, then rerank to top-3. If `similarity_top_k=3` and you then rerank, you've only reranked 3 candidates. The correct pattern: `similarity_top_k=15` (retrieve many), then rerank to `top_n=3`. Teams set `similarity_top_k=3` and wondered why reranking didn't improve quality — it had no candidates to choose from.
@@ -624,7 +624,7 @@ Alternatively, use LlamaIndex's `QueryEngineTool` in a LangChain agent. The hybr
 
 **Q: How does the Router Query Engine work?**
 **Short:** An LLM picks which `QueryEngineTool` (or tools) best answers a query from natural-language tool descriptions, at the cost of routing latency.
-`RouterQueryEngine` uses an LLM to select which `QueryEngineTool` to route a query to. Given multiple tools (product docs, pricing index, support FAQ), the router generates a natural language description for each tool and asks the LLM which is most appropriate for the current query. Supports single routing (pick one) and multi-routing (pick all relevant). Multi-routing is similar to SubQuestion but without decomposition — useful when the same question can be answered from multiple sources. Limitation: LLM routing adds 1-2 seconds of latency; for high-traffic systems, use a classifier-based router instead.
+`RouterQueryEngine` uses an LLM to select which `QueryEngineTool` to route a query to. Given multiple tools (product docs, pricing index, support FAQ), the router passes the natural language description that you give each tool to the LLM and asks which is most appropriate for the current query. Supports single routing (pick one) and multi-routing (pick all relevant). Multi-routing is similar to SubQuestion but without decomposition — useful when the same question can be answered from multiple sources. Limitation: LLM routing adds 1-2 seconds of latency; for high-traffic systems, use a classifier-based router instead.
 
 **Q: How do you evaluate RAG quality with LlamaIndex?**
 **Short:** `FaithfulnessEvaluator`, `AnswerRelevancyEvaluator`, and `ContextRelevancyEvaluator` judge answers, while `RetrieverEvaluator` scores hit rate and MRR.
@@ -661,7 +661,7 @@ Three patterns: (1) Full rebuild — delete and rebuild the entire index on a sc
 
 ## 14. Case Study: Legal Document Q&A System
 
-**Scenario**: A law firm needs Q&A over 50,000 legal documents (contracts, case files, regulatory filings). Requirements: precise retrieval with source citations, multi-document synthesis for comparative analysis, access control by client matter, and sub-second response time for simple queries.
+**Scenario**: A law firm needs Q&A over 50,000 legal documents (contracts, case files, regulatory filings). Requirements: precise retrieval with source citations, multi-document synthesis for comparative analysis, access control by client matter, and a response time under 2 seconds for simple queries.
 
 ### Architecture
 
@@ -742,6 +742,6 @@ router = RouterQueryEngine(
 
 - Retrieval precision@3: 0.89 (auto-merging vs 0.71 for basic top-K)
 - Response latency P50: 1.2 seconds (cached embeddings, Pinecone ANN search <100ms)
-- Cost per query: $0.08 average (GPT-4o synthesis + Cohere rerank)
+- Cost per query: $0.08 average (synthesis + Cohere rerank)
 - Multi-matter queries: 3.1 seconds average (4 sub-questions in parallel)
 - Access control violations: 0 (Pinecone metadata filters enforced at retrieval layer)

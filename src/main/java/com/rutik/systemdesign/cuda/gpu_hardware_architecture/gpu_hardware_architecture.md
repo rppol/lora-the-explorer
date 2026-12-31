@@ -297,8 +297,8 @@ flowchart TD
     class HBM hbm
 ```
 
-Each hop down is roughly an order of magnitude slower and an order of magnitude larger
-— the entire discipline of shared-memory tiling (see
+Each hop down is slower, by 4x to 30x, and below shared memory each hop is also over 200x
+larger — the entire discipline of shared-memory tiling (see
 [cuda_memory_model_and_hierarchy](../cuda_memory_model_and_hierarchy/cuda_memory_model_and_hierarchy.md)) exists to keep
 reused data in the top two, fast tiers instead of re-reading HBM. This diagram is a
 pipeline/lifecycle shape (data moves strictly downward on a miss), so it is authored as
@@ -320,9 +320,9 @@ few dozen instructions; L2 already costs as much as a small function call; and H
 ~800-cycle tail is precisely the latency that resident-warp oversubscription (§6) exists
 to hide.
 
-**In plain terms.** "Every step down this ladder buys you far more room at a steeply
-worse price, and the two exchange rates are not the same." The capacity ratio between two
-tiers is always much larger than the latency ratio, and that mismatch is the entire reason
+**In plain terms.** "Below shared memory, every step down this ladder buys you far more
+room at a worse price, and the two exchange rates are not the same." From shared memory
+down, the capacity ratio between two tiers is much larger than the latency ratio, and that mismatch is the entire reason
 tiling is profitable rather than a wash.
 
 | Symbol | What it is |
@@ -1056,22 +1056,25 @@ never expressed a carveout preference, so the driver was free to configure the S
 one block per SM, when the full 228 KB carveout would have held three.
 
 ```cpp
-// BROKEN: two defects. (1) A 64 KB static __shared__ array does not compile at all --
-// static shared memory is capped at 48 KB per block on every architecture. (2) Even
-// once made dynamic, the launch expresses no carveout preference, so the driver may
-// configure the smallest shared-memory carveout that satisfies the request.
+// BROKEN: the launch expresses no carveout preference, so the driver may configure
+// the smallest shared-memory carveout that satisfies the request. The tile is dynamic
+// because static shared memory is capped at 48 KB per block on every architecture.
 __global__ void fused_bias_activation(float* out, const float* in, const float* bias, int n) {
-    __shared__ float tile[16384];  // 64 KB: ptxas error "uses too much shared data"
+    extern __shared__ float tile[];  // 64 KB, size supplied at launch
     // ... load tile, apply bias + activation, write out ...
 }
-fused_bias_activation<<<grid, 256>>>(out, in, bias, n);
+constexpr size_t kTileBytes = 64 * 1024;
+CUDA_CHECK(cudaFuncSetAttribute(fused_bias_activation,
+                                cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                kTileBytes));                       // mandatory > 48 KB
+fused_bias_activation<<<grid, 256, kTileBytes>>>(out, in, bias, n);
 // With a 64 KB carveout only 1 block/SM fits -> 256 resident threads out of 2048
 // -> a 12.5% shared-memory ceiling, half the register ceiling the team did check
 // (65,536 / 100 = 655 threads -> 2 blocks x 256 = 512 -> 25%).
 ```
 
 ```cpp
-// FIX: make the tile dynamic and opt in above 48 KB, then ask for the maximum
+// FIX: keep the dynamic tile and the opt-in above 48 KB, and ask for the maximum
 // shared-memory carveout so the full 228 KB pool -- not the 64 KB minimum the request
 // alone implies -- backs shared memory and three blocks can be resident at once.
 __global__ void fused_bias_activation(float* out, const float* in, const float* bias, int n) {

@@ -338,9 +338,11 @@ stateDiagram-v2
     CARD_INSERTED --> IDLE : wrong PIN 3 times, card ejected
     PIN_VERIFIED --> TRANSACTION : amount entered
     TRANSACTION --> IDLE : transaction complete or cancelled
+    TRANSACTION --> OUT_OF_CASH : cash exhausted
+    OUT_OF_CASH --> IDLE : refillCash()
 ```
 
-`TRANSACTION` always drains back to `IDLE`, which is exactly the state the Q&A below flags as the recovery hazard if power fails before that transition completes.
+`TRANSACTION` is the state the Q&A below flags as the recovery hazard, because power can fail before the transition out of it completes.
 
 **Booking System (Seat):**
 ```mermaid
@@ -865,7 +867,7 @@ The naive line is literally `N^2`; the incremental-counter line is a flat 4 rega
 **Q: Splitwise: what does "debt simplification" mean, and is it guaranteed to find the minimum number of transactions?**
 **Short:** Debt simplification greedily matches the largest creditor and debtor via two max-heaps, a heuristic bounded by N-1 transactions.
 
-Debt simplification collapses a tangle of pairwise debts into a smaller set of direct payments that settle everyone's net balance. If Alice owes Bob $10 and Bob owes Carol $10, the two debts net out to one payment: Alice pays Carol $10 and Bob leaves the chain entirely. The standard interview-feasible algorithm computes each user's net balance, then greedily matches the largest creditor with the largest debtor using two max-heaps, repeating until all balances are zero — this runs in O(N log N) and produces at most N-1 transactions for N participants. It is a **heuristic**, not a minimiser: the true minimum-transaction problem is NP-hard **in the strong sense** (it is zero-sum set packing, with the hardness coming from 3-Partition — not from subset-sum, which is only weakly NP-hard). Say "heuristic bounded by N-1", never "minimum"; the greedy max-heap approach is still the answer interviewers expect and it performs well in practice. Mention `BigDecimal` throughout — splitting `$100.00` three ways produces `$33.33 + $33.33 + $33.34` (the extra cent goes to the first participant), never `double` arithmetic.
+Debt simplification collapses a tangle of pairwise debts into a smaller set of direct payments that settle everyone's net balance. If Alice owes Bob $10 and Bob owes Carol $10, the two debts net out to one payment: Alice pays Carol $10 and Bob leaves the chain entirely. The standard interview-feasible algorithm computes each user's net balance, then greedily matches the largest creditor with the largest debtor using two max-heaps, repeating until all balances are zero — this runs in O(N log N) and produces at most N-1 transactions for N participants. It is a **heuristic**, not a minimiser: the true minimum-transaction problem is NP-hard **in the strong sense** (it is zero-sum set packing, with the hardness coming from 3-Partition — not from subset-sum, which is only weakly NP-hard). Say "heuristic bounded by N-1", never "minimum"; the greedy max-heap approach is still the answer interviewers expect and it performs well in practice. Mention `BigDecimal` throughout — splitting `$100.00` three ways produces `$33.34 + $33.33 + $33.33` (the extra cent goes to the first participant), never `double` arithmetic.
 
 ---
 

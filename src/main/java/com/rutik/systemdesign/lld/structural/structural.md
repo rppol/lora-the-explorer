@@ -414,21 +414,23 @@ Three defects come out of this shape:
 
 ```java
 public interface PaymentGateway {                      // the port, in domain types only
-    PaymentResult charge(Money amount, PaymentMethod method) throws PaymentDeclined;
+    PaymentResult charge(String orderId, Money amount, PaymentMethod method) throws PaymentDeclined;
 }
 
 public final class StripeGateway implements PaymentGateway {
     private final StripeClient stripe;
     public StripeGateway(StripeClient stripe) { this.stripe = stripe; }
 
-    @Override public PaymentResult charge(Money amount, PaymentMethod method) throws PaymentDeclined {
+    @Override public PaymentResult charge(String orderId, Money amount, PaymentMethod method)
+            throws PaymentDeclined {
         try {
             PaymentIntent pi = stripe.v1().paymentIntents().create(PaymentIntentCreateParams.builder()
                 .setAmount(amount.minorUnits())
                 .setCurrency(amount.currency().getCurrencyCode().toLowerCase(Locale.ROOT))
                 .setPaymentMethod(method.token())
                 .setConfirm(true)
-                .build());
+                .build(),
+                RequestOptions.builder().setIdempotencyKey("charge-" + orderId).build()); // same on retry
             return new PaymentResult(pi.getId());
         } catch (CardException e) {
             throw new PaymentDeclined(e.getDeclineCode(), e);    // declined: never retried
@@ -463,7 +465,7 @@ public class CheckoutPayments {
     @Transactional
     public Receipt pay(Order order) throws PaymentDeclined {
         fraud.assertAllowed(order);
-        PaymentResult r = gateways.get(order.provider()).charge(order.total(), order.method());
+        PaymentResult r = gateways.get(order.provider()).charge(order.id().toString(), order.total(), order.method());
         ledger.recordCapture(order.id(), r.reference(), order.total());
         return new Receipt(r.reference());
     }

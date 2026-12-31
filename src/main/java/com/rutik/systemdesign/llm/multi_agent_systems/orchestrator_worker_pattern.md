@@ -435,11 +435,11 @@ Orchestrator-Worker (1 Opus 5.5 orchestrator + 8 Haiku 5.5 workers, $0.10 / $0.5
   Peak tokens/agent: 12K input (focused context per worker)
   Workers:           8 x (12K x $0.10/1M + 3K x $0.50/1M) = 8 x $0.0027 = $0.022
   Plan call:         2K in / 1K out on Opus 5.5                = $0.028
-  Integrate call:    8K in / 4K out on Opus 5.5                = $0.112
-                                                        total ->  $0.16
+  Integrate call:    24K in / 4K out on Opus 5.5               = $0.176
+                                                        total ->  $0.23
 
   - 4.4x faster wall-clock
-  - 87% lower cost in THIS configuration, because the 8 workers together read
+  - 81% lower cost in THIS configuration, because the 8 workers together read
     96K tokens rather than 187K AND read them on a 40x cheaper tier
   - fan out wider than the work you replaced and the sign flips: Anthropic's
     real systems land at ~15x chat token usage, not a saving
@@ -476,14 +476,14 @@ worker count and then miss their latency target by the orchestration term they f
                                              (2 Opus calls: plan, then integrate)
 
   speedup         : 62 / 14              =  4.4x       (NOT 8x -- the tax eats 3.6x)
-  cost reduction  : (1.23 - 0.16) / 1.23 =  87%
+  cost reduction  : (1.23 - 0.23) / 1.23 =  81%
 ```
 
 The counter-intuitive line is the cost one: the orchestrator-worker run makes *more* LLM calls
 (1 + 8 + 1 = 10 vs 1) and is still cheaper here. Two things produce that, and only one of them is the
 architecture. First, and larger, tier: Claude Haiku 5.5 is 40x cheaper per token than Claude Opus 5.5
-($0.10/$0.50 against $4/$20), so the 8 workers cost less than either Opus call. Second, total input shrank: 8 workers x 12K = 96K tokens, or 106K
-with the two orchestration calls, against the single agent's 187K, because each worker reads only its own slice. With Opus workers and a Haiku orchestrator, the worker calls cost $0.864 and orchestration costs $0.0035. The total is about $0.868, compared with $1.228 for the single agent.
+($0.10/$0.50 against $4/$20), so the 8 workers cost less than either Opus call. Second, total input shrank: 8 workers x 12K = 96K tokens, or 122K
+with the two orchestration calls, against the single agent's 187K, because each worker reads only its own slice. With Opus workers and a Haiku orchestrator, the worker calls cost $0.864 and orchestration costs $0.0051. The total is about $0.869, compared with $1.228 for the single agent.
 
 **The saving is conditional, and in production it usually does not appear.** This example holds
 total work roughly constant and redistributes it. Real research fan-out does the opposite: each
@@ -583,7 +583,7 @@ Production war story: A document generation orchestrator dispatched 12 workers i
 ```python
 # BROKEN: assume all workers return valid JSON
 results = await asyncio.gather(*[run_worker(t) for t in tasks])
-merged = {k: v["summary"] for r in results for k, v in r.items()}  # AttributeError: 'str' object has no attribute 'items'
+merged = {r["task_id"]: r["summary"] for r in results}  # TypeError on worker 12's plain string
 ```
 
 ```python
@@ -697,7 +697,7 @@ A: Require each worker to return a structured summary capped at a fixed token bu
 
 **Q: What rate limiting strategy should you use when dispatching many workers in parallel?**
 **Short:** Cap concurrent calls with an asyncio semaphore sized to your API rate limit, backed by exponential backoff on 429s.
-A: Use an asyncio semaphore to cap the number of concurrent LLM API calls. A typical safe limit is 5-10 concurrent calls (matching your API tier's requests-per-minute limit divided by average call duration). Additionally, implement exponential backoff with jitter on 429 responses at the worker level. For very high-throughput systems, use a token bucket implemented in Redis (allowing burst capacity up to the bucket size) rather than a simple semaphore. Tools like LiteLLM can handle this transparently with built-in load balancing across multiple API keys.
+A: Use an asyncio semaphore to cap the number of concurrent LLM API calls. A typical safe limit is 5-10 concurrent calls (your API tier's requests-per-minute limit multiplied by the average call duration in minutes). Additionally, implement exponential backoff with jitter on 429 responses at the worker level. For very high-throughput systems, use a token bucket implemented in Redis (allowing burst capacity up to the bucket size) rather than a simple semaphore. Tools like LiteLLM can handle this transparently with built-in load balancing across multiple API keys.
 
 **Q: How do you make an orchestrator-worker system resumable after a crash?**
 **Short:** Persist the task ledger to durable storage on every state change so a restart resumes from the first pending task.

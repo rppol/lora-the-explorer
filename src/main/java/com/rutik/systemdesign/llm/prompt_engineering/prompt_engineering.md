@@ -890,7 +890,7 @@ def analyze_financial(statement: str) -> dict:
 | Zero-shot CoT ("think step by step") | Arithmetic, logic, rapid prototyping | Inconsistent reasoning format; less reliable on domain tasks |
 | Few-shot CoT (3-8 examples) | Domain-specific structured analysis | Requires curated examples; long prompts increase cost and latency |
 | Self-consistency (5-20 samples) | High-stakes decisions requiring accuracy | 5-20x cost increase; only justified when single-path error rate >10% |
-| Two-step CoT + structured extraction | JSON/structured output with reasoning | Doubles API calls; eliminates parse errors; enables caching of reasoning step |
+| Two-step CoT + structured extraction | JSON/structured output with reasoning | Doubles API calls; fewer parse errors; enables caching of reasoning step |
 
 **Pitfall — Chain-of-thought prompting leaks reasoning steps to end users.**
 

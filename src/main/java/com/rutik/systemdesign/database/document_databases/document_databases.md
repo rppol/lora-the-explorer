@@ -50,7 +50,7 @@ flowchart LR
     class WT,J,C,DL base
     class S1,S2 frozen
 ```
-*The primary's WiredTiger engine journals every write and caches dirty pages (50% of RAM minus 1GB by default), capped at 16MB per document; secondaries replicate asynchronously by tailing the oplog — a capped collection that new replicas copy on join and that change streams (CDC) also tail.*
+*The primary's WiredTiger engine journals every write and caches dirty pages (50% of RAM minus 1GB by default), capped at 16MB per document; secondaries replicate asynchronously by tailing the oplog — a capped collection that new replicas follow after their initial data copy and that change streams (CDC) also tail.*
 
 ### Embedding vs Referencing Decision Matrix
 
@@ -337,7 +337,7 @@ try {
   await session.endSession();
 }
 // Cost vs a single-document write: snapshot setup, per-transaction state,
-// one grouped oplog entry at commit, and a majority commit round trip
+// oplog entries written at commit, and a majority commit round trip
 // Multi-document transactions in MongoDB use WiredTiger MVCC
 // Recommended only when cross-document atomicity is truly required
 ```
@@ -462,7 +462,7 @@ The pairing that matters in an interview: **`w: "majority"` plus `readConcern: "
 still a read-your-writes hazard**, because a durable write can be read from a secondary
 that has not applied it yet. The two supported fixes are a causally consistent session
 (the driver carries a cluster time, and the server waits for the node to catch up) or
-`readConcern: "majority"` on the read path.
+a read from the primary. `readConcern: "majority"` alone on a secondary can still be stale.
 
 ```javascript
 // Read-your-writes across primary and secondaries, without pinning to primary
@@ -508,7 +508,7 @@ xychart-beta
     y-axis "Latency (ms)" 0 --> 16
     bar [0.55, 2.55, 9, 5.5]
 ```
-*Illustrative bands, not benchmark figures. Single-document MongoDB writes (about 0.1 to 1ms) are comparable to single-row PostgreSQL updates (about 0.1 to 5ms). A multi-document MongoDB transaction is not a small percentage on top of that: it pays snapshot setup, per-transaction state tracking, one grouped oplog entry written at commit, and a majority commit round trip — so it lands roughly an order of magnitude higher (the 3 to 15ms bar) against PostgreSQL's roughly 1 to 10ms for a simple multi-row transaction. Recommendation: reserve multi-document transactions for genuine cross-document atomicity and default to single-document operations with embedding otherwise.*
+*Illustrative bands, not benchmark figures. Single-document MongoDB writes (about 0.1 to 1ms) are comparable to single-row PostgreSQL updates (about 0.1 to 5ms). A multi-document MongoDB transaction is not a small percentage on top of that: it pays snapshot setup, per-transaction state tracking, oplog entries written at commit, and a majority commit round trip — so it lands roughly an order of magnitude higher (the 3 to 15ms bar) against PostgreSQL's roughly 1 to 10ms for a simple multi-row transaction. Recommendation: reserve multi-document transactions for genuine cross-document atomicity and default to single-document operations with embedding otherwise.*
 
 ### Per-Operation Memory Limit and Open-Transaction Cap `[9.0]`
 
@@ -647,7 +647,7 @@ Embed when: the data has a one-to-few relationship (user has 2-5 addresses), the
 **Q: How do MongoDB transactions compare to PostgreSQL in terms of overhead?**
 **Short:** MongoDB multi-document transactions cost several times a single-document write, while PostgreSQL keeps per-operation transaction overhead lower.
 
-MongoDB multi-document transactions use WiredTiger's MVCC to provide snapshot isolation, and cost several times a single-document write rather than a small percentage on top of it. They arrived in 4.0 for replica sets and 4.2 for sharded clusters. The overhead comes from starting an MVCC snapshot, tracking per-transaction state, writing the transaction's changes as one grouped oplog entry at commit, and waiting on the majority commit round trip. PostgreSQL single transactions: ~1-10ms, similar MVCC mechanism but more mature implementation with less overhead per operation. For cross-document atomicity requiring consistency, PostgreSQL transactions are generally faster for complex multi-table operations because its cost-based planner handles joins better than MongoDB's $lookup + $match pipeline. MongoDB's advantage: single-document operations (no transaction) are very fast and naturally atomic at the document level.
+MongoDB multi-document transactions use WiredTiger's MVCC to provide snapshot isolation, and cost several times a single-document write rather than a small percentage on top of it. They arrived in 4.0 for replica sets and 4.2 for sharded clusters. The overhead comes from starting an MVCC snapshot, tracking per-transaction state, writing the transaction's changes to the oplog at commit, in as many entries as they need, and waiting on the majority commit round trip. PostgreSQL single transactions: ~1-10ms, similar MVCC mechanism but more mature implementation with less overhead per operation. For cross-document atomicity requiring consistency, PostgreSQL transactions are generally faster for complex multi-table operations because its cost-based planner handles joins better than MongoDB's $lookup + $match pipeline. MongoDB's advantage: single-document operations (no transaction) are very fast and naturally atomic at the document level.
 
 **Q: Explain how MongoDB change streams work and what they can be used for.**
 **Short:** Change streams expose MongoDB's oplog as a resumable, filterable event stream for CDC, notifications, and cache invalidation.
@@ -672,7 +672,7 @@ A TTL (Time-To-Live) index on a BSON date field causes MongoDB to automatically 
 **Q: What is the oplog and why does its size matter?**
 **Short:** The oplog's fixed size matters because a secondary that falls too far behind before catching up needs a full resync instead of resuming.
 
-The oplog (operations log) is a capped collection in the `local` database that records all write operations in a replication set. Secondaries tail the oplog to apply changes. Capped collection: has a fixed size in bytes; old entries are overwritten when full. Why size matters: if a secondary falls behind (network partition, slow network, heavy write burst) and the oplog wraps around before the secondary reads those entries, the secondary can no longer catch up — it needs a full resync. Recommended oplog size: able to hold at least 24-72 hours of write operations. Default: 5% of free disk space, floored at 990MB and capped at 50GB (that cap is often too small for high-write deployments). Set with `mongod --oplogSizeMB`, the `replication.oplogSizeMB` YAML key, or resize a running node with `db.adminCommand({replSetResizeOplog: 1, size: <MB>})`.
+The oplog (operations log) is a capped collection in the `local` database that records all write operations in a replication set. Secondaries tail the oplog to apply changes. Capped collection: has a fixed size in bytes; old entries are overwritten when full. Why size matters: if a secondary falls behind (network partition, slow network, heavy write burst) and the oplog wraps around before the secondary reads those entries, the secondary can no longer catch up — it needs a full resync. Recommended oplog size: able to hold at least 24 hours of write operations. Default: 5% of free disk space, floored at 990MB and capped at 50GB (that cap is often too small for high-write deployments). Set with `mongod --oplogSizeMB`, the `replication.oplogSizeMB` YAML key, or resize a running node with `db.adminCommand({replSetResizeOplog: 1, size: <MB>})`.
 
 **Q: How does MongoDB schema validation work?**
 **Short:** A $jsonSchema validator checks inserts and updates server-side; strict lets old invalid documents stay, while 9.0's constraint level rejects any invalid document.
@@ -737,12 +737,12 @@ Write concern specifies how many replica set members must acknowledge a write be
 **Q: Why is `w: "majority"` alone not enough for read-your-writes, and what read concern fixes it?**
 **Short:** Write concern controls durability while read concern controls staleness, so majority-durable writes can still be read from a stale secondary.
 
-Write concern controls when a write is acknowledged; read concern controls what a read may see, and the default read concern is `local`. So a write can be majority-durable while a subsequent read is served by a secondary that has not applied it yet — the write is safe, the read is stale, and no write concern setting changes that. MongoDB offers five read concerns: `local` (default, may be rolled back), `available` (same, plus it skips the orphan filter on sharded reads, and is unusable inside transactions or causal sessions), `majority` (only majority-acknowledged, therefore never rolled back), `linearizable` (reflects every majority-acknowledged write that completed before the read started, primary only, always pair with `maxTimeMS`), and `snapshot` (a single consistent point in time across shards, for transactions and, since 5.0, some reads outside them). The two supported fixes are a causally consistent session, where the driver carries a cluster time and the server refuses to answer from a node behind that write, or `readConcern: "majority"` on the read path. Reach for `linearizable` only when you must also exclude a stale answer from a primary that has already been deposed — that guarantee is exactly why it costs a round trip to confirm primacy.
+Write concern controls when a write is acknowledged; read concern controls what a read may see, and the default read concern is `local`. So a write can be majority-durable while a subsequent read is served by a secondary that has not applied it yet — the write is safe, the read is stale, and no write concern setting changes that. MongoDB offers five read concerns: `local` (default, may be rolled back), `available` (same, plus it skips the orphan filter on sharded reads, and is unusable inside transactions or causal sessions), `majority` (only majority-acknowledged, therefore never rolled back), `linearizable` (reflects every majority-acknowledged write that completed before the read started, primary only, always pair with `maxTimeMS`), and `snapshot` (a single consistent point in time across shards, for transactions and, since 5.0, some reads outside them). The two supported fixes are a causally consistent session, where the driver carries a cluster time and the server refuses to answer from a node behind that write, or a read from the primary. `readConcern: "majority"` alone on a secondary can still be older than your write. Reach for `linearizable` only when you must also exclude a stale answer from a primary that has already been deposed — that guarantee is exactly why it costs a round trip to confirm primacy.
 
 **Q: What happens when you embed an unbounded array in a MongoDB document, like comments on a post?**
 **Short:** An unbounded embedded array eventually exceeds MongoDB's 16MB document limit and makes every small update rewrite the whole document.
 
-An embedded array that grows without bound eventually pushes the document past MongoDB's 16MB hard limit, and every insert past that point fails outright with a BSONObjectTooLarge error. A course document that embedded all of its student enrollments hit this ceiling at around 50,000 embedded entries, and worse, every update to a single student's progress had to rewrite the entire multi-megabyte document even before the limit was reached. Switching to a reference model — a separate `enrollments` collection with a compound index on `(course_id, student_id)` — dropped a single-student update from over 10ms to about 0.1ms, because it now touches a document a few hundred bytes wide instead of the whole parent. Bound any embedded array explicitly, and move genuinely unbounded one-to-many relationships into a referenced collection from the start.
+An embedded array that grows without bound eventually pushes the document past MongoDB's 16MB hard limit, and every insert past that point fails outright with a BSONObjectTooLarge error. A course document that embedded all of its student enrollments hit this ceiling at around 48,000 embedded entries of about 350 bytes each, and worse, every update to a single student's progress had to rewrite the entire multi-megabyte document even before the limit was reached. Switching to a reference model — a separate `enrollments` collection with a compound index on `(course_id, student_id)` — dropped a single-student update from over 10ms to about 0.1ms, because it now touches a document a few hundred bytes wide instead of the whole parent. Bound any embedded array explicitly, and move genuinely unbounded one-to-many relationships into a referenced collection from the start.
 
 **Q: What do MongoDB's read preference modes trade off, and when is `secondary` unsafe?**
 **Short:** MongoDB read preference trades staleness for latency, and 'secondary' unsafely throws rather than falling back when no secondary is available.
@@ -763,7 +763,7 @@ Read preference chooses which replica set member serves a read, trading stalenes
 3. Index all fields used in query predicates and sort operations.
 4. Include the shard key in all frequently-run queries to avoid scatter-gather.
 5. Use `w: 'majority'` and `j: true` for writes that cannot be lost.
-6. Monitor oplog size: ensure it can hold 48+ hours of write operations.
+6. Monitor oplog size: ensure it can hold at least 24 hours of write operations.
 7. Use change streams for CDC instead of periodic polling.
 8. Avoid multi-document transactions when single-document atomicity can be designed in.
 9. Use MongoDB Search (Atlas or self-managed `mongot`) for user-facing search; native text index for basic keyword matching.
@@ -781,18 +781,18 @@ Read preference chooses which replica set member serves a read, trading stalenes
   "title": "Database Internals",
   "enrollments": [
     { "student_id": "s1", "enrolled_at": ISODate(), "progress": 0.45 },
-    ... // 50,000 students
+    ... // about 48,000 students
   ]
 }
 ```
 
-**Problem**: After 50,000 enrollments, course document exceeded 16MB. New enrollments failed with `BSONObjectTooLarge`. Queries updating individual student progress rewrote the entire 16MB document.
+**Problem**: Near 48,000 enrollments of about 350 bytes each (§3), the course document reached 16MB. New enrollments failed with `BSONObjectTooLarge`. Queries updating individual student progress rewrote the entire 16MB document.
 
 **Redesign**:
 ```javascript
 // courses collection (lightweight):
 { "_id": ObjectId("course1"), "title": "Database Internals", "instructor_id": "i1",
-  "enrollment_count": 50000 }
+  "enrollment_count": 48000 }
 
 // enrollments collection (references):
 { "_id": ObjectId("e1"), "course_id": ObjectId("course1"), "student_id": ObjectId("s1"),

@@ -135,7 +135,7 @@ against a v1.0 server does not raise: it simply never matches, so the task looks
 running and the poll loop spins until it times out. Match on the new constants, and if you must
 interoperate with both, strip the `TASK_STATE_` prefix, lowercase the rest, and replace underscores with hyphens. For example, `TASK_STATE_INPUT_REQUIRED` becomes `input-required`.
 
-**Transport**: A2A v1.0 defines three bindings — **JSON-RPC 2.0**, **gRPC**, and **HTTP+JSON/REST**. Under the JSON-RPC binding the core methods are `a2a.message.send`, `a2a.message.sendStreaming`, `a2a.tasks.get`, `a2a.tasks.list`, `a2a.tasks.cancel`, `a2a.tasks.subscribe`, the `a2a.tasks.pushNotificationConfig.*` family, and `a2a.agent.getExtendedAgentCard`. Server-Sent Events (SSE) carry streaming responses; webhook callbacks carry push notifications on long tasks.
+**Transport**: A2A v1.0 defines three bindings — **JSON-RPC 2.0**, **gRPC**, and **HTTP+JSON/REST**. Under the JSON-RPC binding the core methods are `SendMessage`, `SendStreamingMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`, the `*TaskPushNotificationConfig` family, and `GetExtendedAgentCard`. Server-Sent Events (SSE) carry streaming responses; webhook callbacks carry push notifications on long tasks.
 
 **Multi-turn conversations**: When an agent reaches `input-required` state, it returns a question. The caller submits a follow-up message to the same task ID, resuming the conversation without losing context.
 
@@ -423,7 +423,7 @@ def find_skill(card: AgentCard, skill_id: str) -> AgentSkill | None:
 The client below is written against a plain REST shape (`POST /tasks`,
 `GET /tasks/{id}`) to keep the authentication and lifecycle mechanics readable.
 A production client for A2A v1.0 targets one of the three standard bindings —
-JSON-RPC 2.0 (`a2a.message.send`, `a2a.tasks.get`, `a2a.tasks.cancel`), gRPC, or
+JSON-RPC 2.0 (`SendMessage`, `GetTask`, `CancelTask`), gRPC, or
 HTTP+JSON/REST — most easily via the official `a2aproject/a2a-python` SDK. The
 auth pattern, the state machine, and the polling logic transfer unchanged.
 
@@ -488,7 +488,7 @@ def create_agent_jwt(
         "aud": target_agent_url,          # scoped to specific target
         "iat": now,
         "exp": now + ttl_seconds,
-        "jti": str(uuid.uuid4()),         # unique token ID prevents replay
+        "jti": str(uuid.uuid4()),         # receiver must reject a repeated ID
         "scope": "tasks:submit tasks:read",  # minimum required capabilities
     }
     return jwt.encode(payload, private_key, algorithm="RS256")
@@ -885,7 +885,7 @@ about the task at all. No amount of tuning recovers that; the only fix is a diff
 
 The two cacheable rows are where the recoverable time lives. Agent card and registry results
 change on the order of deployments, not requests, so caching them removes `100–700ms` from every
-subsequent delegation and leaves task submission as the floor. Notice which row is *not*
+subsequent delegation and leaves task submission and the SSE first event as the floor. Notice which row is *not*
 cacheable by design: the JWT. It is sub-millisecond precisely so that minting a fresh short-lived
 token per request stays free — the security property and the latency property are the same
 decision.
@@ -1222,7 +1222,7 @@ All incoming task payloads must be validated with strict schema enforcement (Pyd
 
 **Q: What is the minimum set of JWT claims required for secure agent-to-agent authentication?**
 **Short:** A secure A2A token needs iss, aud, a short exp, iat, a unique jti, and a scope claim limiting permitted operations.
-Required claims: `iss` (issuer — calling agent's identity), `aud` (audience — target agent's URL), `exp` (expiry — must be short, no more than 15 minutes), `iat` (issued-at — for freshness validation), `jti` (JWT ID — unique per token to prevent replay), `scope` (permitted operations — minimum required capabilities). Optional but recommended: `sub` (specific resource being acted on), agent-specific claims identifying the task context.
+Required claims: `iss` (issuer — calling agent's identity), `aud` (audience — target agent's URL), `exp` (expiry — must be short, no more than 5 minutes), `iat` (issued-at — for freshness validation), `jti` (JWT ID — unique per token to prevent replay), `scope` (permitted operations — minimum required capabilities). Optional but recommended: `sub` (specific resource being acted on), agent-specific claims identifying the task context.
 
 **Q: In A2A, what is the difference between a Message and an Artifact, and what is contextId for?**
 **Short:** A Message is conversational turn content and an Artifact is task output, while contextId groups many tasks into one conversation.
@@ -1242,7 +1242,7 @@ Implement retry with exponential backoff on the caller side: attempt submission 
 
 **Always fetch the agent card before submitting a task**, from `/.well-known/agent-card.json`. Verify the target agent supports the required skill, input modality, and authentication scheme before constructing and sending a task. Fail fast with a clear error rather than submitting a task the agent cannot process.
 
-**Use short-lived, scoped JWTs for all agent authentication.** Maximum 5-minute TTL. Scope the audience to the specific target agent URL. Include a `jti` claim and maintain a short-lived token cache (< token TTL) to avoid re-signing every request while still rotating tokens frequently.
+**Use short-lived, scoped JWTs for all agent authentication.** Maximum 5-minute TTL. Scope the audience to the specific target agent URL. Include a `jti` claim and mint a fresh token for each request. Cache the signing key, not the token.
 
 **Never forward tokens across agent hops.** Each agent must authenticate using its own identity when calling downstream agents. Token forwarding creates confused deputy vulnerabilities and breaks the audit trail.
 

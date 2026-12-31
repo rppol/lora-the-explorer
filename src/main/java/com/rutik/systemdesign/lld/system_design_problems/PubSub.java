@@ -86,6 +86,7 @@ final class PsConsumerGroup {
     private final List<String> members = new ArrayList<>();
     private final Map<Integer, Long> committed = new HashMap<>();
     private Map<String, List<Integer>> assignment = Map.of();
+    private long generation;            // one step per rebalance
 
     PsConsumerGroup(String groupId, int partitionCount) {
         this.groupId = groupId;
@@ -110,7 +111,12 @@ final class PsConsumerGroup {
         return committed.getOrDefault(partition, 0L);
     }
 
-    synchronized void commit(String consumerId, Map<Integer, Long> positions) {
+    synchronized long generation() {
+        return generation;
+    }
+
+    synchronized void commit(String consumerId, long polledIn, Map<Integer, Long> positions) {
+        if (polledIn != generation) return;   // stale after a rebalance: redeliver, never rewind
         for (Map.Entry<Integer, Long> p : positions.entrySet()) {
             if (partitionsOf(consumerId).contains(p.getKey())) committed.put(p.getKey(), p.getValue());
         }
@@ -124,6 +130,7 @@ final class PsConsumerGroup {
             next.get(members.get(p % members.size())).add(p);
         }
         assignment = next;
+        generation++;
         System.out.println("  [" + groupId + "] rebalance -> " + next);
     }
 }
@@ -134,6 +141,7 @@ final class PsConsumer {
     private final PsTopic topic;
     private final PsConsumerGroup group;
     private final Map<Integer, Long> positions = new HashMap<>();
+    private long generation;
 
     PsConsumer(String id, PsTopic topic, PsConsumerGroup group) {
         this.id = id;
@@ -143,8 +151,12 @@ final class PsConsumer {
 
     public List<PsMessage> poll(int maxPerPartition) {
         List<PsMessage> out = new ArrayList<>();
+        long current = group.generation();                         // read before the partitions
         List<Integer> mine = group.partitionsOf(id);
-        positions.keySet().retainAll(mine);                        // drop partitions lost in a rebalance
+        if (current != generation) {                               // rebalanced: restart from commits
+            positions.clear();
+            generation = current;
+        }
         for (int p : mine) {
             long from = positions.computeIfAbsent(p, group::committedOffset);
             List<PsMessage> batch = topic.partitions.get(p).read(from, maxPerPartition);
@@ -156,7 +168,7 @@ final class PsConsumer {
 
     /** Commit after processing: a crash before this line means redelivery, not loss. */
     public void commit() {
-        group.commit(id, positions);
+        group.commit(id, generation, positions);
     }
 
     public void close() {

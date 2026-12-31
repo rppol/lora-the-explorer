@@ -671,7 +671,7 @@ The SDK falls back to its default sampler `parentbased_always_on`, which records
 **Problem**: An e-commerce platform had 15 microservices with no distributed tracing, plain-text unstructured logs, and only basic CPU/memory metrics. During Black Friday, the checkout flow was 10x slower than normal but no alert fired because no checkout-specific metrics existed.
 
 **Instrumentation rollout**:
-1. Added OpenTelemetry Java agent to all services via Kubernetes pod spec: `-javaagent:/otel-javaagent.jar` with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317`
+1. Added OpenTelemetry Java agent to all services via Kubernetes pod spec: `-javaagent:/otel-javaagent.jar` with `OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318`
 2. Added `X-Correlation-ID` filter generating UUIDs, MDC propagation, logback JSON encoder
 3. Switched to Grafana Loki for logs, Grafana Tempo for traces, Prometheus for metrics
 4. Created SLO dashboards: checkout success rate (target 99.9%), checkout p99 latency (target < 2s)

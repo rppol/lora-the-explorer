@@ -14,7 +14,7 @@
 - **`put(key, value)`**: store a value under a key, replicated to `N` nodes for durability
 - **`get(key)`**: retrieve the value(s) for a key, with the caller able to tune how many replicas must agree before a result is returned
 - **`delete(key)`**: remove a key — implemented as a **tombstone** write (a special marker value) rather than an immediate physical delete, so the deletion itself can be replicated and reconciled like any other write
-- **Configurable replication factor `N`**: every key is stored on `N` nodes (typically `N = 3`), chosen so the system tolerates `N - 1` simultaneous node failures without losing the key entirely
+- **Configurable replication factor `N`**: every key is stored on `N` nodes (typically `N = 3`), chosen so a fully replicated key survives `N - 1` simultaneous node failures (a write that only `W` replicas hold survives `W - 1`)
 - **Tunable consistency via quorums**: callers choose a write quorum `W` (replicas that must acknowledge a `put` before it returns success) and a read quorum `R` (replicas that must respond to a `get` before it returns a result), trading latency and availability against consistency on a per-request basis
 - **Versioning / conflict detection**: when concurrent writes to the same key produce divergent replica states, the system must detect the divergence (via vector clocks or timestamps) and either resolve it automatically (last-write-wins) or surface multiple versions to the application
 
@@ -56,12 +56,12 @@ CAP describes behavior **during a partition** (P): choose Availability or Consis
 ### Per-Node Load (Sanity Check)
 
 - With `N = 3` and a write quorum `W = 2`, every write is sent to all 3 replicas (and acknowledged by at least 2): `1,000,000 writes/sec * 3` = **3,000,000 replica-writes/sec** cluster-wide
-- Spread across **800 nodes** (upper end of §10’s sizing), that is **~3,750 replica-writes/sec per node** — well within the range of a properly tuned LSM-tree storage engine (§4.6), which can sustain tens of thousands of writes/sec per node thanks to sequential write batching
+- Spread across **1,200 nodes** (upper end of §10’s sizing), that is **~2,500 replica-writes/sec per node** — well within the range of a properly tuned LSM-tree storage engine (§4.6), which can sustain tens of thousands of writes/sec per node thanks to sequential write batching
 
 ### Object Count
 
 - At 5 KB average value size and 100 TB logical data: `100 TB / 5 KB` ~= **20 billion keys**
-- Spread across **128-256 virtual nodes per physical node** (§4.1) on an 800-node cluster, that is 102,400 to 204,800 token ranges. Each holds about 98,000 to 195,000 keys (§4.1) — small enough that anti-entropy (§4.4) over any single range is tractable
+- Spread across **128-256 virtual nodes per physical node** (§4.1) on a 1,200-node cluster, that is 153,600 to 307,200 token ranges. Each holds about 65,000 to 130,000 keys (§4.1) — small enough that anti-entropy (§4.4) over any single range is tractable
 
 ### Hot-Key Skew
 
@@ -133,7 +133,7 @@ A subtlety worth emphasizing: **"coordinator" describes a per-request role that 
 
 The foundational question every request answers first: **given `hash(key)`, which physical nodes hold this key's `N` replicas?** A naive `hash(key) % numNodes` scheme remaps almost every key whenever a node is added or removed — a catastrophic amount of data movement at the 100 TB scale from §2. **Consistent hashing** fixes this: both nodes and keys are hashed onto a fixed circular keyspace (a "ring," typically `0` to `2^64 - 1`), and a key belongs to the first node found walking clockwise from the key's hash position. Adding or removing one node only affects the keys between that node and its predecessor on the ring — roughly `1/numNodes` of the keyspace, not all of it.
 
-**Virtual nodes (vnodes)** solve a second problem: with only one ring-position per physical node, the *size* of the keyspace segment each node owns depends entirely on the random gap between adjacent hash positions — some nodes end up owning much larger segments than others purely by chance, and this gets worse on a heterogeneous cluster where some machines have more capacity than others. By giving each physical node **128-256 virtual positions** scattered around the ring, the law of large numbers smooths out the per-node share to within a few percent of the ideal `1/numNodes`, and a node with double the capacity can simply be assigned twice as many vnodes.
+**Virtual nodes (vnodes)** solve a second problem: with only one ring-position per physical node, the *size* of the keyspace segment each node owns depends entirely on the random gap between adjacent hash positions — some nodes end up owning much larger segments than others purely by chance, and this gets worse on a heterogeneous cluster where some machines have more capacity than others. By giving each physical node **128-256 virtual positions** scattered around the ring, the law of large numbers smooths out the per-node share. The standard deviation is about 6% of the ideal `1/numNodes` at 256 vnodes and 9% at 128, so the fullest nodes still hold about 15-30% more than the ideal. A node with double the capacity can simply be assigned twice as many vnodes.
 
 Cassandra 4.0 cut its default `num_tokens` from 256 to 16. With hundreds of random tokens per node, every node shares some range with almost every other node, so any two nodes down at once can take a range below quorum, and repair has to walk many small ranges. Cassandra 4.0 pairs the lower count with a token allocator (`allocate_tokens_for_local_replication_factor`) that places each new node's 16 tokens for even ownership instead of at random. This design keeps 128-256 vnodes to show the smoothing math, but a production Cassandra cluster starts from 16.
 
@@ -242,9 +242,9 @@ public class ConsistentHashRing {
 }
 ```
 
-With **256 vnodes per node** on an 800-node cluster, each physical node owns roughly `1 / 800` = 0.125% of the ring, but spread across 256 small, non-contiguous segments rather than one large one. This matters for two reasons covered later: (1) **rebalancing smoothness** — adding one new node redistributes 256 small segments taken from many different existing nodes, rather than one large segment taken from a single neighbor (§10), and (2) **anti-entropy parallelism** — each vnode's Merkle tree (§4.4) covers a small, bounded key range, so repair work for one node is naturally chunked into hundreds of independent, parallelizable units.
+With **256 vnodes per node** on a 1,200-node cluster, each physical node owns roughly `1 / 1,200` = 0.083% of the ring, but spread across 256 small, non-contiguous segments rather than one large one. This matters for two reasons covered later: (1) **rebalancing smoothness** — adding one new node redistributes 256 small segments taken from many different existing nodes, rather than one large segment taken from a single neighbor (§10), and (2) **anti-entropy parallelism** — each vnode's Merkle tree (§4.4) covers a small, bounded key range, so repair work for one node is naturally chunked into hundreds of independent, parallelizable units.
 
-**Concretely, for the §2 dataset**: ~20 billion keys spread across `800 nodes x 256 vnodes` = 204,800 vnode token ranges means each range holds, on average, `20,000,000,000 / 204,800` ~= **~98,000 keys** (at 5 KB average, about 488 MB of primary data per range). A range of this size is small enough that a Merkle tree (§4.4) over it has a modest number of leaves, a full streaming transfer of one range completes in seconds even at modest throughput, and 204,800 independent ranges give the cluster enormous parallelism headroom for both rebalancing (§10) and anti-entropy (§4.4, §8) — no single "unit of work" is ever large enough to dominate a node's resources for an extended period.
+**Concretely, for the §2 dataset**: ~20 billion keys spread across `1,200 nodes x 256 vnodes` = 307,200 vnode token ranges means each range holds, on average, `20,000,000,000 / 307,200` ~= **~65,000 keys** (at 5 KB average, about 326 MB of primary data per range). A range of this size is small enough that a Merkle tree (§4.4) over it has a modest number of leaves, a full streaming transfer of one range completes in seconds even at modest throughput, and 307,200 independent ranges give the cluster enormous parallelism headroom for both rebalancing (§10) and anti-entropy (§4.4, §8) — no single "unit of work" is ever large enough to dominate a node's resources for an extended period.
 
 ### 4.2 Quorum Reads and Writes — the W + R > N Rule
 
@@ -614,9 +614,9 @@ Replica A's Merkle tree for vnode range `0x4000`-`0x8000` (§4.1): three of the 
 
 <!-- clip merkle-tree-finds-the-difference -->
 
-Once the divergent leaf-level key ranges are identified, the replica with the out-of-date data **streams the missing/differing key-value pairs** from its peer. This typically runs as a scheduled background job (e.g., every few hours per vnode pair) — at the scale from §2 (102,400 to 204,800 vnode ranges), the per-range comparison cost is small, but the *aggregate* anti-entropy traffic across a 500-node cluster is a real capacity-planning input (§10) and the source of "repair storms" after extended outages (§8's runbook).
+Once the divergent leaf-level key ranges are identified, the replica with the out-of-date data **streams the missing/differing key-value pairs** from its peer. This typically runs as a scheduled background job (e.g., every few hours per vnode pair) — at the scale from §2 (153,600 to 307,200 vnode ranges), the per-range comparison cost is small, but the *aggregate* anti-entropy traffic across a 1,200-node cluster is a real capacity-planning input (§10) and the source of "repair storms" after extended outages (§8's runbook).
 
-**Read repair** is the complementary, request-driven mechanism: whenever a `get`'s fan-out (§4.2) returns `R` (or more) responses and they **disagree**, the coordinator — after reconciling via vector clocks or LWW (§4.3) — asynchronously sends the reconciled value to the replica(s) that returned the stale version. Read repair is cheap (it piggybacks on traffic that's already happening) but only covers keys that are read; Merkle-tree anti-entropy is the backstop for everything else. War Story 1 (§9) is what happens when read repair is the *only* mechanism and a large fraction of keys go unread for a long time after a partition.
+**Read repair** is the complementary, request-driven mechanism: whenever a `get`'s fan-out (§4.2) returns `R` (or more) responses and they **disagree**, the coordinator — after reconciling via vector clocks or LWW (§4.3) — asynchronously sends the reconciled value to the replica(s) that returned the stale version. Read repair is cheap (it piggybacks on traffic that's already happening) but only covers keys that are read; Merkle-tree anti-entropy is the backstop for everything else. War Story 1 (§9) is what happens when read repair is off and anti-entropy is too slow to close the gaps after a partition.
 
 **Concrete example — how fast does each mechanism close a gap?** Suppose node `C` misses a write to key `K` during a 30-second network blip. If `K` is in the "hot" set from §2's hot-key skew discussion (read multiple times/sec), a read can schedule repair of C if C’s stale reply is in the read quorum. If A and B reply first, that read cannot repair C. The repair write runs asynchronously. But if `K` is a "cold" key — written once, rarely or never read again — `C`'s copy stays stale until the next scheduled Merkle-tree pass for `K`'s vnode range, which (at "every few hours per vnode pair") could be **hours** later. This gap is exactly why both mechanisms are required: read repair helps replicas whose stale replies the coordinator receives, while hinted handoff (§4.5) and anti-entropy cover the others and the long tail of cold keys.
 
@@ -659,7 +659,7 @@ stateDiagram-v2
 
 Every node's view of a peer's liveness moves through this lifecycle independently via gossip: `Suspect` is a continuous Phi-Accrual suspicion score rather than a fixed timeout, and only `Down` triggers sloppy quorum's routing-around for that node's key ranges.
 
-**Gossip overhead at scale**: each gossip round's message is small — a few hundred bytes to a few KB for a `{nodeId: (heartbeat, timestamp, status)}` summary across 500 nodes, well within a single UDP packet. At one round/second per node, a 500-node cluster in which each node gossips with 1-3 peers generates roughly **500 to 1,500 outbound peer contacts/sec before replies** cluster-wide — about three orders of magnitude below the cluster's 1,000,000+ writes/sec client-facing load (§2), which is why gossip overhead is essentially never a capacity-planning concern even at hundreds of nodes. The `O(log N)` propagation bound is what keeps this true as the cluster grows: doubling the cluster size from 500 to 1,000 nodes adds only one additional gossip round (roughly one extra second) to full-cluster propagation time, not a doubling of it.
+**Gossip overhead at scale**: each gossip round's message is small — a few hundred bytes to a few KB for a `{nodeId: (heartbeat, timestamp, status)}` summary across 500 nodes, well within a single UDP packet. At one round/second per node, a 1,200-node cluster in which each node gossips with 1-3 peers generates roughly **1,200 to 3,600 outbound peer contacts/sec before replies** cluster-wide — more than two orders of magnitude below the cluster's 1,000,000+ writes/sec client-facing load (§2), which is why gossip overhead is essentially never a capacity-planning concern even at hundreds of nodes. The `O(log N)` propagation bound is what keeps this true as the cluster grows: doubling the cluster size from 500 to 1,000 nodes adds only one additional gossip round (roughly one extra second) to full-cluster propagation time, not a doubling of it.
 
 ### 4.6 Storage Engine — LSM-Tree vs. B-Tree (Brief)
 
@@ -713,7 +713,7 @@ Two consistency levels commonly distinguish "local quorum" from "global quorum" 
 | Consistency Level | Replicas Contacted | Cross-DC Latency Cost | Typical Use |
 |---|---|---|---|
 | `LOCAL_QUORUM` | `W` or `R` replicas in the *local* datacenter only | None — purely intra-DC RTT | Default for latency-sensitive reads/writes |
-| `EACH_QUORUM` | `W` or `R` replicas in **every** datacenter | Full cross-region RTT, every request | Rare — only for data where every region must agree before acknowledging (e.g., a global uniqueness check) |
+| `EACH_QUORUM` | `W` or `R` replicas in **every** datacenter | Full cross-region RTT, every request | Rare — only for writes that every region must hold before the acknowledgment (it does not give a global uniqueness check) |
 
 ```mermaid
 flowchart LR
@@ -749,10 +749,10 @@ flowchart LR
     CoordE --> RC
     RA -->|"ack"| Ack
     RB -->|"ack, W=2 met"| Ack
-    RA -.->|"async stream, reconciled<br/>via §4.3 on arrival"| RD
-    RB -.-> RE
-    RC -.-> RF
-    RD -.-> StaleRead
+    CoordE -.->|"one async copy,<br/>reconciled via §4.3"| RD
+    RD -.->|"forwards"| RE
+    RD -.-> RF
+    RF -.-> StaleRead
 
     class Client io
     class Ack train
@@ -761,7 +761,7 @@ flowchart LR
     class StaleRead lossN
 ```
 
-`LOCAL_QUORUM` satisfies `W=2` of `N=3` entirely inside us-east, so the client gets its ACK with no cross-DC RTT on the critical path; the async replication stream (dotted) then reconciles the write into eu-west (§4.3) typically within hundreds of milliseconds to a few seconds, and any `LOCAL_QUORUM` read that lands in eu-west before that stream arrives will not see `user:42` yet.
+`LOCAL_QUORUM` satisfies `W=2` of `N=3` entirely inside us-east, so the client gets its ACK with no cross-DC RTT on the critical path; the async replication stream (dotted) sends one copy across the ocean, and that node passes it to the other two. The write reaches eu-west (§4.3) typically within hundreds of milliseconds to a few seconds, and any `LOCAL_QUORUM` read that lands in eu-west before that stream arrives will not see `user:42` yet.
 
 The practical takeaway for capacity planning (§10): a multi-DC deployment roughly **multiplies storage and replica-write counts by the number of datacenters** (6 total copies for `N=3` x 2 DCs), but does **not** multiply client-facing latency, because `LOCAL_QUORUM` keeps the hot path entirely intra-region — the cross-DC replication traffic is a background cost, similar in spirit to anti-entropy's background streaming (§4.4, §10). Choosing `LOCAL_QUORUM` everywhere except for a small number of genuinely global invariants (and handling those few cases with a different mechanism entirely, e.g., a dedicated CP service for uniqueness checks) is the standard way multi-DC Dynamo-lineage deployments avoid paying cross-region RTT on their hot path while still offering disaster recovery and region-local latency.
 
@@ -798,7 +798,7 @@ The practical takeaway for capacity planning (§10): a multi-DC deployment rough
 | Rebalance granularity when adding a node | Many small, scattered range transfers from many existing nodes (§10) | One large contiguous range transfer from a single neighbor |
 | Anti-entropy parallelism | High — hundreds of independent small Merkle-tree ranges per node | Low — one large range per node, harder to parallelize repair |
 | Operational complexity | Slightly higher (more metadata: which physical node owns which of its 256 token ranges) | Simpler mental model (one node = one contiguous range) |
-| Used by | Cassandra (default since 1.2), Riak (fixed ring partitions), ScyllaDB | Early Cassandra versions (pre-1.2 default), some simpler sharded systems |
+| Used by | Cassandra (default since 1.2), Riak (fixed ring partitions) | Early Cassandra versions (pre-1.2 default), some simpler sharded systems |
 
 ### Sloppy Quorum vs. Strict Quorum
 
@@ -831,7 +831,7 @@ Most Dynamo-lineage systems default to sloppy quorum cluster-wide but expose a p
 | Cassandra | Facebook (open-source) | LWW per cell (microsecond timestamps) | Tunable per query (`ONE`, `QUORUM`, `ALL`) | Netflix, Apple, Instagram |
 | Riak | Basho (open-source) | Vector clocks + siblings | Tunable `N`/`W`/`R` per bucket | Comcast, legacy Riak deployments |
 | Voldemort | LinkedIn (open-source) | Vector clocks (Dynamo-derived) | Tunable per store | LinkedIn (historically) |
-| ScyllaDB | ScyllaDB Inc. (open-source/commercial) | LWW (Cassandra-compatible) | Tunable per query (Cassandra-compatible) | Discord, Comcast, Samsung |
+| ScyllaDB | ScyllaDB Inc. (source-available) | LWW (Cassandra-compatible) | Tunable per query (Cassandra-compatible) | Discord, Comcast, Samsung |
 
 ### Lessons from the Original Dynamo Paper (2007)
 
@@ -887,14 +887,14 @@ The "smart client" referenced above is not optional polish — it materially aff
 2. **Confirm scope**: check whether this is a single-node hardware failure (most common) or a broader issue (rack/AZ-level network partition affecting multiple nodes simultaneously) — the response differs significantly.
 3. **Single-node case**: if the node is recoverable (e.g., a restart fixes it), bring it back online. Once gossip propagates its `UP` status, neighboring nodes automatically begin **draining their hinted-handoff queues** to it — monitor queue-depth metrics on the neighbors to confirm drain progresses and completes (drain rate depends on the volume of writes accumulated during the outage and the configured handoff throttle).
 4. **Unrecoverable node**: if the node cannot be recovered within the hint TTL (commonly a few hours), **decommission** it properly (a controlled `removeNode`, §4.1) rather than letting hints expire silently — expired hints represent writes that are now under-replicated until the next anti-entropy pass (§4.4) catches up, which for a long-TTL-expired range could take until the next scheduled repair cycle.
-5. **Verify**: confirm hinted-handoff queue depths return to baseline and, for any node that was down longer than the hint TTL, manually trigger (or wait for the next scheduled) anti-entropy repair (§4.4) for the ranges that node owns, to close any gap hints didn't cover.
+5. **Verify**: confirm hinted-handoff queue depths return to baseline and, for any node that was down longer than the hint TTL, manually trigger (or wait for the next scheduled) anti-entropy repair (§4.4) for the ranges that node owns, to close any gap hints didn't cover. If the node was down longer than `gc_grace_seconds` (§4.7), do not bring it back with its old data and do not repair from it. Wipe it and rebuild it from the other replicas.
 
 ### Runbook: Repair Storm After Extended Outage
 
 1. **Trigger**: a node (or several) was down for longer than the hinted-handoff TTL, or an entire rack/AZ was partitioned for hours. When it rejoins, every vnode range it owns is now significantly divergent from its peers, and the next scheduled anti-entropy pass (§4.4) for *all* of those ranges may fire at once.
 2. **Symptom**: a sudden spike in inter-node streaming traffic (Merkle-tree comparison + data streaming for many vnode ranges simultaneously), competing with normal client read/write traffic for disk I/O and network bandwidth — client-facing p99 latency degrades cluster-wide, not just on the recovered node.
 3. **Immediate mitigation**: throttle anti-entropy/repair concurrency — most implementations support limiting how many vnode-range repairs run in parallel per node and cluster-wide. Reduce this limit temporarily to relieve pressure on client-facing latency, accepting that full repair will take longer.
-4. **Stagger, don't disable**: do not disable anti-entropy entirely (War Story 1, §9, is what happens when repair is skipped) — instead, schedule the recovered node's repairs to run **sequentially across its vnode ranges** rather than all at once, and avoid scheduling repairs for *other* unrelated ranges during the same window.
+4. **Stagger, don't disable**: do not disable anti-entropy entirely (War Story 1, §9, is what happens when repair falls far behind) — instead, schedule the recovered node's repairs to run **sequentially across its vnode ranges** rather than all at once, and avoid scheduling repairs for *other* unrelated ranges during the same window.
 5. **Verify**: track anti-entropy/repair-lag metric (above) back to baseline (< 24h for all ranges) and confirm client-facing p99 latency has returned to normal before considering the incident closed.
 
 ### Runbook: Cross-Datacenter Replication Lag Spike
@@ -931,7 +931,7 @@ They also share a common shape worth recognizing as a pattern: **a mechanism tha
 
 **Fixed**: three changes, layered:
 1. **NTP monitoring became a first-class alert**: every node's clock offset from a trusted time source is now actively monitored, with paging alerts on drift exceeding a few hundred milliseconds — far tighter than the 90-second drift that caused the incident, giving enormous margin.
-2. **Hybrid Logical Clocks (HLC)** were introduced for new conflict-resolution logic: an HLC combines a physical-time component with a logical counter, guaranteeing that the HLC timestamp of a causally-later event is always greater than that of any event it depends on, *even under bounded clock skew* — this directly closes the "later write, earlier timestamp" failure mode, because the logical-counter component cannot regress even if the physical-clock component does.
+2. **Hybrid Logical Clocks (HLC)** were introduced for new conflict-resolution logic: an HLC combines a physical-time component with a logical counter, guaranteeing that the HLC timestamp of a causally-later event is always greater than that of any event it depends on, *even under bounded clock skew* — this closes the "later write, earlier timestamp" failure mode only when the node that stamps the second write has seen the first timestamp. So the client keeps the timestamp from the first answer and sends it with the second write.
 3. **For the highest-value data** (anything where silent loss has a real-world consequence like a misdirected shipment), the team migrated to **vector clocks** (§4.3) specifically *because* vector clocks make concurrent/conflicting writes **visible** rather than silently resolved — the application layer for those data types now explicitly handles sibling resolution (e.g., "two address updates within the last minute — ask the user which is correct" or "always prefer the update with the higher per-field-version counter") instead of trusting a timestamp comparison that clock skew can invalidate.
 
 ### From War Stories to Dashboards
@@ -947,29 +947,29 @@ Both incidents above ended with the same kind of fix: a previously-implicit assu
 - **Storage-driven floor**: ~300 TB raw (100 TB logical x `N=3`) / ~1 TB usable per node ~= **~300 nodes** minimum for storage alone (§2)
 - **Throughput-driven floor**: 1,000,000 writes/sec x `N=3` = 3,000,000 replica-writes/sec; at a sustainable **~8,000-10,000 writes/sec/node** for an LSM-tree engine under realistic compaction load (§4.6), `3,000,000 / 9,000` ~= **~333 nodes**
 - **Read-driven check**: At 10 million reads/sec, two requests per read give 20 million replica reads/sec, or at least 445 nodes at 45,000 reads/sec per node. If every read uses the spare, 30 million replica reads/sec need at least 667 nodes.
-- **Combined sizing**: Start from the spare-for-every-read floor of 667 nodes. With 15-20% headroom, budget about 770-800 nodes.
+- **Combined sizing**: The same nodes serve reads and writes, so add the two floors. That is 333 + 667 = 1,000 nodes with a spare for every read, or 333 + 445 = 778 with two requests per read. Start from 1,000. With 15-20% headroom, budget about 1,150-1,200 nodes.
 
 ### Rebalance Time When Adding a Node
 
-- Adding 1 node to an 800-node cluster means that node should end up owning roughly `1/801` ~= **0.125%** of the total data
-- Data to stream to the new node: `total_data / num_nodes` (post-add) = `300 TB / 801` ~= **~375 GB**
-- At a sustained inter-node streaming rate of 200 MB/sec, about 375 GB takes about 31 minutes. Throttle the stream to keep capacity for client requests.
-- Because of **virtual nodes (§4.1)**, this ~375 GB doesn't come from one neighbor — it's assembled from **256 small chunks**, each roughly `375 GB / 256` ~= **~1.5 GB**, streamed from up to 256 *different* existing nodes. This is the practical payoff of vnodes for rebalancing: no single existing node experiences a disproportionate streaming burden, and the 256 transfers can proceed with significant parallelism (bounded by the throttle above, to protect client-facing latency) rather than being serialized through one source node.
+- Adding 1 node to a 1,200-node cluster means that node should end up owning roughly `1/1,201` ~= **0.083%** of the total data
+- Data to stream to the new node: `total_data / num_nodes` (post-add) = `300 TB / 1,201` ~= **~250 GB**
+- At a sustained inter-node streaming rate of 200 MB/sec, about 250 GB takes about 21 minutes. Throttle the stream to keep capacity for client requests.
+- Because of **virtual nodes (§4.1)**, this ~250 GB doesn't come from one neighbor — it's assembled from **256 small chunks**, each roughly `250 GB / 256` ~= **~1 GB**, streamed from up to 256 *different* existing nodes. This is the practical payoff of vnodes for rebalancing: no single existing node experiences a disproportionate streaming burden, and the 256 transfers can proceed with significant parallelism (bounded by the throttle above, to protect client-facing latency) rather than being serialized through one source node.
 - **Virtual-node count's effect on smoothness**: with too few vnodes per node (say, 4-8), adding a node moves a handful of large chunks from a handful of existing nodes — each of those nodes takes a noticeable, lumpy latency hit during the transfer. With 256 vnodes, the same total data is divided into 256 transfers small enough that each individual source node's contribution is a rounding error on its normal load — the rebalance becomes a background hum rather than an event.
 
 ### Shrinking the Cluster — Decommissioning Nodes
 
-The reverse of §10's rebalance math applies when **removing** nodes (e.g., right-sizing after over-provisioning, or migrating to fewer/larger instance types). Decommissioning one node from an 800-node cluster requires streaming that node’s ~375 GB (its `1/800` share) to be **streamed out** to the nodes taking over its 256 vnode ranges *before* it leaves — about 31 minutes at 200 MB/sec (§4.1's `removeNode`). The operational hazard is decommissioning **multiple nodes too close together**: if 5 nodes are decommissioned within the same window, the cluster briefly has `5 x 256 = 1,280` vnode ranges all needing to stream their data to *fewer* remaining nodes simultaneously, each of which is also absorbing its normal share of the other 4 nodes' departures — the data-to-stream-per-remaining-node spikes well above the steady-state ~0.6 TB/event figure. The standard mitigation is the same "stagger, don't batch" principle as §8's repair-storm runbook: decommission nodes **one at a time**, each waiting for the previous node's stream-out to complete and cluster ownership to stabilize (confirmed via `ownedFraction`, §4.1) before starting the next.
+The reverse of §10's rebalance math applies when **removing** nodes (e.g., right-sizing after over-provisioning, or migrating to fewer/larger instance types). Decommissioning one node from a 1,200-node cluster requires streaming that node’s ~250 GB (its `1/1,200` share) to be **streamed out** to the nodes taking over its 256 vnode ranges *before* it leaves — about 21 minutes at 200 MB/sec (§4.1's `removeNode`). The operational hazard is decommissioning **multiple nodes too close together**: if 5 nodes are decommissioned within the same window, the cluster briefly has `5 x 256 = 1,280` vnode ranges all needing to stream their data to *fewer* remaining nodes simultaneously, each of which is also absorbing its normal share of the other 4 nodes' departures — and two nodes that hold copies of the same range can leave at the same time. The standard mitigation is the same "stagger, don't batch" principle as §8's repair-storm runbook: decommission nodes **one at a time**, each waiting for the previous node's stream-out to complete and cluster ownership to stabilize (confirmed via `ownedFraction`, §4.1) before starting the next.
 
 ### Repair / Anti-Entropy Bandwidth Budget
 
-- About 800 nodes, each running scheduled Merkle-tree comparisons (§4.4) against its `N-1 = 2` replica peers for each of its 256 vnode ranges, on a cycle time of < 24 hours (War Story 1's fix)
+- About 1,200 nodes, each running scheduled Merkle-tree comparisons (§4.4) against its `N-1 = 2` replica peers for each of its 256 vnode ranges, on a cycle time of < 24 hours (War Story 1's fix)
 - Steady-state divergence (normal operation, no extended outages) is typically a tiny fraction of a percent of data per range — repair traffic in steady state is dominated by the **hash-comparison** traffic (cheap: one root hash per range comparison in the common "no divergence" case) rather than data streaming
 - Budget roughly **5-10% of a node's network capacity** for steady-state anti-entropy hash traffic plus occasional small streams; this headroom is what gets temporarily consumed (and why §8's repair-storm runbook throttles it) when an extended outage forces many ranges to stream real data simultaneously
 
 ### Multi-Datacenter Sizing
 
-- A 2-datacenter deployment (§4.8) with `N=3` per DC effectively **doubles** the cluster footprint from §10's single-DC numbers: ~770-800 nodes per DC -> **~1,540-1,600 nodes total**, and ~300 TB raw storage per DC -> **~600 TB total** (6 total copies of the 100 TB logical dataset)
+- A 2-datacenter deployment (§4.8) with `N=3` per DC effectively **doubles** the cluster footprint from §10's single-DC numbers: ~1,150-1,200 nodes per DC -> **~2,300-2,400 nodes total**, and ~300 TB raw storage per DC -> **~600 TB total** (6 total copies of the 100 TB logical dataset)
 - Cross-DC replication bandwidth: at 1,000,000 writes/sec x 5 KB average (§2), the async replication stream carries roughly `1,000,000 x 5 KB` = **~5 GB/sec** between datacenters in steady state — this is in addition to (not instead of) the intra-DC replica-write traffic from §2, and is the dominant driver of inter-region network cost in a multi-DC deployment
 - `LOCAL_QUORUM` (§4.8) keeps this 5 GB/sec off the client-facing latency path entirely — it's purely a background, asynchronous cost, sized the same way anti-entropy bandwidth is budgeted above (a steady-state percentage of inter-DC link capacity, with alerting on queue growth per §8's cross-DC lag runbook)
 
@@ -977,19 +977,19 @@ The reverse of §10's rebalance math applies when **removing** nodes (e.g., righ
 
 | Component | Sizing Basis | Estimated Footprint |
 |---|---|---|
-| Cluster node count (single DC) | max(storage floor ~300, write floor ~333, read floor ~667) + 15-20% headroom | ~770-800 nodes |
-| Cluster node count (2 DCs) | Single-DC footprint x 2 (§4.8) | ~1,540-1,600 nodes |
+| Cluster node count (single DC) | max(storage floor ~300, write floor ~333 + read floor ~667) + 15-20% headroom | ~1,150-1,200 nodes |
+| Cluster node count (2 DCs) | Single-DC footprint x 2 (§4.8) | ~2,300-2,400 nodes |
 | Raw storage (single DC) | 100 TB logical x N=3 | ~300 TB |
 | Raw storage (2 DCs) | Single-DC raw storage x 2 | ~600 TB |
-| Per-node storage | 300 TB / 800 nodes | ~375 GB/node (well under the ~1TB/node budget, leaving compaction headroom) |
+| Per-node storage | 300 TB / 1,200 nodes | ~250 GB/node (well under the ~1TB/node budget, leaving compaction headroom) |
 | Vnodes per node | Smoothing factor for load + rebalance | 128-256 |
-| New-node rebalance | total_data / num_nodes, streamed in 256 chunks at ~200MB/sec aggregate throttle | ~375 GB, ~31 minutes |
+| New-node rebalance | total_data / num_nodes, streamed in 256 chunks at ~200MB/sec aggregate throttle | ~250 GB, ~21 minutes |
 | Anti-entropy cycle time | Per-vnode-range Merkle comparison with N-1 peers | < 24 hours/range (War Story 1) |
 | Hinted-handoff TTL | Bridges transient outages before anti-entropy backstop | ~3 hours (illustrative) |
 | Cross-DC replication bandwidth | 1M writes/sec x 5KB average | ~5 GB/sec (async, background) |
-| Gossip overhead | ~1 round/sec/node, O(log N) propagation (§4.5) | ~500 to 1,500 outbound contacts/sec at 500 nodes, plus replies |
+| Gossip overhead | ~1 round/sec/node, O(log N) propagation (§4.5) | ~1,200 to 3,600 outbound contacts/sec at 1,200 nodes, plus replies |
 
-This table is the artifact a capacity-planning review actually produces: every row traces back to a number from §2 or §4, so when traffic projections change (say, the 10M reads/sec figure grows by 50% for next year's roadmap), the node-count and storage rows can be recomputed mechanically rather than re-derived from scratch — the two-replica floor becomes 667 nodes, or 1,000 if every read contacts a spare.
+This table is the artifact a capacity-planning review actually produces: every row traces back to a number from §2 or §4, so when traffic projections change (say, the 10M reads/sec figure grows by 50% for next year's roadmap), the node-count and storage rows can be recomputed mechanically rather than re-derived from scratch — the combined floor becomes 1,000 nodes, or 1,333 if every read contacts a spare.
 
 ---
 
@@ -1017,7 +1017,7 @@ A: Without vnodes, each physical node owns exactly one contiguous arc of the has
 
 **Q: Hinted handoff vs. read repair — what's the difference, and do you need both?**
 **Short:** Hinted handoff forwards writes missed during an outage, read repair fixes keys that get read, and you need both plus Merkle-tree anti-entropy for keys neither touches.
-A: Both repair under-replication, but on different triggers and timescales. Hinted handoff (§4.5) is **write-triggered and proactive**: when a designated replica is down at write time, a substitute node holds the data and forwards it the moment the replica recovers — fast, but only covers writes that happened *during* the outage. Read repair (§4.4) is **read-triggered**: whenever a `get`'s replicas disagree, the coordinator pushes the reconciled value to stale replicas — but only for keys that are actually read afterward. Yes, you need both, plus Merkle-tree anti-entropy (§4.4) as the backstop for keys that are neither written-during-an-outage nor read afterward — War Story 1 is what happens when you rely on read repair alone and anti-entropy's cycle time is too slow.
+A: Both repair under-replication, but on different triggers and timescales. Hinted handoff (§4.5) is **write-triggered and proactive**: when a designated replica is down at write time, a substitute node holds the data and forwards it the moment the replica recovers — fast, but only covers writes that happened *during* the outage. Read repair (§4.4) is **read-triggered**: whenever a `get`'s replicas disagree, the coordinator pushes the reconciled value to stale replicas — but only for keys that are actually read afterward. Yes, you need both, plus Merkle-tree anti-entropy (§4.4) as the backstop for keys that are neither written-during-an-outage nor read afterward — War Story 1 is what happens with read repair off and an anti-entropy cycle that is too slow.
 
 **Q: Walk through the gossip protocol mechanics — how does a node learn that a far-away peer just failed?**
 **Short:** Each node swaps heartbeat state with a few random peers every second, so news of a failure spreads transitively in about O(log N) rounds, a few seconds on 500 nodes.
@@ -1029,7 +1029,7 @@ A: For a range with **no divergence**, the cost is essentially **one hash compar
 
 **Q: How does the system handle adding a new node to the cluster?**
 **Short:** The new node claims its vnode positions and streams each slice from the old owner, which keeps serving that range until the transfer finishes, so there is no availability gap.
-A: The new node is assigned its share of vnode positions on the ring (§4.1) — for a cluster targeting 256 vnodes/node, the new node "claims" 256 positions, each taking over a small slice of keyspace previously owned by whichever node held the adjacent position. For each claimed slice, the new node streams the relevant data from the node that previously owned it (§10: ~0.6 TB total for a 500-node cluster, in ~256 chunks of ~2.3 GB each). During the transfer, the *old* owner continues serving reads/writes for that range (it remains in the replica set until the transfer completes and gossip propagates the new ownership), so there's no availability gap — the new node simply becomes an additional/replacement replica once it's caught up.
+A: The new node is assigned its share of vnode positions on the ring (§4.1) — for a cluster targeting 256 vnodes/node, the new node "claims" 256 positions, each taking over a small slice of keyspace previously owned by whichever node held the adjacent position. For each claimed slice, the new node streams the relevant data from the node that previously owned it (§10: ~250 GB total for a 1,200-node cluster, in ~256 chunks of ~1 GB each). During the transfer, the *old* owner continues serving reads/writes for that range (it remains in the replica set until the transfer completes and gossip propagates the new ownership), so there's no availability gap — the new node simply becomes an additional/replacement replica once it's caught up.
 
 **Q: How does the system handle removing a node — planned decommission vs. unplanned failure?**
 **Short:** A planned decommission streams data out first and keeps N copies, while an unplanned failure leaves ranges at N-1 until the node returns or an operator runs removeNode.

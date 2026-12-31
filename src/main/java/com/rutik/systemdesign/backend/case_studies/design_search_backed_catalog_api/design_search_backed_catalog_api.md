@@ -221,7 +221,7 @@ GET /v1/search?q=road+bike&category=bikes&price_max=900&sort=relevance&limit=24 
 ```
 
 - **`query_id`** ties every impression and click back to this exact request (§4.6).
-- **`next_cursor`** is opaque. It encodes the point-in-time id, the `search_after` sort values and a hash of the query, so a client cannot change filters mid-pagination and get a page from a different result set.
+- **`next_cursor`** is opaque. It encodes the point-in-time id, the `search_after` sort values (an offset for relevance sort) and a hash of the query, so a client cannot change filters mid-pagination and get a page from a different result set.
 - **`index_generation`** tells support and clients which index served the request; during a reindex rollback (§4.5) it is the first thing an on-call engineer checks.
 - **`degraded`** lists anything the API dropped to meet its latency budget, such as `["facets"]` (§4.7).
 - **`total.relation`** is `"gte"` beyond 10,000 hits because exact counting is not free; the UI shows "10,000+".
@@ -265,19 +265,20 @@ public class CatalogSearchService {
         if (r.condition() != null)
             bool.filter(f -> f.term(t -> t.field("condition").value(r.condition())));
 
+        int from = c == null ? 0 : c.from();               // used by relevance sort only
         var resp = es.search(s -> {
             s.pit(p -> p.id(pitId).keepAlive(PIT_KEEP_ALIVE))
              .query(q -> q.bool(bool.build()))
-             .size(limit)
+             .size(r.sort() == Sort.RELEVANCE ? Math.min(limit, 100 - from) : limit)
              .trackTotalHits(t -> t.count(10_000))
              .sort(r.sort().toEsSort())                 // relevance -> _score, then _shard_doc implicit
              .timeout("150ms");                         // per-shard budget, see 4.7
-            if (r.sort() == Sort.RELEVANCE) {
-                s.rescore(rs -> rs.windowSize(100).learningToRank(l -> l.modelId(ranking.currentModelId())
+            if (r.sort() == Sort.RELEVANCE) {          // same window on each page, ends at 100 hits
+                s.from(from).rescore(rs -> rs.windowSize(100).learningToRank(l -> l.modelId(ranking.currentModelId())
                         .params(Map.of("query_text", JsonData.of(r.q())))));
             }
             if (c == null) s.aggregations(Facets.standard());   // facets only on the first page
-            if (c != null) s.searchAfter(c.sortValues());
+            if (c != null && r.sort() != Sort.RELEVANCE) s.searchAfter(c.sortValues());
             return s;
         }, ListingDoc.class);
 
@@ -286,7 +287,7 @@ public class CatalogSearchService {
 }
 ```
 
-Three details carry weight: facets are computed only on the first page (pages 2 to N reuse the client's copy), the per-shard `timeout` caps how long one slow shard can hold the request, and the learning-to-rank rescore runs only on the top 100 hits of the first-stage BM25 query.
+Three details carry weight: facets are computed only on the first page (pages 2 to N reuse the client's copy), the per-shard `timeout` caps how long one slow shard can hold the request, and the learning-to-rank rescore runs only on the top 100 hits of the first-stage BM25 query on each shard. Relevance results therefore end at 100 hits, because Elastic asks for a `window_size` of at least `from + size` ([LTR search usage](https://www.elastic.co/docs/solutions/search/ranking/learning-to-rank-search-usage)).
 
 ### 4.2 The Write Path: Outbox, One Topic, One Writer
 
@@ -326,7 +327,7 @@ WITH upd AS (
 INSERT INTO listing_outbox (aggregateid, type, payload)
 SELECT listing_id,
        CASE WHEN status = 'active' THEN 'ListingChanged' ELSE 'ListingRemoved' END,
-       jsonb_build_object('listing_id', listing_id, 'version', version, 'priority', 'normal')
+       jsonb_build_object('listing_id', listing_id, 'version', version, 'priority', CASE WHEN status = 'active' THEN 'normal' ELSE 'urgent' END)
   FROM upd;
 ```
 
@@ -415,7 +416,8 @@ public class ListingIndexer {
             if (item.error() == null) {
                 indexState.markIndexed(item.id(), attempted.get(item.id()));
             } else if (item.status() == 409) {
-                // A newer version is already in the index. That is success, not an error.
+                // This version or a newer one is already in the index. That is success, not an error.
+                indexState.markIndexed(item.id(), attempted.get(item.id()));
                 Metrics.counter("indexer.stale_skipped").increment();
             } else if (item.status() == 429) {
                 throw new RetryableException("search cluster rejected writes");   // back off, retry batch
@@ -431,7 +433,7 @@ The fixes, one per defect:
 
 - **The version is `listings.version`**, incremented inside the same transaction as the change. It is monotonic per listing by construction, independent of any clock.
 - **Delist and ban are index writes of a document with `status: delisted|banned`**, which every query filters out (§4.1). The indexed tombstone keeps its version until hard deletion and rejects older writes while it exists. A weekly compaction job hard-deletes tombstones older than 30 days, which is far longer than any replay window, and only after checking that Postgres agrees.
-- **A `409` means "already newer", which is success.** Counting it as an error would page someone every time a burst collapsed.
+- **A `409` means "this version or newer is there", which is success.** The indexer marks it as indexed, because it can stop between the first bulk write and `markIndexed`. Counting it as an error would page someone every time a burst collapsed.
 - **If the replica is behind the event's version, the batch retries.** Building a document from a replica older than the event would index stale data with a fresh-looking version.
 
 ### 4.4 Read-Your-Writes for Sellers
@@ -488,7 +490,7 @@ sequenceDiagram
     OP->>NEW: replicas 2, refresh 1s, wait for green
     OP->>NEW: shadow 1% of live queries, compare top 10
     OP->>AL: one atomic request, remove v42 add v43
-    Note over OLD: kept 48 h for rollback, live indexer still writes it
+    Note over OLD: kept 48 h for rollback, a second consumer group writes it
 ```
 
 ```java
@@ -503,9 +505,9 @@ The alias update API applies all its actions atomically ([update aliases](https:
 
 Why this is safe:
 
-- **Replay is idempotent because of external versions.** The backfill indexes version 17 of a listing; the replay then delivers versions 15, 16, 17 and 18 from the topic. Versions 15 to 17 are rejected with `409`; 18 wins. The order in which the backfill and the replay touch a document does not matter.
+- **Replay is idempotent because of external versions.** The backfill indexes version 17 of a listing; the replay then delivers the events for versions 15, 16, 17 and 18 from the topic. The indexer reads the current row for each one, so each writes version 18: the first write succeeds and the others get `409`. The order in which the backfill and the replay touch a document does not matter.
 - **Offsets are recorded before the snapshot starts.** Any change committed after T0 is in the replay; any change before T0 is in the snapshot. Overlap is harmless; a gap is impossible.
-- **Both indices stay live for 48 h.** The live indexer writes to both `catalog_v42` and `catalog_v43` during that window, so a rollback is another single alias move, not a second reindex.
+- **Both indices stay live for 48 h.** The live indexer writes to the alias, now `catalog_v43`. A second consumer group, the same indexer pointed at `catalog_v42` and started from offsets recorded just before the cutover, keeps the old index current during that window, so a rollback is another single alias move, not a second reindex.
 - **Shadow comparison catches relevance regressions that counts cannot.** The job sends 1% of live queries to the new index and compares the top-10 overlap. An analyzer change that silently stops stemming plurals keeps the document count identical and drops overlap to 40%.
 
 ### 4.6 The Relevance Feedback Loop
@@ -876,7 +878,7 @@ Offsets recorded before the snapshot guarantee no gap; overlap is harmless becau
 **Q: Why cursor pagination instead of page numbers?**
 **Short:** from plus size is capped at 10,000 by default and costs every shard 10,000 sorted hits for a deep page.
 
-Each shard returns `from + size` hits to the coordinator, so page 418 costs as much as returning ten thousand results. A point in time plus `search_after` costs the same on page 400 as on page 2 and gives a consistent view while paging, with an implicit `_shard_doc` tiebreaker so no hit is missed or duplicated. The cursor is opaque and signed with a hash of the query, so a client cannot change filters halfway through.
+Each shard returns `from + size` hits to the coordinator, so page 418 costs as much as returning ten thousand results. A point in time plus `search_after` costs the same on page 400 as on page 2 and gives a consistent view while paging, with an implicit `_shard_doc` tiebreaker so no hit is missed or duplicated. The cursor is opaque and signed with a hash of the query, so a client cannot change filters halfway through. Relevance sort is the exception here: it pages by offset and ends at 100 hits, inside the re-rank window.
 
 **Q: How do you stop one seller's bulk update from delaying a ban?**
 **Short:** Route changes into urgent, normal and bulk lanes with separate consumers, and rate-limit bulk per seller.

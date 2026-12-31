@@ -25,7 +25,7 @@ Understanding inference mechanics is critical for system design: the KV cache, b
 
 **Mental model**: Training is parallel — process the whole sequence at once. Inference is sequential — generate one token, feed it back, generate the next. Each token requires a full model forward pass (loading 140GB of weights). The bottleneck isn't the math; it's loading weights from GPU memory. Solutions: batch many users together (amortize the weight load), cache intermediate results (KV cache), use small draft models to speculatively generate multiple tokens (speculative decoding), and manage memory efficiently (PagedAttention).
 
-**Why it matters**: Inference is where 90%+ of LLM compute cost occurs post-training. Getting inference right means serving 10× more users at 10× less cost. The gap between naive serving (50 tok/s, $25/hr) and optimized serving (600 tok/s, $2/hr) is entirely engineering.
+**Why it matters**: Inference is where 90%+ of LLM compute cost occurs post-training. Getting inference right means serving 10× more users at 10× less cost. The gap between naive serving (50 tok/s per GPU) and optimized serving (600 tok/s) is entirely engineering: at $4.89 per H100-hour (Lambda on-demand list price, lambda.com/pricing, 2026-12-31), that is about $27 against $2.26 per million output tokens.
 
 **Key insight**: The fundamental constraint is that decoding is memory-bandwidth bound, not compute bound — GPUs are 150× better at compute than memory bandwidth for LLM decode. Every optimization targets reducing or amortizing memory access.
 
@@ -361,7 +361,7 @@ No wasted compute; new requests fill slots as old ones complete
 | `L_max` | Longest output in the batch — the request everyone else waits on under naive batching |
 | `1 / step_time` | Steps per second. 70 ms/step → 14.3 steps/sec |
 
-**Walk one example with real numbers.** Four requests with outputs 50, 120, 300, and 2,000 tokens; 70B on an A100 with a 70 ms decode step:
+**Walk one example with real numbers.** Four requests with outputs 50, 120, 300, and 2,000 tokens; 70B with a 70 ms decode step (the A100 bandwidth sum from Section 6; the weights need more than one card):
 
 ```
   Naive batching (batch completes as a unit):
@@ -853,7 +853,7 @@ SSE (default choice for most LLM applications):
   - When CDN/proxy compatibility matters
 
 WebSocket (when bidirectionality is required):
-  - Collaborative editing with LLM suggestions (e.g., Cursor-style code editors)
+  - Collaborative editing with LLM suggestions (e.g., Grok Build (formerly Cursor)-style code editors)
   - Real-time voice/audio streaming with interruption support
   - Applications where client sends follow-up context mid-generation
   - Gaming or interactive applications with continuous input/output
@@ -1035,16 +1035,16 @@ Full KV cache (128K context, 70B model):
   [tok_0][tok_1][tok_2]...[tok_131071]  = ~40 GB
 
 H2O eviction (dynamic, per-step scoring):
-  [sink_0..3][heavy_hitter_64..191][recent_384..511]  = ~10 GB
-   ^first 4    ^highest cumulative     ^sliding window
-   tokens       attention scores
+  [4 sinks][~16K heavy hitters][~16K recent]  = ~10 GB
+   ^first 4   ^highest cumulative   ^sliding window
+   tokens      attention scores
 
 SnapKV eviction (static, one-time pruning after observation):
   [observation window] → identify important tokens → prune
-  [important_0..127][recent_128..383]  = ~8 GB
-   ^consistently high  ^sliding window
-    attention across
-    all layers
+  [~13K important][~13K recent]  = ~8 GB
+   ^consistently  ^sliding window
+    high attention
+    across all layers
 ```
 
 ---
@@ -1404,7 +1404,7 @@ def answer_stream(prompt: str) -> Iterator[str]:
 
 **Q: Why is LLM decode memory-bandwidth-bound rather than compute-bound? What does this mean for optimization?**
 **Short:** LLM decode is memory-bandwidth-bound because loading a 70B model's weights takes 70ms while computing on them takes under 1ms, leaving compute idle 99%+ of the time.
-A: During decode, each token generation requires loading all model weights from HBM. For a 70B BF16 model that is 140GB of data. An A100 loads this in 70ms (140GB / 2TB/s bandwidth) but computes it in 0.45ms (140B FLOPs / 312 TFLOPS). The GPU's compute units are idle 99.4% of the time waiting for data. The primary optimization lever is therefore reducing data movement: quantization (load INT4 instead of BF16, 4× fewer bytes), batching (amortize the 140GB weight load across many requests so each request "pays" 1/N of the bandwidth cost), and KV cache efficiency (fewer KV bytes transferred per step). Compute-bound optimizations like better algorithms have near-zero impact on memory-bandwidth-bound workloads.
+A: During decode, each token generation requires loading all model weights from HBM. For a 70B BF16 model that is 140GB of data. At one A100's bandwidth this takes 70ms (140GB / 2TB/s, a sum only, since the weights do not fit on one 80GB card) but computes it in 0.45ms (140B FLOPs / 312 TFLOPS). The GPU's compute units are idle 99.4% of the time waiting for data. The primary optimization lever is therefore reducing data movement: quantization (load INT4 instead of BF16, 4× fewer bytes), batching (amortize the 140GB weight load across many requests so each request "pays" 1/N of the bandwidth cost), and KV cache efficiency (fewer KV bytes transferred per step). Compute-bound optimizations like better algorithms have near-zero impact on memory-bandwidth-bound workloads.
 
 **Q: What is the KV cache and why is it important?**
 **Short:** The KV cache stores past keys and values, so each step computes them only for the new token and costs O(n) instead of O(n^2), for hundreds of kilobytes of GPU memory per token.
@@ -1451,12 +1451,12 @@ A: Anthropic prompt caching: the user explicitly marks cache breakpoints in the 
 A: P99 latency outliers typically come from three sources: (1) Long prefill blocking short requests — one 32K-token request monopolizes the GPU for seconds while short requests queue behind it. Diagnose: plot TTFT distribution against input length; outlier TTFT values correlate with long inputs. Fix: chunked prefill, request timeout limits. (2) KV cache pressure causing preemption — when GPU KV cache fills, vLLM preempts a running request, frees all its blocks and recomputes them when it resumes, which causes latency spikes. Diagnose: monitor vLLM's `kv_cache_usage_perc` metric; P99 spikes correlate with cache usage approaching 100%. Fix: reduce max concurrent requests or add KV cache quantization. (3) HBM bandwidth saturation at high batch sizes — too many concurrent decode requests causes memory bandwidth contention. Fix: reduce batch size ceiling and accept lower throughput.
 
 **Q: What is the KV cache memory formula for LLaMA 3 70B at 100 concurrent users with 8K context?**
-**Short:** LLaMA 3 70B needs about 320KB of KV cache per token, so 100 users at 8K context alone require roughly 256GB, more than the model weights.
-A: Per-token KV cache = 2 (K+V) × num_layers × num_kv_heads × head_dim × bytes = 2 × 80 × 8 × 128 × 2 = 327,680 bytes ≈ 320KB per token. At 8K context with 100 concurrent users = 819,200 total tokens. Total KV cache = 320KB × 819,200 ≈ 256GB. An H100 has 80GB HBM — this scenario requires more than 3 H100s just for KV cache, before counting model weights (140GB in BF16, requiring 2 H100s). Practical solution: INT8 KV quantization (halves KV to 128GB) plus 2× H100 tensor parallel for model weights, limiting active concurrency to roughly 30-40 users at full 8K context. This arithmetic is what drives production capacity planning and the decision to use GQA (fewer KV heads) in model architecture.
+**Short:** LLaMA 3 70B needs about 320KB of KV cache per token, so 100 users at 8K context alone require roughly 268GB, more than the model weights.
+A: Per-token KV cache = 2 (K+V) × num_layers × num_kv_heads × head_dim × bytes = 2 × 80 × 8 × 128 × 2 = 327,680 bytes ≈ 320KB per token. At 8K context with 100 concurrent users = 819,200 total tokens. Total KV cache = 327,680 B × 819,200 ≈ 268GB. An H100 has 80GB HBM — this scenario requires more than 3 H100s just for KV cache, before counting model weights (140GB in BF16, requiring 2 H100s). Practical solution: INT8 KV quantization (halves KV to 134GB) plus 2× H100 tensor parallel for model weights, limiting active concurrency to roughly 30-40 users at full 8K context. This arithmetic is what drives production capacity planning and the decision to use GQA (fewer KV heads) in model architecture.
 
 **Q: What is beam search and why is it rarely used in production LLM serving?**
 **Short:** Beam search needs k times the KV cache and compute of greedy decoding and is incompatible with continuous batching, so production favors sampling instead.
-A: Beam search maintains k candidate sequences simultaneously, expanding each at every step and keeping the k highest-probability partial sequences. It guarantees a higher-probability final sequence than greedy decoding. Problems for production: (1) k× KV cache memory — beam width 5 needs 5× the KV cache of greedy; (2) k× compute per step; (3) empirically produces lower-quality outputs than sampling for open-ended generation — beam search tends toward repetitive, high-confidence but generic text; (4) incompatible with continuous batching because all k beams must complete together, holding a GPU slot until the longest beam finishes. Reserved for: offline batch translation, speech recognition transcription, or structured generation where maximizing sequence log-probability is the correct objective and memory is not a constraint.
+A: Beam search maintains k candidate sequences simultaneously, expanding each at every step and keeping the k highest-probability partial sequences. It usually finds a higher-probability sequence than greedy decoding, but it does not guarantee that, because it can prune the greedy path. Problems for production: (1) k× KV cache memory — beam width 5 needs 5× the KV cache of greedy; (2) k× compute per step; (3) empirically produces lower-quality outputs than sampling for open-ended generation — beam search tends toward repetitive, high-confidence but generic text; (4) incompatible with continuous batching because all k beams must complete together, holding a GPU slot until the longest beam finishes. Reserved for: offline batch translation, speech recognition transcription, or structured generation where maximizing sequence log-probability is the correct objective and memory is not a constraint.
 
 **Q: Why does prefill/decode disaggregation improve tail latency but not throughput?**
 **Short:** Disaggregation relocates prefill off the decode GPU to stop inter-token latency spikes but adds a KV transfer, which is why it helps tail latency, not throughput.

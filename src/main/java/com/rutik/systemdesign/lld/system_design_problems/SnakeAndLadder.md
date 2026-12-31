@@ -320,7 +320,7 @@ rejected: two jumps cannot start on the same cell: 20
 === 5. Board validation rejects a ladder whose top equals a snake's head ===
 rejected: cell 50 is both this jump's destination and another jump's origin -- chaining is disallowed (a ladder's top cannot equal a snake's head, or vice versa)
 
-=== 6. BROKEN: naive chain-resolution loops forever on that exact config ===
+=== 6. BROKEN: naive chain-resolution loops forever on a cyclic config ===
 caught: cycle detected after 1000 chained jumps starting from cell 10 -- this loops forever in production; Board's chain-adjacency validation and single-hop resolve() are the fix, not a bigger iteration cap
 Board.resolve() never has this problem -- it is single-hop by construction.
 ```

@@ -18,7 +18,7 @@
 > cost-per-token arithmetic on current hardware lives in
 > [gpu_scheduling_and_inference_ops](gpu_scheduling_and_inference_ops.md) §6.
 
-> **Version anchor (2026-09-04).** **Kubernetes 1.37 "Garhwal"** (2026-08-26) is the current
+> **Version anchor (2026-09-04).** **Kubernetes 1.38** (2026-12-16) is the current
 > release; **1.36 "Haru"** (2026-04-22) is the prior minor. **Dynamic Resource Allocation (DRA) went
 > GA in Kubernetes 1.34** with the stable `resource.k8s.io/v1` API enabled by default — a GPU
 > is now requested as a **`ResourceClaim` against a `DeviceClass`**, not as an integer count of
@@ -67,7 +67,7 @@ The lifecycle of the data, models, prompts, and eval sets that run on this platf
 1. **GPUs are extended resources, not divisible like CPU.** You cannot request `nvidia.com/gpu: 0.5` natively. Fractional sharing requires MIG (the device plugin advertises `nvidia.com/mig-1g.10gb`) or time-slicing (it advertises N replicas of `nvidia.com/gpu`).
 2. **The node must be fully provisioned before a GPU Pod schedules.** Driver → container toolkit → device plugin → (DCGM exporter, MIG config). The GPU Operator sequences this; until the device plugin reports capacity, the node has `nvidia.com/gpu: 0` and the scheduler skips it.
 3. **Training and serving have opposite resource profiles.** Training: long-running, bursty, fault-tolerant, wants whole GPUs (or many of them gang-scheduled) and tolerates Spot interruption. Serving: latency-sensitive, steady, wants fractional GPUs, must run on stable On-Demand capacity. Mixing them on one node pool causes one to starve the other.
-4. **Gang scheduling is mandatory for distributed training.** A 16-GPU job needs all 16 Pods running *simultaneously* or none make progress. The default scheduler places Pods one at a time and will deadlock (partial placement holds GPUs hostage). Volcano/Kueue add all-or-nothing gang semantics. Kubernetes 1.37 has a native `Workload`/`PodGroup` gang primitive (Beta, off by default behind `GenericWorkload`), but it has no quotas, queues, or fair-share, so a shared GPU fleet still runs Kueue or Volcano.
+4. **Gang scheduling is mandatory for distributed training.** A 16-GPU job needs all 16 Pods running *simultaneously* or none make progress. The default scheduler places Pods one at a time and will deadlock (partial placement holds GPUs hostage). Volcano/Kueue add all-or-nothing gang semantics. Kubernetes has a native `Workload`/`PodGroup` gang primitive (Beta since 1.37, off by default behind `GenericWorkload`), but it has no quotas, queues, or fair-share, so a shared GPU fleet still runs Kueue or Volcano.
 5. **Utilization is measured, not assumed.** `nvidia.com/gpu` *allocation* (how many cards are checked out) is not *utilization* (how busy the SMs are). The DCGM exporter can report `DCGM_FI_PROF_SM_UTIL_RATIO` (share of cycles with work on the SMs) and reports `DCGM_FI_DEV_FB_USED_BYTES`. `DCGM_FI_DEV_GPU_UTIL_RATIO` only says that some kernel was resident, so it can read near 1.0 on a card that does little. The exporter's default counter list leaves SM activity off, so add it. A card can be 100% allocated and 4% utilized — that gap is wasted money.
 6. **Topology matters for multi-GPU jobs.** GPUs on the same node connected by NVLink (600 GB/s on A100) move data ~10× faster than across PCIe or across nodes over the network. The scheduler should pack a multi-GPU Pod onto NVLink-connected devices, not scatter them.
 

@@ -644,9 +644,9 @@ Connection draining (deregistration delay) is a grace period during which the lo
 Server-side: a central load balancer intercepts all traffic and routes it. Client-side: the client (or a sidecar) knows all server instances and makes routing decisions locally. Client-side (used by gRPC's built-in load balancing policies, and by Envoy sidecars in a service mesh) eliminates the central LB hop but requires clients to maintain server lists.
 
 **Q: How would you design a load balancer for WebSocket connections?**
-**Short:** WebSocket load balancing needs upgrade support, no idle-connection timeouts, and sticky routing to the established backend.
+**Short:** WebSocket load balancing needs upgrade support and no short idle timeouts; one open connection already stays on its backend.
 
-WebSockets are long-lived connections — once established, traffic flows bidirectionally on the same connection. The load balancer must support WebSocket upgrade (L7 feature) and not close idle connections. Sticky sessions are needed to ensure WebSocket traffic stays on the established backend connection.
+WebSockets are long-lived connections — once established, traffic flows bidirectionally on the same connection. The load balancer must support WebSocket upgrade (L7 feature) and not close idle connections. An open connection stays on its backend without sticky sessions; hashing on a user ID only matters when the client connects again.
 
 **Q: What is the role of a load balancer in a blue-green deployment?**
 **Short:** The load balancer is the control plane that instantly switches all traffic between blue and green deployments.
@@ -661,7 +661,7 @@ Consistent hashing places servers on a virtual ring. Each key maps to the neares
 **Q: How can an overly aggressive health check turn a brief GC pause into a cascading failure?**
 **Short:** An aggressive health check can eject a server mid-GC-pause, shifting load onto peers and triggering the same pauses there.
 
-A health check tuned tighter than the application's normal pause behavior can eject a healthy-but-momentarily-slow server, shifting its load onto the rest of the pool and triggering the same pauses there. The case study's second pitfall shows the chain: a 12-second G1 mixed-GC pause spanned two consecutive 10s health checks (`unhealthy_threshold = 2`, so a pause only has to outlast one interval to trip it), the ALB pulled the instance, traffic spiked on the remaining servers, their JVMs hit GC pauses too, and the failure cascaded. The fix was two-sided — raise `unhealthy_threshold` to 3, which widens the survivable pause to `interval x (N - 1)` = 20 seconds and the full detection window to 30 and have the `/health` endpoint return a tolerant "warming up" 200 for 5 seconds after a GC ends, so the JVM can stabilize before the LB decides. Tune health-check thresholds against your application's real worst-case pause profile, not against an idealized always-responsive server.
+A health check tuned tighter than the application's normal pause behavior can eject a healthy-but-momentarily-slow server, shifting its load onto the rest of the pool and triggering the same pauses there. The case study's second pitfall shows the chain: a 12-second G1 mixed-GC pause spanned two consecutive 10s health checks (`unhealthy_threshold = 2`, so a pause only has to outlast one interval to trip it), the ALB pulled the instance, traffic spiked on the remaining servers, their JVMs hit GC pauses too, and the failure cascaded. The fix was to raise `unhealthy_threshold` to 3, which widens the survivable pause to `interval x (N - 1)` = 20 seconds and the full detection window to 30. Tune health-check thresholds against your application's real worst-case pause profile, not against an idealized always-responsive server.
 
 **Q: Why must a load balancer inject an `X-Forwarded-For` header, and what breaks without it?**
 **Short:** Without X-Forwarded-For, backends see only the load balancer's IP, breaking per-client rate limiting and geo-routing.
@@ -669,19 +669,19 @@ A health check tuned tighter than the application's normal pause behavior can ej
 Without it, every backend sees the load balancer's internal IP as the client IP, because the LB opens its own connection to the backend on the client's behalf. Common Pitfall 6 lists the concrete casualties: per-client rate limiting collapses (all traffic appears to come from one IP), geo-blocking and geo-routing make decisions on the LB's location, and access logs become useless for debugging or abuse investigation. An L7 load balancer fixes this by appending the real client IP to the `X-Forwarded-For` (or `X-Real-IP`) header before forwarding — this is exactly the header-modification step in the module's request-lifecycle sequence. Configure the header at the LB and have backends trust it only from the LB's known IP range, since a client can spoof the same header if it reaches a backend directly.
 
 **Q: A flash sale drives 80% of traffic to one product page — why do sticky sessions make this worse, and what's the fix?**
-**Short:** Sticky sessions concentrate a surge onto whichever few servers received the first requests, defeating horizontal scaling.
+**Short:** A sticky cookie keeps each client on its first server, so servers added during the sale take no load from those clients.
 
-Sticky sessions pin each user to one server, so a surge of users arriving for the same hot content gets concentrated onto the few servers that received them first instead of spread across the fleet. The case study's first pitfall quantifies this: a TikTok-driven flash sale with cookie stickiness pinned the surge onto 6 servers (12% of the fleet) at 100% CPU while the other 88% sat idle — the sticky-session-defeats-scaling failure that Common Pitfall 2 warns about. The fix replaced cookie stickiness on `/product/*` with consistent hashing on `product_id` via a dedicated Envoy tier using `ring_hash` (an NLB could not do this, because it hashes only the L4 flow tuple and never sees the URL), spreading the hot SKU across 12 hash-selected servers while keeping their caches warm — hit rate rose from 41% to 94%. Reserve stickiness for genuinely stateful sessions, and never apply it to read-heavy content paths where cache-warmth hashing on the content key does the job without pinning users.
+Sticky sessions pin each client to one server. The balancer still spreads new clients with its algorithm, but it cannot move the requests of clients that already hold a cookie, so their load stays where it first landed and new servers get none of it. The case study's first pitfall quantifies this: a TikTok-driven flash sale with cookie stickiness kept cookie holders on their first servers, so 6 servers (12% of the 50-instance fleet) ran at 100% CPU while the other 88% sat idle — the sticky-session-defeats-scaling failure that Common Pitfall 2 warns about. The fix replaced cookie stickiness on `/product/*` with consistent hashing on `product_id` via a dedicated Envoy tier using `ring_hash` (an NLB could not do this, because it hashes only the L4 flow tuple and never sees the URL), spreading the hot SKU across 12 hash-selected servers while keeping their caches warm — hit rate rose from 41% to 94%. Reserve stickiness for genuinely stateful sessions, and never apply it to read-heavy content paths where cache-warmth hashing on the content key does the job without pinning users.
 
 **Q: When hundreds of new instances boot during an auto-scale event, how do you stop the load balancer from overwhelming them with cold traffic?**
-**Short:** Pre-warm new instances and ramp their traffic share gradually instead of a full load right after the first health check.
+**Short:** Pre-warm new instances before they register, and ramp their traffic share with slow start where the routing algorithm allows it.
 
-Ramp traffic into new instances gradually instead of sending them a full share the instant they pass their first health check. The case study, which scaled from 50 to 487 instances in 14 minutes on Black Friday, uses three layers: hit a `/warmup` endpoint to pre-warm the JVM (JIT compilation, class loading) before registering with the LB, enable the target group's `slow_start = 60s` so the LB linearly ramps each new instance's traffic share over a minute, and pre-initialize connection pools with min-idle connections so the first real requests don't pay lazy-connect latency. Without these, a cold instance receives its full 1/N of peak traffic while still JIT-compiling, its latency spikes, health checks fail, and it gets ejected — wasting the scale-out. Treat instance readiness as "warmed up and ramped," not merely "process started and port open."
+Ramp traffic into new instances gradually instead of sending them a full share the instant they pass their first health check. The case study, which scaled from 50 to 487 instances in 14 minutes on Black Friday, uses two layers: hit a `/warmup` endpoint to pre-warm the JVM (JIT compilation, class loading) before registering with the LB, and pre-initialize connection pools with min-idle connections so the first real requests don't pay lazy-connect latency. ALB does not allow `slow_start` together with `least_outstanding_requests`, so the API group relies on the warm-up. Without these, a cold instance receives its full 1/N of peak traffic while still JIT-compiling, its latency spikes, health checks fail, and it gets ejected — wasting the scale-out. Treat instance readiness as "warmed up and ramped," not merely "process started and port open."
 
 **Q: Why does the case study use three different load-balancing algorithms behind one ALB instead of a single algorithm for everything?**
 **Short:** Different traffic classes need different algorithms — round robin for assets, least-connections for APIs, hashing for WebSockets.
 
-Because the three traffic classes have opposite needs, and no single algorithm serves all of them well. Static assets are uniform-cost, so round robin's perfect evenness is optimal; API requests vary 16x in duration (50ms product page to 800ms checkout), so least-connections is needed to stop long requests from piling onto one server — the switch cut server-utilization variance from 35% to 8%; and WebSockets are long-lived (average 30 minutes), so consistent hashing on `user_id` is required to keep a user on the same server across the connection's life. ALB itself offers only round robin, least outstanding requests and weighted random, so that hashing runs in an Envoy tier behind the ALB. This is the module's evenness-versus-affinity quadrant made operational: round robin and least-connections maximize evenness for stateless tiers, while consistent hashing trades some evenness for the affinity that stateful and cache-warm workloads demand. Match the algorithm to each target group's workload shape — request-cost variance and connection lifetime — rather than standardizing on one default.
+Because the three traffic classes have opposite needs, and no single algorithm serves all of them well. Static assets are uniform-cost, so round robin's perfect evenness is optimal; API requests vary 16x in duration (50ms product page to 800ms checkout), so least-connections is needed to stop long requests from piling onto one server — the switch cut server-utilization variance from 35% to 8%; and WebSockets are long-lived (average 30 minutes), so consistent hashing on `user_id` sends a user back to the same server after a reconnect. ALB itself offers only round robin, least outstanding requests and weighted random, so that hashing runs in an Envoy tier behind the ALB. This is the module's evenness-versus-affinity quadrant made operational: round robin and least-connections maximize evenness for stateless tiers, while consistent hashing trades some evenness for the affinity that stateful and cache-warm workloads demand. Match the algorithm to each target group's workload shape — request-cost variance and connection lifetime — rather than standardizing on one default.
 
 **Q: What is passive health checking (outlier ejection), and why isn't an active `/health` probe enough on its own?**
 **Short:** Passive health checking ejects backends based on real response failures, catching bad responses an active probe alone would miss.
@@ -891,15 +891,15 @@ That 16x is not a coincidence — under strict alternation Round Robin's worst-c
 
 <!-- clip long-requests-pile-up -->
 
-3. **Consistent hashing for WebSocket (by `user_id`).** Long-lived (avg 30 min) connections must survive deploys; consistent hashing keeps the same user on the same server until that server leaves the pool. ALB offers only round robin, least outstanding requests and weighted random, so `/ws/*` forwards to an Envoy tier that runs `ring_hash` on a `user_id` header. *Alternative rejected:* cookie-based sticky sessions — cookie loss (incognito mode, app reinstall) breaks session affinity.
+3. **Consistent hashing for WebSocket (by `user_id`).** Long-lived (avg 30 min) connections must survive deploys; an open connection stays on its server, and consistent hashing sends the same user back to that server on reconnect until it leaves the pool. ALB offers only round robin, least outstanding requests and weighted random, so `/ws/*` forwards to an Envoy tier that runs `ring_hash` on a `user_id` header. *Alternative rejected:* cookie-based sticky sessions — cookie loss (incognito mode, app reinstall) breaks session affinity.
 
 4. **Blue/Green deployment with 30s deregistration delay.** New target group registered, traffic shifted via weighted target groups (5% → 50% → 100%), old group deregistered with 30s drain. *Alternative rejected:* rolling deploy in-place — risk of mid-request termination during JVM restart.
 
 5. **Health checks: HTTP `/health`, interval 10s, threshold 2/3.** The health endpoint checks that the application can answer an HTTP request. *Alternative rejected:* TCP-only check — passes even when JVM is in long GC pause and unable to serve traffic.
 
-6. **Hot-key NLB layer for flash-sale SKUs.** A dedicated Envoy tier with `ring_hash` on `product_id` routes `/product/{id}` so all reads for one SKU hit a small subset of cache-warm servers. An NLB cannot do this: it hashes only the L4 flow tuple and never sees the URL. *Alternative rejected:* uniform distribution — cache miss rate climbed to 60% during flash sales as every server cold-loaded the hot SKU.
+6. **Hot-key Envoy layer for flash-sale SKUs.** A dedicated Envoy tier with `ring_hash` on `product_id` routes `/product/{id}` so all reads for one SKU hit a small subset of cache-warm servers. An NLB cannot do this: it hashes only the L4 flow tuple and never sees the URL. *Alternative rejected:* uniform distribution — cache miss rate climbed to 60% during flash sales as every server cold-loaded the hot SKU.
 
-7. **Circuit breaker (Resilience4j) at app tier behind LB.** When the payment breaker opens, payment requests receive 503. ALB takes the target out of rotation after three consecutive failed `/health` probes. *Alternative rejected:* LB-only failure detection — slow-but-alive servers continue receiving traffic.
+7. **Circuit breaker (Resilience4j) at app tier behind LB.** When the payment breaker opens, payment requests receive 503. `/health` does not check the payment service, because every instance shares it and all would leave the pool together. *Alternative rejected:* LB-only failure detection — slow-but-alive servers continue receiving traffic.
 
 ### Implementation
 
@@ -981,7 +981,6 @@ An auto-scaling result is only meaningful next to the load curve it was racing. 
 | ramp window | Wall-clock time to complete the scale-out: `14` minutes |
 | provisioning rate | `(end - start) / window` — instances added per minute |
 | growth factor | `end / start` — how many times the fleet multiplied |
-| slow start | Per-instance traffic ramp (`60s`) before a new box takes full share |
 
 **Walk one example.** The stated surge, converted to rates and capacity:
 
@@ -995,22 +994,19 @@ An auto-scaling result is only meaningful next to the load curve it was racing. 
 
   Time to cover the 50,000 req/s peak from 50 ready instances:
       (50,000 - 5,000) / 3,120 = 14.4 minutes of pure provisioning
-
-  Plus the 60 s slow_start ramp on the last batch, so usable capacity trails
-  the instance count by about a minute throughout.
 ```
 
 The 14.4-minute provisioning estimate is the reason the case study also lists predictive/scheduled scaling as part of Black Friday prep: at 3,120 req/s of capacity added per minute, reactive scaling alone cannot follow a demand curve that goes from 5,000 to 50,000 req/s in less time than that. Auto-scaling absorbs the surprise; it does not replace pre-warming for a known event.
 
 ### Common Pitfalls / Lessons Learned
 
-1. **Sticky session overload on viral product.** A TikTok-driven flash sale sent 80% of traffic to one product page; cookie-based stickiness pinned all those users to 6 servers (12% of fleet), pushing them to 100% CPU while the other 88% sat idle.
+1. **Sticky session overload on viral product.** A TikTok-driven flash sale sent 80% of traffic to one product page; cookie-based stickiness kept each client that already held a cookie on its first server, so 6 servers (12% of the 50-instance fleet) ran at 100% CPU while the other 88% sat idle. Adding servers did not move those clients.
    - *Broken:* `stickiness { enabled = true; type = "lb_cookie"; duration = 3600 }`
    - *Fix:* removed cookie stickiness for `/product/*`, added an Envoy tier with ring hashing on `product_id` — distributes hot product across 12 servers (a subset chosen by hash ring) while preserving cache warmth.
 
 2. **Health-check flapping during GC pause.** A 12-second G1 mixed-GC pause spanned two consecutive 10s health checks, marking the server unhealthy. The LB pulled it out, traffic spiked on remaining servers, triggering more GC pauses — cascading failure.
    - *Broken:* `healthy_threshold = 2; unhealthy_threshold = 2;` (any pause past ~10s trips it)
-   - *Fix:* raise `unhealthy_threshold = 3` (30s grace) + the post-GC `warming up` 200 response above, giving the JVM time to stabilize before removal.
+   - *Fix:* raise `unhealthy_threshold = 3`, so a pause of up to 20 s (`10s x (3 - 1)`) cannot trip it.
 
 3. **Connection draining not configured.** During a deploy, in-flight checkout requests were killed when the instance terminated, causing duplicate orders when clients retried.
    - *Broken:* `deregistration_delay = 0` (immediate)
@@ -1019,10 +1015,10 @@ The 14.4-minute provisioning estimate is the reason the case study also lists pr
 ### Interview Discussion Points
 
 **Q: Why not use a single LB algorithm for everything?**
-Workload heterogeneity. Static assets are uniform-cost (round-robin is optimal). API requests have 16x duration variance (least-connections wins). WebSockets are long-lived (consistent hashing preserves affinity). One algorithm cannot serve all three well.
+Workload heterogeneity. Static assets are uniform-cost (round-robin is optimal). API requests have 16x duration variance (least-connections wins). WebSockets are long-lived (consistent hashing returns a user to the same server on reconnect). One algorithm cannot serve all three well.
 
 **Q: How do you avoid a thundering herd when 487 new instances boot during auto-scale?**
-Three layers: (1) pre-warm the JVM by hitting `/warmup` before registering with the LB, (2) `slow_start = 60s` on the target group ramps traffic linearly over 60 seconds, (3) connection pools pre-initialized with min-idle = 10 to avoid lazy connect storms.
+Two layers: (1) pre-warm the JVM by hitting `/warmup` before registering with the LB (ALB does not allow `slow_start` with `least_outstanding_requests`), (2) connection pools pre-initialized with min-idle = 10 to avoid lazy connect storms.
 
 **Q: What happens if a whole AZ fails?**
 Route 53 health checks detect the failed regional ALB endpoint in ~30s and remove it from DNS. ALB is multi-AZ by default, so traffic shifts to remaining AZs. Auto-scaling adds capacity to surviving AZs. Total recovery: ~2 minutes with no manual intervention.

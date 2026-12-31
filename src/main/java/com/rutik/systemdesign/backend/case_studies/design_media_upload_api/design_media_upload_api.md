@@ -323,7 +323,7 @@ Location: /v1/uploads/up_7Hq2
 Four details in that response do real work:
 
 - **`file_id` is issued now**, before a byte moves, so the client can attach a placeholder to the message being composed. The message references `fl_Zc19`; the UI shows a spinner until `file.ready`.
-- **The response tells the client the strategy and the part size.** The server owns that decision (it knows the 10,000-part limit and its own cost model); a client that picks its own part size is a client that will one day pick 1 MiB parts for a 50 GiB file.
+- **The response tells the client the strategy and the part size.** The server owns that decision (it knows the 10,000-part limit and its own cost model); a client that picks its own part size is a client that will one day pick 5 MiB parts for a 50 GiB file.
 - **Part URLs are issued in batches of 50**, each valid for one hour. A 320-part upload does not receive 320 URLs that are all expired by the time the last part goes.
 - **`expires_at` is the session deadline (24 h)**, not the URL deadline. After it, the reconciler aborts the multipart upload and releases the reservation.
 
@@ -486,7 +486,8 @@ public ResponseEntity<FileView> complete(@PathVariable String uploadId,
                                          @AuthenticationPrincipal UserPrincipal user) {
     UploadSession s = sessions.getOwnedBy(uploadId, user.id());   // 404 if not the uploader
 
-    if (s.strategy() == Strategy.MULTIPART && s.state() == FileState.UPLOADING) {
+    if (s.strategy() == Strategy.MULTIPART
+            && (s.state() == FileState.CREATED || s.state() == FileState.UPLOADING)) {
         try {
             s3.completeMultipartUpload(b -> b.bucket(Buckets.STAGING).key(s.stagingKey())
                     .uploadId(s.s3UploadId())
@@ -543,7 +544,7 @@ public class UploadFlow {
 Four things changed and each is a separate interview answer:
 
 1. **The state transition is conditional** (`WHERE state IN ('CREATED','UPLOADING')`). A retried `/complete` and the object-created event (§4.4) race to call `markUploaded`; exactly one wins, and the other updates zero rows.
-2. **Size and checksum come from `HeadObject`**, not the request body. The quota is adjusted to the real size. A multipart object created with `CRC32_C` reports a composite CRC32C of its parts, not the client's whole-file SHA-256, so compare a separately computed whole-file SHA-256 with the client checksum before promotion. The scan worker example omits this check.
+2. **Size and checksum come from `HeadObject`**, not the request body. The quota is adjusted to the real size, which the verifier requires to equal the declared size. A multipart object created with `CRC32_C` reports a composite CRC32C of its parts, not the client's whole-file SHA-256, so compare a separately computed whole-file SHA-256 with the client checksum before promotion. The scan worker example omits this check.
 3. **The response is `202 Accepted`**, not `200` with `READY`. The client polls or waits for the webhook. The HTTP semantics now match reality: the work is not finished.
 4. **The scan job row is written in the same transaction as the state change**, so there is no window where a file is `UPLOADED` with no scan scheduled.
 
@@ -685,7 +686,7 @@ public class ScanWorker {
 }
 ```
 
-The order matters. Sniff is a 64-byte read; scan is a full-object read. Rejecting a mislabelled file before streaming 700 MB to the scanner saves both bandwidth and scanner time. And `ScanResult.TooLarge` maps to **quarantine, not pass**: a scanner that silently skips files over its size limit is the most common way malware reaches the clean bucket. Configure the scanner's stream limit above the product's 5 GiB maximum, or quarantine anything above the limit and say so in the UI.
+The order matters. Sniff is a 64-byte read; scan is a full-object read. Rejecting a mislabelled file before streaming 700 MB to the scanner saves both bandwidth and scanner time. And `ScanResult.TooLarge` maps to **quarantine, not pass**: a scanner that silently skips files over its size limit is the most common way malware reaches the clean bucket. ClamAV cannot scan a file above 2 GB, and its default file and stream limits are 100 MB. Use another scanner for larger files, or quarantine them and say so in the UI. Set `AlertExceedsMax` so ClamAV flags a file that is over a limit.
 
 Two type rules belong in the policy, not the sniffer:
 
@@ -730,7 +731,7 @@ UPDATE workspace_usage u
 -- A CHECK violation (SQLSTATE 23514) maps to 409 quota-exceeded.
 ```
 
-`ADJUST` records `actual_size - declared_size` when the file reaches `UPLOADED`. `RELEASE` records the negative of everything charged when a session expires, a file is quarantined past retention, or a file is deleted. Because each `(file_id, kind)` is unique, a retried expiry job cannot release twice, and the daily reconciliation is a `SUM(bytes)` per workspace compared with `used_bytes` and with the object store inventory.
+`ADJUST` records `actual_size - declared_size` when the file reaches `UPLOADED`. The size check in §4.3 rejects any other size, so this amount is 0. `RELEASE` records the negative of everything charged when a session expires, a file is quarantined past retention, or a file is deleted. Because each `(file_id, kind)` is unique, a retried expiry job cannot release twice, and the daily reconciliation is a `SUM(bytes)` per workspace compared with `used_bytes` and with the sizes in the workspace's `files` rows.
 
 A single hot workspace (a 5,000-person company uploading during an all-hands) can make `workspace_usage` a hot row. At this design's peak of roughly 140 creates per second spread over tens of thousands of workspaces, it is not. If one workspace ever needs more, the techniques in [`hot_accounts_and_ledger_scaling`](../../../fintech/double_entry_ledger_design/hot_accounts_and_ledger_scaling.md) (sharded sub-counters, periodic rollup) apply unchanged.
 
@@ -873,7 +874,7 @@ Daily, a second pass joins the object store inventory report for `clean/` agains
 | Files by state, age of oldest in each non-terminal state | `UPLOADED` age growing means the scan pool is behind; `SCANNING` age growing means a scanner is wedged |
 | Completion path split: client `/complete` vs event consumer | If the event path suddenly wins 100% of races, clients are failing to call `/complete` (a client release bug) |
 | Quarantine rate by reason | A spike in `type-mismatch` is a client bug or an attack; a spike in `malware` is an incident |
-| Quota drift per workspace (ledger sum vs inventory bytes) | The only signal that a release or adjust path is broken |
+| Quota drift per workspace (ledger sum vs `files` rows) | The only signal that a release or adjust path is broken |
 | Incomplete multipart bytes (from storage metrics) | Should stay near one day of abandonment, ~0.28 TB; growth means the reconciler stopped |
 
 | SLI | SLO | Alert | Page? |
@@ -900,15 +901,15 @@ Daily, a second pass joins the object store inventory report for `clean/` agains
 
 ### Runbook 3: Quota Dispute
 
-1. Pull the workspace's `quota_entries` and the inventory bytes for its clean prefix.
+1. Pull the workspace's `quota_entries` and its `files` rows. Do not use the object inventory: `clean/{sha256}` has no workspace prefix, and a shared object is stored once but charged to each workspace.
 2. A `RESERVE` with no matching `ADJUST` or `RELEASE` older than 48 h is an expiry the reconciler missed; release it and file a bug.
-3. A difference between ledger and inventory equal to a known file's size usually means a dedup reference count error; check `clean_objects.ref_count`.
+3. A difference between ledger and `files` rows equal to a known file's size usually means a dedup reference count error; check `clean_objects.ref_count`.
 
 ### Runbook 4: Event Notifications Stopped
 
-1. The client `/complete` path keeps working, so most uploads still reach `UPLOADED`. Single-PUT clients that never call `/complete` stall in `UPLOADING`.
+1. The client `/complete` path keeps working, so most uploads still reach `UPLOADED`. Single-PUT clients that never call `/complete` stall before `UPLOADED`.
 2. Check the bucket notification configuration and the queue's access policy (a policy change is the usual cause).
-3. Run the reconciler's catch-up mode: for every `UPLOADING` row older than 10 minutes, `HeadObject` the staging key and call `markUploaded` if the object exists.
+3. Run the reconciler's catch-up mode: for every `CREATED` or `UPLOADING` row older than 10 minutes, `HeadObject` the staging key and call `markUploaded` if the object exists.
 
 ---
 
@@ -929,7 +930,7 @@ The stories below are **illustrative composites** built from the failure modes i
 ### Pitfalls Without a War Story
 
 - **Presigning with long-lived keys "so URLs last longer".** The URL then outlives any session revocation; sign with a role session and keep TTLs short.
-- **Letting the client choose `part_size`.** One client that picks 1 MiB parts for a large file hits the 10,000-part limit at 9.8 GiB and fails at 98%.
+- **Letting the client choose `part_size`.** One client that picks 5 MiB parts for a 50 GiB file hits the 10,000-part limit at 48.8 GiB and fails at 98%.
 - **Generating thumbnails from the staging bucket.** That runs a complex decoder on unscanned bytes; previews read from the clean bucket only.
 - **Running FFmpeg or image decoders without a sandbox.** Decoders parse attacker-controlled formats; run them with no network, a read-only filesystem and CPU and memory limits.
 - **Polling `HeadObject` in a tight loop to detect completion.** Use the event plus `/complete`; polling multiplies request cost and adds nothing.
@@ -1041,7 +1042,7 @@ The file passed the scanner, but an HTML or SVG file is dangerous by design, not
 **Q: How do you stop users from exceeding their quota with parallel uploads?**
 **Short:** Reserve the declared size when the session is created, then adjust to the real size and release on expiry.
 
-Charging only on completion lets a user open 50 sessions of 5 GiB each against a 10 GiB quota. The quota ledger records `RESERVE`, `ADJUST` and `RELEASE` entries, each unique per file, and a `CHECK (used_bytes <= limit_bytes)` constraint makes the database refuse the reservation that would exceed the cap. Retries of any of the three steps are no-ops, and a daily job compares the ledger sum with the object store inventory.
+Charging only on completion lets a user open 50 sessions of 5 GiB each against a 10 GiB quota. The quota ledger records `RESERVE`, `ADJUST` and `RELEASE` entries, each unique per file, and a `CHECK (used_bytes <= limit_bytes)` constraint makes the database refuse the reservation that would exceed the cap. Retries of any of the three steps are no-ops, and a daily job compares the ledger sum with the sizes in the `files` rows.
 
 **Q: Where does storage cost leak in an upload system?**
 **Short:** Incomplete multipart parts, orphaned staging objects and untiered cold files leak cost without appearing in normal listings.
@@ -1051,7 +1052,7 @@ Incomplete parts are billed but invisible to `ListObjects`; at this design's aba
 **Q: Why is the scanner's "file too large" result treated as a failure?**
 **Short:** A scanner that skips oversized files and reports nothing lets the largest, least-inspected files reach the clean bucket.
 
-Most scanners have a stream or file-size limit, and many integrations map "not scanned" to "no threat found". That silently exempts exactly the archives an attacker would choose. The scan worker maps `TooLarge` to quarantine, and the scanner's limit is set above the product's 5 GiB cap so that the quarantine branch fires only on misconfiguration. Skipping the scan when the backlog is long is forbidden for the same reason.
+Most scanners have a stream or file-size limit, and many integrations map "not scanned" to "no threat found". That silently exempts exactly the archives an attacker would choose. The scan worker maps `TooLarge` to quarantine, so a file above the scanner's limit (2 GB at most for ClamAV) needs another scanner or stays quarantined. Skipping the scan when the backlog is long is forbidden for the same reason.
 
 **Q: How do you keep the database and the object store consistent without a distributed transaction?**
 **Short:** Make transitions idempotent and server-verified, then run a reconciler that repairs drift in both directions.

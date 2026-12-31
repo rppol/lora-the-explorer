@@ -231,7 +231,7 @@ Your job:
 - Complete ONLY the assigned step — do not do other steps
 - Use the available tools as needed
 - Return a structured result that matches the expected output
-- If you cannot complete the step, report the specific blocker
+- If you cannot complete the step, start your answer with BLOCKED: and name the blocker
 
 Current step: {current_step}
 Previous steps completed: {completed_steps_summary}
@@ -247,7 +247,8 @@ def execute_step(step: str, context: dict, tools: list) -> dict:
         ))],
         tools=tools
     )
-    return {"step": step, "result": response.content, "status": "complete"}
+    status = "failed" if response.content.startswith("BLOCKED:") else "complete"
+    return {"step": step, "result": response.content, "status": status}
 ```
 
 ### Replanning Logic
@@ -262,7 +263,7 @@ def should_replan(plan: list[str], step_index: int,
         return True
 
     # Trigger 2: Result contradicts plan assumption
-    # Ask planner to evaluate if plan is still valid
+    # Ask the executor model if the plan is still valid (a cheap call)
     check_prompt = f"""
     Original plan step {step_index}: {plan[step_index]}
     Expected output: {extract_expected_output(plan[step_index])}
@@ -272,8 +273,8 @@ def should_replan(plan: list[str], step_index: int,
     Is the remaining plan still valid given this result? Answer YES or NO.
     If NO, explain the specific assumption that was violated.
     """
-    verdict = planner_llm.invoke(check_prompt)
-    return "NO" in verdict.content.upper()
+    verdict = executor_llm.invoke(check_prompt)
+    return verdict.content.strip().upper().startswith("NO")
 
 def replan(original_task: str, completed_steps: list[dict],
            remaining_steps: list[str], failure_reason: str) -> list[str]:
@@ -330,7 +331,7 @@ def plan_and_execute(task: str, tools: list, max_replan: int = 3) -> str:
     return synthesize_final_answer(task, completed_steps)
 ```
 
-The loop pays for one plan and one executor call per step. On a failed step, `should_replan()` returns before it calls the planner. A replan can call the model once to diagnose the failure and once to replace the plan.
+The loop pays for one plan, then one executor call and one check call per step. On a failed step, `should_replan()` returns before it makes the check call. A replan can call the model once to diagnose the failure and once to replace the plan.
 
 | Symbol | What it is |
 |--------|------------|
@@ -562,6 +563,8 @@ The table's last row says Plan-and-Execute costs more, which is true only agains
   ratio = 0.750 / 0.080 = 9.38x cheaper
 ```
 
+These sums leave out the check that `should_replan()` makes. On the executor model, at about $0.002 a check, 15 checks add $0.03 (total $0.11, about 6.8x cheaper). On the planner model, at $0.05 a check, they would add $0.75 and remove the saving.
+
 The split costs less for `N >= 2`. Each extra step adds $0.048 in savings. The ratio of the uniform cost to the split cost approaches 25 as the plan grows. This is the whole reason the LangGraph template pairs a strong planner model with a cheap executor model. The failure mode to watch is the one the loop-count decoder exposed: replans re-run the *expensive* model, so three replans on this task, each with a diagnosis call and a replan call, add `3 x 2 x 0.05 = $0.30`, which takes the `$0.080` baseline to `$0.38`. Capping `max_replan` is a cost control before it is a correctness control.
 
 ---
@@ -771,7 +774,7 @@ Task: "Migrate module payments/core.py from Python 2 to Python 3"
       |
       v
 ┌─────────────────────────────────────────────────────────────────┐
-│  PHASE 2: EXECUTOR LOOP (GPT-5.6 Luna per step)                 │
+│  PHASE 2: EXECUTOR LOOP (model per step type, decision 4)       │
 │                                                                 │
 │  Step 0: git_commit("pre-migration snapshot")                  │
 │  Step 1: read_file("payments/core.py")                          │

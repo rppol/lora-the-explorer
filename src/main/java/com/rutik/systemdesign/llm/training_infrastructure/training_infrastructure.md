@@ -270,10 +270,10 @@ ZeRO Stage 0 (DDP):     Each GPU stores: [params] [gradients] [optimizer states]
   Memory per GPU: 16 bytes/param (params 2B + grads 2B + Adam states 12B)
 
 ZeRO Stage 1:           Each GPU stores: [params] [gradients] [1/N optimizer states]
-  Memory reduction: ~4x for optimizer states
+  Memory reduction: up to ~4x in total (large N)
 
 ZeRO Stage 2:           Each GPU stores: [params] [1/N gradients] [1/N optimizer states]
-  Memory reduction: ~8x
+  Memory reduction: up to ~8x in total (large N)
 
 ZeRO Stage 3 (FSDP):    Each GPU stores: [1/N params] [1/N gradients] [1/N optimizer states]
   Training-state memory per GPU: 16/N bytes per parameter (Nx smaller)
@@ -620,7 +620,7 @@ A: The GPU only computes as fast as batches arrive, and a synchronous dataloader
 
 **Q: How do you calculate memory requirements for each ZeRO stage?**
 **Short:** ZeRO-3 shards parameters, gradients, and optimizer states so a 7B model's 112GB per-GPU baseline drops to about 14GB across 8 GPUs, at the cost of an all-gather before each pass.
-ZeRO partitions optimizer states, gradients, and parameters across data-parallel GPUs. For a model with P parameters in FP16: baseline (no ZeRO) per GPU = 2P (params) + 2P (grads) + 12P (Adam states: FP32 params + FP32 momentum + FP32 variance) = 16P bytes. ZeRO-1 shards optimizer states: 2P + 2P + 12P/N. ZeRO-2 shards optimizer states + gradients: 2P + 2P/N + 12P/N. ZeRO-3 shards everything: 2P/N + 2P/N + 12P/N = 16P/N. For a 7B model (P=7B): baseline = 112GB per GPU; ZeRO-3 with 8 GPUs = 14GB per GPU. The tradeoff: ZeRO-3 requires all-gather communication to reconstruct parameters for each forward/backward pass, adding ~10-20% communication overhead.
+ZeRO partitions optimizer states, gradients, and parameters across data-parallel GPUs. For a model with P parameters in FP16: baseline (no ZeRO) per GPU = 2P (params) + 2P (grads) + 12P (Adam states: FP32 params + FP32 momentum + FP32 variance) = 16P bytes. ZeRO-1 shards optimizer states: 2P + 2P + 12P/N. ZeRO-2 shards optimizer states + gradients: 2P + 2P/N + 12P/N. ZeRO-3 shards everything: 2P/N + 2P/N + 12P/N = 16P/N. For a 7B model (P=7B): baseline = 112GB per GPU; ZeRO-3 with 8 GPUs = 14GB per GPU. The tradeoff: ZeRO-3 requires all-gather communication to reconstruct parameters for each forward/backward pass, adding ~20-30% communication overhead.
 
 **Q: When should you use tensor parallelism vs pipeline parallelism vs data parallelism?**
 **Short:** Data parallelism suits a model that fits on one GPU, tensor parallelism suits fast NVLink within a node, and pipeline parallelism suits spanning nodes over slower interconnects.
@@ -687,13 +687,13 @@ Communication overhead in distributed training comes from gradient synchronizati
   │                                                            │
   │  Choice rationale:                                         │
   │  7B × 2 bytes (BF16) = 14 GB < 80 GB → no TP needed        │
-  │  Optimizer states (AdamW): 7B × 8 bytes = 56 GB            │
+  │  Optimizer: m, v, FP32 master = 7B × 12 B = 84 GB           │
   │  ZeRO Stage 2 shards optimizer+grads across 64 GPUs:       │
-  │    Per-GPU optimizer: 56 GB / 64 = 0.875 GB                │
+  │    Per-GPU optimizer: 84 GB / 64 = 1.31 GB                 │
   │    Per-GPU gradients: 14 GB / 64 = 0.22 GB                 │
   │    Model weights (full replica): 14 GB                     │
   │    Activations (batch=4, seq=4096, grad ckpt): ~8 GB       │
-  │    Listed per GPU: ~23.1 GB (about 29% of 80 GB)     │
+  │    Listed per GPU: ~23.5 GB (about 29% of 80 GB)     │
   └────────────────────────────────────────────────────────────┘
 
   Training Loop:
@@ -716,10 +716,10 @@ Communication overhead in distributed training comes from gradient synchronizati
   Checkpoint Strategy:
   About every 1B tokens (238 steps at 4,194,304 tokens per step):
     - Full checkpoint: model + optimizer → NFS mount
-    - Checkpoint size: 14 GB (weights) + 56 GB (optim) = 70 GB
-    - Checkpoint write time: ~90s at 800 MB/s NFS throughput
-    - Retain last 3 checkpoints (210 GB total on NFS)
-    - Spot instance interruption: max 1B token loss (≈ 80 min of training at 213K tok/s)
+    - Checkpoint size: 14 GB (weights) + 84 GB (optim) = 98 GB
+    - Checkpoint write time: ~120s at 800 MB/s NFS throughput
+    - Retain last 3 checkpoints (294 GB total on NFS)
+    - Spot instance interruption: max 1B token loss (≈ 78 min of training at 213K tok/s)
 
   Throughput Math:
     A100 BF16 TFLOPS: 312 peak theoretical
@@ -959,8 +959,8 @@ def fixed_optimizer_step(
     return float(grad_norm)
 
 
-# BROKEN: Save checkpoint synchronously — blocks all 64 GPUs for 90 seconds
-# while writing 70 GB to NFS. Effective training downtime: 90s every 20 min.
+# BROKEN: Save checkpoint synchronously — blocks all 64 GPUs for 120 seconds
+# while writing 98 GB to NFS. At one checkpoint every 20 min that is 10% downtime.
 # MFU drops from 45% to 40% due to checkpoint blocking.
 def broken_checkpoint(state: dict, path: str) -> None:
     torch.save(state, path)   # blocking on GPU 0
@@ -1064,7 +1064,7 @@ ZeRO Stage 2 shards optimizer states and gradients across GPUs but keeps full mo
 MFU is the ratio of actual training FLOP throughput to theoretical GPU peak FLOP throughput. An A100 has 312 BF16 TFLOPS peak; achieving 45% MFU means 140 TFLOPS of actual useful compute. The remainder is lost to memory bandwidth limits, communication overhead (AllReduce), checkpointing pauses, and data loading stalls. MFU directly determines how long training takes — improving from 35% to 47% MFU reduces a 30-day training run to 22.3 days, saving 8 days of GPU cost (~$24K at $2/GPU-hour for 64 GPUs).
 
 **Q: How does gradient checkpointing reduce memory at the cost of compute?**
-Normally, all activations from the forward pass are kept in GPU memory to compute gradients during backprop. For a 7B model with batch size 4 and sequence length 4096, the example estimates about 32 GB of activations per GPU. With about 15.1 GB for the other listed tensors, the total is about 47.1 GB before unlisted allocations. Gradient checkpointing drops intermediate activations during the forward pass and recomputes them during backprop when needed. Memory reduction: ~8× for typical transformer layers. Compute overhead: ~33% more FLOPs (one extra forward pass per checkpoint boundary). The tradeoff — 33% more compute, 8× less activation memory — is almost always worthwhile for large models.
+Normally, all activations from the forward pass are kept in GPU memory to compute gradients during backprop. For a 7B model with batch size 4 and sequence length 4096, the example estimates about 32 GB of activations per GPU. With about 15.5 GB for the other listed tensors, the total is about 47.5 GB before unlisted allocations. Gradient checkpointing drops intermediate activations during the forward pass and recomputes them during backprop when needed. Memory reduction: about 4× here (32 GB to the ~8 GB in the diagram). Compute overhead: ~33% more FLOPs (one extra forward pass per checkpoint boundary). The tradeoff — 33% more compute, about 4× less activation memory — is almost always worthwhile for large models.
 
 **Q: Why is learning rate warmup essential for large model training?**
 At initialization, model weights are random and the loss landscape is highly irregular — large gradient magnitudes in some directions, small in others. Starting at the full learning rate (3e-4) causes parameter updates too large for the random initialization to handle, often causing NaN loss within 100-500 steps. Warmup ramps the learning rate from 0 to max_lr over 2,000 steps (a small fraction of total training), allowing the optimizer to settle into a stable region of the loss landscape before taking full-sized steps. Skipping warmup makes early divergence a routine failure mode rather than a rare one, which is why every published large-model recipe includes a warmup phase.

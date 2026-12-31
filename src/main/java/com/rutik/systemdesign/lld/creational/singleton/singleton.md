@@ -110,7 +110,7 @@ classDiagram
 - **Logging:** A single logger that routes all application log entries to the same output.
 - **Caches:** An in-memory cache that must be consistent across all callers.
 - **Service locators:** A registry that maps interface types to their implementations.
-- **Hardware access:** A class wrapping a serial port, GPU, or printer spooler — only one process should control it.
+- **Hardware access:** A class wrapping a serial port, GPU, or printer spooler — one object in the process should own it. To keep other processes out, use an OS lock.
 - **Event buses / message brokers:** A central pub-sub hub inside an application.
 
 ---

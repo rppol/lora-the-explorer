@@ -140,7 +140,7 @@ STORAGE
   x 365 days                   ~ 1.1 PB/year        <- object storage, not a database
 
 BANDWIDTH (egress)
-  1,700 QPS x 500 KB           ~ 850 MB/s ~ 6.8 Gbps sustained
+  1,700 QPS x 500 KB           ~ 850 MB/s ~ 6.8 Gbps at peak
   50M views/day x 500 KB       = 25 TB/day egress = 750 TB/month
   at AWS tiered list price     ~ $41,000/month      <- a CDN is not an optimization here,
                                                       it is the difference between viable
@@ -613,7 +613,7 @@ Deploy instances in multiple geographic regions (AWS regions or GCP regions). Us
 **Q: A rolling deploy disconnects 1M WebSocket clients at once — what happens if they all reconnect immediately, and what's the fix?**
 **Short:** Synchronized mass reconnects can exceed backend capacity, so clients need jittered exponential backoff to spread the wave.
 
-Immediate reconnects arrive as a single synchronized wave that can exceed the backend's capacity by orders of magnitude, taking down infrastructure that was healthy seconds earlier. The Discord case study's third pitfall shows the blast: 1M simultaneous reconnects each triggered a Cassandra presence-load query, and Cassandra collapsed under 1M QPS — the original naive `on('disconnect', () => connect())` handler caused an 8-minute outage. The fix is two-sided: client-side exponential backoff with jitter (`delay = min(rand(0.5, 1.5) * 2^attempt seconds, 60s)`) spreads the reconnect wave over a full minute instead of one instant, and server-side, the presence cache is warmed in Redis before nodes accept new connections so each reconnect stops costing a cold database query — recovery improved to 95% of clients reconnected within 45 seconds. Build jittered backoff into any client that auto-reconnects, because a fleet of well-meaning clients retrying in lockstep is indistinguishable from a DDoS.
+Immediate reconnects arrive as a single synchronized wave that can exceed the backend's capacity by orders of magnitude, taking down infrastructure that was healthy seconds earlier. The Discord case study's third pitfall shows the blast: 1M simultaneous reconnects each triggered a Cassandra presence-load query, and Cassandra collapsed under 1M QPS — the original naive `on('disconnect', () => connect())` handler caused an 8-minute outage. The fix is two-sided: client-side exponential backoff with jitter (`delay = min(2^attempt, 40) * rand(0.5, 1.5)` seconds) spreads the reconnect wave over a full minute instead of one instant, and server-side, the presence cache is warmed in Redis before nodes accept new connections so each reconnect stops costing a cold database query — recovery improved to 95% of clients reconnected within 45 seconds. Build jittered backoff into any client that auto-reconnects, because a fleet of well-meaning clients retrying in lockstep is indistinguishable from a DDoS.
 
 **Q: Why does adding more app servers sometimes make the database fall over, and what limits total connections at scale?**
 **Short:** Each new app server adds its own connection pool, so scaling the app tier multiplies total database connections until the limit is hit.
@@ -810,9 +810,7 @@ flowchart TD
 
     cf(["Cloudflare<br/>DDoS · TLS · anycast"]) --> gw["API Gateway (Go)<br/>REST /api/v9/* · WS /gateway"]
     gw --> sess["Session Svc<br/>sticky by user_id"]
-    gw --> wspool["Gateway WS Pool<br/>sharded by guild_id"]
     sess --> shard["Guild Shard<br/>Erlang/Elixir actor<br/>1 process per guild"]
-    wspool --> shard
     shard --> cass
     shard --> scylla[("ScyllaDB<br/>members")]
     shard --> redis
@@ -823,12 +821,11 @@ flowchart TD
     class cf frozen
     class gw io
     class sess mathOp
-    class wspool req
     class shard train
     class scylla base
 ```
 
-Cloudflare (purple) is the external edge dependency; the gateway routes each connection by two independent keys — sticky by `user_id` for session affinity, sharded by `guild_id` for the WebSocket pool — both funneling into the per-guild actor (green), which is the only process that touches the three backing stores (gold).
+Cloudflare (purple) is the external edge dependency; the gateway routes each connection by `user_id` to one session process, which talks to the guild actors (green) sharded by `guild_id`. Only a guild actor touches the three backing stores (gold).
 
 ### Key Design Decisions
 
@@ -866,7 +863,7 @@ Multiply the assumed allocation per unit by the number of units to estimate the 
 
 At an assumed 2 KiB per actor, the modeled allocation is 194.56 MB per node. Measure heap growth and guild state separately. The JVM estimate covers thread stacks alone.
 
-2. **Guild sharding by `guild_id % N`.** Each guild lives on exactly one shard; all members of that guild connect to that shard. Eliminates cross-shard fan-out for in-guild messages. *Alternative rejected:* random sharding — every message would require N-way fan-out lookup.
+2. **Guild sharding by `guild_id % N`.** Each guild lives on exactly one shard; the session process of each connected member talks to that shard. Eliminates cross-shard fan-out for in-guild messages. *Alternative rejected:* random sharding — every message would require N-way fan-out lookup.
 
 3. **Presence-aware fan-out.** Messages are pushed only to currently connected WebSocket sessions (from in-memory presence map), not to all guild members. *Alternative rejected:* broadcast to all members — a message to a 500k-member guild would trigger 500k WebSocket writes (the message itself is a single Cassandra write either way); only ~30k of those members are online at any time, so 94% of the writes would go nowhere.
 
@@ -877,7 +874,7 @@ At an assumed 2 KiB per actor, the modeled allocation is 194.56 MB per node. Mea
 
 6. **Backpressure-aware push.** Each WS session has a 1024-message bounded queue; if a client cannot drain (slow network), additional messages are dropped from queue head with `MISSED_MESSAGES_RESYNC` signal. *Alternative rejected:* unbounded buffer — slow clients cause OOM on gateway nodes.
 
-7. **Exponential backoff + jitter on reconnect.** After a gateway restart, clients reconnect with `delay = min(rand(0.5, 1.5) * 2^attempt seconds, 60s)`. *Alternative rejected:* immediate reconnect — observed a 1M-RPS reconnect storm taking down the entire gateway fleet for 8 minutes.
+7. **Exponential backoff + jitter on reconnect.** After a gateway restart, clients reconnect with `delay = min(2^attempt, 40) * rand(0.5, 1.5)` seconds. *Alternative rejected:* immediate reconnect — observed a 1M-RPS reconnect storm taking down the entire gateway fleet for 8 minutes.
 
 ### Scaling Inflection Points
 
@@ -930,38 +927,38 @@ Reconnect with jittered backoff (client-side TypeScript):
 ```typescript
 async function connectWithBackoff(maxAttempts = 10): Promise<WebSocket> {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const base = Math.min(Math.pow(2, attempt) * 1000, 40_000);
+    await sleep(base * (0.5 + Math.random()));        // jitter [0.5, 1.5), at most 60 s
     try {
       return await openWebSocket("wss://gateway.discord.gg");
     } catch (err) {
-      const jitter = 0.5 + Math.random();             // [0.5, 1.5)
-      const delay = Math.min(jitter * Math.pow(2, attempt) * 1000, 60_000);
-      await sleep(delay);
+      // wait longer and try again
     }
   }
   throw new Error("gateway unreachable");
 }
 ```
 
-The `min(jitter * 2^attempt, 60s)` formula is easiest to see as a curve — delay doubles each attempt until the 60s cap flattens it, which limits delays to 60 seconds and groups all draws above that limit at 60 seconds:
+The `min(2^attempt, 40) * jitter` formula is easiest to see as a curve — delay doubles each attempt until the 40s cap flattens it, and the jitter comes after the cap, so delays never exceed 60 seconds and never bunch at one value:
 
 ```mermaid
 xychart-beta
     title "Reconnect Backoff Delay by Attempt (jitter midpoint = 1.0x)"
-    x-axis "Failed attempt" [0, 1, 2, 3, 4, 5, 6, 7]
+    x-axis "Attempt" [0, 1, 2, 3, 4, 5, 6, 7]
     y-axis "Delay (seconds)" 0 --> 70
-    bar [1, 2, 4, 8, 16, 32, 60, 60]
+    bar [1, 2, 4, 8, 16, 32, 40, 40]
 ```
 
-**What the formula is telling you.** `delay = min(rand(0.5, 1.5) * 2^attempt, 60s)` says: "wait roughly twice as long as last time, nudged up or down by up to 50%, and never longer than a minute."
+**What the formula is telling you.** `delay = min(2^attempt, 40s) * rand(0.5, 1.5)` says: "wait roughly twice as long as last time, up to 40 seconds, then nudge it up or down by up to 50%."
 
 Each of the three pieces defends against a different failure. The doubling drains the herd, the random factor breaks the lockstep, and the cap stops a client from disappearing for an hour after a long outage.
 
 | Symbol | What it is |
 |--------|------------|
-| `attempt` | Retry counter starting at `0` — an exponent, so it doubles rather than adds |
+| `attempt` | Attempt counter starting at `0` — an exponent, so it doubles rather than adds |
 | `2^attempt` | Base delay in seconds: `1, 2, 4, 8, 16, 32, 64, ...` |
 | `rand(0.5, 1.5)` | Jitter multiplier — spreads each client's delay across a `+/-50%` band |
-| `min(..., 60s)` | Hard ceiling, so a client always retries at least once a minute |
+| `min(..., 40s)` | Ceiling on the base delay, so a client always retries at least once a minute |
 | spread width | `1.5x - 0.5x = 1.0x` of the base delay — the window clients land across |
 
 **Walk one example.** Attempt 4, then the point where the cap takes over:
@@ -973,10 +970,10 @@ Each of the three pieces defends against a different failure. The doubling drain
       delay      = somewhere in [8 s, 24 s], midpoint 16 s
       spread width = 24 - 8 = 16 s of arrival window
 
-  Where the cap starts binding (upper edge first):
-      attempt 5 : 1.5 x 32 = 48 s   -> under the cap
-      attempt 6 : 1.5 x 64 = 96 s   -> CAPPED to 60 s
-      attempt 7 : 1.5 x 128 = 192 s -> CAPPED to 60 s
+  Where the cap starts binding (on the base delay):
+      attempt 5 : base 32 s         -> under the cap, band [16 s, 48 s]
+      attempt 6 : base 64 s         -> CAPPED to 40 s, band [20 s, 60 s]
+      attempt 7 : base 128 s        -> CAPPED to 40 s, band [20 s, 60 s]
 
   The 1M-client reconnect storm, assuming simultaneous initial failures:
       no jitter      : 1,000,000 clients land in one instant  -> 1M RPS spike
@@ -985,13 +982,12 @@ Each of the three pieces defends against a different failure. The doubling drain
 
       If a batch of failures is simultaneous, delay spreads the next retry:
       after attempt 4 the band is 16 s wide -> 1,000,000 / 16 = 62,500 RPS
-      after attempt 6, 56.25% draw a delay of exactly 60 s
-      the rest draw from 32 s up to 60 s
+      from attempt 6 on the band is 40 s wide -> 1,000,000 / 40 = 25,000 RPS
 
   Stated result: 95% reconnected within 45 s, versus 8 minutes of downtime.
 ```
 
-The first connection attempt runs immediately. After it fails, the code spreads the first retry over 0.5 to 1.5 seconds. Later retries spread over longer intervals until the cap starts to group delays at 60 seconds. That is why the server-side fix (pre-warming the Redis presence cache) is listed alongside the client-side backoff — backoff alone does not make the first wave safe.
+The code waits before every attempt, the first one too, so the first wave after a restart spreads over 0.5 to 1.5 seconds. Later attempts spread over longer intervals, up to 20 to 60 seconds. That is why the server-side fix (pre-warming the Redis presence cache) is listed alongside the client-side backoff — backoff alone does not make the first wave safe.
 
 ### Tradeoffs
 

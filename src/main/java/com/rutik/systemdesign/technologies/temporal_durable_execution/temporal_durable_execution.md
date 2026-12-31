@@ -434,13 +434,13 @@ Every operation on one workflow ID is serialized through one shard owned by one 
 ```mermaid
 xychart-beta
     title "Event count over a polling loop, with and without Continue-As-New"
-    x-axis "Loop iterations" ["0", "1k", "2k", "3k", "4k", "5k", "6k", "7k"]
+    x-axis "Loop iterations" ["0", "500", "1k", "1.5k", "2k", "2.5k", "3k", "3.5k", "4k", "4.5k", "5k"]
     y-axis "Events in the current run" 0 --> 55000
-    line "no Continue-As-New: ends at 51,200" [0, 8000, 16000, 24000, 32000, 40000, 48000, 51200]
-    line "with Continue-As-New: 11,000 at most" [0, 8000, 1000, 9000, 2000, 10000, 3000, 11000]
+    line "no Continue-As-New: ends at 51,200" [0, 5500, 11000, 16500, 22000, 27500, 33000, 38500, 44000, 49500, 51200]
+    line "with Continue-As-New every 800 iterations: under 8,800" [0, 5500, 2200, 7700, 4400, 1100, 6600, 3300, 0, 5500, 2200]
 ```
 
-The chart takes 8 events per iteration as an example. The rising line is a loop with no Continue-As-New: it crosses the **10,240-event warning** around iteration 1,300 and is **terminated by the server at 51,200 events**. The sawtooth is the same loop calling Continue-As-New every few thousand events — same workflow ID, new run ID, fresh history, unbounded lifetime.
+Each iteration runs one activity and one timer, so it writes 11 events: 3 for the activity, 2 for the timer, and 3 for each of the two workflow tasks. The rising line is a loop with no Continue-As-New: it crosses the **10,240-event warning** after about 930 iterations and is **terminated by the server at 51,200 events**, after about 4,650. The sawtooth is the same loop calling Continue-As-New every 800 iterations: same workflow ID, new run ID, fresh history, unbounded lifetime.
 
 ---
 

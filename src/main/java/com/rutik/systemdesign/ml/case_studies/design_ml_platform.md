@@ -384,7 +384,7 @@ class Experiment:
         """
         if hasattr(model, "parameters"):      # PyTorch
             mlflow.pytorch.log_model(model, artifact_path)
-        elif hasattr(model, "save"):          # scikit-learn / XGBoost
+        elif hasattr(model, "get_params"):    # scikit-learn API, XGBoost wrappers too
             mlflow.sklearn.log_model(model, artifact_path)
         else:
             mlflow.pyfunc.log_model(artifact_path, python_model=model)
@@ -757,7 +757,7 @@ Every promotion walks the same guarded path: shadow mode proves integration safe
 
 | Component | Purpose | Key Parameters |
 |-----------|---------|----------------|
-| Redis Cluster | Online feature store | 6 shards, 2 replicas, 500GB, < 5ms P99 |
+| Redis Cluster | Online feature store | 6 shards, 1 replica each, 500GB, < 5ms P99 |
 | Apache Hive + Parquet | Offline feature store | Point-in-time correct joins, petabyte scale |
 | Apache Spark | Feature materialization + training data generation | 64 workers, Delta Lake |
 | MLflow | Experiment tracking + model registry | S3 artifact backend, PostgreSQL metadata |
@@ -831,7 +831,7 @@ The experiment tracking database recorded the run as "running" but the process w
 Redis Cluster's automatic failover promoted a replica to primary. Because Redis replication is asynchronous, the replica was ~4 seconds behind and those writes were lost. Feature values for 12,000 users were stale, causing the model to serve degraded recommendations for ~90 seconds.
 
 - Detection: feature freshness metric (difference between feature `event_timestamp` and current time) crossed 30s threshold; Grafana alerted.
-- Recovery: automatic — once the new primary caught up, fresh features resumed. No manual intervention.
+- Recovery: failover is automatic and fresh writes resume on the new primary. The lost writes come back only when a materialization run writes those features again.
 - Prevention: Redis has no synchronous replication mode, so bound the loss window instead — `min-replicas-to-write 1` with a low `min-replicas-max-lag` makes the primary reject writes when no replica is within that lag, and `WAIT` blocks a specific write until N replicas have acknowledged it. Neither makes the system CP; use them for real-time features and accept plain async replication for historical/batch features where staleness is acceptable.
 
 **Failure 3 — Model registry API rate limit caused deployment pipeline deadlock.**
@@ -852,12 +852,12 @@ This section sizes **one representative tenant workload** — 50 services, one f
 ```
 XGBoost fraud model:  12M rows × 200 features × 500 trees × 8 leaves
   = ~6 minutes on 8-core CPU (sklearn, histogram method)
-  Monthly retraining: 6 min × 12 = 72 min/year — negligible
+  Weekly retraining: 6 min × 52 = 312 min/year, about 5 hours, negligible
 
 Deep recommender (two-tower, 100M params):
   50M training pairs × 5 epochs on 4×A100 → ~8 hours per run
-  Weekly retraining: 8h × 4 GPUs × 52 = 1,664 A100-hours/year
-    → ~$4,570/year at ~$2.74/A100-hr on-demand (p4d.24xlarge $21.96/hr ÷ 8, us-east-1)
+  Daily retraining: 8h × 4 GPUs × 365 = 11,680 A100-hours/year
+    → ~$32,000/year at ~$2.74/A100-hr on-demand (p4d.24xlarge $21.96/hr ÷ 8, us-east-1)
     → less on spot, but spot prices move by hour and region; check before budgeting
 ```
 

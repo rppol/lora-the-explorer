@@ -143,7 +143,7 @@ xychart-beta
     title "Per-Page Access Latency by Tier (worst case, ms)"
     x-axis ["Buffer hit", "OS cache hit", "SSD read", "Parse+Plan", "HDD read"]
     y-axis "Milliseconds" 0 --> 10
-    bar [0.01, 0.1, 0.1, 1, 10]
+    bar [0.01, 0.01, 0.1, 1, 10]
 ```
 
 A shared_buffers hit costs 0.01ms; a full miss cascading down to a spinning disk costs up to 1,000× more per page (10ms) — parsing and planning (up to 1ms) barely register next to a disk seek, which is why avoiding disk I/O dominates every other optimization.
@@ -188,7 +188,7 @@ render as a flat green line — makes every page read **5.5x slower**. On SSD th
 identical hit rate is fine on NVMe and catastrophic on spinning disk.
 
 **Why `shared_buffers` is 25% and not 90%.** The formula above has three tiers, not two, and the
-middle one is free. A `shared_buffers` miss usually lands in the OS page cache (0.1 ms), not on
+middle one is free. A `shared_buffers` miss usually lands in the OS page cache (a copy from RAM, about 0.01 ms), not on
 disk — so RAM handed to `shared_buffers` is removed from a cache that was already helping you.
 Past roughly 25% you are shuffling pages between two RAM caches and paying double-buffering for
 it. That is also why `effective_cache_size = 24GB` on a 32GB box is not a contradiction with
@@ -808,9 +808,9 @@ The InnoDB buffer pool is the primary memory cache for table and index data. Rea
 PostgreSQL uses 32-bit transaction IDs (XIDs) compared modulo 2^32, so any XID more than ~2.1 billion transactions old would suddenly appear to be in the future, making committed rows invisible. PostgreSQL prevents this by freezing: VACUUM marks old rows as frozen, which every snapshot treats as in the past. `autovacuum_freeze_max_age = 200M` (default): once a table's oldest unfrozen XID is 200M transactions old, autovacuum forces an anti-wraparound vacuum on it, even if autovacuum is otherwise disabled. If that vacuum cannot keep up, `vacuum_failsafe_age` (1.6B by default) makes VACUUM skip index cleanup and cost-based delay to finish faster. Signs of approaching wraparound: PostgreSQL warns in logs ("WARNING: database X must be vacuumed within N transactions") once fewer than 40M XIDs remain. Emergency: with fewer than 3M left, PostgreSQL refuses to assign new XIDs, so only read-only transactions can start. Recovery is a plain `VACUUM` as superuser in normal multi-user mode; single-user mode is no longer needed or recommended. Monitor: `SELECT age(datfrozenxid) FROM pg_database ORDER BY 1 DESC`. Alert if age > 500M, well past the 200M where forced vacuums start but far from the stop point, and find what blocks freezing (long transactions, stale replication slots, orphaned prepared transactions).
 
 **Q: How do you measure and improve database cache hit rate?**
-**Short:** A PostgreSQL cache hit rate below 95% signals frequent disk reads, fixed by growing shared_buffers or adding indexes on cold tables.
+**Short:** Measure it from pg_stat_database and judge it against your storage, then grow shared_buffers or add indexes on the tables that cause the reads.
 
-For PostgreSQL: `SELECT sum(blks_hit) / (sum(blks_hit) + sum(blks_read)) AS hit_rate FROM pg_stat_database`. A hit rate below 95% indicates the database is frequently reading from disk. Improvement: (1) Increase `shared_buffers` (more pages stay in buffer pool). (2) Identify which tables are causing disk reads: `SELECT relname, heap_blks_read, heap_blks_hit FROM pg_statio_user_tables ORDER BY heap_blks_read DESC LIMIT 10`. (3) Add indexes to avoid sequential scans of cold data. (4) For read-heavy tables, consider a caching layer (Redis) to keep the database's working set focused on write-heavy tables. For MySQL: use `SHOW STATUS LIKE 'Innodb_buffer_pool%'` — `Innodb_buffer_pool_reads` vs `Innodb_buffer_pool_read_requests`.
+For PostgreSQL: `SELECT sum(blks_hit) / (sum(blks_hit) + sum(blks_read)) AS hit_rate FROM pg_stat_database`. What counts as too low depends on the storage: on HDD a drop from 99.9% to 95% makes a page read 25 times slower, on SSD far less, so compare with your own baseline. Improvement: (1) Increase `shared_buffers` (more pages stay in buffer pool). (2) Identify which tables are causing disk reads: `SELECT relname, heap_blks_read, heap_blks_hit FROM pg_statio_user_tables ORDER BY heap_blks_read DESC LIMIT 10`. (3) Add indexes to avoid sequential scans of cold data. (4) For read-heavy tables, consider a caching layer (Redis) to keep the database's working set focused on write-heavy tables. For MySQL: use `SHOW STATUS LIKE 'Innodb_buffer_pool%'` — `Innodb_buffer_pool_reads` vs `Innodb_buffer_pool_read_requests`.
 
 **Q: What is pgBadger and how does it help with performance tuning?**
 **Short:** pgBadger parses PostgreSQL logs into an HTML report of the slowest and most time-consuming queries, the first tool for a slow-query hunt.
@@ -859,7 +859,7 @@ Querying `pg_stat_activity` joined via `pg_blocking_pids()` reveals which sessio
 
 ## 14. Case Study
 
-**Scenario**: A fintech application's transaction history query for a user's last 90 days of transactions runs at 4,500ms P99 in production. The database is PostgreSQL 19, 64GB RAM. The table has 500M rows.
+**Scenario**: A fintech application's transaction history query for a user's last 90 days of transactions runs at 45,000ms P99 in production. The database is PostgreSQL 19, 64GB RAM. The table has 500M rows.
 
 **Step 1: EXPLAIN ANALYZE**
 ```sql
@@ -872,8 +872,8 @@ ORDER BY created_at DESC
 LIMIT 50;
 
 -- Output shows:
--- Seq Scan on transactions (cost=0..8M rows=45000) (actual time=4200..4480 rows=50)
--- Buffers: shared hit=12000 read=88000  ← 88K pages from disk
+-- Seq Scan on transactions (cost=0..12.8M rows=60) (actual time=42000..44800 rows=50)
+-- Buffers: shared hit=12000 read=3988000  ← 4M pages (about 30 GB)
 -- Filter: ((user_id = 12345) AND (created_at >= (now() - '90 days'::interval)))
 -- Rows Removed by Filter: 499999950
 ```
@@ -912,4 +912,4 @@ After index fix (configuration changes less critical, but applied):
   autovacuum_vacuum_scale_factor on transactions = 0.005
 ```
 
-**Result**: 4,500ms → 0.842ms. The index was the entire fix. Configuration changes improved overall database throughput by 15% but had negligible impact on this specific query once the index was in place.
+**Result**: 45,000ms → 0.842ms. The index was the entire fix. Configuration changes improved overall database throughput by 15% but had negligible impact on this specific query once the index was in place.

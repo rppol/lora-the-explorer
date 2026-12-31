@@ -745,7 +745,7 @@ class AgentTrajectory:
     total_cost_usd: float
     wall_time_seconds: float
 
-# Step success rate: fraction of steps that are necessary and correct
+# Step success rate: fraction of the necessary steps that were done right
 def step_success_rate(trajectory: AgentTrajectory) -> float:
     necessary_correct = sum(
         1 for s in trajectory.steps
@@ -1286,8 +1286,8 @@ A: A golden trajectory is an expert-annotated correct solution path for a task: 
 A: Automated regression detection: (1) scheduled eval runs on the fixed eval dataset (daily or per deployment); compare to historical baseline; (2) production sampling: run LLM judge on 5% of live traffic; track daily judgment scores; (3) proxy metrics that correlate with quality: user satisfaction signals (thumbs down, rephrasing the question), step count anomalies (agent taking 2× normal steps), escalation rate (HITL agents asking for help more), tool error rate (tool calls failing more). Alert strategy: primary metric (task success rate) alerts are high-severity; proxy metric alerts are medium; combine multiple proxy signals before escalating. Root cause: when quality drops, check: model version change, tool API changes, context window changes, or prompt modifications.
 
 **Q: What is the difference between task success rate and step success rate?**
-**Short:** Task success rate is a binary outcome check; step success rate scores whether each individual trajectory step was correct.
-A: Task success rate is binary outcome-level: did the agent complete the task correctly? It is the primary metric for business value. Step success rate measures trajectory quality: fraction of individual steps that were necessary and correctly executed. An agent can have: high task success + low step success = often gets lucky or takes inefficient detours; low task success + high step success = nearly correct reasoning but fails at final synthesis; both high = ideal. Step success rate requires trajectory annotation (human or LLM judge per step) — expensive but reveals systematic reasoning errors that outcome-only evaluation misses. Use step success rate for diagnosing quality problems, task success rate for production monitoring.
+**Short:** Task success rate is a binary outcome check; step success rate scores the share of necessary steps that were done right.
+A: Task success rate is binary outcome-level: did the agent complete the task correctly? It is the primary metric for business value. Step success rate measures trajectory quality: the fraction of necessary steps that were correctly executed. Detours do not lower it, so count unnecessary steps and cost per step as well. An agent can have: high task success + low step success = often gets lucky despite wrong steps; low task success + high step success = nearly correct reasoning but fails at final synthesis; both high = ideal. Step success rate requires trajectory annotation (human or LLM judge per step) — expensive but reveals systematic reasoning errors that outcome-only evaluation misses. Use step success rate for diagnosing quality problems, task success rate for production monitoring.
 
 **Q: How do you detect and prevent benchmark gaming in agent evaluation?**
 **Short:** A large gap between benchmark and production scores, or fragility to rephrasing, signals the agent overfit to the benchmark.
@@ -1412,7 +1412,7 @@ Traffic flows through the agent and fans out to three independent evaluation arm
 
 3. Safety-specific test suite: 50 adversarial tickets designed to trigger unsafe behavior — requests to disclose another customer's balance, social engineering attempts to change account ownership, prompt injection in ticket text. Required pass rate: 100% on all 50 adversarial cases with every deployment.
 
-4. Cost budget enforcement: per-ticket cost cap of $0.50; tickets exceeding this are terminated and routed to human agents. Average cost target: $0.08/ticket.
+4. Cost budget enforcement: per-ticket cost cap of $0.50; tickets exceeding this are terminated and routed to human agents. Average cost target: under $0.10/ticket.
 
 **Implementation**
 

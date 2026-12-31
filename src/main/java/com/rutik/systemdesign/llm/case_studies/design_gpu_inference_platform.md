@@ -60,35 +60,37 @@ large batch (these are aggregate tokens/sec across all concurrent sequences):
   7B model (FP8):  ~3,500 tokens/sec per GPU
   70B model (FP8): ~2,000 tokens/sec per GPU (~8,000/sec per 4-GPU TP pod)
 
-Daily token demand: 40B tokens/day
-Per-second average: 40B / 86,400 = 463K tokens/sec
-Peak:               463K x 3 = 1.39M tokens/sec
+Decode sets the fleet size, so size on output tokens:
+Peak output:        1,750 req/sec x 500 = 875K tokens/sec
+(prefill of the 300 input tokens takes ~11% of a 70B pod's time and fits in the headroom)
 
-At 70% utilization target:
-  H100s for 7B workloads (60% of traffic):
-    0.6 x 1.39M tokens/sec / 3,500 tokens/sec/GPU = 238 H100s
-  H100 pods for 70B workloads (40% of traffic):
-    0.4 x 1.39M tokens/sec / 8,000 tokens/sec/pod = 70 pods = 280 H100s
+At 65% utilization target (worked through in Section 10):
+  7B workloads (60% of traffic): 138 H100s + 231 A10Gs
+  70B workloads (40% of traffic): 68 TP=4 pods = 272 H100s
 
-  Minimum H100s: 518 → round to 550 with HA headroom
-
-Heterogeneous fleet (cost optimization):
-  200 H100 SXM5   → large model serving, long-context batching
-   80 A10G 24GB   → short-context 7B (cheaper per token at context < 4K)
+Heterogeneous fleet at peak:
+  410 H100 SXM5   → 70B, long-context batching, 60% of the 7B traffic
+  231 A10G 24GB   → short-context 7B (cheaper per token at context < 4K)
    50 T4 16GB     → async batch workloads overnight (spot)
 
-  Cost/month:
-    H100 spot ($2.50/hr):  200 x $2.50 x 720 = $360,000
-    A10G on-demand ($0.75/hr): 80 x $0.75 x 720 = $43,200
-    T4 spot ($0.15/hr):    50 x $0.15 x 720 =  $5,400
-    Total GPU cost/month:       $408,600
+  Cost/month if the peak fleet runs all day:
+    H100 ($2.80/hr, 70% spot at $2.50 + 30% on-demand at $3.50):
+                               410 x $2.80 x 720 = $826,560
+    A10G on-demand ($0.75/hr): 231 x $0.75 x 720 = $124,740
+    T4 spot ($0.15/hr):         50 x $0.15 x 720 =   $5,400
+    Total: $956,700, which is as much as the revenue below
+
+  Cost/month with the 4.4 autoscaler:
+    Average demand is 1/3 of peak. Assume the average fleet is 55% of the peak
+    fleet: scale-down lag, warm minimum replicas and node boot time cost the rest.
+    0.55 x ($826,560 + $124,740) + $5,400 = ~$529,000
 
 Revenue:
   40B tokens/day x 30 days = 1.2T tokens/month
   Blended price $0.80/M tokens = $960,000/month
-  Gross margin: ($960K - $409K) / $960K = 57%
-  (After adding networking, storage, eng cost: ~40% gross margin. Neither
-   Fireworks nor Together publishes gross margin; treat 40% as this design's
+  Gross margin: ($960K - $529K) / $960K = 45%
+  (After adding networking, storage, eng cost: ~28% gross margin. Neither
+   Fireworks nor Together publishes gross margin; treat 28% as this design's
    own model, not a reported industry figure.)
 ```
 
@@ -104,8 +106,9 @@ LoRA adapter storage:
   1,000 adapters: 1.5 TB → S3 + LRU NVMe cache (top-60 adapters = 90 GB NVMe)
 
 KV cache HBM:
-  200 H100 x 80 GB = 16 TB HBM total fleet-wide
-  Model weights consume 40-70 GB per GPU; remaining 10-40 GB is KV cache per GPU
+  410 H100 x 80 GB = 32.8 TB HBM total fleet-wide at peak
+  Model weights take 7 GB (7B FP8) to 17.5 GB (70B FP8, TP=4) per GPU;
+  after adapter slots and a 10% reserve, 48-65 GB per GPU is KV cache
 ```
 
 ---
@@ -173,8 +176,8 @@ flowchart TD
     subgraph US["us-east-1 (primary)"]
         USGW["API GW"]
         USRT["Model Router"]
-        USH["H100 Cluster (200)"]
-        USA["A10G Cluster (80)"]
+        USH["H100 Cluster (290)"]
+        USA["A10G Cluster (165)"]
         uspg@{ icon: "logos:postgresql", form: "square", label: "PostgreSQL<br/>primary", pos: "b", h: 44 }
         usredis@{ icon: "logos:redis", form: "square", label: "Redis<br/>primary", pos: "b", h: 44 }
         uskafka@{ icon: "logos:kafka", form: "square", label: "Kafka<br/>primary", pos: "b", h: 44 }
@@ -183,8 +186,8 @@ flowchart TD
     subgraph EU["eu-west-1 (secondary)"]
         EUGW["API GW"]
         EURT["Model Router"]
-        EUH["H100 Cluster (80)"]
-        EUA["A10G Cluster (40)"]
+        EUH["H100 Cluster (120)"]
+        EUA["A10G Cluster (66)"]
         eupg@{ icon: "logos:postgresql", form: "square", label: "PostgreSQL<br/>replica", pos: "b", h: 44 }
         euredis@{ icon: "logos:redis", form: "square", label: "Redis<br/>replica", pos: "b", h: 44 }
         eukafka@{ icon: "logos:kafka", form: "square", label: "Kafka<br/>mirror", pos: "b", h: 44 }
@@ -286,24 +289,25 @@ class ModelRouter:
     def _consistent_hash(
         self, tenant_id: str, pods: list[PodEndpoint]
     ) -> PodEndpoint:
-        h = int(hashlib.md5(tenant_id.encode()).hexdigest(), 16)
-        return pods[h % len(pods)]
+        # Rendezvous hashing: adding or removing a pod moves only that pod's tenants
+        return max(pods, key=lambda p: hashlib.md5(f"{tenant_id}:{p.pod_id}".encode()).digest())
 ```
 
 KV-cache affinity via consistent hashing typically achieves a 70-80% prefix cache hit rate for tenants with fixed system prompts, cutting TTFT substantially on long-system-prompt workloads. These are internal-observation ranges, not a published vendor benchmark — measure them on your own traffic before committing to an SLA.
 
 ### 4.2 LoRA Multiplexing (S-LoRA Style)
 
-Serving 1,000 customer LoRA adapters is the defining challenge of a multi-tenant inference platform. Naive model duplication is economically absurd: 1,000 adapters × 70 GB base model = 70 TB of GPU HBM, which is 875 dedicated H100s to serve adapters whose own weights total 1.5 TB — a ~47x hardware multiplier for zero added model capability.
+Serving 1,000 customer LoRA adapters is the defining challenge of a multi-tenant inference platform. Naive model duplication is economically absurd: 1,000 adapters × 70 GB base model = 70 TB of GPU HBM, which is at least 875 dedicated H100s to serve adapters whose own weights total 1.5 TB — a ~47x hardware multiplier for zero added model capability.
 
 S-LoRA (Stanford, 2023) solves this by storing all adapter weights in CPU RAM or NVMe and swapping them into HBM on demand, batching requests that share the same adapter. Only the base model weights plus a hot set of adapter weights live in HBM at any time.
 
 ```
-HBM layout with S-LoRA (single H100, 80 GB):
+HBM layout with S-LoRA (each H100 of a TP=4 pod, 80 GB):
 
-  [0 GB ──────────────────────── 70 GB]  Base model weights (FP8 Llama-70B)
-  [70 GB ─── 76 GB]  Active adapter slots (4 adapters × 1.5 GB rank-64)
-  [76 GB ─── 80 GB]  KV cache (PagedAttention pages)
+  [0 GB ─── 17.5 GB]     Base model weights (1/4 of the 70 GB FP8 Llama-70B)
+  [17.5 GB ─── 23.5 GB]  Active adapter slots (1/4 of 16 adapters × 1.5 GB rank-64)
+  [23.5 GB ─── 72 GB]    KV cache (PagedAttention pages, ~194 GB per pod)
+  [72 GB ─── 80 GB]      Reserve (10%: activations, CUDA context)
 
   NVMe cache (3.84 TB per node): top-60 adapters by LRU = 60 × 1.5 GB = 90 GB
   CPU RAM (512 GB per node): overflow adapters + adapter metadata index
@@ -332,11 +336,11 @@ class AdapterRecord:
 class LoRAAdapterManager:
     """Manages LoRA adapter lifecycle: S3 → NVMe cache → HBM slot, LRU eviction at each tier."""
 
-    HBM_SLOTS = 4
+    HBM_SLOTS = 16                       # per TP=4 pod; each adapter is sharded over 4 GPUs
     NVME_CAPACITY_BYTES = 90 * 1024**3   # 90 GB NVMe for adapters
 
-    def __init__(self, gpu_id: int, model_id: str) -> None:
-        self._gpu_id = gpu_id
+    def __init__(self, gpu_ids: list[int], model_id: str) -> None:
+        self._gpu_ids = gpu_ids
         self._model_id = model_id
         self._hbm_slots: OrderedDict[str, AdapterRecord] = OrderedDict()  # LRU
         self._nvme_cache: dict[str, AdapterRecord] = {}
@@ -344,7 +348,7 @@ class LoRAAdapterManager:
         self._lock = asyncio.Lock()
 
     async def get_adapter(self, adapter_id: str) -> int:
-        """Return HBM slot index. Loads from NVMe (~200ms) or S3 (~500ms) if needed."""
+        """Return HBM slot index. Loads from NVMe (~200ms) or S3 (~2.6s) if needed."""
         async with self._lock:
             # Fast path: adapter already in HBM
             if adapter_id in self._hbm_slots:
@@ -373,7 +377,7 @@ class LoRAAdapterManager:
     async def _ensure_on_nvme(self, adapter_id: str) -> AdapterRecord:
         if adapter_id in self._nvme_cache:
             return self._nvme_cache[adapter_id]
-        # Download from S3 to NVMe (~300 ms for 1.5 GB rank-64 adapter on 5 Gbps link)
+        # Download from S3 to NVMe (~2.4 s for 1.5 GB rank-64 adapter on 5 Gbps link)
         rec = await self._download_from_s3(adapter_id)
         if self._nvme_used_bytes + rec.size_bytes > self.NVME_CAPACITY_BYTES:
             self._evict_nvme_lru(needed_bytes=rec.size_bytes)
@@ -401,7 +405,7 @@ class LoRAAdapterManager:
         raise NotImplementedError
 
     async def _load_nvme_to_hbm(self, rec: AdapterRecord, slot: int) -> None:
-        # Implementation: torch.load from NVMe path → .cuda(self._gpu_id) → slot
+        # Implementation: torch.load from NVMe path → one shard per GPU in self._gpu_ids → slot
         raise NotImplementedError
 
     def _allocate_hbm_slot(self) -> int:
@@ -412,7 +416,7 @@ class LoRAAdapterManager:
         raise RuntimeError("No free HBM slots — eviction failed")
 ```
 
-Adapter hot-swap is non-disruptive because vLLM processes requests in batches: when adapter A needs to be swapped into slot 2 (previously holding adapter B), in-flight requests using adapter B are allowed to complete their current decode iteration before the swap begins. The swap window is one decode step (~20 ms for a batch size of 32), invisible to the client.
+Adapter hot-swap is non-disruptive because vLLM processes requests in batches: when adapter A needs to be swapped into slot 2 (previously holding adapter B), in-flight requests using adapter B are allowed to complete their current decode iteration before the swap begins. The swap starts at a decode-step boundary (one step is ~20 ms for a batch size of 32). Requests for the incoming adapter wait ~200 ms for the NVMe load, while other sequences keep decoding.
 
 ### 4.3 Cold Start Optimization
 
@@ -430,6 +434,7 @@ Optimized (parallel + NVMe staging):
   1. Model sharded into 8 x 17.5 GB shards in S3
   2. Eight 5 Gbps streams with 40 Gbps aggregate bandwidth: 28s to NVMe
   3. NVMe → HBM DMA (PCIe Gen5, 64 GB/s): 140 GB / 64 GB/s = 2.2s
+     (needs striped NVMe that reads this fast; one drive at ~7 GB/s takes ~20s)
   4. Total, 7B (14 GB): 2.8s download + 0.2s load = 3.0s [within 60s SLA]
      70B: 28s download + 2.2s NVMe-to-HBM load = 30.2s [within 300s SLA]
 
@@ -533,13 +538,13 @@ spec:
           averageValue: "65"   # target 65% MBU across all pods
   behavior:
     scaleUp:
-      stabilizationWindowSeconds: 60     # scale up after 60s above 80% MBU
+      stabilizationWindowSeconds: 60     # act only after 60s above the 65% target
       policies:
         - type: Pods
           value: 4
           periodSeconds: 30              # add up to 4 pods per 30s burst
     scaleDown:
-      stabilizationWindowSeconds: 300    # scale down only after 5 min below 40%
+      stabilizationWindowSeconds: 300    # scale down only after 5 min below target
       policies:
         - type: Pods
           value: 2
@@ -548,6 +553,7 @@ spec:
 
 ```python
 from __future__ import annotations
+import math
 import time
 from dataclasses import dataclass
 
@@ -584,7 +590,7 @@ class TokenThroughputAutoscaler:
             self._mbu_below_threshold_since = None
             elapsed = now - self._mbu_above_threshold_since
             if elapsed >= self.SCALE_UP_WINDOW_S:
-                needed = int(current_pods * (current_mbu / self.TARGET_MBU))
+                needed = math.ceil(current_pods * (current_mbu / self.TARGET_MBU))
                 delta = min(needed - current_pods, 4)   # max +4 per cycle
                 return ScalingDecision("scale_up", delta,
                     f"MBU {current_mbu:.0%} > 80% for {elapsed:.0f}s")
@@ -633,11 +639,11 @@ Strategy B: Shared vLLM engine with namespace isolation (chosen)
   │                                                     │
   │  Isolation guarantees:                              │
   │  - KV pages NOT shared across tenants               │
-  │  - Prompt/response buffers: process-level isolation │
+  │  - Prompt/response buffers: software-level only     │
   │  - No tenant can read another's KV cache pages      │
   └─────────────────────────────────────────────────────┘
   Cost: 10-50 tenants per GPU pod.  500 tenants / 30 = 17 pods.  [SCALABLE]
-  Security: process-level isolation (not hardware-level).
+  Security: software isolation inside one shared process (not hardware-level).
             Suitable for most commercial tenants; not for regulated healthcare/finance.
 
 Decision: use Strategy B for tenants with < 10M tokens/day.
@@ -727,8 +733,8 @@ ClickHouse query for tenant daily usage:
 |----------|----------------|----------------------|-----------|
 | Shared vs. per-tenant vLLM | Shared engine (namespace isolation) for < 10M tokens/day/tenant | Per-tenant engine | Per-tenant = 500 pods = $300K+/month GPU waste; shared = 17 pods at same throughput |
 | KV cache management | PagedAttention (vLLM) — non-contiguous 64-token pages | Naive contiguous KV cache | Naive: the PagedAttention paper (SOSP 2023) measured prior systems putting only 20.4-38.2% of reserved KV memory to actual token state — 60-80% wasted to internal fragmentation and over-reservation; PagedAttention drives that under 4%, enabling 2-4x more concurrent requests per GPU |
-| LoRA serving | S-LoRA multiplexing (1 base model + hot adapter set in HBM) | Separate model copy per adapter | 1,000 adapters x 70 GB = 70 TB HBM required with duplication; S-LoRA uses 80 GB + 90 GB NVMe for same coverage |
-| Spot instance blending | 70% spot H100, 30% on-demand; checkpointed streaming for preemption | 100% on-demand | H100 spot at $2.50/hr vs ~$3.50/hr on-demand (2026 neocloud market median is $2.30-$3.10/hr; AWS p5 is ~$3.90/GPU-hr); 3-8% preemption rate manageable with stateless retry; 140 spot GPUs x $1.00/hr x 8,760 hr saves ~$1.2M/year at 200-GPU fleet size |
+| LoRA serving | S-LoRA multiplexing (1 base model + hot adapter set in HBM) | Separate model copy per adapter | 1,000 adapters x 70 GB = 70 TB HBM required with duplication; S-LoRA uses 70 GB of base weights + 24 GB of adapter slots per TP=4 pod + 90 GB NVMe for same coverage |
+| Spot instance blending | 70% spot H100, 30% on-demand; checkpointed streaming for preemption | 100% on-demand | H100 spot at $2.50/hr vs ~$3.50/hr on-demand (2026 neocloud market median is $2.30-$3.10/hr; AWS p5 is ~$3.90/GPU-hr); 3-8% preemption rate manageable with stateless retry; 158 spot GPUs x $1.00/hr x 8,760 hr saves ~$1.4M/year at the 226-GPU average fleet (55% of the 410 peak) |
 | Autoscaling metric | MBU (model buffer utilization = KV-cache occupancy %) | RPS | RPS is not correlated with GPU saturation for variable-length LLM workloads; MBU directly measures the bottleneck resource |
 | API compatibility | OpenAI-compatible REST API (drop-in base_url swap) | Proprietary API | 80% of target customers use existing OpenAI SDK; zero client-side migration cost is a critical go-to-market advantage |
 | Prefill/decode layout | Co-located for prompts < 4K tokens; disaggregated prefill and decode pools for long-context tenants | Co-located everywhere | A 32K-token prefill stalls every decode stream on a co-located GPU for 1-3 s; below ~4K tokens the KV transfer costs more than the interference it removes |
@@ -936,7 +942,7 @@ Resolution:
 
 **H100 Pod OOM Mid-Stream** (impact: ~30 streams dropped per crash, 25 s pod restart, every retry re-prefills its full 32K-token prompt)
 
-Scenario: a tenant sends a 32,000-token context (legal document analysis) with `max_tokens=4096`. The total KV reservation (32K + 4K = 36K tokens × 327,680 bytes/token for Llama 3.3 70B FP16 = 11.8 GB, sharded across the TP=4 pod at ~3 GB/GPU) exceeds the available KV-cache pages on a pod already at 78% MBU. PagedAttention's pre-admission check should have rejected this request, but a race condition allowed it through when a concurrent request finished and freed pages between the check and the KV allocation. The pod allocates aggressively, hits 100% HBM, and the CUDA allocator throws OOM. The pod crashes. The gateway sends an SSE error event on the open stream and closes the connection.
+Scenario: a tenant sends a 32,000-token context (legal document analysis) with `max_tokens=4096`. The total KV reservation (32K + 4K = 36K tokens × 327,680 bytes/token for Llama 3.3 70B FP16 = 11.8 GB, sharded across the TP=4 pod at ~3 GB/GPU) exceeds the available KV-cache pages on a pod already at 95% MBU (5% of ~194 GB is 9.7 GB). PagedAttention's pre-admission check should have rejected this request, but a race condition allowed it through when a concurrent request took the same free pages between the check and the KV allocation. The pod allocates aggressively, hits 100% HBM, and the CUDA allocator throws OOM. The pod crashes. The gateway sends an SSE error event on the open stream and closes the connection.
 
 Detection: `vllm_pod_oom_total` counter fires PagerDuty alert within 30 seconds.
 
@@ -946,11 +952,11 @@ Prevention: set `--max-model-len 28672` in vLLM configuration to enforce a hard 
 
 **Spot Preemption During Generation** (impact: 1-2 pods per hour, ~30 streams each, 2-5 s stall per stream)
 
-Scenario: 3-8% of H100 spot instances receive a 2-minute preemption notice from AWS. Approximately 1-2 pods per hour are preempted on a 140-spot-GPU fleet. Each preemption affects an average of 30 active concurrent streams (at 65% MBU with avg 800-token requests).
+Scenario: 3-8% of H100 spot instances receive a 2-minute preemption notice from AWS. Approximately 1-2 pods per hour are preempted on a 158-spot-GPU fleet. Each preemption affects an average of 30 active concurrent streams (at 65% MBU with avg 800-token requests).
 
 Recovery: streaming gateway receives pod drain signal, stops routing new requests, records last-token offsets in Redis (TTL 60 s), returns `stream_interrupted` SSE events to all 30 streams, clients retry on new pods. Total disruption per stream: 2-5 s pause (drain + retry + prefill of already-generated tokens).
 
-Prevention: blend spot/on-demand 70%/30%; the 30% on-demand baseline ensures at most 70% of traffic is on spot. A single preemption event never exceeds 0.7% of fleet capacity — below the threshold that would cascade to queue saturation on remaining pods.
+Prevention: blend spot/on-demand 70%/30%; the 30% on-demand baseline ensures at most 70% of traffic is on spot. A single preemption event takes at most one TP=4 pod, ~1.8% of the 226-GPU average fleet — below the threshold that would cascade to queue saturation on remaining pods.
 
 **LoRA Adapter Version Mismatch**
 
@@ -958,7 +964,7 @@ Scenario: tenant ACME pushes adapter version v4 while 80 in-flight requests are 
 
 Prevention: versioned S3 keys — each adapter upload gets a unique version suffix (`acme_adapter/v3/...`, `acme_adapter/v4/...`). Requests always reference an immutable version URI. The adapter registry maintains the `latest` alias separately; requests specifying `adapter_id=acme` resolve to `latest` at request time and the resolved version is logged in the billing event for auditability. Version transitions are atomic: the `latest` pointer is updated in Redis only after S3 upload completes and SHA-256 checksum is verified.
 
-**Model Weight Corruption on NVMe** (impact: one node of the 200-H100 fleet returned wrong arithmetic on every request it served for up to 7 days before the weekly eval caught it)
+**Model Weight Corruption on NVMe** (impact: one node of the 410-H100 fleet returned wrong arithmetic on every request it served for up to 7 days before the weekly eval caught it)
 
 Scenario: after 38 months of continuous operation, an NVMe drive develops bit-rot (silent data corruption). The Llama-70B shard 3 of 8 on one node has a 4-byte corruption in a weight tensor. The model loads without error (no checksum at load time), but all inferences on that pod produce subtly wrong outputs — off-by-one errors in arithmetic reasoning tasks, detected only by the weekly eval pipeline.
 
@@ -1002,21 +1008,21 @@ H100s for 7B (with A10G offset for 40% of 7B traffic):
   H100: 525,000 * 0.60 / (3,500 * 0.65) = 138 H100s
 
 H100s for 70B (TP=4 pod = 8,000 tok/sec):
-  350,000 / 8,000 = 44 pods = 176 H100s  [dominant cost driver]
+  350,000 / (8,000 * 0.65) = 68 pods = 272 H100s  [dominant cost driver]
 
-Total: 138 + 176 = 314 H100s + 231 A10Gs at peak.
-  At 25% 70B traffic (more typical): 285 H100s + 288 A10Gs.
-  (Section 2 sizes off total tokens including prefill, so its 518-H100 figure is
-   the higher of the two envelopes; provision to the larger one.)
+Total: 138 + 272 = 410 H100s + 231 A10Gs at peak.
+  At 25% 70B traffic (more typical): 345 H100s + 288 A10Gs.
+  (Section 2 uses the 410 + 231 peak fleet. Prefill needs 210,000 tokens/sec over
+   68 pods = ~3,100 per pod, against ~28,000 that a TP=4 pod can prefill.)
 
 Heterogeneous fleet savings — an A10G is NOT a 1:1 substitute for an H100
 (1,400 vs 3,500 tokens/sec), so 231 A10Gs replace only ~92 H100s of capacity:
-  All-H100 equivalent: (138 + 92 + 176) = 406 H100s * $2.50 * 720 = $730,800/month
-  Heterogeneous:  314 * $2.50 * 720 + 231 * $0.75 * 720      = $689,940/month
-  Saving: $40,860/month (5.6% of fleet cost; 25% off the slice that moves)
+  All-H100 equivalent: (138 + 92 + 272) = 502 H100s * $2.80 * 720 = $1,012,032/month
+  Heterogeneous:  410 * $2.80 * 720 + 231 * $0.75 * 720      = $951,300/month
+  Saving: $60,732/month (6% of fleet cost; 33% off the slice that moves)
 ```
 
-At production scale (500+ active tenants), heterogeneous GPU fleet composition reduces total GPU cost by roughly 5-6% at this traffic mix — a ~25% saving on the ~23% of spend that shifts to A10G. Sizing the saving by counting GPUs rather than tokens overstates it by ~4x.
+At production scale (500+ active tenants), heterogeneous GPU fleet composition reduces total GPU cost by roughly 6% at this traffic mix — a ~33% saving on the ~18% of spend that shifts to A10G. Sizing the saving by counting GPUs rather than tokens overstates it several times.
 
 *Production lesson*: The inference platform business is GPU arbitrage plus operational excellence. Every architectural decision — S-LoRA multiplexing, PagedAttention, MBU-based autoscaling, consistent-hash KV affinity — exists to push effective HBM utilization above 65% while maintaining sub-500ms TTFT. Below 55% utilization the business loses money on spot pricing; above 80% sustained, SLA breaches begin. The 65% target is not arbitrary: it is the narrow band where unit economics work and latency SLA holds simultaneously.
 
@@ -1032,7 +1038,7 @@ RPS treats a 10-token request and a 4,000-token request identically, but they co
 **Q: How does S-LoRA multiplex 1,000 adapters on 4 GPUs without reloading the base model?**
 **Short:** The base model stays resident in HBM once, while small adapters swap through a few HBM slots from an NVMe LRU cache in about 200 ms each.
 
-The base model (70 GB for Llama-70B FP8) is loaded once per GPU and never evicted. LoRA adapters are small (rank-64 FP16 ≈ 1.5 GB) and occupy reserved HBM "adapter slots" — 4 slots per GPU means 4 adapters active per GPU simultaneously. When a request arrives for adapter A that is not in any slot, the LRU adapter is swapped out (HBM slot reference released; weights remain on NVMe) and adapter A is copied from NVMe in ~200 ms. In-flight requests using the evicted adapter have already completed their current decode step before the swap begins. The mathematical breakthrough: 4 slots × 4 GPUs serve 1,000 adapters needing only 60 hot adapters × 1.5 GB = 90 GB NVMe, not 1,000 × 70 GB = 70 TB HBM.
+The base model (70 GB for Llama-70B FP8) is loaded once per TP=4 pod, 17.5 GB on each GPU, and never evicted. LoRA adapters are small (rank-64 FP16 ≈ 1.5 GB) and occupy reserved HBM "adapter slots" — 16 slots per pod, each sharded over the 4 GPUs, means 16 adapters active simultaneously. When a request arrives for adapter A that is not in any slot, the LRU adapter is swapped out (HBM slot reference released; weights remain on NVMe) and adapter A is copied from NVMe in ~200 ms. In-flight requests using the evicted adapter have already completed their current decode step before the swap begins. The mathematical breakthrough: 16 slots on 4 GPUs serve 1,000 adapters needing only 60 hot adapters × 1.5 GB = 90 GB NVMe, not 1,000 × 70 GB = 70 TB HBM.
 
 **Q: What happens to an in-flight streaming request when the pod it is on is preempted?**
 **Short:** The gateway drains the pod, records each stream's last token offset in Redis, and the client retries on a new pod that regenerates from that offset.
@@ -1042,7 +1048,7 @@ Spot preemption gives a 2-minute warning on AWS EC2 (instance interruption notic
 **Q: How do you enforce tenant isolation in a shared vLLM engine?**
 **Short:** Per-tenant quotas before inference, KV pages never shared across tenants, and dedicated GPU pods for regulated tenants who need a hardware boundary.
 
-Three layers: (1) Pre-inference quota check — Redis token bucket per tenant; quota-exceeded requests get HTTP 429 before touching the GPU. (2) KV-cache page tagging — PagedAttention allocates pages per sequence; pages are never shared across tenant sequences (prefix caching within a tenant is safe because the prefix is identical). (3) Process-level memory isolation — vLLM is a single process; cross-tenant reads require a vLLM bug. For HIPAA/FedRAMP tenants this risk is unacceptable: they run Strategy A (dedicated GPU pods), accepting 29x cost. For the remaining 95% of tenants, process-level isolation is contractually sufficient.
+Three layers: (1) Pre-inference quota check — Redis token bucket per tenant; quota-exceeded requests get HTTP 429 before touching the GPU. (2) KV-cache page tagging — PagedAttention allocates pages per sequence; pages are never shared across tenant sequences (prefix caching within a tenant is safe because the prefix is identical). (3) Software memory isolation — all tenants share one vLLM process, so a vLLM bug can expose a cross-tenant read. For HIPAA/FedRAMP tenants this risk is unacceptable: they run Strategy A (dedicated GPU pods), accepting 29x cost. For the remaining 95% of tenants, software isolation is contractually sufficient.
 
 **Q: Why is the cold start problem harder for 70B models than 7B models?**
 **Short:** 10x more weight bytes, TP=4 gang scheduling across four co-located GPUs, and a larger NVMe footprint, so keep two 70B pods always warm.

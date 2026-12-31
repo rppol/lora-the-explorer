@@ -149,7 +149,7 @@ the eager cost is a *product* while the graph cost is a *constant*:
 ```
 
 The `1.62x - 3.16x` bracket is the ceiling with the CPU tax removed entirely; the
-`roughly 1.2-2x` reported by vLLM and TensorRT-LLM above sits below it, because real decode
+`roughly 1.2-2x` reported by vLLM and TensorRT-LLM above sits mostly below it, because real decode
 steps do CPU work the graph cannot absorb (sampling, Python bookkeeping, scheduler decisions)
 and because `T_gpu` is not perfectly back-to-back. Both ranges tell the same story: once
 `N x T_launch` exceeds `T_gpu`, the driver — not the GPU — is what you are paying for.
@@ -340,7 +340,7 @@ arguments change; any change to the DAG's shape — a different number of
 nodes, a different dependency edge — forces a fresh capture and
 re-instantiate instead.
 
-### A small dependency DAG (fan-out / fan-in)
+### A small dependency DAG (linear chain)
 
 ```mermaid
 flowchart TD
@@ -506,7 +506,7 @@ void buildGraphExplicitly(float* d_in, float* d_mid, float* d_out, size_t n) {
 ### 6.3 Updating parameters between replays with `cudaGraphExecUpdate` (C++)
 
 ```cpp
-void replayWithNewBuffers(cudaGraphExec_t graphExec, cudaStream_t stream,
+void replayWithNewBuffers(cudaGraphExec_t& graphExec, cudaStream_t stream,
                            float* d_in_next, float* d_mid, float* d_out,
                            size_t n) {
     // Build a *fresh* graph describing the same topology but with the new
@@ -1144,8 +1144,8 @@ struct DecodeLoopEager {
 ```cpp
 // FIX: capture the entire per-layer sequence once into a graph. Every
 // subsequent token replays the whole DAG with a single cudaGraphLaunch;
-// only the current-token buffer and KV-cache write slot change between
-// replays, patched via cudaGraphExecUpdate rather than a full re-capture.
+// only the data in the token buffer and the KV-cache write slot change. The
+// kernels read both from device memory, so the graph needs no update.
 struct DecodeLoopGraphed {
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t graphExec = nullptr;

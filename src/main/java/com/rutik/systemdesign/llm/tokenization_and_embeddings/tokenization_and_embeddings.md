@@ -641,7 +641,7 @@ A: Glitch tokens are entries that exist in the vocabulary but were almost never 
 
 ## 14. Case Study
 
-**Scenario:** A multilingual e-commerce company (50M products across 40 languages, 200M monthly searches) needs to build a [semantic search](../embeddings_and_similarity_search/embeddings_and_similarity_search.md) system over product descriptions. Existing system: BM25 keyword search, 23% null result rate for cross-lingual queries (user searches in Spanish for product listed in Portuguese), customer complaint rate 18% related to search. Goal: reduce null results to < 5%, support cross-lingual retrieval across all 40 languages, p99 query embedding latency < 30ms, embedding cost < $200/month.
+**Scenario:** A multilingual e-commerce company (50M products across 40 languages, 200M monthly searches) needs to build a [semantic search](../embeddings_and_similarity_search/embeddings_and_similarity_search.md) system over product descriptions. Existing system: BM25 keyword search, 23% null result rate for cross-lingual queries (user searches in Spanish for product listed in Portuguese), customer complaint rate 18% related to search. Goal: reduce null results to < 5%, support cross-lingual retrieval across all 40 languages, p99 query embedding latency < 30ms, embedding cost < $800/month.
 
 **Architecture:**
 
@@ -692,13 +692,13 @@ A: Glitch tokens are entries that exist in the vocabulary but were almost never 
   │  - Embedding worker: 8×A10G GPUs, 1.2M products/hour      │
   └───────────────────────────────────────────────────────────┘
 
-Vocabulary Analysis (100k SentencePiece BPE):
+Vocabulary Analysis (XLM-R SentencePiece, ~250k):
   Language    Fertility   OOV Rate   Notes
   English     1.3 tok/wd  0.01%      Most coverage (training data dominant)
   Spanish     1.5 tok/wd  0.02%      Good coverage
   Portuguese  1.6 tok/wd  0.03%      Good coverage
   Arabic      2.1 tok/wd  0.08%      Morphologically complex; still adequate
-  Thai        3.8 tok/wd  0.12%      Script-based; high fertility but acceptable
+  Thai        3.8 tok/wd  0.12%      Script-based; high fertility; above the 0.1% target
   Swahili     1.8 tok/wd  0.31%      Limited training data; monitor closely
 ```
 
@@ -1068,7 +1068,7 @@ def fixed_embed_normalized(text: str, model: Any) -> torch.Tensor:
 | p50 query latency | 8ms | 28ms | 43ms |
 | p99 query latency | 22ms | 68ms | 89ms |
 | Raw embedding storage | - | 204.8 GB | - |
-| Monthly embedding API cost | — | $180 (self-hosted) | — |
+| Monthly embedding API cost | — | $720 (self-hosted) | — |
 | OOV rate (all languages) | N/A | 0.06% avg | — |
 | Thai fertility | N/A | 3.8 tok/word | — |
 | Swahili OOV rate | N/A | 0.31% (flagged) | — |

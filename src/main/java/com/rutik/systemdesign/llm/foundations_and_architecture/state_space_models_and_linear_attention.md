@@ -47,7 +47,7 @@ tokens, `h_t` is still `(2560, 16)`.
 **Why it matters — concrete numbers**: for a 7B-parameter dense Transformer (32 layers, 32 KV
 heads, head_dim 128, FP16) at a 100K-token context, the KV cache alone is
 `2 x 32 x 100,000 x 32 x 128 x 2 bytes ≈ 52.4 GB` — larger than the model weights themselves, and
-it *keeps growing* with every generated token. A comparably-sized Mamba model's recurrent state
+it *keeps growing* with every generated token. A Mamba-2.8B-width model's recurrent state
 is `2,560 x 16 x 2 bytes ≈ 81.9 KB` per layer; across 64 layers, **≈ 5.2 MB total, independent of
 sequence length**. That four-order-of-magnitude difference (52.4 GB vs 5.2 MB, ~10,000x) is the
 entire economic argument for this module — it is why Cartesia chose an SSM for streaming TTS (§7)
@@ -731,7 +731,7 @@ memory-hierarchy trick.
 
 The same arithmetic with Mamba's own numbers: `d_model = 2560, d_state = 16` gives
 `2 * 2560 * 16 = 81,920` ops per token, so a full 131,072-token sequence costs `1.074e+10` ops —
-about 13,000x less than softmax attention's `1.407e+14` at that length.
+about 8,192x less than softmax attention's `8.796e+13` at the same width and length.
 
 ### 8.2 Non-Selective (S4) vs. Selective (Mamba) SSMs
 
@@ -917,9 +917,9 @@ RetNet's "retention" is linear attention with a *fixed* exponential decay applie
 A fixed-size state can't retain everything, so the model must actively decide what to overwrite — RWKV and GLA add a data-dependent decay gate `g_t in [0,1]` applied before accumulating new information: `S_t = g_t * S_{t-1} + k_t v_t^T` (§3.6). When `g_t` is near 0, old state is discarded to make room; near 1, old state is preserved. Because `g_t` is *learned and input-dependent* (per-head/per-channel in GLA, increasingly state-dependent in RWKV v6/v7), the model can implement different forget timescales for different information — this is a major source of the recall-quality improvement of gated linear attention over *ungated* linear attention.
 
 **Q10: Give the concrete KV-cache-vs-state-size comparison you'd use in an interview.**
-**Short:** At 100K tokens a 7B Transformer's KV cache is roughly 52.4 GB versus a comparable Mamba model's constant ~5.2 MB state, a gap that widens with longer context.
+**Short:** At 100K tokens a 7B Transformer's KV cache is roughly 52.4 GB versus a Mamba-2.8B-width model's constant ~5.2 MB state, a gap that widens with longer context.
 
-For a 7B dense Transformer (32 layers, 32 KV heads, head_dim=128, FP16) at 100K tokens: KV cache = `2 (K and V) x 32 layers x 100,000 tokens x 32 heads x 128 head_dim x 2 bytes ≈ 52.4 GB`. For a comparable Mamba model (`d_model=2560, d_state=16`, 64 layers, FP16): state = `2560 x 16 x 2 bytes x 64 layers ≈ 5.2 MB`, **flat regardless of sequence length** (§2, §5.5). The ~10,000x gap at 100K tokens *widens* as context grows further — at 1M tokens the Transformer's cache would be ~524GB (infeasible on any single GPU) while the SSM's state is unchanged.
+For a 7B dense Transformer (32 layers, 32 KV heads, head_dim=128, FP16) at 100K tokens: KV cache = `2 (K and V) x 32 layers x 100,000 tokens x 32 heads x 128 head_dim x 2 bytes ≈ 52.4 GB`. For a Mamba-2.8B-width model (`d_model=2560, d_state=16`, 64 layers, FP16): state = `2560 x 16 x 2 bytes x 64 layers ≈ 5.2 MB`, **flat regardless of sequence length** (§2, §5.5). The ~10,000x gap at 100K tokens *widens* as context grows further — at 1M tokens the Transformer's cache would be ~524GB (infeasible on any single GPU) while the SSM's state is unchanged.
 
 **Q11: When would you choose pure SSM vs. hybrid vs. pure Transformer for a production system?**
 **Short:** Choose pure SSM for latency-critical streaming with little retrieval need, a hybrid for general long-context use, and pure Transformer when recall quality is paramount.

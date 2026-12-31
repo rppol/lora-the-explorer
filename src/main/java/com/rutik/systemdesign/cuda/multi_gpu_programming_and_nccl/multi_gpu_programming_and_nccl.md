@@ -583,7 +583,7 @@ int main() {
 }
 ```
 
-`ncclGroupStart`/`ncclGroupEnd` batch the per-device calls so NCCL can launch them concurrently instead of serializing on each `ncclAllReduce` return — essential once you have more than a couple of GPUs in one process.
+`ncclGroupStart`/`ncclGroupEnd` batch the per-device calls so NCCL launches them together. Without the group, the first `ncclAllReduce` can block while it waits for the other devices, which this one thread has not yet called, so the program hangs.
 
 ### 6.3 Multi-process NCCL rendezvous (the production pattern)
 
@@ -800,21 +800,21 @@ it is running at roughly half its rated speed.
   size  = 1,073,741,824 B (1 GiB),  N = 8 GPUs
 
   algbw = size / time
-        = 1,073,741,824 B / 2,610 us
-        = 4.11e11 B/s = 411.4 GB/s      -> printed as 4.11e+02
+        = 1,073,741,824 B / 5,220 us
+        = 2.06e11 B/s = 205.7 GB/s      -> printed as 2.06e+02
 
   correction = 2(N-1)/N = 2 x 7/8       = 1.75
 
   busbw = algbw x 1.75
-        = 411.4 x 1.75 = 719.9 GB/s     -> printed as 7.20e+02
+        = 205.7 x 1.75 = 360.0 GB/s     -> printed as 3.60e+02
 
-  The ceiling to judge that against is NVLink 5 PER DIRECTION, ~900 GB/s -- not the
-  1,800 GB/s bidirectional headline. 720 of a possible 900 is a healthy ring.
+  The ceiling to judge that against is H100 NVLink 4 PER DIRECTION, ~450 GB/s -- not the
+  900 GB/s bidirectional headline. 360 of a possible 450 is a healthy ring.
 
   After a P2P misdetection drops the fabric to PCIe Gen5 (64 GB/s per direction):
     busbw ceiling            =  64 GB/s
     algbw = 64 / 1.75        =  36.6 GB/s
-    ratio to the healthy 411.4 GB/s = 11.2x slower -> unmistakable in the output
+    ratio to the healthy 205.7 GB/s =  5.6x slower -> unmistakable in the output
 ```
 
 The takeaway for debugging is that the `busbw`/`algbw` gap is a fixed, known constant for
@@ -1032,7 +1032,7 @@ The fix is structural: never gate a collective call behind rank-specific `if` lo
 **Other frequent pitfalls:**
 - Forgetting `cudaSetDevice(i)` before a per-device `cudaMalloc`/kernel launch — memory silently allocates on whichever device the host thread last selected, corrupting a different GPU's workload.
 - Sharing one `cudaStream_t` across two `cudaSetDevice` contexts — a stream is bound to the device that was current when it was created; using it from another device's context is undefined behavior.
-- Calling NCCL collectives without `ncclGroupStart`/`ncclGroupEnd` when driving multiple devices from one process — each call blocks waiting for the *device* launch to complete before issuing the next, serializing what should be concurrent.
+- Calling NCCL collectives without `ncclGroupStart`/`ncclGroupEnd` when driving multiple devices from one process — the first call can block while it waits for the other devices, which the same thread has not yet called, so the job hangs.
 - Not accounting for `world_size` when averaging gradients — `dist.all_reduce(..., op=SUM)` returns a **sum**, not a mean; forgetting the `/= world_size` silently scales the effective learning rate by the GPU count.
 - Sharing one `ncclComm_t` across multiple host threads without external synchronization — a single NCCL communicator is not thread-safe for concurrent collective calls by default; each communicator should be driven by exactly one thread (typically paired 1:1 with the device it targets).
 - Leaving `CUDA_VISIBLE_DEVICES` unset or inconsistent across ranks launched by different scripts/containers — rank 0 and rank 1 can silently end up bound to the *same* physical GPU if the visible-device ordering differs between processes, corrupting results without any error.
@@ -1120,8 +1120,8 @@ Production launchers (`torchrun`, MPI) use one process per GPU, since a single P
 DDP buckets gradients (default ~25 MB) and fires each bucket's `ncclAllReduce` as soon as it is ready, while backward is still computing gradients for earlier layers. This overlap, not a faster collective, is the main reason DDP throughput scales close to linearly with GPU count.
 
 **Q: What is `ncclGroupStart`/`ncclGroupEnd` for, and what breaks without it?**
-**Short:** ncclGroupStart/End batches multiple per-device NCCL calls so they launch concurrently instead of each device's collective serializing before the next is issued.
-It batches multiple per-device NCCL calls issued from one process so they launch concurrently instead of each call blocking until that device's portion completes before the next is issued. Without it, driving several devices' collectives from a single process serializes work that should overlap, quietly destroying the concurrency multi-GPU was supposed to buy.
+**Short:** ncclGroupStart/End batches per-device NCCL calls from one thread so they launch together; without it the first call can block and hang the job.
+It batches multiple per-device NCCL calls issued from one thread so they launch together. Without it, the first call can block while it waits for the other devices to join, and the thread never reaches the calls for those devices. NCCL requires group semantics whenever one thread manages more than one device.
 
 **Q: Why can two GPUs in the same server sometimes NOT do P2P?**
 **Short:** cudaDeviceCanAccessPeer returns false when a pair has no NVLink connection and sits behind different PCIe root complexes, forcing the driver to fall back to a host-staged copy.
@@ -1166,7 +1166,7 @@ Because a ring hop uses one direction at a time. NVIDIA quotes NVLink as a bidir
 - **Always guard with `cudaDeviceCanAccessPeer` before enabling P2P** — never assume every GPU pair in a node is NVLink-connected; fall back gracefully to host-staged copies when it returns false.
 - **Prefer one process per GPU in production** (`torchrun`/MPI + `ncclCommInitRank`) over single-process-multi-GPU — it is the only pattern that extends unmodified from one node to a multi-node cluster.
 - **Never gate a collective call on rank-specific control flow** — gate the *data*, not the *call*, so every rank always issues the identical sequence of collectives in the identical order.
-- **Batch multi-device launches with `ncclGroupStart`/`ncclGroupEnd`** whenever one process drives more than one device's collective, to avoid accidental serialization.
+- **Batch multi-device launches with `ncclGroupStart`/`ncclGroupEnd`** whenever one thread drives more than one device's collective, to avoid a deadlock.
 - **Check the NCCL/all-reduce time against the compute time explicitly** (e.g. via Nsight Systems timeline or `torch.profiler`) — if communication is not overlapped with compute, look for a bucket-size or overlap-configuration problem before assuming the hardware is the bottleneck.
 - **Divide summed gradients by world size** after `all_reduce(op=SUM)`, or pass `ReduceOp.AVG`, which does the division on-device inside the collective.
 - **Use `NCCL_DEBUG=INFO`** (environment variable) when a multi-GPU job hangs or misbehaves — it prints the detected topology and the ring/tree algorithm NCCL chose, which is the fastest way to confirm NVLink/NVSwitch is actually being used rather than a slow fallback path.
@@ -1182,7 +1182,7 @@ Because a ring hop uses one direction at a time. NVIDIA quotes NVLink as a bidir
 
 ## 14. Case Study
 
-**Scenario**: A team trains a 7B-parameter model data-parallel across a single 8xH100 NVSwitch node. Profiling with Nsight Systems shows GPU compute utilization dipping to ~55% during backward passes — the all-reduce is not hiding behind compute the way it should, and step time is 30% higher than the team's cost model predicted.
+**Scenario**: A team trains a 1.6B-parameter model data-parallel across a single 8xH100 NVSwitch node. Profiling with Nsight Systems shows GPU compute utilization dipping to ~55% during backward passes — the all-reduce is not hiding behind compute the way it should, and step time is 30% higher than the team's cost model predicted.
 
 ### Diagram — communication/compute overlap, broken vs fixed
 
@@ -1210,7 +1210,7 @@ The root cause: the team had disabled DDP's default bucketing (`bucket_cap_mb` s
 ```python
 # BROKEN -- one enormous bucket means backward() must fully finish (all 60 ms)
 # before the first byte of the all-reduce for ANY parameter can start.
-ddp_model = DDP(model, device_ids=[rank], bucket_cap_mb=4096)  # ~whole 7B model
+ddp_model = DDP(model, device_ids=[rank], bucket_cap_mb=8192)  # above the 6.4 GB of FP32 gradient
 
 # FIX -- restore small, framework-tuned buckets so gradient-ready buckets
 # fire their all-reduce immediately, overlapping with later-layer backward.

@@ -861,8 +861,8 @@ The loop is draft, verify, revise -- but verification is external. Instead of as
 
 Its premise is that self-critique adds little because the critic shares the generator's blind spots, while a tool contributes information the model did not have. That bounds where it works: use it wherever a cheap external check exists -- executable code, checkable facts, validatable schemas -- and skip it for judgment, style or taste, where each round is extra latency and tokens for no signal.
 
-### Cursor MCP config
-**Short:** Cursor's mcp.json configuration declaring which MCP servers the editor launches and exposes to its agent.
+### Grok Build MCP config
+**Short:** The mcp.json file of Grok Build (formerly Cursor) declaring which MCP servers the editor launches for its agent.
 **Kind:** api
 **Lang:** *
 **Roles:** llm-apps/tool-use-and-mcp @1, workbench/ai-coding-agent @2

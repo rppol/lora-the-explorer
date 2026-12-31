@@ -10,7 +10,7 @@
 
 **Key insight**: The cash dispensing algorithm (largest denomination first — greedy) and the lockout-after-3-failures logic are where most candidates stumble. Greedy is the *obvious* answer and it is not a complete one — say so before the interviewer does.
 
-**Full runnable implementation:** [`ATM.java`](ATM.java) — 679 lines, one file, `main()` at the bottom. It demonstrates five `ATMStateHandler` states, four `Transaction` command implementations recorded in `TransactionHistory`, and `ATMFacade` collapsing the five-step protocol into `withdraw`/`deposit`/`transfer`/`checkBalance` — State, Command and Facade in one file.
+**Full runnable implementation:** [`ATM.java`](ATM.java) — 689 lines, one file, `main()` at the bottom. It demonstrates five `ATMStateHandler` states, four `Transaction` command implementations recorded in `TransactionHistory`, and `ATMFacade` collapsing the five-step protocol into `withdraw`/`deposit`/`transfer`/`checkBalance` — State, Command and Facade in one file.
 
 ---
 
@@ -94,7 +94,9 @@ classDiagram
         -accountNumber String
         -pin int
         -balance double
+        -failedPins int
         +verifyPIN() boolean
+        +isBlocked() boolean
         +debit()
         +credit()
     }
@@ -222,7 +224,7 @@ This is exactly the `Cash.canDispense()` / `Cash.dispense()` pair from the class
 
 **Why:** The ATM has sharply distinct phases. Instead of a giant `if/else` or `switch` on an enum, each state class encapsulates the exact behavior legal in that phase. Invalid actions print a message and do nothing — no exceptions, no enum checks scattered across the codebase.
 
-**Key insight:** State objects hold no long-lived data (except `CardInsertedState.failedAttempts`) — they are essentially singletons per session and can be replaced by sharing instances if memory matters.
+**Key insight:** State objects hold no data of their own, so one shared instance of each could serve every session. The failed-PIN count lives on `BankAccount`.
 
 ### 2. Command Pattern (with Rollback)
 **Where:** `Transaction` interface + four concrete commands + `TransactionHistory`.
@@ -293,7 +295,7 @@ Every `Ctx->>St` call is dispatched to whichever `ATMStateHandler` is currently 
 | Concern | Mitigation in this design |
 |---|---|
 | PIN exposure in logs | `verifyPIN()` returns a boolean; the PIN value is never logged or stored in any Receipt/History object |
-| Brute-force PIN | `CardInsertedState` tracks `failedAttempts`; card is blocked and session cleared after 3 failures |
+| Brute-force PIN | `BankAccount` counts failed PINs. After 3 the card is blocked, the session ends, and `IdleState` refuses the next insert |
 | Transaction limits | Add a `TransactionLimitPolicy` strategy per `BankAccount` — checked inside each concrete `Transaction.execute()` |
 | Session timeout | Add a `ScheduledExecutorService` in `ATMContext`; on timeout call `ejectCard()` |
 | Receipt information leakage | `Receipt` stores only the last 4 digits of the account number (`maskedAccount`) |
@@ -307,7 +309,7 @@ Every `Ctx->>St` call is dispatched to whichever `ATMStateHandler` is currently 
 
 - **State machine → distributed transaction state** — The ATM state machine (IDLE → CARD_INSERTED → PIN_VERIFIED → TRANSACTION) maps to distributed transaction state in payment systems (INITIATED → AUTHORIZED → CAPTURED → SETTLED). The Saga pattern coordinates these states across services.
 - **Cash dispensing → limited resource allocation** — Denomination-aware cash dispensing maps to distributed resource allocation with constraints: inventory reservation systems, ticket allocation, hotel room booking all solve the "allocate limited discrete resources optimally" problem.
-- **PIN lockout → distributed auth state** — The 3-attempt lockout requires shared state across ATM terminals. At HLD scale, this is stored in a distributed cache (Redis) so a user locked at one ATM is locked at all terminals. Locally, `CardInsertedState.failedAttempts` holds the same counter for one session on one machine.
+- **PIN lockout → distributed auth state** — The 3-attempt lockout requires shared state across ATM terminals. At HLD scale, this is stored in a distributed cache (Redis) so a user locked at one ATM is locked at all terminals. Locally, `BankAccount` holds the same counter inside one process.
 - **Transaction rollback → compensating transactions** — The ATM's rollback capability maps to the Saga pattern's compensating transactions: if cash dispenses but receipt printing fails, a compensation transaction reverses the account debit.
 
 ---
@@ -326,7 +328,7 @@ Every `Ctx->>St` call is dispatched to whichever `ATMStateHandler` is currently 
 
 ### Network Timeout Handling
 - Wrap `Transaction.execute()` in a `CompletableFuture` with a timeout.
-- On timeout: call `rollback()` to cancel any partial state change.
+- On timeout: the outcome is unknown, and the call can still be running. Do not roll back yet. Query the status with the idempotency key, then confirm or reverse.
 - Expose ATM state as `NETWORK_ERROR`; display "Please try again" message.
 - Implement idempotency keys so a re-submitted transaction is not double-processed.
 
@@ -366,10 +368,10 @@ Binary floating point cannot exactly represent values such as 0.10, so a long se
 
 The alternative — one giant method per action (`insertCard`, `enterPIN`, `ejectCard`, ...) each containing a `switch (currentState)` — spreads every state's logic across every method, so understanding what `IDLE` can do means reading five different switch statements instead of one class. With State, `IdleState` implements only the behavior legal in `IDLE`; an invalid action for that state either does nothing or is simply the class not overriding a meaningful response, with zero risk of one state's branch accidentally falling through into another's. Adding a sixth state later (e.g., `NETWORK_ERROR`) means writing one new class, not editing five existing switch statements — Open/Closed in the same way `VendingMachine` and `ElevatorSystem` apply it.
 
-**Q: Why does `CardInsertedState.failedAttempts` living as instance state on a State object not break the "state objects hold no long-lived data" claim in the Key insight?**
-**Short:** It's the one deliberate exception — session-scoped counters live on the state, not shared across sessions.
+**Q: Why is the failed-PIN count on `BankAccount` and not on `CardInsertedState`?**
+**Short:** A count on the state object restarts with each card insert, so a thief could eject after two guesses and try again without limit.
 
-Some State-pattern implementations in this repo (VendingMachine) share one instance of each state class across the entire lifetime of the context, which only works when the state object itself is stateless. `CardInsertedState.failedAttempts` breaks that assumption on purpose — it needs to count wrong PIN entries *within one card session*, so either a fresh `CardInsertedState` instance is created per session (not shared), or the counter is reset explicitly on every new `insertCard()`. `ATM.java` takes the first option: every transition installs a new state object, so each card session starts with a new counter at zero. This page calls the exception out directly: state objects "can be replaced by sharing instances if memory matters" for the *other* four states, but `CardInsertedState` is the one that genuinely needs per-session data, which is why it isn't a pure Flyweight candidate the way `VendingMachine`'s five states are.
+Every transition installs a new state object, so a counter on `CardInsertedState` would start at zero in each card session. `BankAccount.verifyPIN()` counts the failures instead, resets the count on a correct PIN, and blocks at 3. `IdleState.insertCard()` refuses a blocked account. The state classes then hold no data, so they could be shared instances, as `VendingMachine` does with its states.
 
 **Q: Why Command with rollback for `Transaction` instead of executing each transaction type directly?**
 **Short:** Command lets each transaction carry both its forward action and its own compensating undo.
@@ -389,7 +391,7 @@ The design assumes one card session at a time; if two threads called methods on 
 **Q: How would you make the 3-attempt PIN lockout apply across all ATM terminals, not just the one where the attempts happened?**
 **Short:** Move lockout state out of the in-process ATM and into a shared store like Redis, keyed by account.
 
-`CardInsertedState.failedAttempts` is per-session, per-machine state — a user who fails 2 PIN attempts at one ATM and walks to a different terminal starts that terminal's counter at zero, because nothing shares the count across machines. Fixing this at scale means moving the failed-attempt counter out of any single ATM's process and into a shared, low-latency store (Redis, keyed by account or card number) that every terminal checks and increments, the same distributed-state problem the page's own HLD Connections section names. This is structurally the same fix as the thread-safety question above, just at a different scale — local concurrency needs a lock, cross-machine consistency needs a shared, externally-visible store.
+The count on `BankAccount` lives in one process — a user who fails 2 PIN attempts at one ATM and walks to a different terminal starts that terminal's counter at zero, because nothing shares the count across machines. Fixing this at scale means moving the failed-attempt counter out of any single ATM's process and into a shared, low-latency store (Redis, keyed by account or card number) that every terminal checks and increments, the same distributed-state problem the page's own HLD Connections section names. This is structurally the same fix as the thread-safety question above, just at a different scale — local concurrency needs a lock, cross-machine consistency needs a shared, externally-visible store.
 
 **Q: Why is `Cash`'s denomination map a `TreeMap` sorted high-to-low rather than a plain `HashMap`?**
 **Short:** The greedy dispensing algorithm needs to walk denominations from largest to smallest in order.

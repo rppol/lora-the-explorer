@@ -71,7 +71,7 @@ The unifying theme: as the *number* of states, teams, and compliance requirement
 | Approach | Mechanism | Cost |
 |----------|-----------|------|
 | `terraform validate` | Syntax + type check (no deploy) | Free, fast |
-| `terraform test` (1.6+) | Native HCL test files, optional real apply | Medium |
+| `terraform test` (1.6+) | Native HCL test files, real apply or plan only | Medium |
 | Terratest (Go) | Real deploy → assert → destroy | High (real cloud cost + time) |
 | `tflint` / `trivy config` / Checkov | Static analysis | Free, fast |
 
@@ -103,14 +103,13 @@ flowchart LR
     TG -->|"run --all plan"| TF("Terraform / OpenTofu<br/>plan to JSON")
     TF --> G1("Trivy / Checkov<br/>static scan, fast fail")
     TF --> G2("OPA / Conftest<br/>policy eval, deny public S3")
-    TF --> G3("Terratest, nightly<br/>sandbox deploy, assert, destroy")
+    NIGHT([nightly schedule]) --> G3("Terratest, nightly<br/>sandbox deploy, assert, destroy")
     G1 --> GATE{"all gates pass?"}
     G2 --> GATE
-    G3 --> GATE
-    GATE -->|"yes"| AP("Apply via HCP Terraform<br/>Atlantis or CI, Sentinel re-checks")
+    GATE -->|"yes"| AP("Apply via HCP Terraform<br/>(Sentinel re-checks),<br/>Atlantis or CI")
     AP --> CLOUD([cloud resources])
 
-    class PR req
+    class PR,NIGHT req
     class TG mathOp
     class TF mathOp
     class G1 mathOp
@@ -121,7 +120,7 @@ flowchart LR
     class CLOUD base
 ```
 
-A PR's plan fans out to three independent gates — static scan, policy evaluation, and a nightly real-deploy test — and only reaches `apply` once every gate passes and Sentinel re-checks policy one more time.
+A PR's plan goes through two gates, static scan and policy evaluation, and reaches `apply` only when both pass. In HCP Terraform, Sentinel checks policy again. The real-deploy test runs every night, outside the PR path.
 
 ### Terragrunt DRY layout
 
@@ -199,7 +198,11 @@ EOF
 # live/prod/eks/terragrunt.hcl  (child, DRY)
 include "root" { path = find_in_parent_folders("root.hcl") }  # inherit backend + provider
 terraform { source = "../../../modules/eks" }         # the reusable module
-dependency "vpc" { config_path = "../vpc" }           # wait for vpc, consume its outputs
+dependency "vpc" {
+  config_path = "../vpc"                              # wait for vpc, consume its outputs
+  mock_outputs = { id = "vpc-mock", private_subnets = ["subnet-mock"] }   # plan before vpc exists
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
 inputs = {
   cluster_name = "prod"
   vpc_id       = dependency.vpc.outputs.id
@@ -227,7 +230,7 @@ run "creates_vpc_with_correct_cidr" {
 ```
 
 ```bash
-terraform test    # runs *.tftest.hcl; `command = apply` would deploy & destroy for real
+terraform test    # runs *.tftest.hcl; a run with no `command` applies for real, then destroys
 ```
 
 ### Terratest — deploy, assert, destroy (Go)
@@ -260,7 +263,7 @@ conftest test plan.json --policy policy/     # evaluate Rego rules; exit 1 on de
 ```
 
 ```rego
-# policy/s3.rego  -- deny any public S3 bucket
+# policy/s3.rego  -- deny a public-read bucket ACL
 package main
 
 deny contains msg if {
@@ -281,6 +284,7 @@ allowed = ["t3.micro", "t3.small", "m5.large"]
 main = rule {
   all tfplan.resource_changes as _, rc {
     rc.type is not "aws_instance" or
+    rc.change.actions is ["delete"] or   # a delete has no "after"
     rc.change.after.instance_type in allowed
   }
 }
@@ -540,9 +544,9 @@ CloudFormation is AWS-native with managed stacks, automatic rollback on failure,
 OpenTofu is a fork of Terraform created after HashiCorp relicensed Terraform from MPL 2.0 to the BUSL in 2023; it's MPL-licensed, Linux Foundation-backed, and a drop-in CLI replacement. Migration is largely swapping the binary and re-running `init`, since HCL/providers/workflow are shared. The engines diverge on features: OpenTofu has client-side state and plan encryption and, in 1.13 (2026-09-30), symbol-library and lint experiments; Terraform 1.16 has Stacks, resource actions with `on_failure` modes, and the `terraform_data` `store` block. Once a config or its state depends on one side's extras, switching back means removing them first, so choose on licensing and on the features you plan to use, not on the shared core.
 
 **Q: How do you test infrastructure code, and what's the difference between `terraform test` and Terratest?**
-**Short:** `terraform test` runs native HCL test files with plan-only checks by default; Terratest is a Go framework that always deploys real infrastructure into a sandbox.
+**Short:** `terraform test` runs native HCL test files that apply by default or only plan with `command = plan`; Terratest is a Go framework that deploys real infrastructure into a sandbox.
 
-`terraform test` (1.6+) runs native HCL `*.tftest.hcl` files with `assert` blocks, defaulting to plan-only checks (fast, free) but able to do real `apply`/destroy; Terratest is a Go framework that always deploys real infrastructure into a sandbox, asserts against it, and tears it down. Use static analysis and `terraform test` plan-mode for fast PR feedback, and reserve Terratest for module-level confidence where you must verify the resource actually works (e.g., the load balancer serves traffic). Always ensure teardown runs even on failure.
+`terraform test` (1.6+) runs native HCL `*.tftest.hcl` files with `assert` blocks, where each `run` applies real infrastructure and destroys it by default, or only plans with `command = plan` (fast, free); Terratest is a Go framework that always deploys real infrastructure into a sandbox, asserts against it, and tears it down. Use static analysis and `terraform test` plan-mode for fast PR feedback, and reserve Terratest for module-level confidence where you must verify the resource actually works (e.g., the load balancer serves traffic). Always ensure teardown runs even on failure.
 
 **Q: What is policy-as-code and where in the pipeline does it run?**
 **Short:** Policy-as-code evaluates governance rules against a Terraform plan automatically, run at plan time in CI so a non-compliant change is blocked before any resource is created.

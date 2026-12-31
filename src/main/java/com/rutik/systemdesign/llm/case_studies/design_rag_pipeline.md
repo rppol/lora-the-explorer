@@ -479,7 +479,6 @@ class TypeAwareChunker:
     Applies different chunking strategies based on detected content type.
     Prose: sentence-aware at 512 tokens with 10% overlap.
     Tables: one chunk per table, regardless of size.
-    Code: AST function-boundary split (tree-sitter).
     """
 
     def chunk_markdown(self, text: str, source: str) -> list[Chunk]:
@@ -547,14 +546,14 @@ Enterprise Customer B (Technical Docs)
         ├── Redis namespace: "cache:tenant-B:*"
         └── Embedding model: text-embedding-3-small (standard)
 
-SMB Pool (< 100 documents each)
+SMB Pool (50k documents or fewer each)
     └── Shared namespace with row-level filtering
         ├── Shared FAISS index: filtered by tenant_id metadata
         ├── Redis namespace: "cache:shared:{tenant_id}:*"
         └── Embedding model: text-embedding-3-small (shared)
 ```
 
-**Isolation rule:** Large enterprise tenants (> 50k documents) get dedicated FAISS index partitions — no cross-tenant vector contamination is mathematically possible. SMB tenants share an index with metadata filtering: every FAISS result is checked against `chunk.tenant_id == requesting_tenant_id` before being returned. This filter happens post-retrieval, not pre-retrieval — retrieve 2K candidates, filter to tenant's subset, return top K. Extra retrieval overhead: 30ms for 500K shared tenant documents.
+**Isolation rule:** Large enterprise tenants (> 50k documents) get dedicated FAISS index partitions — no cross-tenant vector contamination is mathematically possible. SMB tenants share an index with metadata filtering: the tenant filter runs inside the search (an ID selector in FAISS, the payload filter in Qdrant), and every result is checked against `chunk.tenant_id == requesting_tenant_id` before being returned.
 
 ---
 
@@ -571,7 +570,7 @@ expected direction and rough magnitude; the actual numbers are corpus-dependent.
 | Reranker | Cross-encoder (top-50 → 5) | None | +25% accuracy; adds 100ms acceptable for quality |
 | Vector DB | Qdrant | Pinecone, Weaviate | Open source; tenant filtering; self-hostable |
 | Tenant isolation | Filter at query time | Separate indexes | Balance: performance vs cost (separate indexes for high-compliance) |
-| LLM | GPT-6.2 Sol, with GPT-6.1 Terra for routed bulk traffic | Claude Sonnet 5.5, Llama 3.3 70B | Quality on complex queries; grounding instructions; routing cuts cost 56% (Section 10) |
+| LLM | GPT-6.2 Sol, with GPT-6.1 Terra for routed bulk traffic | Claude Sonnet 5.5, Llama 3.3 70B | Quality on complex queries; grounding instructions; routing plus caching cuts cost 56% (Section 10) |
 | Citations | Inline + summary | None | Increases user trust; enables source verification |
 
 ---
@@ -784,7 +783,7 @@ LLM generation costs (GPT-6.2 Sol at $2/1M input, $10/1M output):
   LLM total: $25,000/day
 
 Infrastructure:
-  Qdrant cluster (3 nodes, 16 cores, 64GB RAM each): ~$300/day
+  Qdrant cluster (6 x r6g.8xlarge, 256GB RAM each, for 1.32TB of vectors): ~$300/day
   Elasticsearch cluster (3 nodes): ~$200/day
   GPU servers for embedding generation: ~$100/day
   Total infra: ~$600/day
@@ -799,7 +798,7 @@ Optimization strategies:
     2.8M × $0.0025 + 0.7M × $0.0050 = $7,000 + $3,500 = $10,500/day
   - Local embedding model (E5-large) → eliminates the $10/day embedding cost
   Optimized total: $10,500 + $400 + $600 ≈ $11,500/day ≈ $345K/month
-  (56% reduction, driven almost entirely by model routing, not by caching)
+  (56% reduction, split about evenly between caching and model routing)
 ```
 
 ### Reference Deployment (10M queries/month)
@@ -838,9 +837,9 @@ Query cost at 10M queries/month (list prices as of 2026-11-25):
     Savings: 0.30 × $4,000 = $1,200/month
   Net LLM cost: $4,000 - $1,200 = $2,800/month
 
-Note the shape of this bill: at GPT-6 Luna prices the LLM is no longer the
-dominant line item — the reranker GPU is. Re-derive which component dominates
-whenever you change models; the answer is not stable across price generations.
+Note the shape of this bill: at GPT-6 Luna prices the LLM ($2,800) is still the
+largest line, but the reranker GPU ($800) is no longer small next to it. Re-derive
+which component dominates whenever you change models; the answer is not stable across price generations.
 ```
 
 ---

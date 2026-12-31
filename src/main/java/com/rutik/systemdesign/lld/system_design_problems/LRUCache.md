@@ -102,7 +102,7 @@ most recently used    least recently used
   (evicted last)          (evicted first)
 ```
 
-`head` holds the most-recently-used node (evicted last); `tail` holds the least-recently-used node (evicted first) — every `get`/`put` relinks the accessed node to sit just after `head`.
+The node after `head` is the most-recently-used (evicted last); the node before `tail` is the least-recently-used (evicted first) — every `get`/`put` relinks the accessed node to sit just after `head`.
 
 <!-- clip use-moves-to-the-front -->
 

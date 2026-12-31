@@ -82,7 +82,7 @@ classDiagram
         -assignment Map~String, List~Integer~~
         +join(consumerId)
         +leave(consumerId)
-        +commit(consumerId, positions)
+        +commit(consumerId, generation, positions)
     }
     class PsConsumer {
         -positions Map~Integer, Long~
@@ -108,7 +108,7 @@ classDiagram
     PsConsumer --> PsTopic : reads
 ```
 
-The broker never pushes to consumers and never deletes a message because it was read. A consumer's state is two maps: its in-memory positions (what it has polled) and the group's committed offsets (what it has finished).
+The broker never pushes to consumers and never deletes a message because it was read. A consumer's state is two maps: its in-memory positions (what it has polled) and the group's committed offsets (what it has finished). Each rebalance starts a new group generation. A consumer clears its positions when the generation changes, and the group ignores a commit from an old generation, so a late commit cannot move an offset backwards.
 
 ---
 
@@ -232,8 +232,12 @@ final class PsPartitionLog {
 ```java
 public List<PsMessage> poll(int maxPerPartition) {
     List<PsMessage> out = new ArrayList<>();
+    long current = group.generation();                           // read before the partitions
     List<Integer> mine = group.partitionsOf(id);
-    positions.keySet().retainAll(mine);                          // drop partitions lost in a rebalance
+    if (current != generation) {                                 // rebalanced: restart from commits
+        positions.clear();
+        generation = current;
+    }
     for (int p : mine) {
         long from = positions.computeIfAbsent(p, group::committedOffset);
         List<PsMessage> batch = topic.partitions.get(p).read(from, maxPerPartition);

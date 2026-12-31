@@ -445,6 +445,7 @@ class Tool:
     description: str
     parameters: dict[str, Any]
     schema_version: str = "1.0"
+    category: str = ""
 
     def embedding_text(self) -> str:
         """Concatenate name + description + parameter names for richer embedding."""
@@ -529,6 +530,7 @@ def build_sample_registry() -> ToolRegistry:
     tools = [
         Tool(
             name="github_create_pr",
+            category="code_and_devops",
             description=(
                 "Create a pull request on GitHub. Use when the user wants to propose "
                 "code changes, open a PR, or request a code review."
@@ -548,6 +550,7 @@ def build_sample_registry() -> ToolRegistry:
         ),
         Tool(
             name="jira_create_issue",
+            category="project_management",
             description=(
                 "Create a Jira issue or ticket. Use when the user wants to log a bug, "
                 "create a task, or add a story to a Jira project."
@@ -706,8 +709,7 @@ def select_tools_hybrid(
 
     filtered_tools = [
         t for t in registry.tools
-        if any(cat in t.name for cat in category_set)
-        # In practice, tools carry a `category` attribute; this is illustrative.
+        if t.category in category_set
     ]
 
     if not filtered_tools:
@@ -794,7 +796,7 @@ The gap between 96.5% and 82% is the tell: a fixed overhead rides along on every
 |---|---|---|---|---|
 | Naive (all tools) | 150K tokens/call | 0ms | 100% | Trivial |
 | RAG-over-tools | ~3K tokens/call | 5-15ms | ~95% | Low |
-| Hierarchical menus | ~500 tokens/call | 400-800ms (2 LLM calls) | ~85% | Medium |
+| Hierarchical menus | ~15K tokens/call | 400-800ms (2 LLM calls) | ~85% | Medium |
 | Routing classifier | ~5K tokens/call | 50-70ms total | ~97% | High |
 | Hybrid (classifier+RAG) | ~2.5K tokens/call | 55-80ms total | ~98% | High |
 

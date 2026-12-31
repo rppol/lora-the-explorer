@@ -100,7 +100,7 @@ Output cost: 12B / 1M x $0.50 = $6,000/day
 
 ### Storage
 ```
-Transcript text per meeting:       ~50 KB (45 min at ~180 words/min)
+Transcript text per meeting:       ~50 KB (45 min at ~135 words/min)
 Summary per meeting:               ~5 KB
 Daily transcript volume:           15M meetings x 50 KB = 750 GB/day
 Daily summary volume:              15M x 5 KB = 75 GB/day
@@ -108,7 +108,7 @@ Retention: 3 years for enterprise, 1 year for free tier
 3-year storage (enterprise 20% of users):
   750 GB/day x 365 x 3 x 0.20 = 164 TB (transcripts)
   + cold storage for audio WAV if retained: 45 min x 16 kHz x 2 bytes = 86 MB/meeting
-    -> 15M x 86 MB x 0.20 retention = 258 PB -- audio not retained by default
+    -> 15M x 86 MB x 0.20 retention = 258 TB per day -- audio not retained by default
 ```
 
 ---
@@ -356,10 +356,9 @@ class SpeakerProfile:
 
 
 class SpeakerDiarizer:
-    def __init__(self, embedding_model, calendar_participants: list[str]) -> None:
+    def __init__(self, embedding_model) -> None:
         self.model = embedding_model
         self.profiles: dict[str, SpeakerProfile] = {}
-        self._pending_names: list[str] = list(calendar_participants)
         self._cluster_buffer: list[tuple[np.ndarray, int]] = []  # (embedding, start_ms)
 
     async def enroll_from_audio(
@@ -401,11 +400,8 @@ class SpeakerDiarizer:
         if best_score >= COSINE_THRESHOLD and best_name is not None:
             return best_name
 
-        # Below threshold: new speaker — assign from pending calendar names or generate ID
-        if self._pending_names:
-            name = self._pending_names.pop(0)
-        else:
-            name = f"Speaker_{len(self.profiles) + 1}"
+        # New voice: the audio does not say which invitee spoke, so the host names the ID
+        name = f"Speaker_{len(self.profiles) + 1}"
         self.profiles[name] = SpeakerProfile(
             name=name, embedding=embedding, enrolled_at_ms=start_ms
         )
@@ -584,7 +580,8 @@ class ConsentManager:
     CONSENT_BUCKET = "meeting-consent-audit-immutable"
     ANNOUNCEMENT_TEXT = (
         "This meeting is being transcribed by an AI assistant. "
-        "Type /opt-out in chat at any time to stop transcription for you."
+        "Type /consent in chat to allow transcription of your voice, "
+        "or /opt-out at any time to stop it."
     )
 
     def __init__(self, s3_client=None) -> None:
@@ -602,9 +599,19 @@ class ConsentManager:
             await self._record_consent(
                 meeting_id=meeting_id,
                 email=email,
-                status="granted",
+                status="pending",
                 method="bot_announcement",
             )
+
+    async def handle_consent(
+        self, meeting_id: str, participant_email: str
+    ) -> None:
+        await self._record_consent(
+            meeting_id=meeting_id,
+            email=participant_email,
+            status="granted",
+            method="chat_command",
+        )
 
     async def handle_opt_out(
         self, meeting_id: str, participant_email: str
@@ -621,7 +628,7 @@ class ConsentManager:
         self, meeting_id: str, participant_email: str
     ) -> bool:
         key = f"{meeting_id}:{participant_email}"
-        return self._consent_cache.get(key, "granted") != "withdrawn"
+        return self._consent_cache.get(key, "pending") == "granted"
 
     async def _record_consent(
         self,
@@ -720,28 +727,30 @@ class AutoJoiner:
         self, event: CalendarEvent, delay_s: float
     ) -> None:
         await asyncio.sleep(delay_s)
+        # Join first: the announcement goes into the meeting chat
         try:
-            await self.consent.announce_and_capture(
-                meeting_id=event.event_id,
-                participants=event.participants,
-                bot_chat_fn=lambda msg: self.launcher.send_chat(
-                    event.meeting_url, msg
-                ),
-            )
             await self.launcher.join(
                 meeting_url=event.meeting_url,
                 meeting_id=event.event_id,
                 user_id=event.user_id,
             )
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 429:
-                # Zoom rate limit -- exponential backoff, max 3 retries
-                await asyncio.sleep(30)
-                await self.launcher.join(
-                    meeting_url=event.meeting_url,
-                    meeting_id=event.event_id,
-                    user_id=event.user_id,
-                )
+            if exc.response.status_code != 429:
+                raise
+            # Zoom rate limit -- wait, then try once more
+            await asyncio.sleep(30)
+            await self.launcher.join(
+                meeting_url=event.meeting_url,
+                meeting_id=event.event_id,
+                user_id=event.user_id,
+            )
+        await self.consent.announce_and_capture(
+            meeting_id=event.event_id,
+            participants=event.participants,
+            bot_chat_fn=lambda msg: self.launcher.send_chat(
+                event.meeting_url, msg
+            ),
+        )
 ```
 
 ---

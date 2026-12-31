@@ -237,7 +237,7 @@ flowchart LR
     class GPU,UM req
 ```
 
-The editor talks to a separate inference process, so an out-of-memory kill or a Metal validation abort costs one request, not the user's unsaved files. The memory planner runs before the model loads and picks the model, the context limit and the wired-memory limit from `mx.device_info()`. Inside the process, MLX builds a lazy graph for each decode step and dispatches mostly built-in kernels; only the projection the team chose to own goes through the custom kernel (orange). Everything reads the same unified memory pool (red), which is the one shared resource every decision in this file is about.
+The editor talks to a separate inference process, so an out-of-memory kill or a Metal validation abort costs one request, not the user's unsaved files. The memory planner runs before the model loads and picks the model, the context limit and the wired-memory limit from `mx.device_info()`. Inside the process, MLX builds a lazy graph for each decode step and dispatches mostly built-in kernels; only the projection the team chose to own goes through the custom kernel (orange). Everything reads the same unified memory pool (cyan), which is the one shared resource every decision in this file is about.
 
 ### One decode step
 
@@ -776,9 +776,9 @@ A CI machine with 64 GB or more hides every capacity bug in §9, which is why th
 
 **Benchmarks that never ran the GPU.** A timing loop measured `qmv_int4(x, ...)` without `mx.eval`. MLX is lazy, so the loop measured graph construction and reported a kernel "faster than the memory bandwidth allows" — an achieved bandwidth above the chip's published figure is the tell. The `time_kernel` helper in §8 forces evaluation in every iteration.
 
-**Half-precision accumulator.** An early version of the kernel accumulated in `half`. With 4,096 products per row and activations of magnitude around 3, partial sums exceeded half's 65,504 maximum on some rows and became `inf`. The fix is the FP32 accumulator in §4.3; the general rule is in [`./cross_cutting/numerical_precision_and_determinism.md`](./cross_cutting/numerical_precision_and_determinism.md).
+**Half-precision accumulator.** An early version of the kernel accumulated in `half`. With 4,096 products per row and large outlier activations, partial sums exceeded half's 65,504 maximum on some rows and became `inf`. The fix is the FP32 accumulator in §4.3; the general rule is in [`./cross_cutting/numerical_precision_and_determinism.md`](./cross_cutting/numerical_precision_and_determinism.md).
 
-**Unbounded context on small machines.** With no `--max-kv-size`, a user pasted a 60K-token log file. On the 8B shape that is 8.6 GB of KV cache on a 16 GB machine that already held 4.5 GB of weights. The planner-selected rotating cache keeps the process inside its budget at the cost of forgetting the oldest tokens, which the UI now states explicitly.
+**Unbounded context on small machines.** With no `--max-kv-size`, a user pasted a 60K-token log file. On the 8B shape that is 8.85 GB of KV cache on a 16 GB machine that already held 4.5 GB of weights. The planner-selected rotating cache keeps the process inside its budget at the cost of forgetting the oldest tokens, which the UI now states explicitly.
 
 ---
 

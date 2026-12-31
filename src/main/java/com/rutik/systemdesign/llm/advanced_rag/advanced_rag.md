@@ -1308,7 +1308,7 @@ async def _get_neighbors(session: Any, case_id: str) -> list[str]:
 
 ```python
 # BROKEN: Generate community summaries once, never update.
-# 50k new federal cases filed monthly; citation patterns shift.
+# New cases arrive every month; citation patterns shift.
 # 6 months later: communities contain outdated doctrine summaries.
 # Retrieval still returns old summaries → incorrect legal analysis.
 

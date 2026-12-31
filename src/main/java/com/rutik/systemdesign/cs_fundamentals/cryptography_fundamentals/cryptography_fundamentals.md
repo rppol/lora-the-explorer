@@ -1665,7 +1665,7 @@ if __name__ == "__main__":
 | Server hash time | ~0 ms | ~0.001 ms | ~150–300 ms | ~200–400 ms |
 | GPU guesses/sec (RTX 4090) | N/A | ~22 billion | ~15,000 | ~1,400 |
 | Rainbow table attack | Trivially defeated by salt? | No — attackers have tables | Yes — salt prevents precomputation | Yes — embedded salt |
-| Database breach impact | All passwords immediate | Cracked in hours | ~8 days for 10 billion guesses at one account | ~80 days for 10 billion guesses at one account |
+| Database breach impact | All passwords immediate | Under 1 second for 10 billion guesses at one account | ~8 days for 10 billion guesses at one account | ~80 days for 10 billion guesses at one account |
 | Automatic salt | No | No | No (caller responsible) | Yes |
 | Recommended iterations/cost | — | — | 600,000 (OWASP) | cost >= 10 (OWASP) |
 

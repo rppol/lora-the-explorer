@@ -172,7 +172,11 @@ sequenceDiagram
     Q-->>C1: task1
     Q-->>P: notifyAll() - slot freed
     Note over P,Q: producer wakes, rechecks, put(task3) completes
+    C2->>Q: take()
+    Q-->>C2: task2
     P->>Q: put(PoisonPill)
+    C1->>Q: take()
+    Q-->>C1: task3
     C1->>Q: take()
     Q-->>C1: PoisonPill
     C1->>Q: put(PoisonPill)

@@ -273,7 +273,7 @@ HTTP Response: HTTP/1.1 302 Found
                Cache-Control: public, max-age=0, s-maxage=3600
 ```
 
-A 302 is not cacheable by default under RFC 9110, so the response must opt in explicitly. `s-maxage` lets the shared CDN cache hold it (the edge-caching path in §8 and War Story 4, and [CDN](../cdn/cdn.md) for how edge caches read these headers) while `max-age=0` keeps the *browser* coming back, preserving per-click analytics. For link owners who prefer performance over analytics, offer an option to use 301 (common in enterprise plans).
+A 302 is not cacheable by default under RFC 9110, so the response must opt in explicitly. `s-maxage` lets the shared CDN cache hold it (the edge-caching path in §8 and War Story 4, and [CDN](../cdn/cdn.md) for how edge caches read these headers) while `max-age=0` keeps the *browser* coming back. The edge still answers for up to an hour without calling the API, so count those clicks from the CDN logs; an expired or blocked link also lives up to an hour longer there unless you purge it. For link owners who prefer performance over analytics, offer an option to use 301 (common in enterprise plans).
 
 ### Redirect Flow
 ```mermaid
@@ -349,13 +349,14 @@ CREATE TABLE urls_by_user (
 -- Analytics: click events (time-series)
 CREATE TABLE click_events (
     short_url   text,
-    clicked_at  timestamp,
+    hour_bucket timestamp,       -- truncated to hour, bounds the partition
+    clicked_at  timeuuid,        -- unique even for clicks in the same millisecond
     country     text,
     device      text,           -- mobile, desktop, tablet
     browser     text,
     referrer    text,
     ip_address  inet,
-    PRIMARY KEY (short_url, clicked_at)
+    PRIMARY KEY ((short_url, hour_bucket), clicked_at)
 ) WITH CLUSTERING ORDER BY (clicked_at DESC)
   AND default_time_to_live = 7776000;  -- 90 days TTL for raw click events
 
@@ -507,7 +508,7 @@ For the simple click count display (most frequent analytics query):
 INCR url:count:abc1234  # O(1), atomic increment in Redis
 GET url:count:abc1234   # returns current count
 ```
-Persist to Cassandra via periodic flush (every minute), not per-click.
+Persist to Cassandra via periodic flush (every minute), not per-click. Keep the counters in their own Redis instance: the cache's `allkeys-lru` policy could evict a counter before the flush.
 
 ---
 
@@ -590,34 +591,36 @@ CREATE TABLE urls_by_expiry_day (
     PRIMARY KEY (expiry_day, short_url)
 );
 
--- Nightly job for 2026-12-07: hard-delete URLs that expired 30 days earlier
+-- Nightly job for 2026-12-07: purge URLs that expired 30 days earlier
 SELECT short_url FROM urls_by_expiry_day WHERE expiry_day = '2026-11-07';
--- then, for each row:
-DELETE FROM url_mapping WHERE short_url = ?;
+-- then, for each row. The IF skips a link whose owner moved the date; the row
+-- itself stays, so the code is never given out again.
+UPDATE url_mapping SET long_url = null, user_id = null
+WHERE short_url = ? IF expires_at < '2026-11-08';
 ```
 
-A simpler option is to write expiring rows `USING TTL` with the TTL set to the seconds until `expires_at` plus the 30-day grace period. Cassandra then removes them on its own, but the 410 Gone window still needs the `expires_at` check on read.
+A simpler option is to write expiring rows `USING TTL` with the TTL set to the seconds until `expires_at` plus the 30-day grace period. Cassandra then removes them on its own, but the 410 Gone window still needs the `expires_at` check on read. Removing the row frees the code, so use this only for counter codes, which are never issued twice, and not for custom aliases.
 
 ### Soft Delete vs. Hard Delete
-- **Choice**: Soft delete first (is_active = false), hard delete after 30 days
+- **Choice**: Soft delete first (is_active = false), purge the data after 30 days
 - **Reason**: User accidentally creates URL with wrong expiry, can restore within grace period
-- **Hard delete**: reclaims storage and frees short_url for reuse (important for custom aliases)
+- **Purge**: clears `long_url` and `user_id` but keeps the row, so a printed link can never open a stranger's page
 
 ```mermaid
 stateDiagram-v2
     state "Active (is_active = true)" as Active
     state "Soft-deleted (is_active = false)" as Soft
-    state "Hard-deleted (row removed)" as Hard
+    state "Purged (only the code is kept)" as Hard
 
     [*] --> Active: URL created
     Active --> Active: read before expires_at<br/>cache or DB hit
     Active --> Soft: expires_at passed<br/>checked lazily on next read
     Soft --> Soft: read returns 410 Gone
     Soft --> Hard: nightly sweep,<br/>30+ days since expiry
-    Hard --> [*]: short_url freed for reuse
+    Hard --> [*]: short_url never reissued
 ```
 
-*The 30-day gap between soft-delete and hard-delete is the grace period for recovering from an accidental wrong-expiry setting; only the hard-delete transition frees the short_url string for reuse, which matters most for custom aliases (§4).*
+*The 30-day gap between soft-delete and purge is the grace period for recovering from an accidental wrong-expiry setting; the purge keeps the short_url row, so no one can claim the code again, which matters most for custom aliases (§4).*
 
 ---
 
@@ -660,7 +663,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 
 ### 302 vs. 301 Redirect
 - **Choice**: 302 for analytics, option to use 301 for users who opt out
-- **Reason**: Analytics is a key feature; 302 ensures every click is tracked
+- **Reason**: Analytics is a key feature; 302 makes every click reach the service or the CDN edge, which logs it
 - **Trade-off**: Slight latency on every click vs. data completeness
 
 ### Cassandra vs. MySQL for URL Storage
@@ -681,7 +684,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 ### Async Analytics vs. Synchronous
 - **Choice**: Log click event to Kafka asynchronously, return redirect immediately
 - **Reason**: Redirect latency is critical (must be < 10ms); analytics can tolerate a few seconds delay
-- **Trade-off**: If Kafka consumer is down, click events may be lost temporarily (use Kafka's durability to mitigate)
+- **Trade-off**: If Kafka consumer is down, click events wait in Kafka and are lost only if the lag passes the topic's retention time
 
 ---
 
@@ -738,13 +741,13 @@ def is_rate_limited(user_id, limit=100, window=3600):
 
 #### Replication
 - Cassandra `NetworkTopologyStrategy` with a replica set in each origin region; writes at `LOCAL_QUORUM`, cross-region replication asynchronous.
-- Replication lag: typically 50–500ms; acceptable because edge cache hides this.
+- Replication lag: typically 50 to 500ms. A new link has no copy at the edge, so on a local miss read the write region before returning 404.
 - Redis cross-region: not replicated; each region builds its own cache on read.
 
 #### Conflict Resolution
 - Short codes are immutable once assigned: no conflict possible.
 - Counter ranges: Zookeeper or a global counter service allocates non-overlapping ranges to each region (e.g., us-east gets [0, 1B], eu-west gets [1B, 2B]).
-- User-supplied custom aliases (e.g., bit.ly/my-link): globally coordinated to prevent duplicates; uses a global lookup before assignment.
+- User-supplied custom aliases (e.g., bit.ly/my-link): globally coordinated to prevent duplicates: `INSERT ... IF NOT EXISTS` at serial consistency `SERIAL`, which runs Paxos across all regions (not `LOCAL_SERIAL`).
 
 #### Data Residency
 - GDPR: EU user click analytics (IP, geo, user agent) stored only in EU.
@@ -785,7 +788,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 ### Evolution and Future Improvements
 
 #### At 10× Scale (3B URLs/month, 100B redirects/month)
-- Edge caching becomes existential: 1M redirects/sec average; without 99%+ edge cache hit, origin cost explodes.
+- Edge caching matters more: ~39K redirects/sec average (~200K peak); at a 99% edge hit rate the origin sees only ~400/sec on average.
 - Database sharding required for URL table; Cassandra or Cosmos DB candidates.
 - Counter coordination shifts to a distributed sequence service (Twitter Snowflake-style with per-DC range allocation).
 - Analytics moves from ClickHouse to a streaming-only architecture (Materialize, RisingWave) for sub-second freshness.
@@ -812,7 +815,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 |---|---|---|
 | 116K redirect reads/sec hitting the database directly | Database overloaded, redirects time out | Redis cache-aside (>95% hit rate cuts DB load by 20x) |
 | Single ID-generator instance | URL creation is a single point of failure | Distributed counter with multiple servers + Zookeeper range assignment |
-| Sequential counter IDs encoded naively | Write hotspot on one DB shard | Base62 spreads encoded IDs across the key space; shard by hashed short_url |
+| Sequential counter IDs encoded naively | Write hotspot on one DB shard | Shard by a hash of short_url, which spreads consecutive codes (Base62 alone keeps their order) |
 | Cache TTL not tied to expires_at | Expired URLs still served from cache | Cache TTL = min(time until expires_at, max_cache_ttl) |
 | Kafka consumer falls behind | Analytics dashboards show stale data | Partition Kafka by short_url, scale out consumer group, monitor lag |
 | Custom alias race (two users pick same alias) | One user's alias silently overwritten | Cassandra `INSERT ... IF NOT EXISTS` (LWT) |
@@ -855,7 +858,7 @@ def is_rate_limited(user_id, limit=100, window=3600):
 - Servers continue generating short codes until their local range exhausts.
 - Once exhausted, new URL creations fail with retryable error.
 
-**TTR**: Zookeeper quorum recovery typically <5 min; until then, ~1 hour of creation capacity from pre-allocated ranges.
+**TTR**: Zookeeper quorum recovery typically <5 min; the pre-allocated ranges last much longer: 20 servers with half of a 1M range left each, at 115 URLs/sec, hold about 24 hours of creation capacity.
 
 ### War Story 4: Cache Stampede on Viral Link
 **Scenario**: A celebrity tweets a shortened URL; 100K requests/sec hit a single short code that's not yet cached.
@@ -875,8 +878,8 @@ def is_rate_limited(user_id, limit=100, window=3600):
 **Scenario**: An attacker creates up to 1M short URLs pointing to phishing pages in one hour.
 
 **Behavior**:
-- Rate limits (100 URLs/hour per IP for free tier) cap individual attackers.
-- Attacker uses botnet (10K IPs × 100 URLs = 1M URLs/hour); still detectable.
+- Rate limits (10 URLs/hour per IP without an account, 100/hour per free account) cap individual attackers.
+- Attacker uses a botnet with 10K free accounts (10K × 100 URLs = 1M URLs/hour); still detectable.
 
 **Mitigation**:
 - **Async malicious URL scanning**: Every new URL submitted to a Kafka topic; consumers check against Google Safe Browsing API and a custom phishing classifier.
@@ -965,7 +968,7 @@ A: The example takes seven hex characters, which gives 268,435,456 codes. With u
 A: Base62 uses [a-z, A-Z, 0-9] — 62 characters, all URL-safe without escaping, unlike base64's `+`, `/`, and `=` characters which need percent-encoding in a URL path. Base36 (lowercase letters + digits only) would need 8 characters instead of 7 to cover a comparable ID space (36^8 ~ 2.8 trillion vs. 62^7 ~ 3.5 trillion), making URLs longer for no benefit. Base62 is the sweet spot: maximum information density per character while staying URL-safe.
 
 **Q: 301 vs. 302 redirect — which do you choose and why?**
-A: Choose 302, because per-click analytics requires the browser to reach your server on every click. A 301 gets cached by the browser after the first visit, and subsequent clicks never reach your servers again. The trade-off is a small latency cost on every redirect (a server round-trip instead of a browser-cached jump), acceptable because the redirect itself is already optimized to ~1ms via cache. Some shorteners offer 301 as an opt-in for users who explicitly don't need analytics and want maximum redirect speed.
+A: Choose 302, because per-click analytics requires the browser to call your side on every click: your server, or a CDN edge whose logs you count. A 301 gets cached by the browser after the first visit, and subsequent clicks never reach your servers again. The trade-off is a small latency cost on every redirect (a server round-trip instead of a browser-cached jump), acceptable because the redirect itself is already optimized to ~1ms via cache. Some shorteners offer 301 as an opt-in for users who explicitly don't need analytics and want maximum redirect speed.
 
 **Q: How do you prevent the ID generator from becoming a write bottleneck or single point of failure?**
 A: Run multiple counter servers, each pre-allocated a disjoint range of IDs by Zookeeper (e.g., server A gets IDs 1-1,000,000, server B gets 1,000,001-2,000,000). Each server issues IDs from its local range without coordination, only contacting Zookeeper when its range is exhausted — turning a potential per-request bottleneck into an infrequent, amortized coordination cost. If a counter server crashes mid-range, its remaining unused IDs are simply abandoned, a tiny acceptable waste given 3.5 trillion total IDs available.
@@ -983,7 +986,7 @@ A: Collapse the concurrent misses into one database query with the "singleflight
 A: The check ("is this alias available?") and the write ("claim this alias") must be a single atomic operation, not two separate steps — otherwise two concurrent requests can both pass the check before either writes. Cassandra's `INSERT INTO url_mapping (...) VALUES (...) IF NOT EXISTS` is a lightweight transaction (Paxos-based) that performs both atomically: it succeeds for exactly one of the two concurrent requests and fails for the other, which then returns an "alias already taken" error to its user.
 
 **Q: How do you handle URL expiration cleanly — both in cache and in the database?**
-A: Tie the cache TTL to `expires_at` and delete lazily in the database, with a nightly sweep behind it. Set the Redis TTL to match (or undercut) the URL's `expires_at` so the cache entry disappears on its own; on a cache miss, the database read checks `expires_at` directly, returns 410 Gone for expired URLs, and marks them `is_active = false`. A nightly background sweep then hard-deletes URLs inactive for 30+ days, freeing the short code for reuse — the 30-day grace period exists so a user who set the wrong expiration date can recover their link.
+A: Tie the cache TTL to `expires_at` and delete lazily in the database, with a nightly sweep behind it. Set the Redis TTL to match (or undercut) the URL's `expires_at` so the cache entry disappears on its own; on a cache miss, the database read checks `expires_at` directly, returns 410 Gone for expired URLs, and marks them `is_active = false`. A nightly background sweep then purges the data of URLs inactive for 30+ days but keeps the code reserved; the 30-day grace period exists so a user who set the wrong expiration date can recover their link.
 
 **Q: How would you detect and block malicious or phishing URLs without slowing down legitimate URL creation?**
 A: Don't put the check on the synchronous creation path — publish every newly-created URL to a Kafka topic, and have async consumers check it against the Google Safe Browsing API and an internal phishing classifier. If a URL is flagged within the first few minutes, mark it inactive and serve a warning page on subsequent redirects instead of the destination; if a domain accumulates a high flag rate across many short URLs, blocklist the entire domain and flag the originating account for review.
@@ -992,7 +995,7 @@ A: Don't put the check on the synchronous creation path — publish every newly-
 A: Without it, adding or removing a single Redis node remaps almost every key and effectively wipes the whole cache. Under a naive `hash(key) % N` scheme that is exactly what happens, and (per War Story 2) it can multiply database load by 20x or more for the duration of the rewarm. Consistent hashing with virtual nodes (~150 per physical node) means adding or removing a node only remaps the keys in the affected arc of the hash ring — roughly 1/N of all keys — so the cache stays mostly warm through routine scaling and node failures. Redis Cluster gets the same property from its 16,384 hash slots instead of a ring: resharding moves whole slots, not every key.
 
 **Q: At 10x scale (3B URLs/month, 100B redirects/month), what's the first thing that breaks, and what changes?**
-A: Origin infrastructure cost becomes the binding constraint, and edge cache hit rate becomes the lever that controls it. At ~1M redirects/sec average, even a 99% edge-cache hit rate still sends ~10K requests/sec to origin, so the hit rate has to push toward 99.9%+ via longer TTLs and smarter pre-warming of trending links. The URL table needs sharding (Cassandra handles this natively, but operational complexity grows), counter coordination moves toward a Snowflake-style per-datacenter ID allocation to avoid cross-region coordination, and the analytics pipeline likely moves from a batch-aggregated ClickHouse model to a fully streaming architecture for near-real-time dashboards.
+A: Origin infrastructure cost becomes the binding constraint, and edge cache hit rate becomes the lever that controls it. At ~39K redirects/sec average (~200K peak), a 99% edge-cache hit rate sends only ~400 requests/sec to origin on average, while every lost point adds another ~400, so longer TTLs and pre-warming of trending links pay off. The URL table needs sharding (Cassandra handles this natively, but operational complexity grows), counter coordination moves toward a Snowflake-style per-datacenter ID allocation to avoid cross-region coordination, and the analytics pipeline likely moves from a batch-aggregated ClickHouse model to a fully streaming architecture for near-real-time dashboards.
 
 ---
 
@@ -1001,8 +1004,8 @@ A: Origin infrastructure cost becomes the binding constraint, and edge cache hit
 - 10B redirects/day -> ~116K reads/sec average, ~350K/sec peak.
 - 100:1 read-to-write ratio.
 - 62^7 ~ 3.5 trillion possible 7-character short codes.
-- 5-year URL storage: ~27 TB (with RF=3).
-- 80/20 rule: 20% of URLs generate 80% of traffic; that hot set fits in ~2-10 GB of Redis.
+- 5-year URL storage: ~27 TB per copy (~82 TB with RF=3).
+- 80/20 rule: 20% of URLs generate 80% of traffic; that hot set needs ~4 GB of Redis for one day of new URLs, ~360 GB for one year (§10).
 - Target cache hit rate: >95%; redirect latency <10ms (p99 ~20ms on cache miss).
 - Total infra cost at Bitly scale: ~$600K/year.
 

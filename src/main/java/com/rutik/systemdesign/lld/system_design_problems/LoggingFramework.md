@@ -8,7 +8,7 @@ A log call is a message that must find every destination that cares about it, at
 
 **Key insight**: the two facts that decide almost every design choice here are (1) a **disabled** log call must cost next to nothing — checking one `int` comparison, not building a string — and (2) an **enabled** log call must never let a slow destination (a wedged NFS mount, a saturated network socket to a remote collector) stall the thread that produced the log line. Both facts point at the same fix from opposite directions: guard the check before you pay for formatting, and hand the formatted record to a queue instead of writing it inline. Log4j 2's async logger, built on the LMAX Disruptor lock-free ring buffer, and Logback's `AsyncAppender`, backed by a bounded `BlockingQueue`, are both production answers to fact (2); SLF4J's parameterized `logger.info("User {} logged in from {}", userId, ip)` API is the production answer to fact (1) — it defers string construction until after the level check has already passed.
 
-**Full runnable implementation:** [`LoggingFramework.java`](LoggingFramework.java) — 394 lines, one file, `main()` at the bottom. It demonstrates the parent-chain `Logger` resolving `effectiveLevel()`/`effectiveAppenders()` by walking `com.app.service.PaymentService -> com.app.service -> root`, four appenders (console, file, rolling file, and the `AsyncAppender` decorator with its bounded queue and `DropPolicy`), two formatters, and a `main()` that proves the disabled-level `Supplier` guard never runs its body and then reads the async JSON file back to show what actually landed. The same listing is reproduced in [`## Implementation`](#implementation) below.
+**Full runnable implementation:** [`LoggingFramework.java`](LoggingFramework.java) — 396 lines, one file, `main()` at the bottom. It demonstrates the parent-chain `Logger` resolving `effectiveLevel()`/`effectiveAppenders()` by walking `com.app.service.PaymentService -> com.app.service -> root`, four appenders (console, file, rolling file, and the `AsyncAppender` decorator with its bounded queue and `DropPolicy`), two formatters, and a `main()` that proves the disabled-level `Supplier` guard never runs its body and then reads the async JSON file back to show what actually landed. The same listing is reproduced in [`## Implementation`](#implementation) below.
 
 ---
 
@@ -40,9 +40,9 @@ Design an in-process logging framework: a caller writes `logger.info("message")`
 ### Non-Functional
 
 1. Thread-safe: any number of threads may log through the same `Logger` instance concurrently with no corruption and no lost records under normal load
-2. A disabled log call costs one integer comparison — no string concatenation, no object allocation, no formatter invocation
+2. A disabled log call does a level lookup and an integer comparison — no string concatenation, no record, no formatter invocation
 3. Bounded memory under a burst — an async appender's internal queue has a fixed capacity and a stated, explicit policy for what happens when it fills
-4. On a clean shutdown, the design must drain the queue before it closes the delegate. The demo uses a timed wait.
+4. On a clean shutdown, the design must drain the queue before it closes the delegate
 5. A drop policy must let the caller continue when a slow appender fills the queue. Under `BLOCK`, the caller can wait until a slot opens.
 
 ---
@@ -205,7 +205,7 @@ See [`../structural/decorator/decorator.md`](../structural/decorator/decorator.m
 
 **Why**: Moving appender writes onto a worker is a cross-cutting concern that applies identically to a `FileAppender`, a `RollingFileAppender`, or a hypothetical `RemoteAppender` — the queueing and worker-thread logic has nothing to do with *where* the record ultimately lands. Baking async behavior into each appender would duplicate the queue-and-worker code four times and make it impossible to have both a sync console appender (fast, cheap, no worry about losing the last few lines on a crash) and an async file appender (a worker writes to disk) side by side.
 
-**How**: `AsyncAppender implements Appender`, holds a delegate `Appender` and a bounded `BlockingQueue<LogRecord>`. `append()` hands the record to the queue. Under `BLOCK` it waits for space when the queue is full. A dedicated worker drains the queue and calls `delegate.append()`. `close()` signals the worker to drain the queue and waits up to two seconds. It can close the delegate before the worker finishes. The wrapper adds asynchronous dispatch to any `Appender`.
+**How**: `AsyncAppender implements Appender`, holds a delegate `Appender` and a bounded `BlockingQueue<LogRecord>`. `append()` hands the record to the queue. Under `BLOCK` it waits for space when the queue is full. A dedicated worker drains the queue and calls `delegate.append()`. `close()` signals the worker to drain the queue and waits for it before it closes the delegate. The wrapper adds asynchronous dispatch to any `Appender`.
 
 ### 4. Singleton (registry) — `LoggerFactory`
 
@@ -219,7 +219,7 @@ See [`../structural/decorator/decorator.md`](../structural/decorator/decorator.m
 
 | Decision | Choice | Why |
 |----------|--------|-----|
-| Level check timing | Guard **before** formatting: `if (logger.isEnabledFor(DEBUG)) logger.debug(expensiveDump())` — or better, `logger.debug(() -> expensiveDump())` with a `Supplier` | A disabled call must cost one `int` comparison, not a `String.format` or object allocation. See the Broken/Fix pair below for the quantified cost of getting this wrong. |
+| Level check timing | Guard **before** formatting: `if (logger.isEnabledFor(DEBUG)) logger.debug(expensiveDump())` — or better, `logger.debug(() -> expensiveDump())` with a `Supplier` | A disabled call must not pay for a `String.format` or a string concatenation. See the Broken/Fix pair below for the quantified cost of getting this wrong. |
 | Synchronous vs. async appending | Both, chosen per appender: console stays synchronous (cheap, and losing the very last line on a crash is tolerable), file/remote go through `AsyncAppender` | A slow destination must never stall the caller, but wrapping a `ConsoleAppender` in a queue would add latency and a worker thread for no benefit — `System.out` is already fast and unlikely to block |
 | Bounded queue drop policy | `DropPolicy.BLOCK` for correctness-critical audit logs, `DROP_OLDEST` for high-volume DEBUG traces, `DROP_NEWEST` when the newest record is redundant with what's already queued | Each policy has a real incident shape: `BLOCK` under a wedged appender turns a logging problem into a request-latency problem (every caller now stalls); `DROP_OLDEST` silently loses the *oldest* context right when you need the lead-up to an incident; `DROP_NEWEST` silently loses the newest data, meaning your dashboard looks fine while new failures aren't being recorded at all. None is free — the choice must be a stated tradeoff, not a default nobody thought about |
 | Locking granularity | One lock per appender (each appender's own `append()` synchronizes internally, e.g. `FileAppender`'s `BufferedWriter` access), not one global lock across all appenders | A global lock would serialize every logger in the JVM through one write, turning multi-appender logging into a single bottleneck; per-appender locking lets a fast console appender and a slow file appender proceed independently |
@@ -267,7 +267,7 @@ sequenceDiagram
     App->>Log: info("Charged {}", amount)
     Log->>Log: effectiveLevel() - walk parent chain
     alt INFO below effective level
-        Log-->>App: return, no allocation, no formatting
+        Log-->>App: return, no record, no formatting
     else INFO enabled
         Log->>Log: build LogRecord (message, timestamp, thread)
         Log->>Cfg: effectiveAppenders() - walk and accumulate
@@ -521,13 +521,15 @@ public final class LoggingFramework {
                     if (r != null) delegate.append(r);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (RuntimeException e) {
+                    System.err.println("log append failed: " + e); // keep the only worker alive
                 }
             }
         }
 
         public void close() {
             running = false;
-            try { worker.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { worker.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             delegate.close();
         }
     }
@@ -729,7 +731,7 @@ logger.debug(() -> "Processing order " + order.getId() + " for customer "
 logger.info("Processing order {} for customer {}", order.getId(), order.getCustomerId());
 ```
 
-All three cost one `int` comparison when disabled — Fix 3 is the production convention (this is precisely what `org.slf4j.Logger.info(String, Object...)` does) because it also removes the risk of a developer forgetting the guard, which Fix 1 does not.
+All three skip the string building when disabled. The lambda, the varargs array and boxed values can still be allocated before the check. Fix 3 is the production convention (this is precisely what `org.slf4j.Logger.info(String, Object...)` does) because it also removes the risk of a developer forgetting the guard, which Fix 1 does not.
 
 ### Thread safety, explicitly
 
@@ -844,10 +846,10 @@ The textbook Chain of Responsibility example (an exception handler chain, a serv
 
 If `FileAppender` handled its own queueing and worker thread internally, `RollingFileAppender` and any future `RemoteAppender` would each need to reimplement the identical queue-management and shutdown-draining logic, with three separate chances to get the drop policy or the clean-shutdown drain wrong. Making `AsyncAppender implements Appender` and wrap a delegate means the async behavior is written exactly once and composes with every current and future appender for free — `new AsyncAppender(new FileAppender(...))` and a hypothetical `new AsyncAppender(new RemoteAppender(...))` share all of their queueing code. It also preserves the option to leave some appenders synchronous (the demo's `ConsoleAppender` is never wrapped) where the extra latency and worker thread of async dispatch buys nothing.
 
-**Q: Can `AsyncAppender.close()` return before the worker drains the queue?**
-**Short:** The demo waits up to two seconds for the worker, so close() can return before the queue drains.
+**Q: Does `AsyncAppender.close()` drain the queue before it closes the delegate?**
+**Short:** Yes: close() joins the worker with no timeout, so the queue drains first, but a hung delegate also hangs close().
 
-`close()` sets `running = false`. The worker keeps polling while the queue has records. `worker.join(2000)` can time out while the queue still has records or the worker is writing one. The demo closes the delegate even in that case. A shutdown that must preserve queued records needs to confirm the worker finishes before it closes the delegate.
+`close()` sets `running = false`. The worker keeps polling while the queue has records. `worker.join()` returns after the last record is written, and only then does `close()` close the delegate. The price is that a hung delegate hangs shutdown. A service with a shutdown deadline uses `join(timeout)` and reports the records it leaves in the queue.
 
 **Q: Does a plain `ThreadLocal`-based MDC still work correctly under Java's virtual threads?**
 **Short:** Yes for one thread per request, but children spawned via `StructuredTaskScope` don't automatically inherit it.

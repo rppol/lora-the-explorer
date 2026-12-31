@@ -1170,7 +1170,7 @@ kernel void softmax_rows(device const half* x       [[buffer(0)]],
     threadgroup_barrier(mem_flags::mem_threadgroup);          // scratch is reused below
 
     // A fully masked row has every logit at or below the sentinel: write zeros.
-    bool masked = (m <= -MAXFLOAT);
+    bool masked = (m <= -float(MAXHALF));
 
     // 2. Sum of exponentials.
     float s = 0.0f;
@@ -1201,7 +1201,7 @@ cb.addCompletedHandler { buffer in
         log.error("softmax dispatch failed: \(String(describing: buffer.error))")
     }
 }
-// Upstream producers now write -MAXFLOAT (not -inf) for masked logits, and the library that
+// Upstream producers now write -MAXHALF (not -inf) for masked logits, and the library that
 // still contains isinf-based kernels is compiled with mathMode = .relaxed.
 ```
 

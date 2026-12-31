@@ -6,7 +6,7 @@
 
 Mastra is a TypeScript-first agent framework (2024, MIT licensed) designed for full-stack JavaScript teams building agentic features. It targets the LangChain-equivalent slot for the JS ecosystem: agents, workflows, tools, RAG, evals, and deployment — all with TypeScript types throughout. The framework was built by the team behind Gatsby; it emphasizes developer experience (CLI scaffolding, hot-reload dev server, typed integrations).
 
-Mastra's primary abstractions are `Agent` (LLM + tools + memory + instructions), `Workflow` (typed DAG of steps with branching, looping, parallelism), `Tool` (Zod-validated input/output), `Memory` (LibSQL or Postgres vector store), and `MastraMCPClient` (connect to MCP servers). It deploys naturally to Vercel Edge, Cloudflare Workers, AWS Lambda, or any Node server. For Next.js / React stacks, it eliminates the impedance mismatch of bridging Python LLM code to a JS frontend.
+Mastra's primary abstractions are `Agent` (LLM + tools + memory + instructions), `Workflow` (typed DAG of steps with branching, looping, parallelism), `Tool` (Zod-validated input/output), `Memory` (LibSQL or Postgres vector store), and `MCPClient` (connect to MCP servers). It deploys naturally to Vercel Edge, Cloudflare Workers, AWS Lambda, or any Node server. For Next.js / React stacks, it eliminates the impedance mismatch of bridging Python LLM code to a JS frontend.
 
 **Current version**: `@mastra/core` 1.86.0 (npm, checked 2026-11-25). Mastra is past 1.0 and ships minor releases at a fast cadence.
 
@@ -44,7 +44,7 @@ Mastra's primary abstractions are `Agent` (LLM + tools + memory + instructions),
 
 ### 4.2 Workflow (Step DAG)
 
-`createWorkflow()` then `.step()`, `.then()`, `.parallel()`, `.until()`, `.branch()`. Typed state flows through.
+`createWorkflow()` then `.then()`, `.parallel()`, `.branch()`, `.dountil()`. Typed state flows through.
 
 ### 4.3 RAG via Built-in Vector Store
 
@@ -56,7 +56,7 @@ LibSQL or Postgres pgvector; `Memory` class manages embedding + retrieval.
 
 ### 4.5 MCP Tools
 
-`MastraMCPClient({command, args})` connects to MCP server; tools auto-imported. See [MCP — Model Context Protocol](../mcp_model_context_protocol/mcp_model_context_protocol.md) for the protocol itself.
+`new MCPClient({ servers: { name: { command, args } } })` connects to MCP servers; `listTools()` imports their tools. See [MCP — Model Context Protocol](../mcp_model_context_protocol/mcp_model_context_protocol.md) for the protocol itself.
 
 ---
 
@@ -92,7 +92,7 @@ Mastra Deployment Surfaces
   Mastra App
        |
        +---deploy---> Vercel Edge (limited Node API)
-       +---deploy---> Cloudflare Workers (sub-50ms cold start)
+       +---deploy---> Cloudflare Workers (about 120ms cold start)
        +---deploy---> Node server (full Node API)
        +---deploy---> AWS Lambda
        +---deploy---> Docker container
@@ -106,13 +106,15 @@ Mastra Deployment Surfaces
 import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import { createWorkflow, createStep } from "@mastra/core/workflows";
+import { createTool } from "@mastra/core/tools";
+import { ModelRouterEmbeddingModel } from "@mastra/core/llm";
 import { Memory } from "@mastra/memory";
-import { LibSQLVector } from "@mastra/libsql";
+import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { anthropic } from "@ai-sdk/anthropic";
 import { z } from "zod";
 
 // 1. Define typed tools with Zod
-const searchTool = {
+const searchTool = createTool({
   id: "web_search",
   description: "Search the web for current information",
   inputSchema: z.object({
@@ -124,26 +126,35 @@ const searchTool = {
     url: z.string().url(),
     snippet: z.string(),
   })),
-  execute: async ({ context }) => {
+  execute: async ({ query, maxResults }) => {
     // Real search API call
-    const results = await searchAPI(context.query, context.maxResults);
-    return results;
+    return await searchAPI(query, maxResults);
   },
-};
+});
 
 // 2. Memory for the agent
 const memory = new Memory({
-  vector: new LibSQLVector({ connectionUrl: process.env.LIBSQL_URL! }),
+  storage: new LibSQLStore({ id: "agent-storage", url: process.env.LIBSQL_URL! }),
+  vector: new LibSQLVector({ id: "agent-vector", url: process.env.LIBSQL_URL! }),
+  embedder: new ModelRouterEmbeddingModel("openai/text-embedding-3-small"),
   options: { lastMessages: 10, semanticRecall: { topK: 3 } },
 });
 
 // 3. Define agent
 const researchAgent = new Agent({
+  id: "research-agent",
   name: "research-agent",
   instructions: "You are a research assistant. Use web_search to find current info.",
   model: anthropic("claude-sonnet-5-5"),
   tools: { searchTool },
   memory,
+});
+
+const securityAgent = new Agent({
+  id: "security-agent",
+  name: "security-agent",
+  instructions: "You review diffs for security issues.",
+  model: anthropic("claude-sonnet-5-5"),
 });
 
 // 4. Define workflow (deterministic DAG)
@@ -162,7 +173,7 @@ const securityCheckStep = createStep({
   inputSchema: z.object({ diff: z.string() }),
   outputSchema: z.object({ issues: z.array(z.string()) }),
   execute: async ({ inputData, mastra }) => {
-    const agent = mastra.getAgent("security-agent");
+    const agent = mastra.getAgent("securityAgent");
     const result = await agent.generate(`Review for security issues:\n${inputData.diff}`);
     return { issues: parseIssues(result.text) };
   },
@@ -201,14 +212,14 @@ const reviewWorkflow = createWorkflow({
 
 // 5. Wire into Mastra app
 const mastra = new Mastra({
-  agents: { researchAgent },
+  agents: { researchAgent, securityAgent },
   workflows: { reviewWorkflow },
 });
 
 // 6. Use it
-const { runId, start } = mastra.getWorkflow("pr-review").createRun();
-const result = await start({ inputData: { prContent: "..." } });
-console.log(result.result?.comment);
+const run = await mastra.getWorkflow("reviewWorkflow").createRun();
+const result = await run.start({ inputData: { prContent: "..." } });
+if (result.status === "success") console.log(result.result.comment);
 
 // 7. Stream agent output
 const stream = await researchAgent.stream("What is Mastra?");
@@ -270,8 +281,8 @@ for await (const chunk of stream.textStream) {
 import { promises as fs } from "fs";  // Not in Edge runtime
 
 const readFileTool = {
-  execute: async ({ context }) => {
-    return await fs.readFile(context.path, "utf-8");  // Throws in Edge
+  execute: async ({ path }) => {
+    return await fs.readFile(path, "utf-8");  // Throws in Edge
   },
 };
 ```
@@ -279,8 +290,8 @@ const readFileTool = {
 ```typescript
 // FIXED: use Web Streams / fetch APIs, or restrict deployment to Node
 const readFileTool = {
-  execute: async ({ context }) => {
-    const res = await fetch(`https://storage/${context.path}`);
+  execute: async ({ path }) => {
+    const res = await fetch(`https://storage/${path}`);
     return await res.text();
   },
 };
@@ -312,7 +323,7 @@ const step = createStep({
 });
 ```
 
-**War story**: A team deployed a Mastra workflow to Cloudflare Workers; first invocation failed because a tool used `crypto.randomUUID()` — fine in Node 19+ but Workers needed `crypto.subtle`. After switching to platform-agnostic UUID library, worked on both. Lesson: edge runtimes have subtle differences; test on target platform during development.
+**Edge runtime gotcha**: Cloudflare Workers is not Node. It has no persistent local disk, and many Node APIs need the `nodejs_compat` flag. A tool that works on a Node server can fail on Workers, so test on the target platform during development.
 
 ---
 
@@ -326,7 +337,7 @@ const step = createStep({
 | `@mastra/voice-openai` | Voice support |
 | Zod | Schema validation |
 | `@ai-sdk/anthropic` etc | Model adapters |
-| `MastraMCPClient` | MCP tools |
+| `MCPClient` | MCP tools |
 | Mastra CLI | Scaffold + dev server |
 
 ---
@@ -354,8 +365,8 @@ Zod validates every step's output against its `outputSchema` when the step retur
 The `Memory` class wraps a vector store (LibSQL with native vector ops, or Postgres pgvector). Configurable retrieval: last N messages verbatim + top-K semantic recall. Embeddings via the model's embedding API or a dedicated embedder. Memory persists across agent calls within a session (`threadId`).
 
 **Q: What's the Workflow execution model?**
-**Short:** `.then()` sequences steps, `.parallel()` runs steps concurrently, `.branch()` conditionally selects a path, and `.until()` loops.
-Steps execute in order defined by `.then()` calls. Parallel steps via `.parallel([step1, step2])` run concurrently. Branching via `.branch(condition, [step1], [step2])`. Loops via `.until(condition, [stepN])`. Each step's output is typed and validated; mismatches fail at workflow definition time.
+**Short:** `.then()` sequences steps, `.parallel()` runs steps concurrently, `.branch()` conditionally selects a path, and `.dountil()` loops.
+Steps execute in order defined by `.then()` calls. Parallel steps via `.parallel([step1, step2])` run concurrently. Branching via `.branch([[condition1, step1], [condition2, step2]])`. Loops via `.dountil(step, condition)`. Each step's output is typed and validated; mismatches fail at workflow definition time.
 
 **Q: How do outputs from `.parallel()` steps reach the next step?**
 **Short:** The following step receives an object keyed by each parallel step's id, and a key mismatch in its `inputSchema` fails at definition time.
@@ -370,16 +381,16 @@ The step after `.parallel([stepA, stepB])` receives an object keyed by step id �
 `VoiceAgent` with input + output `VoiceModel`. OpenAI Realtime API integration most mature. Handles WebRTC/WebSocket audio streaming, turn detection, barge-in. Limitation: requires server-sent events or WebSocket from server to client; not pure-edge yet.
 
 **Q: How does Mastra integrate with MCP?**
-**Short:** `MastraMCPClient` spawns an MCP server, lists its tools, and exposes them directly as Mastra tools in an agent's tool list.
-`MastraMCPClient({ command, args })` spawns an MCP server (e.g., a Python or Node MCP server), lists its tools, exposes them as Mastra tools. Use in Agent.tools list. Cleanup via `await client.close()` when done.
+**Short:** `MCPClient` spawns an MCP server, lists its tools, and exposes them directly as Mastra tools in an agent's tool list.
+`MCPClient` from `@mastra/mcp` takes a `servers` map, where each entry has a `command` and `args` for a local server (e.g., a Python or Node MCP server) or a URL. `await client.listTools()` returns Mastra tools to pass to an agent's `tools`. Cleanup via `await client.disconnect()` when done.
 
 **Q: What about evals?**
 **Short:** Built-in metric functions score model output against expectations and run as suites via the CLI or CI, less mature than LangSmith.
 Built-in eval primitives: define metrics as functions taking model output + expected, return scores. Combine into eval suites; run with `mastra dev` (CLI) or as part of CI. Less mature than LangSmith but built-in to the framework.
 
 **Q: Can Mastra workflows be durable / resumable?**
-**Short:** Not natively yet -- state persists to memory by default, so production durability still needs an external system like Temporal.
-Currently limited durability — workflows persist state to memory by default. For production durability, integrate with external systems (Inngest, Temporal) as you would with any framework. Native durability is a roadmap item.
+**Short:** Yes: `suspend()` saves a workflow snapshot to the configured storage, and `resume()` continues the run later, even after a restart.
+A step calls `suspend()`, and Mastra saves a snapshot of the run in the `mastra_workflow_snapshot` table of the configured storage provider. `resume()` loads the snapshot and continues from that step, which covers human approval and long waits. Configure a persistent storage provider in production. For automatic retries across process crashes, run the workflow on a durable engine such as Inngest or Temporal.
 
 **Q: Cost overhead vs direct API calls?**
 **Short:** Minimal -- Mastra is a thin layer over the AI SDK provider clients with no hidden extra LLM calls beyond features you opt into.
@@ -395,7 +406,7 @@ Smooth. Connect to stdio or HTTP MCP server; tools appear in autocomplete via Ty
 
 **Q: Compared to LangChain JS, what does Mastra do better?**
 **Short:** Mastra adds native workflows, memory, voice, and an eval harness, while LangChain JS has broader model and tool integrations.
-Workflows (LangChain JS lacks LangGraph-equivalent), built-in memory abstraction with first-class vector stores, voice support, eval harness, deployment-focused CLI. LangChain JS has more model/tool integrations. See [LangChain & LCEL](langchain_and_lcel.md) for the LangChain-side comparison.
+Workflows in the same package (LangChain JS needs the separate LangGraph JS), built-in memory abstraction with first-class vector stores, voice support, eval harness, deployment-focused CLI. LangChain JS has more model/tool integrations. See [LangChain & LCEL](langchain_and_lcel.md) for the LangChain-side comparison.
 
 **Q: How do you run a long multi-step workflow on an edge runtime with execution-time limits?**
 **Short:** Keep only the request-facing agent call on the edge and offload the multi-step workflow to a Node runtime or durable executor.
@@ -411,7 +422,7 @@ You mostly shouldn't — edge runtimes cap execution (Cloudflare Workers allows 
 4. Use Memory's `semanticRecall` for long conversations to retrieve relevant past context.
 5. Use `mastra dev` CLI during development — UI reveals workflow state visually.
 6. Pin `@mastra/core` with a lockfile and upgrade deliberately: it is past 1.0 but ships minor releases at a fast cadence, so run the agent eval suite before each bump.
-7. Pair Mastra workflows with Inngest/Temporal for production durability beyond in-memory state.
+7. Configure persistent storage so suspended runs survive a restart; add Inngest or Temporal when runs must also recover from crashes.
 8. Use `.parallel()` for independent steps to maximize throughput.
 9. Stream outputs to client via Vercel AI SDK's `streamText` integration for smooth UX.
 10. Add OpenTelemetry exporter for production observability.

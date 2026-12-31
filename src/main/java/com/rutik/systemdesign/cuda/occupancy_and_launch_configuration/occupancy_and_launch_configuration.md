@@ -1141,7 +1141,7 @@ flowchart LR
 
 ### Investigation
 
-`nvcc --ptxas-options=-v` on the original kernel reports **96 registers/thread** — driven by
+`nvcc --ptxas-options=-v` on the original kernel reports **96 registers/thread** (an illustrative figure) — driven by
 keeping `mean`, `var`, `rstd (1/sqrt(var+eps))`, `gamma`, `beta`, six pointers and the index
 arithmetic live at the same time. With
 256-thread blocks: `65536 / (256 x 96) = 2.67 -> 2` blocks/SM = 16 warps/SM = **25%

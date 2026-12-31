@@ -146,7 +146,7 @@ xychart-beta
     line [0.3, 0.6, 1.1, 2.4, 5.8, 11.5]
 ```
 
-TTFT grows roughly with queue depth divided by the pool's steady-state completion rate — this is Little's Law applied to the admission queue (worked in §6.1). The curve is close to linear until the pool nears saturation, then it steepens sharply, which is why a fixed queue bound protects the caller: past a chosen depth, it is better to reject with `429` and a `Retry-After` than to let TTFT climb into a range the caller's own timeout will not survive anyway.
+TTFT grows roughly with queue depth divided by the pool's steady-state completion rate — this is Little's Law applied to the admission queue (worked in §6.1). The curve rises about in line with queue depth, which is why a fixed queue bound protects the caller: past a chosen depth, it is better to reject with `429` and a `Retry-After` than to let TTFT climb into a range the caller's own timeout will not survive anyway.
 
 ### 5.3 KV-cache-aware routing across model replicas
 
@@ -235,7 +235,7 @@ assert admission_bound(completion_rate_rps=12, max_wait_s=4) == 48
 
 ### 6.2 Bounded admission queue with `429` and `Retry-After`
 
-This semaphore caps admitted requests, including active streams. The number of waiting requests is at most the cap minus the number of requests already streaming.
+This semaphore caps admitted requests, including active streams. The number of waiting requests is at most the cap minus the number of requests already streaming. So size the cap as the streams the pool runs at once plus the queue bound from §6.1. At 8 requests a second and, say, 8 seconds for each answer, 64 streams run at once, so the cap is 64 + 32 = 96.
 
 ```java
 @RestController
@@ -243,7 +243,7 @@ public class GenerationController {
 
     // ponytail: a single Semaphore models the admission bound; swap for a
     // per-tenant weighted scheduler (§4.3) only once a second tenant exists.
-    private final Semaphore admissionSlots = new Semaphore(32);
+    private final Semaphore admissionSlots = new Semaphore(96);   // 64 running streams + queue bound 32
 
     @PostMapping(value = "/v1/generate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<?> generate(@RequestBody GenerationRequest req) {
@@ -542,7 +542,7 @@ If the response gives no guidance on when to retry, clients that retry on any er
 **Short:** A 4,000-token generation and a 10-token classification call cost wildly different amounts of GPU time.
 Requests-per-second treats every request as equally expensive, but the actual cost driver is tokens generated (which maps to GPU-seconds held). A tenant sending a handful of long generations can exhaust the same GPU capacity as a tenant sending hundreds of short classification calls, so a per-request limiter either starves the second tenant unnecessarily or lets the first one starve everyone else. Budgets should be denominated in tokens or GPU-seconds, estimated at admission time from the prompt and requested max output length, then reconciled against the actual usage reported in the stream's final event.
 
-**Q: Why must an SSE endpoint send heartbeats even while tokens are actively streaming... or specifically during gaps between them?**
+**Q: Why must an SSE endpoint send heartbeats during gaps between tokens?**
 **Short:** An idle load balancer or proxy timeout (often 60 seconds) closes the connection during any silent gap.
 Most intermediaries — load balancers, reverse proxies, corporate firewalls — close a connection after a period with no bytes sent, and a 60-second LB idle timeout is a common default. A generation can have gaps longer than that between visible output (during a long prefill, or a pause between distinct sections of output), so a periodic SSE comment line every 15–25 seconds keeps the connection registering as active without being interpreted as real content by the client's `EventSource`.
 
@@ -666,7 +666,7 @@ public void handle(GenerationRequest req) {
 **The fix:**
 
 ```java
-private final Semaphore admissionSlots = new Semaphore(48);
+private final Semaphore admissionSlots = new Semaphore(144);  // 96 running (12 req/s x 8 s each) + queue bound 48
 
 public ResponseEntity<?> handle(GenerationRequest req) {
     if (!admissionSlots.tryAcquire()) {
@@ -680,9 +680,9 @@ public ResponseEntity<?> handle(GenerationRequest req) {
 
 **The numbers, before and after.**
 
-| Metric | Before (unbounded) | After (bounded at 48) |
+| Metric | Before (unbounded) | After (bounded at 144 slots) |
 |---|---|---|
-| Queue depth at peak | ~36,000 | At most 48 minus the number of active requests (36 if 12 are active) |
+| Queue depth at peak | ~36,000 | At most 48 (144 slots minus 96 running streams) |
 | p50 TTFT for admitted requests | No measurement in this example | No measurement in this example |
 | Requests rejected outright | 0 (all accepted, then failed via timeout/crash) | ~56% during the 40-minute peak (15 of every 27 arrivals), each with an immediate `429` and `Retry-After` |
 | Gateway availability during peak | Total outage (~6 minutes of full unresponsiveness) | No outage — rejected requests failed fast and cleanly |
@@ -690,6 +690,6 @@ public ResponseEntity<?> handle(GenerationRequest req) {
 
 The pool still completes 12 requests per second. At 27 arrivals per second, the other 15 get an immediate `429` with a retry hint. The admission cap limits memory use for waiting requests.
 
-At a steady 12 completions per second, a request at the back of a 36-request queue waits about 3 seconds before prefill. Measure TTFT across admitted requests to get its p50.
+At a steady 12 completions per second, a request at the back of a 48-request queue waits about 4 seconds before prefill. Measure TTFT across admitted requests to get its p50.
 
-**Follow-up.** The bound of 48 was a static number chosen from the pool's steady-state rate at the time; it was later replaced with a bound recalculated on a rolling window of the pool's actual completion rate, so a KEDA-driven scale-up of the replica pool (§7) automatically raises the admission bound rather than leaving it capped at a number sized for the old, smaller pool.
+**Follow-up.** The queue bound of 48 was a static number chosen from the pool's steady-state rate at the time; it was later replaced with a bound recalculated on a rolling window of the pool's actual completion rate, so a KEDA-driven scale-up of the replica pool (§7) automatically raises the admission bound rather than leaving it capped at a number sized for the old, smaller pool.

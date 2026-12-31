@@ -1276,13 +1276,12 @@ Apache-2.0) at 768 dimensions, or 256 to cut vector storage.
 | Item | Size |
 |------|------|
 | Qwen3.6-35B-A3B at about 4.5 bpw | 19.7 GB |
-| KV for 6 slots x 32K tokens (illustrative 48-layer, 8 KV-head config, f16) | 38.65 GB at head width 128 |
-| KV with `-ctk q8_0 -ctv q8_0` | about 20 GB |
+| KV for 3 slots x 64,000 tokens (illustrative 48-layer, 8 KV-head config, f16) | 37.7 GB at head width 128 |
 | EmbeddingGemma 2 and the vector index | under 3 GB |
 | Runtime overhead and margin | 4 GB |
-| **Total with q8_0 KV** | **about 47 GB** |
+| **Total** | **about 64 GB** |
 
-A 64 GB machine is tight once the OS takes its share; a 128 GB class machine leaves room for a second
+A 64 GB machine is too small once the OS takes its share; a 128 GB class machine leaves room for a second
 model. Read the real KV numbers from the chosen model's `config.json` before ordering hardware.
 
 **Step 3: the box.** Three candidates hold 128 GB. A Mac Studio with M5 Max (614 GB/s) gives the
@@ -1298,7 +1297,7 @@ tip it. Expected single-stream decode for the MoE at 50% of a 614 GB/s ceiling: 
 
 ```bash
 # Headless server on loopback; the reverse proxy terminates TLS and checks SSO tokens.
-OLLAMA_HOST=127.0.0.1:11434 OLLAMA_CONTEXT_LENGTH=32768 ollama serve
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_CONTEXT_LENGTH=64000 OLLAMA_NUM_PARALLEL=3 ollama serve
 ```
 
 - Ollama on the MLX engine for chat and the agent (`ollama launch` for the coding harness).

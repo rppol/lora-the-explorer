@@ -11,8 +11,8 @@
 
 **Google Agent Development Kit (ADK)** is an open-source (Apache 2.0), code-first framework for
 building, evaluating, and deploying AI agents — released by Google in 2025 and used internally to
-build parts of **Agentspace** and Google's own production agents. ADK ships **Python and Java**
-SDKs with feature parity for the core abstractions.
+build parts of **Agentspace** and Google's own production agents. ADK ships **Python, TypeScript,
+Go, and Java** SDKs that share the core abstractions.
 
 ADK's central design choice is the split between **`LlmAgent`** (an agent that calls a model to
 reason and decide what to do next) and **workflow agents** — `SequentialAgent`, `ParallelAgent`,
@@ -52,7 +52,7 @@ fixed sequence of tools, format output) with **reasoning steps** (decide which s
 consult, interpret ambiguous user intent). Frameworks that express *everything* as LLM-driven
 graphs make the predictable steps harder to test, audit, and reason about cost for. ADK's
 workflow agents are **zero-LLM-call, zero-cost orchestration primitives** — a `SequentialAgent`
-with three `LlmAgent` children makes exactly three model calls, not four.
+with three `LlmAgent` children makes three model calls when no child uses a tool, not four.
 
 **Key insight**: **state, not message-passing, is ADK's primary inter-agent communication
 mechanism**. An `LlmAgent` with `output_key="draft"` writes its final response text into shared
@@ -152,8 +152,8 @@ critique.
 
 ### 4.3 ParallelAgent — Fan-Out / Fan-In
 
-Runs all `sub_agents` **concurrently** (each gets an isolated branch of session state via
-distinct `output_key`s), then — typically — a following `SequentialAgent` step fans the results
+Runs all `sub_agents` **concurrently** (each gets its own branch of conversation history, while
+session state is shared, so each writes a distinct `output_key`), then — typically — a following `SequentialAgent` step fans the results
 back in by reading all the `output_key`s. No LLM call of its own.
 
 ### 4.4 LoopAgent — Iterative Refinement
@@ -212,7 +212,7 @@ tool-call-vs-handoff distinction mirrors
   SequentialAgent([A, B, C])          ParallelAgent([A, B, C])
   ----------------------------        ----------------------------
   t0: A runs (writes state.x)         t0: A, B, C all start concurrently
-  t1: B runs (reads state.x,                each in an isolated state branch
+  t1: B runs (reads state.x,                all share session state
       writes state.y)                  t1: A, B, C all complete
   t2: C runs (reads state.x, state.y)       (results in state.a, state.b, state.c)
                                         t2: (typically) a following Sequential
@@ -384,9 +384,9 @@ research_pipeline = SequentialAgent(
 )
 ```
 
-`ParallelAgent` gives each branch an **isolated state fork** during execution — `market_research`
-cannot see `technical_findings` mid-flight and vice versa — and merges both forks' writes back
-into the shared session state once both complete, which is why `synthesizer` (running afterward,
+`ParallelAgent` isolates only the **conversation history** of each branch — `market_research`
+does not see the events of `technical_research`. **Session state is shared** by every branch, so
+each branch writes its own `output_key`, which is why `synthesizer` (running afterward,
 in the enclosing `SequentialAgent`) can read both keys.
 
 ### 6.3 Multi-Agent Delegation with `transfer_to_agent`
@@ -430,7 +430,7 @@ from google.adk.agents import LlmAgent, LoopAgent
 generator = LlmAgent(
     name="generator", model="gemini-3.8-flash",
     instruction="Write a product description for {product}. "
-                "Incorporate any feedback in {critique}.",
+                "Incorporate any feedback in {critique?}.",
     output_key="draft",
 )
 critic = LlmAgent(
@@ -540,7 +540,7 @@ Under those call counts, 4.86 is an upper bound. If every remaining request appr
 | Cloud-native managed runtime | Vertex AI Agent Engine | LangGraph Platform | — | — | — | Bedrock AgentCore |
 | Cross-framework interop | A2A (server + client, §3.6) | A2A (via adapters) | — | — | A2A (emerging) | A2A (emerging) |
 | Primary model affinity | Gemini (deepest); others via LiteLlm | Model-agnostic | Model-agnostic | Model-agnostic | OpenAI (deepest) | Bedrock/Claude (deepest) |
-| Language SDKs | Python, Java | Python, JS/TS | Python | Python, .NET | Python, JS/TS | Python |
+| Language SDKs | Python, TypeScript, Go, Java | Python, JS/TS | Python | Python, .NET | Python, JS/TS | Python |
 
 ---
 
@@ -635,7 +635,7 @@ application startup and reuse across requests.
 
 | Tool / Component | Role |
 |---|---|
-| **ADK Python / ADK Java** | Core SDKs — `LlmAgent`, workflow agents, `Runner`, services |
+| **ADK Python / TypeScript / Go / Java** | Core SDKs — `LlmAgent`, workflow agents, `Runner`, services |
 | **`adk web`** | Local browser dev UI — visualizes the agent tree and live event trace |
 | **`adk run` / `adk api_server`** | CLI execution and local REST API for integration testing |
 | **`adk deploy cloud_run`** | One-command containerized deployment to Cloud Run |
@@ -652,7 +652,7 @@ application startup and reuse across requests.
 
 **Q1: What's the core architectural distinction between `LlmAgent` and the workflow agents (Sequential/Parallel/Loop)?**
 **Short:** Workflow agents make zero model calls and apply a fixed sequence/parallel/loop pattern; `LlmAgent` decides its action via a model call.
-`LlmAgent` makes a model call to decide what to do; workflow agents (`SequentialAgent`, `ParallelAgent`, `LoopAgent`) make **zero model calls** and instead apply a fixed orchestration pattern to their `sub_agents` — sequence, concurrent fan-out, or repeat-until-condition. This means the cost and execution order of the "workflow agent" portions of a system are fully deterministic and knowable at design time, while only the `LlmAgent` portions vary at runtime. The practical implication: a `SequentialAgent` with three `LlmAgent` children always makes exactly three model calls, never more or fewer, regardless of input.
+`LlmAgent` makes a model call to decide what to do; workflow agents (`SequentialAgent`, `ParallelAgent`, `LoopAgent`) make **zero model calls** and instead apply a fixed orchestration pattern to their `sub_agents` — sequence, concurrent fan-out, or repeat-until-condition. This means the cost and execution order of the "workflow agent" portions of a system are fully deterministic and knowable at design time, while only the `LlmAgent` portions vary at runtime. The practical implication: a `SequentialAgent` with three `LlmAgent` children makes at least one model call per child, and a child that calls a tool makes another call to read the result.
 
 **Q2: A developer puts an `instruction` parameter on a `SequentialAgent` expecting it to control step ordering. What happens, and why is this a common mistake?**
 **Short:** Nothing -- `SequentialAgent` has no `instruction` parameter and only ever runs its `sub_agents` in list order.
@@ -662,13 +662,13 @@ Workflow agents have no `instruction` parameter and perform no reasoning — `Se
 **Short:** Bare keys are session-scoped, `user:` persists per-user across sessions, `app:` is global, and `temp:` never survives the current invocation.
 A bare key (e.g., `"draft"`) is **session-scoped** — visible within the current conversation, cleared when the session ends; use this for intermediate values passed between agents in one workflow (§6.2's `output_key`s). `user:`-prefixed keys persist **across all sessions for that user** — use for preferences, account info that should carry over between conversations. `app:`-prefixed keys are shared **across all users** — use for global configuration (e.g., `app:max_retries`). `temp:`-prefixed keys exist only for the **current invocation** and are never persisted at all — use for scratch values that shouldn't even survive to the next turn. Choosing the wrong scope is a common source of either data leaking across users (`user:`/`app:` confusion) or state unexpectedly vanishing (using session-scoped keys for data that should persist as `user:`).
 
-**Q4: Why does `ParallelAgent` give each branch an "isolated state fork," and what happens when branches complete?**
-**Short:** Each branch writes to its own state fork to avoid races; forks merge on completion, so distinct `output_key`s per branch are essential.
-If concurrently-running branches wrote directly to a single shared `State` dict, two branches writing to the same key (or even just concurrent dict mutation) would race — results could be partially overwritten or corrupted depending on completion order and thread/async scheduling. `ParallelAgent` instead runs each branch against its own state fork, then merges all forks' writes back into the shared session state once every branch completes — so as long as branches use **distinct `output_key`s** (§6.2), there's no race; if they use the **same key** (§10.1), the merge order becomes a silent, non-deterministic overwrite.
+**Q4: What does `ParallelAgent` isolate between branches, and what do the branches share?**
+**Short:** Each branch has its own conversation history, but all branches share session state, so each needs a distinct `output_key`.
+`ParallelAgent` puts each sub-agent on a separate branch, so a sub-agent sees the events that led to the fan-out and its own events, but not those of a sibling. Session state is not isolated: every branch reads and writes the same state. If two branches write the **same key** (§10.1), only the value written last stays, with no error raised. Give each branch a **distinct `output_key`** (§6.2) and do not rely on the order in which branches finish.
 
 **Q5: Walk through what happens, step by step, when a `LoopAgent`'s sub-agent calls `tool_context.actions.escalate = True`.**
-**Short:** Setting `actions.escalate = True` exits the loop right after the current iteration finishes; otherwise it runs the full `max_iterations`.
-On each iteration, `LoopAgent` runs its `sub_agents` in sequence (like a `SequentialAgent`, but repeated). If any sub-agent's execution produces an `Event` with `actions.escalate = True` — typically set inside a tool function via the `ToolContext` parameter (§6.4 FIX) — the `LoopAgent` checks this **after the current iteration's sub-agents finish** and, if set, **exits the loop immediately**, regardless of how many `max_iterations` remain. If `escalate` is never set, the loop runs the full `max_iterations` and then exits unconditionally. This means `escalate` is purely an **early-exit** signal — `max_iterations` is always the hard upper bound.
+**Short:** Setting `actions.escalate = True` exits the loop as soon as the escalating sub-agent finishes; otherwise it runs the full `max_iterations`.
+On each iteration, `LoopAgent` runs its `sub_agents` in sequence (like a `SequentialAgent`, but repeated). If any sub-agent's execution produces an `Event` with `actions.escalate = True` — typically set inside a tool function via the `ToolContext` parameter (§6.4 FIX) — the `LoopAgent` lets that sub-agent finish, **skips the sub-agents after it** in the same iteration, and **exits the loop**, regardless of how many `max_iterations` remain. If `escalate` is never set, the loop runs the full `max_iterations` and then exits unconditionally. This means `escalate` is purely an **early-exit** signal — `max_iterations` is always the hard upper bound.
 
 **Q6: Compare `transfer_to_agent` delegation versus `AgentTool` for multi-agent composition. When would you choose each?**
 **Short:** `transfer_to_agent` is a one-way handoff that never returns control; `AgentTool` calls the sub-agent as a tool and returns its output.

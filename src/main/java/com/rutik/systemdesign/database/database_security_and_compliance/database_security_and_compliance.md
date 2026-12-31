@@ -54,25 +54,25 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    client(["Client<br/>request"]) --> net{"Network<br/>VPC isolation"}
-    net --> authn{"Authentication<br/>scram-sha-256<br/>or cert"}
+    client(["Client<br/>request"]) --> secrets["Secrets mgmt<br/>Vault rotation"]
+    secrets --> net{"Network<br/>VPC isolation"}
+    net --> enc["Encryption<br/>TLS in transit<br/>AES-256 at rest"]
+    enc --> authn{"Authentication<br/>scram-sha-256<br/>or cert"}
     authn --> authz{"Authorization<br/>GRANT / RLS"}
-    authz --> enc["Encryption<br/>TLS + AES-256"]
-    enc --> audit["Audit logging<br/>pgAudit"]
-    audit --> secrets["Secrets mgmt<br/>Vault rotation"]
-    secrets --> mask(["Data masking<br/>PII replaced"])
+    authz --> mask["Data masking<br/>PII replaced"]
+    mask --> audit(["Audit logging<br/>pgAudit"])
     denied(["Denied, logged<br/>fail closed"])
     authn -.-> denied
     authz -.-> denied
 
     class client io
     class net,authn,authz mathOp
-    class enc,audit,secrets base
-    class mask train
+    class enc,secrets,mask base
+    class audit train
     class denied lossN
 ```
 
-No single layer is trusted to be infallible: a request that fails authentication or authorization is rejected and logged before it ever reaches encryption, audit logging, or masking — the same nested-vault mental model as Section 2.
+No single layer is trusted to be infallible: a request that fails authentication or authorization is rejected and logged before it ever reaches any data or masking — the same nested-vault mental model as Section 2.
 
 ---
 
@@ -139,7 +139,7 @@ local   all      all               scram-sha-256
 host    mydb     app_user     10.0.1.0/24   scram-sha-256
 
 # Replication connections: certificate-based auth
-host    replication  replicator  10.0.2.0/24   cert
+hostssl replication  replicator  10.0.2.0/24   cert
 
 # Reject everything else
 host    all      all        0.0.0.0/0     reject
@@ -592,7 +592,7 @@ The 1-year log floor and the erasure duty pull in opposite directions. Erasure r
 
 **Open security group for 5432**: During development, someone opens PostgreSQL port 5432 to `0.0.0.0/0` in the cloud security group for "convenience." The database is now reachable from the internet. Automated scanners find it within hours; brute-force attempts begin. Fix: PostgreSQL should never be directly reachable from the internet. Use VPC private subnets, security groups restricted to application subnet CIDR, and bastion host / AWS Systems Manager Session Manager for administrative access.
 
-**pgAudit log storage explosion**: pgAudit configured with `pgaudit.log = 'all'` on a 50K TPS database. Every SELECT is logged. Log storage grows at 10GB/hour. Disk fills. PostgreSQL halts. Fix: be selective — log DDL and ROLE always; log WRITE for sensitive tables; consider READ only for specific audit-required tables via object-level pgAudit configuration.
+**pgAudit log storage explosion**: pgAudit configured with `pgaudit.log = 'all'` on a 50K TPS database. Every SELECT is logged. At about 150 bytes a line, log storage grows by about 27 GB an hour. Disk fills. PostgreSQL halts. Fix: be selective — log DDL and ROLE always; log WRITE for sensitive tables; consider READ only for specific audit-required tables via object-level pgAudit configuration.
 
 ---
 
@@ -740,6 +740,7 @@ GRANT readonly_role TO clinician_role;  -- clinician inherits readonly
 
 -- 3. Row-Level Security (patient data isolated per provider organization)
 ALTER TABLE patients ENABLE ROW LEVEL SECURITY;
+ALTER TABLE patients FORCE ROW LEVEL SECURITY;  -- binds the SECURITY DEFINER owner too
 CREATE POLICY org_isolation ON patients
     USING (org_id = current_setting('app.current_org')::UUID);
 
@@ -760,7 +761,7 @@ BEGIN
     SELECT ssn INTO v_ssn FROM patients WHERE id = p_patient_id;
     -- Audit log this access
     INSERT INTO ssn_access_log (user_id, patient_id, accessed_at)
-    VALUES (current_user, p_patient_id, now());
+    VALUES (session_user, p_patient_id, now());
     RETURN v_ssn;
 END;
 $$;
@@ -771,12 +772,13 @@ GRANT EXECUTE ON FUNCTION get_patient_ssn TO clinician_role;
 -- postgresql.conf:
 -- shared_preload_libraries = 'pgaudit'
 -- pgaudit.log = 'ddl,role'
--- Object-level audit on clinical_notes:
+-- Object-level audit on the patient tables:
 CREATE ROLE hipaa_auditor NOLOGIN;
 ALTER SYSTEM SET pgaudit.role = 'hipaa_auditor';
 SELECT pg_reload_conf();
-GRANT SELECT, INSERT, UPDATE, DELETE ON clinical_notes TO hipaa_auditor;
--- Now all access to clinical_notes is audit-logged
+GRANT SELECT, INSERT, UPDATE, DELETE ON patients, appointments, clinical_notes
+    TO hipaa_auditor;
+-- Now all access to these tables is audit-logged
 
 -- 6. Network (AWS): PostgreSQL in private subnet
 -- Security group: allow 5432 only from application server security group
@@ -791,7 +793,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON clinical_notes TO hipaa_auditor;
 **HIPAA compliance mapping**:
 - Access controls: role hierarchy + RLS ✓
 - Minimum necessary access: column-level privileges on SSN ✓
-- Audit trail: pgAudit for DDL/role + object-level for clinical_notes + SSN access log ✓
+- Audit trail: pgAudit for DDL/role + object-level for patient tables + SSN access log ✓
 - Encryption: RDS at-rest encryption + TLS in transit ✓
 - Workforce access: individual named roles (not shared app_user) + SSM Session Manager ✓
 - Breach notification: audit logs in S3 Object Lock storage (6-year retention, matching HIPAA's documentation-retention rule) enable forensic reconstruction of what data was accessed ✓

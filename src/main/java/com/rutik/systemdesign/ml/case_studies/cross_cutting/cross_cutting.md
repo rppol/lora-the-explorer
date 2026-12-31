@@ -39,5 +39,5 @@ A pattern belongs here (not inside a case study) when it is referenced by 3+ cas
 
 1. Create `cross_cutting/<pattern_name>.md` — 14-section module template, 15+ Q&As, 600-800 lines
 2. Section 14 must list all case studies that use it, with one paragraph each on the specific application
-3. Update this README table
-4. Update `../README.md` (case studies learning path), `../../README.md` (ml master index), and root `README.md` Sub-Files Index
+3. Update the table on this page
+4. Update `../case_studies.md` (case studies learning path), `../../README.md` (ml master index), and root `README.md` Sub-Files Index

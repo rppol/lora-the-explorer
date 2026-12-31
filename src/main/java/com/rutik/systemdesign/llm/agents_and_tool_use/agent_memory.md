@@ -197,7 +197,7 @@ MemGPT OS-Style Memory Layout:
 │   Human profile: "User is Alice, software engineer, prefers Python" │
 │   System state: current task, goals, constraints                    │
 ├─────────────────────────────────────────────────────────────────────┤
-│ RECALL STORAGE (recent messages — FIFO, most recent N messages)     │
+│ FIFO QUEUE (recent messages, most recent N)                         │
 │   [conv_turn_89] [conv_turn_90] ... [conv_turn_100]                 │
 ├─────────────────────────────────────────────────────────────────────┤
 │ ARCHIVAL STORAGE SNIPPETS (retrieved on demand)                     │
@@ -205,8 +205,8 @@ MemGPT OS-Style Memory Layout:
 └─────────────────────────────────────────────────────────────────────┘
               ↑ retrieve                      ↓ archive
 ┌─────────────────────────────────────────────────────────────────────┐
-│ ARCHIVAL STORAGE ("Disk" — external vector DB)                      │
-│   All past conversations, compressed summaries, learned facts       │
+│ RECALL + ARCHIVAL STORAGE ("Disk", outside the context window)      │
+│   Recall: full message history. Archival: summaries, learned facts  │
 │   Thousands of entries; not in context unless retrieved             │
 └─────────────────────────────────────────────────────────────────────┘
 
@@ -633,7 +633,7 @@ A: Working memory: the current context window — everything the agent can see r
 
 **Q: What is the MemGPT architecture and how does it solve context overflow?**
 **Short:** MemGPT treats context like OS virtual memory, letting the model page facts between core, recall, and archival storage.
-A: MemGPT (Memory GPTs) treats the context window like OS RAM with virtual memory. The model maintains a fixed core memory (always in context: persona, user profile, current task). Recent conversation is in recall storage (last N turns in context, FIFO). Older content is in archival storage (external vector database). The novel part: the model itself manages paging — it calls `memory_append(content)` to archive information and `memory_search(query)` to retrieve relevant content from the archive. This enables effectively unlimited conversation length because the model actively manages what stays in "RAM" based on current relevance. Cost: additional tool call overhead per turn; retrieval latency 20-100ms per search.
+A: MemGPT (Memory GPTs) treats the context window like OS RAM with virtual memory. The model maintains a fixed core memory (always in context: persona, user profile, current task). Recent conversation is in a FIFO queue in context (last N turns). The full message history is in recall storage and long-term facts are in archival storage, both outside the context. The novel part: the model itself manages paging — it calls `memory_append(content)` to archive information and `memory_search(query)` to retrieve relevant content from the archive. This enables effectively unlimited conversation length because the model actively manages what stays in "RAM" based on current relevance. Cost: additional tool call overhead per turn; retrieval latency 50-200ms per search.
 
 **Q: What is the difference between summarize-and-replace and sliding window for context compression?**
 **Short:** Sliding window drops old messages for speed; summarize-and-replace compresses them with an LLM call to preserve content.
@@ -649,7 +649,7 @@ A: Token budget is the primary constraint driving every memory decision. At $5/1
 
 **Q: What is the "lost in the middle" problem and how does it affect memory injection?**
 **Short:** Attention degrades for facts placed mid-context, so critical memories belong right before the conversation, not buried inside it.
-A: LLM attention degrades for information placed in the middle of a long context — models tend to focus on the beginning (recency to the system prompt) and the end (recency to the current query). Information placed in the middle of a 100K context window is recalled less reliably. For memory injection: place the most critical memories at the END of the system context (just before the conversation begins) rather than the middle. Structure injected memory as a concise summary immediately preceding the conversation history, not buried in a long system prompt. Avoid injecting large blocks of memory that push the current task far from the beginning or end of context. See [Context Windows & Long Context](../context_windows_and_long_context/context_windows_and_long_context.md) for the underlying attention behavior.
+A: LLM attention degrades for information placed in the middle of a long context — models tend to focus on the beginning (the system prompt) and the end (the current query). Information placed in the middle of a 100K context window is recalled less reliably. For memory injection: place the most critical memories near the end of the context, next to the current query, or at the very start. With a long history, the spot just before the conversation is the middle of the window. Keep injected memory a concise summary, not buried in a long system prompt. Avoid injecting large blocks of memory that push the current task far from the beginning or end of context. See [Context Windows & Long Context](../context_windows_and_long_context/context_windows_and_long_context.md) for the underlying attention behavior.
 
 **Q: How do you handle memory for a multi-agent system where multiple agents need shared facts?**
 **Short:** Give every agent read and write access to one centralized vector store, versioned to resolve concurrent updates.

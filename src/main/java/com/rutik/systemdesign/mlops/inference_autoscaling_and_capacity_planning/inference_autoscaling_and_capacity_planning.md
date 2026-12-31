@@ -1,6 +1,6 @@
 # Inference Autoscaling and Capacity Planning
 
-> **Version anchor (2026-11-25).** vLLM v0.34.0 (2026-11-16); the metric names below and the
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** vLLM v0.34.0 (2026-11-16); the metric names below and the
 > `--max-num-queued-reqs` and `--max-num-queued-tokens` semantics were read from
 > `vllm/v1/metrics/loggers.py` and `vllm/config/scheduler.py` at the v0.32.0 tag and re-checked at
 > the v0.34.0 tag. v0.34.0 also turns on the extensible KV cache by default (`gpu_memory_utilization`
@@ -13,7 +13,7 @@
 > supported WVA release is v0.9.0. AIBrix v0.8.0 (2026-10-13) adds scheduled replica bounds
 > (`spec.schedules`) and a predictive autoscaling API (`spec.predictive`) to `PodAutoscaler`; in
 > v0.8.0 the predictive block validates but does not act, because the controller change (PR #2804)
-> was still open on 2026-11-25. Kubernetes 1.37. Knative KPA defaults read from the Knative docs
+> was still open on 2026-11-25. Kubernetes 1.38 (2026-12-16). Knative KPA defaults read from the Knative docs
 > on 2026-11-25.
 
 An LLM endpoint has a cost floor measured in whole GPUs and a cold start measured in minutes.

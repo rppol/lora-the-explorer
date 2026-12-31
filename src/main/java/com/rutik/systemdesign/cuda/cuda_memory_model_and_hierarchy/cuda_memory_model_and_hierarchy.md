@@ -23,10 +23,10 @@ This module builds the mental map: what each space is for, who can see it (threa
 ## 3. Core Principles
 
 - **Scope, lifetime, and physical location are three separate axes.** A variable's scope (thread/block/device) tells you *who can see it*; its lifetime tells you *how long it exists*; its physical placement (register file / on-chip SRAM / off-chip DRAM) tells you *how fast it is*. Global and local memory share the same physical DRAM but have opposite scope — this is the trap the module keeps returning to.
-- **Latency grows by roughly an order of magnitude at each level.** Register (~1 cycle) -> shared/L1 (~20-30 cycles) -> L2 (~200 cycles) -> global/HBM (~400-800 cycles). Each level down is roughly 10-20x slower than the level above it, which is why an algorithm's job is to push reuse as far up the hierarchy as possible.
+- **Latency grows at every level.** Register (~1 cycle) -> shared/L1 (~20-30 cycles) -> L2 (~200 cycles) -> global/HBM (~400-800 cycles). The steps are about 30x, 7x and 2.5x, which is why an algorithm's job is to push reuse as far up the hierarchy as possible.
 - **The register file and shared memory are finite, on-chip, and shared across all resident threads/blocks on an SM.** 64K 32-bit registers (256 KB) and a configurable shared-memory carveout that tops out at 64 KB (compute capability 7.5), 100 KB (8.6/8.9/12.x), 164 KB (A100, 8.0) or 228 KB (H100 and B200, 9.0/10.0) must be divided among every thread and block scheduled on that SM simultaneously — over-using either caps occupancy (see `../occupancy_and_launch_configuration/`).
 - **Global memory is the only space with real capacity (GBs) but the worst latency.** It backs the vast majority of an application's data and is only fast in aggregate when accessed in a *coalesced* pattern (`../memory_coalescing_and_access_patterns/`) — 32 threads touching one contiguous 128-byte-aligned region service in a single transaction; scattered access issues many.
-- **Constant and texture memory trade generality for a specialized fast path.** Both are read-only from the kernel's perspective, both are backed by dedicated on-chip caches (64 KB working set for constant), and both are only fast when their specific access pattern is honored — uniform broadcast for constant, 2D spatial locality for texture.
+- **Constant and texture memory trade generality for a specialized fast path.** Both are read-only from the kernel's perspective, both are backed by dedicated on-chip caches (a small per-SM cache over a 64 KB space for constant), and both are only fast when their specific access pattern is honored — uniform broadcast for constant, 2D spatial locality for texture.
 - **Unified Virtual Addressing (UVA) gives every space a single address space, not a single speed.** Since CUDA 4.0, host and device pointers (and, within the device, global/shared/local) live in one virtual address range, so a generic pointer can be dereferenced correctly regardless of which space it targets — the driver resolves it at the ISA level. UVA is a *programming convenience* (you can pass one pointer type everywhere, `cudaMemcpyDefault` infers direction); it does **not** unify latency or bandwidth, and it must not be confused with Unified *Memory* (`cudaMallocManaged`), which is a separate migrating-page abstraction covered in `../memory_management_and_data_transfer/`.
 - **`const` and `__restrict__` are promises to the compiler, not the hardware.** They do not change which memory space a pointer targets; they let `nvcc` prove the absence of aliasing so it can keep values in registers across iterations, route reads through the read-only/constant cache path, and reorder loads/stores instead of conservatively re-reading from global memory every time.
 
@@ -73,7 +73,7 @@ whose cost is the number of unique addresses per warp, which is why it is brilli
 | `32` | Lanes in a warp — the number of addresses the constant unit must satisfy per access |
 | Broadcast | All 32 lanes name the same address; one fetch serves every lane |
 | Unique addresses | Distinct addresses in one warp's request; the constant unit replays once per distinct address |
-| `64 KB` | Size of the constant working set — a hard cap, not a soft cache-pressure hint |
+| `64 KB` | Size of the constant region — a hard cap, not a soft cache-pressure hint |
 
 **Walk one example.** The same `__constant__` array, read two ways by one warp:
 
@@ -281,7 +281,7 @@ The full vocabulary and numbers table across all four stacks is the [Cross-Vendo
 
            +----------------------+          +----------------------------+
            |  CONSTANT CACHE      |          |   TEXTURE / READ-ONLY CACHE |
-           |  64 KB working set   |          |   2D-spatial-locality tuned |
+           |  64 KB region        |          |   2D-spatial-locality tuned |
            |  fast ONLY when every|          |   fast for image/stencil    |
            |  lane reads the SAME |          |   access; also serves       |
            |  address (broadcast) |          |   const __restrict__ reads  |
@@ -294,7 +294,7 @@ The full vocabulary and numbers table across all four stacks is the [Cross-Vendo
    in absolute terms, but that figure is split across every SM issuing requests at once.
 ```
 
-The pyramid captures the rule that drives every optimization in Phase 3: an access one level up is roughly 10-20x cheaper than the level below it, so the entire performance-engineering discipline is "promote reused data as far up this ladder as the algorithm allows, and make every trip down the ladder as wide (coalesced) as possible."
+The pyramid captures the rule that drives every optimization in Phase 3: an access one level up is 2x to 30x cheaper than the level below it, so the entire performance-engineering discipline is "promote reused data as far up this ladder as the algorithm allows, and make every trip down the ladder as wide (coalesced) as possible."
 
 ```
 per-SM peak (bytes/cycle) = banks x bytes per bank      <- 32 x 4 bytes = 128 B/cycle
@@ -348,8 +348,8 @@ xychart-beta
     bar [1, 30, 200, 500]
 ```
 
-The same order-of-magnitude jump the pyramid shows visually is here as bars: roughly
-1 -> 30 -> 200 -> 500 cycles, each step 10-20x its neighbor, which is why promoting
+The same jumps the pyramid shows are here as bars: roughly
+1 -> 30 -> 200 -> 500 cycles, steps of about 30x, 7x and 2.5x, which is why promoting
 reused data even one level up the ladder is almost always worth the engineering effort.
 
 ### The Six Memory Spaces at a Glance
@@ -402,7 +402,7 @@ flowchart TD
 
     START(["Unqualified local variable\nin device code"]) --> Q1{"Explicit qualifier\npresent?"}
     Q1 -->|"shared"| SHARED["SHARED MEMORY\n__shared__, block scope\n~20-30 cycles"]
-    Q1 -->|"constant"| CONST["CONSTANT MEMORY\n__constant__, file scope\n64 KB cache, broadcast read\n~1-30 cycles on hit"]
+    Q1 -->|"constant"| CONST["CONSTANT MEMORY\n__constant__, file scope\n64 KB space, broadcast read\n~1-30 cycles on hit"]
     Q1 -->|"none"| Q2{"Compile-time provable\nsize AND index?"}
     Q2 -->|"yes, small"| REG["REGISTERS\n~1 cycle, thread-private"]
     Q2 -->|"no: runtime index\nor oversized"| LOCAL["LOCAL MEMORY\nphysically global DRAM\n~400-800 cycles"]
@@ -784,7 +784,7 @@ in §4.3 still apply, and only the completion signal changes.
 | Local | ~400-800 cycles (global latency) | Bounded only by global memory capacity | R/W | Unavoidable per-thread overflow | Anything you *thought* was fast because it's "local" |
 | Shared | ~20-30 cycles | 64 KB (7.5) / 100 KB (8.6, 8.9, 12.x) / 164 KB (A100) / 228 KB (H100, B200) per SM, carved out of the unified L1/shared SRAM | R/W | Block-wide reuse, tiling, reductions | Data needed across blocks; oversized use caps occupancy |
 | Global | ~400-800 cycles (L1/L2 can shave this on reuse) | GBs (device DRAM) | R/W | Bulk application data | Repeated re-reads without caching/tiling |
-| Constant | ~1-30 cycles on broadcast hit, else serializes | 64 KB working set | Read-only in kernel | Uniform parameters read identically by every thread | Data that varies per-thread (divergent reads serialize) |
+| Constant | ~1-30 cycles on broadcast hit, else serializes | 64 KB region | Read-only in kernel | Uniform parameters read identically by every thread | Data that varies per-thread (divergent reads serialize) |
 | Texture | Cache-hit latency near shared/L1 for spatially local reads | Backed by device memory, cache is a few KB-MB | Read-only in kernel | 2D/3D spatially local reads, interpolation | Linear/sequential access with no spatial locality (no benefit over a coalesced global read) |
 
 ```mermaid
@@ -800,7 +800,7 @@ quadrantChart
     Shared: [0.15, 0.75]
     Constant: [0.10, 0.55]
     Texture: [0.30, 0.50]
-    L2 Cache: [0.40, 0.35]
+    Local: [0.75, 0.12]
     Global HBM: [0.90, 0.15]
 ```
 
@@ -857,7 +857,7 @@ __global__ void per_thread_histogram_broken(const int* data, int* out, int n) {
     for (int i = idx; i < n; i += blockDim.x * gridDim.x) {
         hist[data[i] & 0xFF]++;           // runtime-indexed -> cannot live in registers
     }
-    for (int b = 0; b < 256; ++b) out[idx * 256 + b] = hist[b];   // every read/write of
+    for (int b = 0; b < 256; ++b) atomicAdd(&out[b], hist[b]);    // every read/write of
                                                                     // hist[] pays LOCAL
                                                                     // memory (~global DRAM)
                                                                     // latency, per thread
@@ -970,7 +970,7 @@ Two triggers: the array is indexed by a runtime value the compiler cannot resolv
 
 **Q: Walk through the memory-latency numbers from fastest to slowest.**
 **Short:** Registers run ~1 cycle, shared memory/L1 ~20-30, L2 ~200, and global memory/HBM ~400-800 cycles, with local memory sharing global's latency since it's the same DRAM.
-Registers are ~1 cycle, shared memory/L1 is ~20-30 cycles, the L2 cache is ~200 cycles, and global memory/HBM is ~400-800 cycles — each level is roughly an order of magnitude slower than the one above it. Local memory shares global memory's ~400-800 cycle latency because it is physically the same DRAM.
+Registers are ~1 cycle, shared memory/L1 is ~20-30 cycles, the L2 cache is ~200 cycles, and global memory/HBM is ~400-800 cycles — so the steps are about 30x, 7x and 2.5x. Local memory shares global memory's ~400-800 cycle latency because it is physically the same DRAM.
 
 **Q: What is the difference in scope and lifetime between shared and global memory?**
 **Short:** Shared memory is scoped to one block and dies when it retires, while global memory is scoped to the whole device and persists for the allocation's lifetime.

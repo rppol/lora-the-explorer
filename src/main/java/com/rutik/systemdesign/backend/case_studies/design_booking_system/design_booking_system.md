@@ -101,11 +101,11 @@ Illustrative demand on ONE seat:      5,000 of the 400,000 shoppers try for it
 Postgres row-lock hold time per attempt (uncontended): ~20 ms
 Attempts that one row can serialize:  1,000 ms / 20 ms = 50/sec
 Time to work through all 5,000 attempts if they all reached Postgres: 5,000 / 50 = 100 s
-Why the Redis SETNX in front of it matters: after the first winner, the Redis lock for
-that seat_id is held (or the seat is already HELD in a cached fast-fail check), so the
-other 4,999 get a sub-millisecond 429 instead of queueing on the Postgres row lock for
-up to 100 seconds. The fast-fail path is what keeps that single hot row from becoming a
-100-second-long convoy that starves the connection pool for every OTHER seat too.
+Why the Redis SETNX in front of it matters: while one request holds the lock for that
+seat (about 15 ms), every other request for it gets a sub-millisecond 429. A later
+request takes the lock, reads HELD from Postgres, and gets a 409 after a short
+transaction. Only one request per seat reaches the row at a time, so the hot row does
+not build a 100-second convoy that starves the connection pool for every OTHER seat.
 ```
 
 ### Storage Growth
@@ -162,7 +162,7 @@ flowchart LR
     merge --> pgPrimary
     merge --> redis
     pgPrimary --> pgReplica
-    redis --> kafka
+    pgPrimary --> kafka
 
     pgPrimary@{ icon: "logos:postgresql", form: "square", label: "PostgreSQL Primary<br/>seats · bookings ·<br/>idempotency · outbox", pos: "b", h: 44 }
     redis@{ icon: "logos:redis", form: "square", label: "Redis Cluster<br/>dist locks · seat holds ·<br/>inventory counters", pos: "b", h: 44 }
@@ -190,7 +190,7 @@ flowchart TD
 
     start(["Booking Request"]) --> idemCheck{"Idempotency Check<br/>request seen before?"}
     idemCheck -->|"exists"| cached(["Return cached result"])
-    idemCheck -->|"not found"| acquireLock("Acquire Distributed Lock<br/>Redis SETNX on seat_id")
+    idemCheck -->|"not found"| acquireLock("Acquire Distributed Lock<br/>Redis SETNX on event + seat")
     acquireLock --> checkAvail{"Check Availability<br/>SELECT ... FOR UPDATE"}
     checkAvail -->|"unavailable"| conflict(["409 Conflict<br/>release lock"])
     checkAvail -->|"available"| reserve("Decrement inventory +<br/>seat = HELD +<br/>booking = PENDING +<br/>insert outbox event")
@@ -305,7 +305,7 @@ public class NaiveBookingService {
     // first transaction's write is visible.
     @Transactional
     public Booking bookSeat(String seatId, Long eventId, String userId) {
-        Seat seat = seatRepository.findById(seatId, eventId)
+        Seat seat = seatRepository.findById(new SeatKey(seatId, eventId))
                 .orElseThrow(() -> new SeatNotFoundException(seatId));
 
         if (seat.getStatus() != SeatStatus.AVAILABLE) {
@@ -376,9 +376,11 @@ Collecting payment inline (charge card -> book seat atomically) is not possible 
 ```java
 @Entity
 @Table(name = "seats")
+@IdClass(SeatKey.class)
 public class Seat {
     @Id
     private String seatId;                  // "12A", "12B", etc.
+    @Id
     private Long eventId;
     @Enumerated(EnumType.STRING)
     private SeatStatus status;              // AVAILABLE, HELD, SOLD
@@ -388,6 +390,8 @@ public class Seat {
     private Instant heldUntil;
     // getters/setters omitted
 }
+
+public record SeatKey(String seatId, Long eventId) implements Serializable {}
 
 public enum SeatStatus { AVAILABLE, HELD, SOLD }
 
@@ -418,7 +422,7 @@ public enum BookingStatus { PENDING, CONFIRMED, EXPIRED, CANCELLED }
 
 ```java
 @Repository
-public interface SeatRepository extends JpaRepository<Seat, String> {
+public interface SeatRepository extends JpaRepository<Seat, SeatKey> {
 
     // Pessimistic lock: used for high-contention concert releases
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -433,6 +437,20 @@ public interface SeatRepository extends JpaRepository<Seat, String> {
     Optional<Seat> findByIdWithOptimisticLock(
             @Param("seatId") String seatId,
             @Param("eventId") Long eventId);
+}
+
+@Repository
+public interface BookingRepository extends JpaRepository<Booking, String> {
+
+    List<Booking> findByStatusAndExpiresAtBefore(BookingStatus status, Instant time);
+
+    // Confirm and expiry race on one booking: only one may move it out of PENDING.
+    @Modifying
+    @Query("UPDATE Booking b SET b.status = :to " +
+           "WHERE b.bookingId = :bookingId AND b.status = :from")
+    int changeStatus(@Param("bookingId") String bookingId,
+                     @Param("from") BookingStatus from,
+                     @Param("to") BookingStatus to);
 }
 
 @Repository
@@ -472,8 +490,8 @@ public class RedisDistributedLock {
     }
 
     // SET NX EX is atomic in Redis, so acquire is a single round trip.
-    public boolean tryAcquire(String seatId, String lockValue) {
-        String key = LOCK_PREFIX + seatId;
+    public boolean tryAcquire(String seatKey, String lockValue) {
+        String key = LOCK_PREFIX + seatKey;
         Boolean result = redisTemplate.opsForValue()
                 .setIfAbsent(key, lockValue, Duration.ofSeconds(LOCK_TTL_SECONDS));
         return Boolean.TRUE.equals(result);
@@ -482,8 +500,8 @@ public class RedisDistributedLock {
     // Releases only if this caller still holds it. The Lua script makes the
     // GET + DEL atomic — a plain GET-then-DEL from application code has the
     // exact same read-then-write race as the BROKEN booking code in §4.3.
-    public void release(String seatId, String lockValue) {
-        String key = LOCK_PREFIX + seatId;
+    public void release(String seatKey, String lockValue) {
+        String key = LOCK_PREFIX + seatKey;
         String script =
             "if redis.call('get', KEYS[1]) == ARGV[1] then " +
             "  return redis.call('del', KEYS[1]) " +
@@ -545,7 +563,8 @@ public class BookingService {
 
         // Step 3: Acquire distributed lock before the reservation transaction
         String lockValue = UUID.randomUUID().toString();
-        boolean lockAcquired = distributedLock.tryAcquire(request.getSeatId(), lockValue);
+        String seatKey = request.getEventId() + ":" + request.getSeatId();
+        boolean lockAcquired = distributedLock.tryAcquire(seatKey, lockValue);
         if (!lockAcquired) {
             throw new SeatLockConflictException(
                     "Seat " + request.getSeatId() + " is currently being processed. Retry.");
@@ -555,7 +574,7 @@ public class BookingService {
             // Cross-bean call — goes through the proxy, so @Transactional applies
             return reservationTxService.executeReservation(request, lockValue);
         } finally {
-            distributedLock.release(request.getSeatId(), lockValue);
+            distributedLock.release(seatKey, lockValue);
         }
     }
 
@@ -653,6 +672,11 @@ public class ReservationTransactionService {
             throw new BookingExpiredException("Booking " + bookingId + " has expired");
         }
 
+        if (bookingRepository.changeStatus(bookingId,
+                BookingStatus.PENDING, BookingStatus.CONFIRMED) == 0) {
+            throw new InvalidBookingStateException("Booking " + bookingId + " is not pending");
+        }
+
         Seat seat = seatRepository.findByIdWithPessimisticLock(
                 booking.getSeatId(), booking.getEventId())
                 .orElseThrow(() -> new SeatNotFoundException(booking.getSeatId()));
@@ -682,6 +706,10 @@ public class ReservationTransactionService {
                 .findByStatusAndExpiresAtBefore(BookingStatus.PENDING, Instant.now());
 
         for (Booking booking : expired) {
+            if (bookingRepository.changeStatus(booking.getBookingId(),
+                    BookingStatus.PENDING, BookingStatus.EXPIRED) == 0) {
+                continue;
+            }
             seatRepository.findByIdWithPessimisticLock(
                     booking.getSeatId(), booking.getEventId())
                     .ifPresent(seat -> {
@@ -861,7 +889,7 @@ CREATE INDEX ix_bookings_expiry ON bookings(expires_at) WHERE status = 'PENDING'
 
 Redis SETNX is simple and fast (sub-millisecond) but a single Redis master is a single point of failure. Redlock is the documented alternative: it is a majority-quorum algorithm, not a consensus protocol — the client races `SET key value NX PX` against N independent masters (the reference value is N=5) and considers the lock held only if it acquires N/2+1 of them within the validity time. Redis' own documentation carries a consistency disclaimer: implement fencing tokens, and note that Redis does not use a monotonic clock for TTL expiry, so a wall-clock shift can hand the same lock to two processes. Martin Kleppmann's 2016 analysis disputes Redlock's safety and antirez published a rebuttal; read both before relying on it. This design does not: replication-based failover (Sentinel or Cluster) explicitly cannot guarantee mutual exclusion because Redis replication is asynchronous, which is precisely why the Postgres row lock (or the guarded `UPDATE` in §4.3) remains the authoritative guard — the Redis lock is a throughput optimization the design would still be correct without.
 
-The fencing-token gap deserves naming, because it is the sharp edge of the whole approach: if a client's `tryAcquire()` succeeds, then a long GC pause or a scheduling stall makes it miss its own lock's TTL, and a second client acquires the *same* lock name while the first client is still (unknowingly) executing — Redis alone cannot tell the two apart. A fencing token (a monotonically increasing number attached to each lock grant, written alongside every guarded update and checked with `WHERE fencing_token >= :token`) closes that gap; this design accepts the smaller residual risk instead, because the Postgres `SELECT ... FOR UPDATE` underneath is itself immune to the same failure — a stale application thread holding an expired Redis lock still cannot get PostgreSQL to hand it a row another transaction is legitimately holding.
+The fencing-token gap deserves naming, because it is the sharp edge of the whole approach: if a client's `tryAcquire()` succeeds, then a long GC pause or a scheduling stall makes it miss its own lock's TTL, and a second client acquires the *same* lock name while the first client is still (unknowingly) executing — Redis alone cannot tell the two apart. A fencing token (a monotonically increasing number attached to each lock grant, written alongside every guarded update and checked with `WHERE fencing_token <= :token`) closes that gap; this design accepts the smaller residual risk instead, because the Postgres `SELECT ... FOR UPDATE` underneath is itself immune to the same failure — a stale application thread holding an expired Redis lock still cannot get PostgreSQL to hand it a row another transaction is legitimately holding.
 
 Zookeeper-based distributed locks (Apache Curator) provide stronger consistency guarantees but add operational complexity and higher latency — order of milliseconds versus sub-millisecond for Redis (illustrative magnitudes; benchmark on your own hardware). Database-level advisory locks (Postgres `pg_advisory_lock`) avoid an extra Redis dependency but tie lock lifetime to the DB connection, which is expensive and can exhaust the connection pool.
 
@@ -1005,7 +1033,7 @@ HikariCP formula sanity check, 16-vCPU node:
 
 ### Redis
 
-Per §2, peak lock traffic is ~20,000 ops/sec (with only ~150 locks held at once) against a single instance's ~100,000 ops/sec ceiling — comfortably one small Redis Cluster (3 primaries, 3 replicas) even across several simultaneous on-sales platform-wide, since lock keys are naturally sharded by `seat_id` hash.
+Per §2, peak lock traffic is ~20,000 ops/sec (with only ~150 locks held at once) against a single instance's ~100,000 ops/sec ceiling — comfortably one small Redis Cluster (3 primaries, 3 replicas) even across several simultaneous on-sales platform-wide, since lock keys are naturally sharded by the event and seat in the key.
 
 ### Outbox and Kafka
 
@@ -1052,7 +1080,7 @@ The autoscale-for-announced-events strategy mirrors the payment-processor design
 **Q: Two users click "Book" simultaneously. Walk through exactly what happens in your system.**
 **Short:** Redis SET NX lets exactly one request take the seat lock; the loser gets a 429, and the winner's Postgres transaction locks the row and commits.
 
-User A and User B both arrive at `reserveSeat()`. Both see `available_seats > 0` in the fast-fail check. Both attempt `distributedLock.tryAcquire("12A", ...)`. Redis SET NX is atomic — exactly one succeeds, say User A. User B gets `false` and receives a 429 with `Retry-After: 1`. User A proceeds to the Postgres `SELECT FOR UPDATE`, which locks row 12A. User A validates status=AVAILABLE, decrements inventory, marks seat HELD, creates booking, saves outbox event, saves idempotency key — all in one transaction. User A's transaction commits, distributed lock is released. User B retries after 1 second; the distributed lock is now free, but `SELECT FOR UPDATE` returns seat status=HELD, so User B gets a 409 SEAT_UNAVAILABLE.
+User A and User B both arrive at `reserveSeat()`. Both see `available_seats > 0` in the fast-fail check. Both attempt `distributedLock.tryAcquire("7:12A", ...)`. Redis SET NX is atomic — exactly one succeeds, say User A. User B gets `false` and receives a 429 with `Retry-After: 1`. User A proceeds to the Postgres `SELECT FOR UPDATE`, which locks row 12A. User A validates status=AVAILABLE, decrements inventory, marks seat HELD, creates booking, saves outbox event, saves idempotency key — all in one transaction. User A's transaction commits, distributed lock is released. User B retries after 1 second; the distributed lock is now free, but `SELECT FOR UPDATE` returns seat status=HELD, so User B gets a 409 SEAT_UNAVAILABLE.
 
 **Q: Why do you need both a Redis distributed lock AND a Postgres pessimistic lock?**
 **Short:** Redis reduces contention before the reservation transaction, and the PostgreSQL row lock protects the seat after lease expiry.
@@ -1062,7 +1090,7 @@ They guard different failure modes. The Redis lock reduces contention on the sea
 **Q: What is the simplest possible correct fix for the double-booking bug, and when would you choose it over the two-lock design?**
 **Short:** One conditional UPDATE on status = 'AVAILABLE' with a row-count check; choose it when no other domain logic rides along with the status change.
 
-A single atomic `UPDATE seats SET status = 'HELD' WHERE seat_id = ? AND status = 'AVAILABLE'`, checking the affected-row count. Because the check and the write are one statement, there is no window for a second transaction to interleave — the race is structurally impossible, and it needs no Redis lock at all to be correct. Choose it when the booking has no other domain logic riding along with the status change; the fuller `SELECT ... FOR UPDATE` design in this case study earns its extra round trip because it also has to validate, decrement a separate inventory counter, insert a booking row, and write an outbox event as one atomic unit — work the one-line `UPDATE` cannot carry by itself. In an interview, leading with the one-liner and then explaining why production needs more is a stronger answer than jumping straight to the full design.
+A single atomic `UPDATE seats SET status = 'HELD' WHERE seat_id = ? AND event_id = ? AND status = 'AVAILABLE'`, checking the affected-row count. Because the check and the write are one statement, there is no window for a second transaction to interleave — the race is structurally impossible, and it needs no Redis lock at all to be correct. Choose it when the booking has no other domain logic riding along with the status change; the fuller `SELECT ... FOR UPDATE` design in this case study earns its extra round trip because it also has to validate, decrement a separate inventory counter, insert a booking row, and write an outbox event as one atomic unit — work the one-line `UPDATE` cannot carry by itself. In an interview, leading with the one-liner and then explaining why production needs more is a stronger answer than jumping straight to the full design.
 
 **Q: What happens if the service crashes after decrementing inventory but before committing the booking row?**
 **Short:** The whole transaction rolls back, so the seat stays AVAILABLE and the client's retry with the same bookingRequestId runs as a fresh request.
@@ -1104,7 +1132,7 @@ Structurally identical — a client-supplied key, a unique constraint enforcing 
 
 - Virtual waiting room to throttle admission to what the system is tested to handle (10,000 req/sec per §2), sized to shed excess load cheaply rather than queue it, per the §9 Ticketmaster lesson
 - Horizontal scaling of stateless booking-service nodes, autoscaled ahead of the announced on-sale rather than run at that capacity year-round (§10)
-- Redis Cluster for distributed locking, sharded naturally by `seat_id` hash
+- Redis Cluster for distributed locking, sharded naturally by the event and seat in the key
 - Postgres read replicas for inventory reads; primary only for writes, behind PgBouncer in transaction-pooling mode
 - The atomic conditional `UPDATE` (§4.3) or `SELECT ... FOR UPDATE` plus the partial unique index as a structural backstop against any bug in between
 - Circuit breaker around the payment service call in the CONFIRM phase, offset roughly 10 minutes behind the RESERVE-phase spike, so it must be provisioned for its own peak separately from the initial gate-open surge

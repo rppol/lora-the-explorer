@@ -107,7 +107,7 @@ flowchart LR
         Ledger("Ledger Service<br/>append-only double-entry")
         Outbox["outbox table<br/>event: PaymentSucceeded"]
         Relay("Outbox Relay<br/>Debezium or polling")
-        Kafka@{ icon: "logos:kafka", form: "square", label: "Kafka<br/>topic: payments.*", pos: "b", h: 44 }
+        Kafka@{ icon: "logos:kafka", form: "square", label: "Kafka<br/>topic: payments", pos: "b", h: 44 }
     end
 
     subgraph Consumers["Downstream Consumers"]
@@ -155,7 +155,7 @@ This is the application-layer realization of the "at-most-once effect on top of 
 
 ```sql
 CREATE TABLE idempotency_keys (
-    idempotency_key   VARCHAR(64)  PRIMARY KEY,   -- UNIQUE by definition (PK)
+    idempotency_key   VARCHAR(128) PRIMARY KEY,   -- merchant id + ":" + client key
     request_hash      VARCHAR(64)  NOT NULL,      -- hash of request body, to
                                                     -- detect key reuse with a
                                                     -- DIFFERENT payload (= error)
@@ -243,6 +243,8 @@ public class IdempotencyService {
 }
 ```
 
+A crash after `claim`, or an exception from `processCharge`, leaves the row `IN_PROGRESS` and every retry gets 409. A recovery job must take over rows older than a time limit, send the same key to the PSP, and complete them.
+
 ```java
 @RestController
 @RequestMapping("/charges")
@@ -253,7 +255,9 @@ public class ChargeController {
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestBody ChargeRequest req) {
 
-        var outcome = idempotencyService.claim(idempotencyKey, toJson(req));
+        // Scoped, so two merchants that send the same key do not collide.
+        String key = req.merchantId() + ":" + idempotencyKey;
+        var outcome = idempotencyService.claim(key, toJson(req));
 
         switch (outcome.type()) {
             case REPLAY:
@@ -268,8 +272,8 @@ public class ChargeController {
                                       .body(ChargeResponse.retryShortly());
 
             case CLAIMED:
-                ChargeResponse result = paymentOrchestrator.processCharge(req, idempotencyKey);
-                idempotencyService.complete(idempotencyKey, 200, result);
+                ChargeResponse result = paymentOrchestrator.processCharge(req, key);
+                idempotencyService.complete(key, 200, result);
                 return ResponseEntity.ok(result);
 
             default:
@@ -287,13 +291,15 @@ public class ChargeController {
 CREATE TABLE accounts (
     account_id    BIGINT PRIMARY KEY,
     account_type  VARCHAR(30) NOT NULL,   -- CUSTOMER, MERCHANT, PLATFORM_FEES,
-                                           -- PSP_CLEARING, PAYOUT_PENDING
+                                           -- PSP_CLEARING, PAYOUT_PENDING,
+                                           -- FX_POSITION, MERCHANT_DEBT
     currency      CHAR(3)     NOT NULL,   -- ISO 4217: USD, EUR, GBP, ...
     balance_minor BIGINT      NOT NULL DEFAULT 0,  -- INTEGER MINOR UNITS (cents)
                                                      -- NEVER a float/double
     version       BIGINT      NOT NULL DEFAULT 0,  -- optimistic-lock counter
     CONSTRAINT non_negative_unless_platform
-        CHECK (balance_minor >= 0 OR account_type = 'PSP_CLEARING')
+        CHECK (balance_minor >= 0
+               OR account_type IN ('PSP_CLEARING', 'FX_POSITION', 'MERCHANT_DEBT'))
 );
 
 CREATE TABLE ledger_entries (
@@ -357,13 +363,14 @@ public class LedgerService {
         // Debit the source account. The WHERE clause makes "check balance"
         // and "decrement" a SINGLE atomic statement even though the row is
         // already locked, so the guard cannot be skipped by a caller.
-        // PSP_CLEARING mirrors the CHECK exemption: a capture debits it
+        // Mirrors the CHECK exemption: a capture debits PSP_CLEARING
         // below zero (money the PSP now owes us) and that must not fail.
         int debited = jdbc.update("""
             UPDATE accounts
             SET balance_minor = balance_minor - ?, version = version + 1
             WHERE account_id = ? AND currency = ?
-              AND (balance_minor >= ? OR account_type = 'PSP_CLEARING')
+              AND (balance_minor >= ?
+                   OR account_type IN ('PSP_CLEARING', 'FX_POSITION', 'MERCHANT_DEBT'))
             """, amountMinor, fromAccount, currency, amountMinor);
 
         if (debited == 0) {
@@ -371,10 +378,8 @@ public class LedgerService {
             throw new InsufficientFundsException(fromAccount, amountMinor, currency);
         }
 
-        // Credit the destination account. Only PSP_CLEARING is exempted from
-        // the non-negative CHECK above (it represents "money owed to us by the
-        // PSP" and legitimately swings negative between capture and payout);
-        // every other account type, PLATFORM_FEES included, must stay >= 0.
+        // Credit the destination account. Only the three types in the CHECK may
+        // go below zero; every other type, PLATFORM_FEES included, must not.
         int credited = jdbc.update("""
             UPDATE accounts
             SET balance_minor = balance_minor + ?, version = version + 1
@@ -423,8 +428,9 @@ The end-to-end "charge a customer" flow — **reserve funds -> call PSP -> confi
 - **Step 1 (Reserve)**: Payment Orchestrator writes `payments.status = PENDING` and an `outbox` row in one local transaction (§4.4 below). This is the "Try" in TCC terms — no money has moved yet, but the *intent* is durably recorded.
 - **Step 2 (Call PSP)**: The PSP adapter calls Stripe/Adyen with the tokenized payment method and the **same idempotency key**, threaded through as the PSP's own idempotency header (PSPs like Stripe support this natively — §6). This step is the one that can fail for reasons entirely outside our control (card declined, PSP timeout, 3-D Secure challenge) and is the "external network call" that [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md)'s case study (§14) calls out as needing to live *outside* any database transaction.
 - **Step 3 (Confirm)**: On a `succeeded` PSP response (sync) or settlement webhook (async), the Ledger Service runs the atomic `transfer()` from §4.2, moving funds from `PSP_CLEARING` (money the PSP now owes us) to `MERCHANT_PAYABLE` (minus platform fee, which goes to `PLATFORM_FEES`). This is the "Confirm" in TCC terms.
-- **Compensation (if Step 2 fails)**: `payments.status = FAILED`, an outbox event `PaymentFailed` is published, and the Order Service's saga step reacts by cancelling the order — no ledger entries were ever written for a failed charge, so there's nothing to "undo" in the ledger itself. This is the cheap case: **failure before Step 3 needs no ledger compensation at all**, because the ledger is the *last* step, not the first.
-- **Compensation (refund, after Step 3 succeeded)**: A refund is a **new transaction**, not an undo of the original — `transfer()` runs again with accounts reversed (`MERCHANT_PAYABLE` -> `PSP_CLEARING`), producing a *new* pair of ledger entries linked to the original `transaction_id` via a `refund_of` foreign key. The original entries are never modified, preserving the immutable-append-only guarantee (§1 NFR).
+- **Unknown result (Step 2 times out)**: a timeout does not say whether the card was charged. Set `payments.status = UNKNOWN` and send the same key again until the PSP answers. Do not cancel the order.
+- **Compensation (if Step 2 is declined)**: `payments.status = FAILED`, an outbox event `PaymentFailed` is published, and the Order Service's saga step reacts by cancelling the order — no ledger entries were ever written for a failed charge, so there's nothing to "undo" in the ledger itself. This is the cheap case: **failure before Step 3 needs no ledger compensation at all**, because the ledger is the *last* step, not the first.
+- **Compensation (refund, after Step 3 succeeded)**: A refund is a **new transaction**, not an undo of the original — `transfer()` runs again with accounts reversed (`MERCHANT_PAYABLE` -> `PSP_CLEARING`), producing a *new* pair of ledger entries linked to the original `transaction_id` via a `refund_of` foreign key. The original entries are never modified, preserving the immutable-append-only guarantee (§1 NFR). The merchant pays the full refund and the platform keeps its fee. If a payout left too little in `MERCHANT_PAYABLE`, the gap is booked to a `MERCHANT_DEBT` account, which may go below zero, and the next payout recovers it.
 
 This sequencing — **ledger writes happen only after the PSP has confirmed success** — is the single biggest design decision in this case study, and it's why the architecture diagram (§3) places the Ledger Service *after* the PSP Adapter, not before.
 
@@ -432,7 +438,10 @@ This sequencing — **ledger writes happen only after the PSP has confirmed succ
 stateDiagram-v2
     [*] --> PENDING: Step 1 -- reserve<br/>(payment + outbox, local txn)
     PENDING --> AUTHORIZED: Step 2 -- PSP call<br/>succeeds
-    PENDING --> FAILED: Step 2 -- PSP call<br/>fails (declined, timeout)
+    PENDING --> FAILED: Step 2 -- PSP call<br/>declines
+    PENDING --> UNKNOWN: no answer<br/>(timeout)
+    UNKNOWN --> AUTHORIZED: same key sent again,<br/>PSP says charged
+    UNKNOWN --> FAILED: same key sent again,<br/>PSP says declined
     AUTHORIZED --> SUCCEEDED: Step 3 -- ledger<br/>transfer() commits
     SUCCEEDED --> REFUNDED: refund = new txn<br/>(accounts reversed)
     FAILED --> [*]: order cancelled,<br/>no ledger entries ever written
@@ -516,6 +525,7 @@ public class OutboxRelay {
                                   // instant the SELECT returns, so two relay
                                   // instances would both claim the same rows
                                   // and publish every event twice per poll.
+                                  // Run one relay: two can reorder a payment's events.
     public void relay() {
         List<OutboxRow> rows = jdbc.query("""
             SELECT id, aggregate_id, event_type, payload FROM outbox
@@ -525,7 +535,10 @@ public class OutboxRelay {
             """, this::mapRow);
 
         for (OutboxRow row : rows) {
-            kafka.send("payments." + row.eventType(), row.aggregateId(), row.payload())
+            var record = new ProducerRecord<>("payments", row.aggregateId(), row.payload());
+            record.headers().add("event_type", row.eventType().getBytes(UTF_8));
+            record.headers().add("outbox_id", Long.toString(row.id()).getBytes(UTF_8));
+            kafka.send(record)
                  .join();  // wait for broker ack before marking published
             jdbc.update("UPDATE outbox SET published_at = now() WHERE id = ?", row.id());
         }
@@ -533,7 +546,7 @@ public class OutboxRelay {
         // method's transaction, the "published_at" UPDATE rolls back and the
         // row is republished on restart -> consumers see the event TWICE.
         // This is why downstream consumers (Order Service, Notification
-        // Service) MUST be idempotent on (aggregate_id, event_type) --
+        // Service) MUST be idempotent on the outbox_id header --
         // at-least-once delivery + idempotent consumer = effectively-once.
     }
 }
@@ -680,7 +693,7 @@ public class PspWebhookController {
 |---|---|---|
 | Ledger of record (`accounts`, `ledger_entries`) | PostgreSQL (synchronous standby) | ACID transactions, row-level locking (`SELECT ... FOR UPDATE` / `UPDATE ... WHERE balance >= ?`), strong consistency for the system of record |
 | Outbox relay | Kafka + Debezium (CDC) | Sub-second, near-zero-overhead propagation of `outbox` rows to downstream consumers; avoids a polling loop's latency/load tradeoff |
-| Idempotency-key cache | Redis (`SET key val NX EX 86400`) | Sub-millisecond key claim/check on the hot path; TTL matches the 24h retention window (§6) |
+| Idempotency-key cache | Redis (`SET key val NX EX 86400`) | Fast read copy of the PostgreSQL row, which decides the claim (§4.1); TTL matches the 24h retention window (§6) |
 | PSP integration | Stripe / Adyen SDKs | PCI-compliant tokenization (§4 — raw PAN never touches our servers), built-in idempotency-key support on their own APIs |
 | Secrets / webhook signing keys | HashiCorp Vault / AWS KMS | Webhook HMAC secrets and PSP API keys never live in application config or source control |
 | Card-data tokenization boundary | PSP-hosted (Stripe Elements / Adyen Drop-in) | Card form fields are rendered in an iframe controlled by the PSP — the platform's own frontend/backend never receives the PAN, minimizing PCI-DSS scope (§11) |
@@ -701,7 +714,7 @@ public class PspWebhookController {
 | Reconciliation discrepancy count | Output of the nightly job (§4.5) | > 0 -> alert finance team same-day; > 10 or > $100 total -> page on-call |
 | Ledger global balance check | `SUM(debits) - SUM(credits)` over `ledger_entries`, **grouped by currency** (§4.2 — a cross-currency sum is meaningless) | **Any non-zero value -> CRITICAL, page immediately** (§ below) |
 | Outbox lag (unpublished rows, oldest age) | Health of the outbox relay (§4.4) | Oldest unpublished row > 60s old -> warn; > 5 min -> page |
-| Idempotency-key cache hit rate on retries | Are retries actually being deduped? | Sustained drop -> investigate Redis health (fail-open risk, §9) |
+| Idempotency-key cache hit rate on retries | Are retries actually being deduped? | Sustained drop -> investigate Redis health (§10) |
 | Webhook signature verification failure rate | Possible forged-webhook attack, or a rotated secret not yet propagated | > 1% of webhook requests -> page |
 
 ### Runbook: Ledger Doesn't Balance to Zero (CRITICAL)
@@ -718,7 +731,7 @@ A non-zero `SUM(debits) - SUM(credits)` across the ledger is **not a "data quali
 ### Runbook: PSP Outage
 
 1. PSP health-check endpoint or a sustained spike in PSP p99 latency / 5xx responses triggers the alert.
-2. **Failover to secondary PSP** (if configured — many platforms integrate two PSPs, e.g., Stripe primary + Adyen secondary, specifically for this scenario): route new charge attempts to the secondary, with the same `Idempotency-Key` semantics applied independently per-PSP.
+2. **Failover to secondary PSP** (if configured — many platforms integrate two PSPs, e.g., Stripe primary + Adyen secondary, specifically for this scenario): route new charge attempts to the secondary, with the same `Idempotency-Key` semantics applied independently per-PSP. Do not move a charge with an unknown result: the first PSP may have charged it, and the second would charge again.
 3. If no secondary PSP is configured: **queue-and-retry** — `payments.status = PENDING`, charge requests are queued (not failed outright) and retried with exponential backoff once the PSP recovers. Communicate degraded-but-not-failed status to clients (e.g., "Payment processing — we'll confirm shortly" rather than an immediate error).
 4. Once the PSP recovers, the queued retries drain — each retry uses the *original* idempotency key, so if the PSP actually *did* process an earlier attempt during the "outage" (a partial outage where requests succeeded but responses were lost), the retry safely returns the cached result instead of double-charging.
 
@@ -860,13 +873,13 @@ WHERE account_id = 42 AND balance_minor >= 8000;
 
 ### War Story 4: Currency Rounding Drift from `double`
 
-**What happened**: An early version of the ledger stored `amount` as a Java `double` (and the corresponding SQL column as `DOUBLE PRECISION`). Individual transactions looked fine — `$19.99` displayed as `19.99`, charges matched receipts. But `double` cannot represent most decimal fractions exactly in binary floating point: `0.1 + 0.2 == 0.30000000000000004` in IEEE 754 double-precision arithmetic. Across millions of transactions, these sub-cent representation errors accumulated.
+**What happened**: An early version of the ledger stored `amount` as a Java `double` (and the corresponding SQL column as `DOUBLE PRECISION`). Individual transactions looked fine — `$19.99` displayed as `19.99`, charges matched receipts. But `double` cannot represent most decimal fractions exactly in binary floating point: `0.1 + 0.2 == 0.30000000000000004` in IEEE 754 double-precision arithmetic. Two code paths also rounded each amount to a cent in different ways, one for the debit row and one for the credit row, so some pairs differed by a cent.
 
-**Impact**: After approximately 8 months and ~2.4 billion ledger entries, the nightly reconciliation job's "global ledger sums to zero" check (§8) started failing — not by a dramatic amount, but by a few dollars, then tens of dollars, growing slowly. The discrepancy was *real money* the platform's books couldn't account for, distributed as fractions of a cent across millions of rows — individually invisible, in aggregate a four-figure unexplained variance that took finance and engineering two weeks to trace to its root cause, because no single transaction looked wrong in isolation.
+**Impact**: After approximately 8 months and ~2.4 billion ledger entries, the nightly reconciliation job's "global ledger sums to zero" check (§8) started failing — not by a dramatic amount, but by a few dollars, then tens of dollars, growing slowly. The discrepancy was *real money* the platform's books couldn't account for, distributed as single cents across a few hundred thousand pairs — individually invisible, in aggregate a four-figure unexplained variance that took finance and engineering two weeks to trace to its root cause, because no single transaction looked wrong in isolation.
 
 **Fix**: Migrated `amount` columns from `DOUBLE PRECISION` to `BIGINT` storing **integer minor units** (cents) — `$19.99` is stored as the integer `1999`, full stop, with no floating-point representation involved at any point. All arithmetic (`balance_minor - amount_minor`) is integer arithmetic, which is exact by construction. (An alternative is `NUMERIC`/`BigDecimal` with a fixed scale, e.g., `NUMERIC(19,4)` — also exact, but integer minor units are simpler, faster, and are what §4.2's schema uses.) The migration itself required a careful backfill: every existing `double` value was rounded to the nearest cent (`Math.round(value * 100)`) and the *difference* between the old double-summed total and the new integer-summed total was booked as a one-time correcting ledger entry, reviewed and approved by finance before being applied — exactly the "flag, then a human applies the fix via the normal `transfer()` path" pattern from §4.5/§8.
 
-**Lesson, stated as a hard rule**: **never use `double` or `float` for any monetary value, anywhere — not in the database, not in application code, not in JSON serialization (use a string or integer minor units in API payloads, never a JSON number for currency amounts above a few dollars).** This is called out explicitly in §4.2's schema comments for exactly this reason.
+**Lesson, stated as a hard rule**: **never use `double` or `float` for any monetary value, anywhere — not in the database, not in application code, not in JSON serialization (use a string or integer minor units in API payloads, never a fraction in a JSON number).** This is called out explicitly in §4.2's schema comments for exactly this reason.
 
 ---
 
@@ -874,7 +887,8 @@ WHERE account_id = 42 AND balance_minor >= 8000;
 
 ### Database Connection Pool Sizing for Ledger Writes
 - At 232 ledger writes/sec average (§2, peak ~1,160/sec), and each `transfer()` (§4.2) taking ~2-5ms (two `UPDATE`s + two `INSERT`s, in-region synchronous replica ack), a single connection can sustain roughly 200-500 transfers/sec.
-- Following this repo's HikariCP convention of a **default pool size of 10** as a starting point: a pool of 10 connections, each handling ~100-200 transfers/sec comfortably, gives **1,000-2,000 transfers/sec capacity** — well above the 1,160/sec peak, leaving headroom for reconciliation queries and connection contention from lock waits.
+- Following this repo's HikariCP convention of a **default pool size of 10** as a starting point: a pool of 10 connections, each handling ~100-200 transfers/sec comfortably, gives **1,000-2,000 transfers/sec capacity** if the transfers do not share a row, above the ~580 charges/sec peak.
+- One shared row breaks this. Each charge updates `PLATFORM_FEES` and holds its lock for the 2-5 ms of the transaction, so one fee account allows only 200-500 charges/sec. Split it into sub-accounts (8 give 1,600-4,000/sec).
 - Rule of thumb validated under load testing, not assumed: size the pool to `target_peak_tps / sustainable_tps_per_connection`, then add 30-50% headroom for lock-wait variance (the debit-then-credit lock ordering in §4.2 means some transfers wait briefly for a hot account's lock, e.g., the `PLATFORM_FEES` account touched by every transaction).
 
 ### PSP Rate Limits and Retry Queue
@@ -885,7 +899,7 @@ WHERE account_id = 42 AND balance_minor >= 8000;
 ### Idempotency-Cache Sizing
 - From §2: ~1 GB resident in Redis for a 24-hour window of 10M keys/day at ~100 bytes/key.
 - At 5x peak growth (50M transactions/day, a plausible 5-year horizon for a growing platform), this becomes ~5 GB — still comfortably within a single Redis node (or a small 3-node cluster for HA), with the 24-hour TTL ensuring the dataset size is self-bounding regardless of total historical transaction volume.
-- Redis availability for the idempotency cache is itself a critical-path dependency (§8) — a Redis outage that causes idempotency checks to **fail-open** (treat "cache unavailable" as "key not seen, proceed with charge") reintroduces the exact double-charge risk this entire case study exists to prevent. The recommended posture is **fail-closed**: if the idempotency check cannot be performed, return `503 Service Unavailable` rather than risk a duplicate charge — a temporary unavailability is recoverable; a duplicate charge is not.
+- The PostgreSQL row decides the claim (§4.1), so a Redis outage only makes reads slower. Never **fail-open** (treat "cache unavailable" as "key not seen, proceed with charge"). Read PostgreSQL instead, and if the check cannot be performed there, **fail-closed** with `503 Service Unavailable`: a temporary unavailability is recoverable; a duplicate charge is not.
 
 ---
 
@@ -917,7 +931,7 @@ A: The job downloads the PSP's settlement report for the previous day and cross-
 
 **Q: What happens if the outbox relay process crashes in the middle of a batch?**
 **Short:** A row whose UPDATE did not commit is published again after restart, so delivery is at least once and every consumer must be idempotent.
-A: The relay polls unpublished `outbox` rows with `FOR UPDATE SKIP LOCKED`, publishes each to Kafka, then marks it `published_at = now()`. If the process crashes after `kafka.send()` succeeds but before the `UPDATE` commits, that row remains unpublished and is republished on restart (or by another relay instance) — the consumer receives the event a second time. This is *at-least-once* delivery, which is why downstream consumers (Order Service, Notification Service) must be idempotent on `(aggregate_id, event_type)` — at-least-once delivery plus an idempotent consumer equals effectively-once processing, the same principle underlying §4.1's client-facing idempotency keys (§4.4, and [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md) §6.3/§10 War Story 3).
+A: The relay polls unpublished `outbox` rows with `FOR UPDATE SKIP LOCKED`, publishes each to Kafka, then marks it `published_at = now()`. If the process crashes after `kafka.send()` succeeds but before the `UPDATE` commits, that row remains unpublished and is republished on restart (or by another relay instance if more than one runs) — the consumer receives the event a second time. This is *at-least-once* delivery, which is why downstream consumers (Order Service, Notification Service) must be idempotent on the outbox row id (two partial refunds share a payment and an event type) — at-least-once delivery plus an idempotent consumer equals effectively-once processing, the same principle underlying §4.1's client-facing idempotency keys (§4.4, and [`../distributed_transactions/distributed_transactions.md`](../distributed_transactions/distributed_transactions.md) §6.3/§10 War Story 3).
 
 **Q: Where exactly does this design draw the line between strong consistency and eventual consistency?**
 **Short:** The ledger tables are strongly consistent ACID data, and everything after the outbox, such as webhooks, order status and analytics, is eventually consistent.

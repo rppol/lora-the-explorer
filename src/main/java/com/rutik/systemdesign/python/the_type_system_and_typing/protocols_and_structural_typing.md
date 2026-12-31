@@ -550,8 +550,8 @@ print(typing.is_protocol(Drawable))          # True   -- added in Python 3.13
 print(typing.get_protocol_members(Drawable)) # frozenset({'draw'}) -- also 3.13
 ```
 
-At static-analysis time, mypy reads `__protocol_attrs__` (or reconstructs it from the class body)
-and verifies each call site. At runtime, only `@runtime_checkable` Protocols support `isinstance()`.
+At static-analysis time, mypy reads the class body in the source and verifies each call site. It
+does not run the code, so it never reads `__protocol_attrs__`. At runtime, only `@runtime_checkable` Protocols support `isinstance()`.
 
 ### 6.2 `__annotations__` vs `__protocol_attrs__`
 
@@ -822,8 +822,9 @@ class PydanticCompatible(Protocol):
     ) -> CoreSchema: ...
 ```
 
-Third-party types (e.g., `numpy.ndarray`, `UUID`) satisfy this Protocol by implementing the
-classmethod — no Pydantic inheritance required.
+Any type that defines the classmethod satisfies this Protocol, with no Pydantic base class.
+`numpy.ndarray` and `UUID` do not define it. Pydantic handles `UUID` itself and has no built-in
+schema for `ndarray`.
 
 ### 7.3 `dataclasses` + Protocol for Structural Compatibility
 
@@ -888,7 +889,7 @@ hierarchy.
 | **IDE autocomplete** | Full support in VS Code / PyCharm / vim-lsp | Full support |
 | **Error messages** | mypy shows first missing member | `TypeError` at instantiation |
 | **Abstract enforcement** | None at runtime (static only) | Enforced — `TypeError` on instantiation |
-| **Mixin methods** | Not possible (Protocol has no implementation) | Possible via default method bodies |
+| **Mixin methods** | Only for classes that name the Protocol as a base | Possible via default method bodies |
 | **Variance support** | Native via `TypeVar(covariant=True)` | Manual with `Generic[T_co]` |
 | **Best for** | Library boundaries, DI, pluggable backends, test doubles | Internal hierarchies needing shared implementation |
 
@@ -951,9 +952,8 @@ needs push you to ABC; everything else defaults to Protocol, which is why Best P
 - You need **runtime isinstance()** as a security or correctness gate — `@runtime_checkable`
   only checks attribute existence, not signatures. An object with `close = 42` satisfies a
   `Closeable` protocol at runtime.
-- You need **shared mixin implementation** — Protocols cannot carry method bodies that would be
-  inherited (any method body in a Protocol becomes implementation detail of the Protocol class,
-  not inherited by conforming classes).
+- You need **shared mixin implementation** for classes that match only by shape. A class inherits
+  a Protocol method body only when it names the Protocol as a base class.
 - The team is not using a type checker — without a static type checker (mypy, pyright, pyrefly,
   ty), Protocol annotations provide zero enforcement and only add cognitive overhead.
 - You need **abstract enforcement at instantiation time** — use ABC if you want `TypeError`
@@ -1037,7 +1037,7 @@ from typing import Protocol
 
 class Processor(Protocol):
     def process(self, data: str) -> str:
-        return data.upper()   # This is NOT inherited by conforming classes!
+        return data.upper()   # A class that only matches the shape does NOT get this
 
 class MyProcessor:
     pass   # Does NOT get process() from Protocol
@@ -1045,9 +1045,9 @@ class MyProcessor:
 p: Processor = MyProcessor()   # mypy error: MyProcessor missing process()
 ```
 
-Protocol method bodies exist only on the Protocol class itself. They are not inherited by
-conforming classes. If you want shared implementation, use an ABC mixin or a concrete base class
-alongside the Protocol.
+A class that conforms only by shape does not get Protocol method bodies. A class that names the
+Protocol as a base, `class MyProcessor(Processor)`, does inherit them. If you want shared
+implementation, say so with that explicit base, or use an ABC mixin.
 
 ### Pitfall 5: Missing `covariant=True` Causing Unexpected Type Errors
 
@@ -1066,7 +1066,7 @@ class Iterable(Protocol[T]):
 def process_animals(items: Iterable["Animal"]) -> None: ...
 
 dogs: list["Dog"] = []
-process_animals(dogs)  # would also fail: list[Dog] is not Iterable[Animal]
+process_animals(dogs)  # mypy accepts this call: Iterator[Dog] is an Iterator[Animal]
 
 # FIX: use covariant TypeVar for producer/output position
 T_co = TypeVar("T_co", covariant=True)
@@ -1095,7 +1095,7 @@ for item in items:   # 1 000 000 items
     if isinstance(item, Configurable):
         item.configure(debug=True)
 
-# FIX option 1: cache the check outside the loop
+# FIX option 1: filter once, then reuse the list on every later pass
 configurables = [x for x in items if isinstance(x, Configurable)]
 for item in configurables:
     item.configure(debug=True)
@@ -1113,7 +1113,7 @@ Measured on CPython 3.13, a `@runtime_checkable isinstance()` against this 3-mem
 about `0.20 us` per call once the class is in the ABC cache (`1.1 us` on the first sighting of each
 class), versus about `0.11 us` for the equivalent ABC. Across 1 million items that is roughly `0.2 s`
 of pure overhead — small enough that this is a code-clarity argument first and a performance argument
-second, but it is `0.2 s` you get for free by hoisting the check.
+second, but you save it on later passes when you check once and reuse the list.
 
 ### Pitfall 7: Assuming `@runtime_checkable` Is Inherited by a Sub-Protocol
 
@@ -1259,10 +1259,11 @@ explicitly (e.g., `class ReadWritable(Readable, Writable, Protocol)`) preserves 
 typing for the composed interface.
 
 **Q: Can Protocol method bodies be inherited by conforming classes?**
-**Short:** Protocol method bodies exist only on the Protocol class itself and are never inherited by conforming classes.
-No. Method bodies written inside a Protocol class exist only on the Protocol class itself. They
-do not propagate to conforming classes. If you want shared implementation, use an ABC mixin,
-a concrete base class, or a separate utility function alongside the Protocol.
+**Short:** Only a class that names the Protocol as a base inherits its method bodies; a class that only matches the shape gets nothing.
+It depends on how the class conforms. A class that only matches the shape gets no method bodies
+from the Protocol. A class that names the Protocol as a base class inherits them as default
+implementations (PEP 544). For classes that match only by shape, share code through an ABC mixin,
+a concrete base class, or a utility function.
 
 **Q: How does mypy verify that a class satisfies a Protocol?**
 **Short:** mypy checks Protocol conformance at each call site, not at the conforming class's own definition.

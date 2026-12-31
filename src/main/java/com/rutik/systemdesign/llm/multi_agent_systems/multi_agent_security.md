@@ -297,8 +297,8 @@ flowchart TD
     class INJ,A,B,C,D lossN
 ```
 
-The agent network is fully connected (each node can message any other), so by t3 the entire
-network carries the instruction block — and each infected agent is itself instructed to keep
+The agent network is fully connected (each node can message any other), and the arrows show the
+messages that spread the block. By t2 the entire network carries the instruction block — and each infected agent is itself instructed to keep
 propagating it — despite only ONE external injection point and ZERO further attacker action
 after t0.
 

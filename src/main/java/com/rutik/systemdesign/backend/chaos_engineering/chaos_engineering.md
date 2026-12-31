@@ -191,7 +191,7 @@ steady-state-hypothesis:
         url: "http://prometheus:9090/api/v1/query"
         method: GET
         arguments:
-          query: "sum(rate(http_server_requests_seconds_count{status=~'5..'}[1m])) / sum(rate(http_server_requests_seconds_count[1m])) < 0.001"
+          query: "(sum(rate(http_server_requests_seconds_count{status=~'5..'}[1m])) or vector(0)) / sum(rate(http_server_requests_seconds_count[1m])) < 0.001"
 ```
 
 ### Network Latency Injection (Linux tc netem)
@@ -316,6 +316,7 @@ chaos:
 ```json
 {
   "description": "Kill 20% of order-service ECS tasks",
+  "roleArn": "arn:aws:iam::123456789012:role/FisExperimentRole",
   "targets": {
     "order-service-tasks": {
       "resourceType": "aws:ecs:task",
@@ -494,7 +495,7 @@ Note that the second row breaches 99.9% from a single incident, because 45 minut
 
 **Chaos without observability**: A team ran a chaos experiment and observed "nothing bad happened." But they had no metrics to confirm steady state was maintained. They may have had elevated error rates that went unnoticed. Fix: define and verify steady-state metrics before, during, and after every experiment. No metrics = no chaos engineering.
 
-**Over-broad blast radius too early**: A startup ran its first chaos experiment killing 50% of production services simultaneously on a Friday afternoon. The combination of failure modes caused a cascading failure not anticipated by any single fault. Production was down for 2 hours. Fix: chaos experiments should start with 1 instance, in staging, during low-traffic hours, with the on-call team available.
+**Over-broad blast radius too early**: A startup ran its first chaos experiment killing 50% of production services simultaneously on a Friday afternoon. The combination of failure modes caused a cascading failure not anticipated by any single fault. Production was down for 2 hours. Fix: chaos experiments should start with 1 instance, in staging, at a low-traffic time in business hours, with the on-call team available.
 
 ---
 
@@ -529,7 +530,7 @@ The steady-state hypothesis defines what "normal" looks like in measurable, obje
 **Q: How do you minimize blast radius in chaos experiments?**
 **Short:** Minimize blast radius by starting with one replica in staging and expanding scope gradually with automated stop conditions.
 
-Start with the smallest possible scope: one replica of one service, in a staging environment, during off-peak hours. Expand gradually: canary instance (1 of 20 pods), one availability zone, eventually full production. Use traffic shadowing or feature flags to limit which users are affected. Set automated stop conditions: if Prometheus alert fires (error rate > 1%), the chaos agent automatically removes the fault. Define the maximum acceptable blast radius before starting and do not exceed it in a single experiment.
+Start with the smallest possible scope: one replica of one service, in a staging environment, at a low-traffic time in business hours. Expand gradually: canary instance (1 of 20 pods), one availability zone, eventually full production. Use traffic shadowing or feature flags to limit which users are affected. Set automated stop conditions: if Prometheus alert fires (error rate > 1%), the chaos agent automatically removes the fault. Define the maximum acceptable blast radius before starting and do not exceed it in a single experiment.
 
 **Q: What is a Game Day and how do you run one?**
 **Short:** A Game Day is a scheduled team exercise that injects real faults together to find weaknesses and train incident response.
@@ -554,7 +555,7 @@ Chaos engineering focuses on small, targeted fault injection to test resilience 
 **Q: How do you handle chaos experiments that go wrong?**
 **Short:** Every chaos experiment needs a documented rollback executable in under two minutes plus an automated abort trigger.
 
-Every experiment must have a documented rollback procedure executable in under 2 minutes. For network faults: `tc qdisc del dev eth0 root`. For killed processes: `kubectl scale deployment order-service --replicas=5`. For AWS FIS experiments: the stop condition automatically triggers rollback. For Spring Boot Chaos Monkey: `POST /actuator/chaosmonkey/disable`. The kill switch must be tested before the experiment (verify rollback works in staging). If the kill switch itself fails, the on-call team must know how to recover manually. All experiments must have an abort trigger based on steady-state violation metrics.
+Every experiment must have a documented rollback procedure executable in under 2 minutes. For network faults: `tc qdisc del dev eth0 root`. For killed processes: `kubectl scale deployment order-service --replicas=5`. For AWS FIS experiments: the stop condition stops the experiment; it does not restart killed tasks, so the ECS service must start new ones. For Spring Boot Chaos Monkey: `POST /actuator/chaosmonkey/disable`. The kill switch must be tested before the experiment (verify rollback works in staging). If the kill switch itself fails, the on-call team must know how to recover manually. All experiments must have an abort trigger based on steady-state violation metrics.
 
 **Q: What makes a good chaos engineering culture?**
 **Short:** A good chaos culture treats discovered weaknesses blamelessly and has service teams own their own chaos experiments.
@@ -564,7 +565,7 @@ Blameless postmortems where findings from chaos experiments are shared openly. T
 **Q: What should automatically trigger an abort during a chaos experiment, rather than relying on a human to notice?**
 **Short:** Wire the experiment's abort directly to the same steady-state metrics as production alerting so no human has to notice a breach.
 
-Wire the experiment's stop condition to the same steady-state metrics the hypothesis is built on, so the platform aborts the moment those metrics breach threshold. AWS FIS's `stopConditions` block in §6 references a CloudWatch alarm ARN directly — the moment that alarm transitions to ALARM state, FIS automatically halts the experiment and can trigger the configured rollback with no human intervention, closing exactly the gap the §10 "no kill switch" incident fell into, where CPU pressure ran unattended for 45 minutes. Chaos Toolkit's steady-state-hypothesis probes are re-evaluated after the method runs, but a stricter setup polls them continuously at a short interval during the fault injection itself, not only at the end, so a spike gets caught in seconds. The design principle: abort conditions should be at least as sensitive as the alerting thresholds already in production, since a chaos experiment is deliberately manufacturing the exact condition those alerts exist to catch.
+Wire the experiment's stop condition to the same steady-state metrics the hypothesis is built on, so the platform aborts the moment those metrics breach threshold. AWS FIS's `stopConditions` block in §6 references a CloudWatch alarm ARN directly — the moment that alarm transitions to ALARM state, FIS stops the experiment with no human intervention, closing exactly the gap the §10 "no kill switch" incident fell into, where CPU pressure ran unattended for 45 minutes. Chaos Toolkit's steady-state-hypothesis probes are re-evaluated after the method runs, but a stricter setup polls them continuously at a short interval during the fault injection itself, not only at the end, so a spike gets caught in seconds. The design principle: abort conditions should be at least as sensitive as the alerting thresholds already in production, since a chaos experiment is deliberately manufacturing the exact condition those alerts exist to catch.
 
 **Q: What does tc netem's delay parameter with a normal distribution actually simulate, and why not just add a fixed delay?**
 **Short:** A normal-distribution delay adds jittered latency mimicking real network variance, unlike a fixed delay that hides variance bugs.
@@ -594,7 +595,7 @@ Without reliable metrics, a chaos experiment cannot distinguish between the syst
 **Q: What is the practical difference between injecting a fault at the network layer versus the application layer, and when does each better validate a hypothesis?**
 **Short:** Network-layer fault injection exercises the real transport path end to end, while application-layer injection targets code logic alone.
 
-Network-layer faults like tc netem test the real transport path including OS-level timeouts and retries, while application-layer faults test the code's own handling logic in isolation. A network-layer fault like the 200ms delay used in the §14 ML-API case study exercises the entire path a real request takes, DNS resolution, TCP handshake behavior, and the HTTP client's own socket timeout, so it validates a hypothesis end to end and is closer to how a real degradation presents in production, but it requires privileged access and is harder to scope to one specific call. An application-layer fault, Spring Boot Chaos Monkey's latency settings watching `@Service` beans per §6, is injected directly into the method call, skipping the network stack entirely, which is fast to set up and easy to target at the cost of not exercising the real HTTP client's timeout configuration. The fault taxonomy in §4 lists network, process, application, and infrastructure layers specifically because each catches a different class of bug, and a mature program rotates through all four rather than always reaching for the easiest one to set up.
+Network-layer faults like tc netem test the real transport path including OS-level timeouts and retries, while application-layer faults test the code's own handling logic in isolation. A network-layer fault like the 100ms netem delay in §6 exercises the entire path a real request takes, DNS resolution, TCP handshake behavior, and the HTTP client's own socket timeout, so it validates a hypothesis end to end and is closer to how a real degradation presents in production, but it requires privileged access and is harder to scope to one specific call. An application-layer fault, Spring Boot Chaos Monkey's latency settings watching `@Service` beans per §6, is injected directly into the method call, skipping the network stack entirely, which is fast to set up and easy to target at the cost of not exercising the real HTTP client's timeout configuration. The fault taxonomy in §4 lists network, process, application, and infrastructure layers specifically because each catches a different class of bug, and a mature program rotates through all four rather than always reaching for the easiest one to set up.
 
 ---
 
@@ -602,7 +603,7 @@ Network-layer faults like tc netem test the real transport path including OS-lev
 
 - Document every experiment in a runbook before running it
 - Test the rollback procedure in staging before running in production
-- Run chaos experiments during business hours when engineers are available to respond
+- Run chaos experiments in business hours, at a low-traffic time, so engineers can respond and few users are hit
 - Start with single-instance faults before multi-instance faults
 - Rotate chaos experiments across different fault types, not just instance kills
 - Share chaos experiment results in engineering-wide retrospectives — broadcast learning
@@ -620,7 +621,7 @@ Network-layer faults like tc netem test the real transport path including OS-lev
 1. Steady state: product page p99 < 300ms, error rate < 0.1%
 2. Hypothesis: "If ML API has 2s latency, product pages continue to load quickly using the cached fallback recommendations"
 3. Experiment: injected 2000ms latency to ML API using WireMock stub + traffic routing
-4. Observed: product page p99 jumped to 28000ms, error rate hit 35% — hypothesis REJECTED
+4. Observed: product page p99 jumped to 28000ms, error rate hit 35% — hypothesis REJECTED. The stop rule from section 6 ended the run after about 1 minute
 5. Root cause: recommendation service had no circuit breaker, no timeout shorter than 30s, no fallback to cached recommendations
 
 ```
@@ -631,7 +632,7 @@ burn = cost / budget
   D          = fault window duration, in minutes
 ```
 
-**What the formula is telling you.** "A rejected hypothesis is worth the price when the experiment's error-minutes are a rounding error next to the outage it predicts — and here the same failure in production would have cost 12 times as much."
+**What the formula is telling you.** "A rejected hypothesis is worth the price when the experiment's error-minutes are a rounding error next to the outage it predicts — and here the same failure in production would have cost 120 times as much."
 
 The value of a chaos experiment is not the incident it caused; it is the incident it priced. Putting both on the same error-minute scale is what justifies the practice to the people who approve it.
 
@@ -642,15 +643,15 @@ The value of a chaos experiment is not the incident it caused; it is the inciden
 | `cost` | `err_fault × D` — error-minutes the run actually burned |
 | `budget` | 43.2 error-minutes per month at a 99.9% SLO |
 
-**Walk one example.** The rejected run, held to the same 10-minute window used above:
+**Walk one example.** The rejected run, stopped after about 1 minute:
 
     how far steady state was violated
       latency blowup = 28,000 / 300           = 93.3x over baseline p99
       error blowup   = 35% / 0.1%             = 350x over baseline error rate
 
     what the experiment itself cost
-      cost = 0.35 x 10 min                    = 3.5 error-minutes
-      burn = 3.5 / 43.2                        = 8.1% of the monthly budget
+      cost = 0.35 x 1 min                     = 0.35 error-minutes
+      burn = 0.35 / 43.2                       = 0.8% of the monthly budget
 
     what the same fault would have cost unannounced
       a 2 h third-party ML API degradation
@@ -660,7 +661,7 @@ The value of a chaos experiment is not the incident it caused; it is the inciden
     after the fix, the validation re-run
       p99 held at 280ms vs the 300ms steady-state bound   -> hypothesis CONFIRMED
 
-Eight percent of the budget, spent deliberately with the on-call team watching, bought the discovery of a fault that would otherwise have consumed 97% of it during an unannounced third-party slowdown at an hour nobody chose. That ratio — 3.5 error-minutes against 42 — is the entire business case for chaos engineering, and it is why the practice pays for itself only when experiments are short and narrowly scoped.
+Less than 1% of the budget, spent deliberately with the on-call team watching, bought the discovery of a fault that would otherwise have consumed 97% of it during an unannounced third-party slowdown at an hour nobody chose. That ratio — 0.35 error-minutes against 42 — is the entire business case for chaos engineering, and it is why the practice pays for itself only when experiments are short and narrowly scoped.
 
 **Fix applied**:
 - Added Resilience4j circuit breaker on ML API client

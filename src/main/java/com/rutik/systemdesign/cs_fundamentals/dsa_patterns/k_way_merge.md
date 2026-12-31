@@ -625,8 +625,8 @@ external sorts and the merge phase of MapReduce-style shuffles.
 
 **Q: Could you parallelize a k-way merge across machines?**
 **Short:** Partition the value range into disjoint buckets, sort each bucket's elements independently per machine, then concatenate results in bucket order with no cross-bucket merge.
-Partition the value range into disjoint buckets (e.g., by a hash or range
-partitioner), have each machine independently sort the elements that fall
+Partition the value range into disjoint buckets with a range partitioner (hash
+buckets would not work, because they split neighbouring values), have each machine independently sort the elements that fall
 into its bucket, and concatenate the per-bucket sorted results in bucket
 order — no merge step needed *across* buckets because the buckets themselves
 partition the value space. Within a single machine handling multiple sorted

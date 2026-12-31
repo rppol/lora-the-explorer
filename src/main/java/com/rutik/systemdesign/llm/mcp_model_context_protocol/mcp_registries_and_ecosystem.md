@@ -3,7 +3,7 @@
 
 ## 1. Concept Overview
 
-The MCP ecosystem has grown from a handful of reference servers (filesystem, github) at launch (November 2024) to many thousands of servers indexed across several registries. The single most important structural change since launch is that MCP now has an **official registry** — `registry.modelcontextprotocol.io`, announced September 2025 and still labelled preview — which is the canonical metadata source that third-party marketplaces are expected to aggregate from. This deep-dive covers that registry and the third-party ones (Smithery, PulseMCP, MCP Hub), the `modelcontextprotocol/servers` reference implementations, popular community servers, installation patterns (Claude Desktop config, Cursor config, programmatic), versioning conventions, and how publisher trust is actually established.
+The MCP ecosystem has grown from a handful of reference servers (filesystem, github) at launch (November 2024) to many thousands of servers indexed across several registries. The single most important structural change since launch is that MCP now has an **official registry** — `registry.modelcontextprotocol.io`, announced September 2025 and still labelled preview — which is the canonical metadata source that third-party marketplaces are expected to aggregate from. This deep-dive covers that registry and the third-party ones (Smithery, PulseMCP, MCP Hub), the `modelcontextprotocol/servers` reference implementations, popular community servers, installation patterns (Claude Desktop config, Grok Build (formerly Cursor) config, programmatic), versioning conventions, and how publisher trust is actually established.
 
 For developers building agent systems, the ecosystem question is two-sided: which existing servers to use (saves you from writing wrappers around every API), and how to publish your own server (so others can use it — see [MCP Server Building](mcp_server_building.md)). Understanding the registry landscape and conventions is key to both.
 
@@ -60,7 +60,7 @@ Reference implementations described by the repo as "the small number of referenc
 
 ### 4.5 Built-into-Clients
 
-Some clients (Claude Desktop, Cursor) ship with built-in MCP servers (filesystem, web search).
+Some clients (Claude Desktop, Grok Build) ship with built-in MCP servers (filesystem, web search).
 
 ---
 
@@ -84,7 +84,7 @@ flowchart LR
 
     subgraph Clients
         desktop(Claude Desktop)
-        cursor(Cursor)
+        cursor(Grok Build)
         cline(Cline)
         custom(Custom Agents)
     end
@@ -157,7 +157,7 @@ Common Servers Categorization
 # @modelcontextprotocol/server-filesystem.
 npx -y @smithery/cli install @modelcontextprotocol/server-filesystem --client claude
 
-# Install for Cursor
+# Install for Grok Build
 npx -y @smithery/cli install @modelcontextprotocol/server-filesystem --client cursor
 
 # List installed
@@ -347,7 +347,7 @@ npx @modelcontextprotocol/inspector @random/social-server
 | `@modelcontextprotocol/servers` | Official reference servers (GitHub) |
 | MCP Inspector | Test/preview servers before install |
 | `claude_desktop_config.json` | Claude Desktop server config |
-| Cursor MCP config | Cursor-specific |
+| Grok Build MCP config | Grok Build-specific |
 | LangChain MCP adapter | Programmatic install for LangChain |
 
 ---
@@ -435,7 +435,7 @@ Yes, and first-party vendor servers are now the norm rather than the exception. 
 
 **Internal MCP Registry at a Tech Company**
 
-**Context**: A 1500-person tech company deployed Claude / Cursor across engineering teams. Initially developers installed MCP servers ad-hoc; security flagged: no audit, no version control, no allowlist.
+**Context**: A 1500-person tech company deployed Claude / Grok Build across engineering teams. Initially developers installed MCP servers ad-hoc; security flagged: no audit, no version control, no allowlist.
 
 **Solution**: Internal MCP registry built on JFrog Artifactory + custom UI.
 

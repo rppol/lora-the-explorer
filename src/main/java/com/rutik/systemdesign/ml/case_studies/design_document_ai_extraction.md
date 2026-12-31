@@ -66,7 +66,7 @@ Like the hybrid-triage design, this is not a throughput problem at the ingest la
 
 ```
   document type split :  invoices 70%  ·  receipts 15%  ·  POs 10%  ·  BOLs 5%
-  average pages/doc    :  invoices 1.5  ·  receipts 1.0  ·  POs 2.0  ·  BOLs 2.0
+  average pages/doc    :  invoices 1.9  ·  receipts 1.0  ·  POs 2.0  ·  BOLs 2.0
   blended average       ~  1.8 pages/document
 
   500,000 docs/month x 1.8 pages/doc            = 900,000 pages/month
@@ -112,7 +112,7 @@ At 476,000 pages/month needing extraction, a fully cloud-managed approach costs 
 
 ```
   1x A10G (g5.xlarge, $1.006/hr) running self-hosted OCR (PaddleOCR/docTR) + a
-  fine-tuned LayoutLMv3-base token classifier, both well under the GPU's throughput
+  fine-tuned LayoutLM-base token classifier, both well under the GPU's throughput
   ceiling at this volume (see §10 for the derivation):
     $1.006/hr x 730 hr/month                        = $734/month
     306,000 pages/month -> $734 / 306,000 x 1,000    = $2.40 / 1,000 pages
@@ -169,7 +169,7 @@ flowchart LR
     digital -->|"no, 54%"| ocr["OCR: word boxes<br/>+ confidences"]
 
     ocr --> vendor{"Familiar<br/>vendor + volume?"}
-    vendor -->|"yes, head"| enc["Fine-tuned<br/>LayoutLMv3<br/>encoder"]
+    vendor -->|"yes, head"| enc["Fine-tuned<br/>LayoutLM<br/>encoder"]
     vendor -->|"no, tail"| vlm["Schema-constrained<br/>VLM"]
 
     parse --> val
@@ -196,7 +196,7 @@ flowchart LR
 
 Two branch points carry the whole design. The **born-digital gate** is a free win taken before any model runs at all. The **familiar-vendor gate** is the head/tail router — structurally the same decision as the hybrid-triage design's confidence router, except it decides on vendor identity and history rather than on a live confidence score, because at ingest time the cheap encoder has not run yet and there is nothing to threshold. This mirrors the classifier-cascade pattern in [NLP Classification Pipeline](design_nlp_classification_pipeline.md)'s TF-IDF+LR → DistilBERT cascade and the head/tail split in [LLM + Classical Hybrid Support Triage](design_llm_hybrid_support_triage.md): cheap-and-known before expensive-and-general, at every stage the routing decision can afford to make.
 
-**The validation gate, in detail.** Unlike the triage design's single confidence threshold, this system's `val` node runs **two independent checks that both must pass**: a calibrated per-field confidence threshold (§4.5) and a business-rule arithmetic check (§4.4) that needs no model at all. Either failing alone routes to review — this is the design's answer to "confidence alone is not enough," worked out concretely in §4.5's broken→fixed example.
+**The validation gate, in detail.** Unlike the triage design's single confidence threshold, this system's `val` node runs **two independent checks that both must pass**: a calibrated per-field confidence threshold (§4.5) and a business-rule arithmetic check (§4.6) that needs no model at all. Either failing alone routes to review — this is the design's answer to "confidence alone is not enough," worked out concretely in §4.5's broken→fixed example.
 
 **Document lifecycle:**
 
@@ -222,7 +222,7 @@ stateDiagram-v2
 sequenceDiagram
     participant D as Document
     participant R as Router
-    participant E as LayoutLMv3 encoder
+    participant E as LayoutLM encoder
     participant V as VLM (tail)
     participant Val as Validator
 
@@ -280,13 +280,13 @@ def extract_text_layer(pdf_bytes: bytes) -> list[dict]:
     return words
 ```
 
-Running OCR on a born-digital PDF anyway is not neutral — it is strictly worse. OCR always introduces some character-level error rate; applying it to text that is already machine-perfect can only add noise, never remove it. The 404,000 pages/month this path serves (§2) cost effectively nothing and carry `confidence = 1.0` on every field by construction, which is why they never appear in the review queue for confidence reasons (though they can still fail the arithmetic check in §4.4 — a mis-typed source document is still wrong even when read perfectly).
+Running OCR on a born-digital PDF anyway is not neutral — it is strictly worse. OCR always introduces some character-level error rate; applying it to text that is already machine-perfect can only add noise, never remove it. The 404,000 pages/month this path serves (§2) cost effectively nothing and carry `confidence = 1.0` on every field by construction, which is why they never appear in the review queue for confidence reasons (though they can still fail the arithmetic check in §4.6 — a mis-typed source document is still wrong even when read perfectly).
 
 **Deskew and dewarp** apply only to the scanned/photographed path: a phone-camera receipt is rarely axis-aligned or flat. A standard Hough-transform deskew plus a perspective-correction dewarp (OpenCV, or bundled into most managed OCR APIs) runs before OCR; skipping it measurably degrades OCR word-level accuracy on photographed documents, though the exact recovery depends on the source photo quality — validate against your own intake mix rather than assuming a fixed number.
 
 ### 4.2 The OCR layer: word boxes and confidences as the substrate
 
-Every downstream extraction approach — the fine-tuned encoder in §4.3 and the arithmetic validator in §4.4 alike — consumes the same intermediate representation: a list of `(text, bounding_box, confidence)` triples per page. Getting this representation right once means the extraction tier above it never has to think about pixels again.
+Every downstream extraction approach — the fine-tuned encoder in §4.3 and the arithmetic validator in §4.6 alike — consumes the same intermediate representation: a list of `(text, bounding_box, confidence)` triples per page. Getting this representation right once means the extraction tier above it never has to think about pixels again.
 
 ```python
 from dataclasses import dataclass
@@ -453,11 +453,13 @@ Prices verified against [Anthropic's pricing page](https://platform.claude.com/d
 
 ### 4.4 Extraction, approach 2: fine-tuned layout encoder (the head tier)
 
-For a familiar vendor, a supervised layout-aware token classifier is dramatically cheaper per page and — because it has actually seen this vendor's invoices before — often *more* accurate on that vendor's specific fields than a general VLM reading it cold. **LayoutLMv3** jointly encodes text, 2-D layout position, and (optionally) the page image; a base configuration runs 133M parameters, a large configuration 357M, reporting 92.08 F1 on the FUNSD form-understanding benchmark and 97.46 F1 on the CORD receipt benchmark for the large model ([Huang et al. 2022, arXiv:2204.08387](https://arxiv.org/pdf/2204.08387)).
+For a familiar vendor, a supervised layout-aware token classifier is dramatically cheaper per page and — because it has actually seen this vendor's invoices before — often *more* accurate on that vendor's specific fields than a general VLM reading it cold. **LayoutLM** jointly encodes text and 2-D layout position; the base configuration runs about 113M parameters and reports 79.27 F1 on the FUNSD form-understanding benchmark ([Xu et al. 2020, arXiv:1912.13318](https://arxiv.org/pdf/1912.13318)). The `microsoft/layoutlm-base-uncased` weights are MIT licensed, so a commercial service can use them. **LayoutLMv3** scores higher (92.08 F1 on FUNSD and 97.46 F1 on the CORD receipt benchmark for the large model, [arXiv:2204.08387](https://arxiv.org/pdf/2204.08387)), but its published weights are [CC BY-NC-SA 4.0](https://huggingface.co/microsoft/layoutlmv3-base), which forbids commercial use. Measure head-tier field accuracy on your own vendors before you rely on the figures in §5.1.
 
 ```python
 import torch
-from transformers import LayoutLMv3ForTokenClassification, LayoutLMv3Processor
+from transformers import AutoTokenizer, LayoutLMForTokenClassification
+
+MODEL = "microsoft/layoutlm-base-uncased"   # MIT license
 
 FIELD_TAGS = ["O"] + [f"{p}-{f}" for f in
                        ["VENDOR", "INV_NUM", "DATE", "DUE", "CURRENCY", "TERMS",
@@ -467,45 +469,63 @@ TAG2ID = {t: i for i, t in enumerate(FIELD_TAGS)}
 ID2TAG = {i: t for t, i in TAG2ID.items()}
 
 
+def encode_page(tokenizer, words: list[str], boxes: list[tuple]):
+    """Tokenizes OCR words and repeats each word's box on all of its tokens.
+    Boxes are (x0, y0, x1, y1), normalized to 0-1000."""
+    enc = tokenizer(words, is_split_into_words=True, truncation=True,
+                    max_length=512, return_tensors="pt")
+    word_ids = enc.word_ids(0)
+    bbox = [[0, 0, 0, 0] if w is None else list(boxes[w]) for w in word_ids]
+    bbox[-1] = [1000, 1000, 1000, 1000]          # the [SEP] token
+    enc["bbox"] = torch.tensor([bbox])
+    return enc, word_ids
+
+
+def first_tokens(word_ids: list) -> list[int]:
+    """Position of the first token of each word, in word order."""
+    return [i for i, w in enumerate(word_ids) if w is not None and w != word_ids[i - 1]]
+
+
 def fine_tune_layout_encoder(train_examples: list[dict], num_epochs: int = 5, lr: float = 3e-5):
-    """train_examples: [{"image": PIL.Image, "words": [str], "boxes": [(x0,y0,x1,y1)],
-    "labels": [tag_id]}], one per document page. Boxes are normalized to 0-1000 per
-    LayoutLMv3's convention. Structurally identical to fine-tuning BERT-CRF for NER
-    (see ../design_ner_pipeline.md §4.3) with an added image + 2-D position channel."""
-    processor = LayoutLMv3Processor.from_pretrained("microsoft/layoutlmv3-base", apply_ocr=False)
-    model = LayoutLMv3ForTokenClassification.from_pretrained(
-        "microsoft/layoutlmv3-base", num_labels=len(FIELD_TAGS)
+    """train_examples: [{"words": [str], "boxes": [(x0,y0,x1,y1)], "labels": [tag_id]}],
+    one per document page. Structurally identical to fine-tuning BERT-CRF for NER
+    (see ../design_ner_pipeline.md §4.3) with an added 2-D position channel."""
+    tokenizer = AutoTokenizer.from_pretrained(MODEL)
+    model = LayoutLMForTokenClassification.from_pretrained(
+        MODEL, num_labels=len(FIELD_TAGS)
     ).cuda()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
 
     for epoch in range(num_epochs):
         for ex in train_examples:
-            enc = processor(ex["image"], ex["words"], boxes=ex["boxes"],
-                             word_labels=ex["labels"], return_tensors="pt",
-                             truncation=True, padding="max_length").to("cuda")
-            out = model(**enc)
+            enc, word_ids = encode_page(tokenizer, ex["words"], ex["boxes"])
+            labels = torch.full_like(enc["input_ids"], -100)   # -100 is ignored by the loss
+            for i in first_tokens(word_ids):
+                labels[0, i] = ex["labels"][word_ids[i]]
+            out = model(**enc.to("cuda"), labels=labels.to("cuda"))
             out.loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)
-    return model, processor
+    return model, tokenizer
 
 
-def extract_via_encoder(model, processor, image, words: list[str],
+def extract_via_encoder(model, tokenizer, words: list[str],
                          boxes: list[tuple]) -> dict:
     """Token-classify every OCR word, then decode BIO tags into fields -- the exact
     span-decode logic from ../design_ner_pipeline.md §4.2, reused unchanged: a field
     boundary is a field boundary whether the tokens came from a sentence or an invoice."""
-    enc = processor(image, words, boxes=boxes, return_tensors="pt")
+    model.eval()
+    enc, word_ids = encode_page(tokenizer, words, boxes)
     with torch.no_grad():
-        logits = model(**enc).logits
-        probs = torch.softmax(logits, dim=-1)
-        conf, pred_ids = probs.max(dim=-1)
-    tags = [ID2TAG[i.item()] for i in pred_ids[0]]
-    return _decode_bio_fields(words, tags, conf[0].tolist())
+        logits = model(**enc.to(model.device)).logits
+        conf, pred_ids = torch.softmax(logits, dim=-1).max(dim=-1)
+    keep = first_tokens(word_ids)
+    tags = [ID2TAG[pred_ids[0, i].item()] for i in keep]
+    return _decode_bio_fields(words[:len(keep)], tags, [conf[0, i].item() for i in keep])
 ```
 
-**The OCR-free alternative: Donut.** Instead of consuming pre-computed OCR word boxes, Donut encodes the raw page image with a Swin Transformer and decodes structured output token-by-token with a BART-derived decoder (first four layers), 143M parameters total, trained end-to-end with no OCR engine in the loop at all ([Kim et al. 2022, ECCV, arXiv:2111.15664](https://arxiv.org/pdf/2111.15664), [clovaai/donut](https://github.com/clovaai/donut)). The tradeoff against LayoutLMv3 is real and worth naming directly in an interview: Donut removes an entire pipeline stage (no separate OCR call, no word-box alignment bugs) and is markedly cheaper to run since it skips the OCR fee entirely, but it also removes the *interpretability* that OCR word boxes provide — LayoutLMv3's output can point to "this exact bounding box is the total," which the review UI in §4.7 depends on; Donut's decoder output has no such native grounding. This design uses LayoutLMv3 for the head tier specifically because the review UI needs boxes, and reserves Donut as the choice when review-UI grounding is not required (e.g., a fully-automated ingestion pipeline with no human-in-the-loop step at all).
+**The OCR-free alternative: Donut.** Instead of consuming pre-computed OCR word boxes, Donut encodes the raw page image with a Swin Transformer and decodes structured output token-by-token with a BART-derived decoder (first four layers), 143M parameters total, trained end-to-end with no OCR engine in the loop at all ([Kim et al. 2022, ECCV, arXiv:2111.15664](https://arxiv.org/pdf/2111.15664), [clovaai/donut](https://github.com/clovaai/donut)). The tradeoff against LayoutLM is real and worth naming directly in an interview: Donut removes an entire pipeline stage (no separate OCR call, no word-box alignment bugs) and is markedly cheaper to run since it skips the OCR fee entirely, but it also removes the *interpretability* that OCR word boxes provide — LayoutLM's output can point to "this exact bounding box is the total," which the review UI in §4.7 depends on; Donut's decoder output has no such native grounding. This design uses LayoutLM for the head tier specifically because the review UI needs boxes, and reserves Donut as the choice when review-UI grounding is not required (e.g., a fully-automated ingestion pipeline with no human-in-the-loop step at all).
 
 ### 4.5 The broken version, and the fix: uncalibrated confidence silently admits wrong extractions
 
@@ -519,7 +539,7 @@ def should_auto_post_broken(field_confidences: dict[str, float], tau: float = 0.
 
 The premise is wrong: a raw softmax-style score from an extraction head is systematically **overconfident**, the same failure mode [Model Calibration and Thresholding](cross_cutting/model_calibration_and_thresholding.md) documents for every uncalibrated classifier and the same one [LLM + Classical Hybrid Support Triage](design_llm_hybrid_support_triage.md) §4.2 fixes with temperature scaling. "Confidence ≥ 0.90" is not "90% of these are correct" until it has been *measured* to be.
 
-The script below simulates this honestly: a raw score that is monotone in true field-correctness but sharpened (systematically overconfident), calibrated post-hoc with isotonic regression on a held-out split, and combined with the free arithmetic check from §4.4.
+The script below simulates this honestly: a raw score that is monotone in true field-correctness but sharpened (systematically overconfident), calibrated post-hoc with isotonic regression on a held-out split, and combined with the free arithmetic check from §4.6.
 
 ```python
 """Broken (raw-score threshold) vs fixed (calibrated threshold + business-rule veto)
@@ -819,14 +839,14 @@ The [Feature Store and Point-in-Time Correctness](cross_cutting/feature_store_an
 | Path | Monthly cost (476,000 non-digital pages) | Meets 15-min SLA? | Field-level accuracy |
 |---|---|:---:|:---:|
 | All-cloud-managed (Textract/Document AI/Azure, every page) | ~$4,760 | Yes | High on header fields; line items still need a downstream validator the API doesn't provide |
-| All-encoder (LayoutLMv3, no VLM tier) | ~$1,145 (2x GPU) | Yes | ~94% head, structurally wrong on any vendor with zero training history |
+| All-encoder (LayoutLM, no VLM tier) | ~$734 (1x GPU) | Yes | ~94% head, structurally wrong on any vendor with zero training history |
 | **Hybrid (born-digital skip + encoder head + VLM tail)** | **~$2,706** | **Yes** | **≥95% header / ≥90% line-item blended target (§1)** |
 
 The hybrid is **~43% cheaper than all-cloud-managed** while being the only option with a coherent answer for a brand-new vendor's first invoice: all-encoder has nothing to route it to (a model with zero training examples for that layout), and all-cloud-managed still needs a separate model on top of its raw field output to produce a validated, ERP-ready schema — its sticker price is not actually the finish line.
 
 ### 5.2 The auto-post threshold and the resulting STP rate
 
-§4.5's calibrated threshold (0.930, hitting 95% target field precision) plus the sum-check veto yields 14.0% field-level auto-clear at that specific per-field target. The document-level auto-post decision (§3's `val` gate) requires **every** required field to clear, which compounds — a document with 12 required fields, each independently clearing at even a generous 97% field-level rate, clears in full only `0.97^12 ≈ 69%` of the time on probability alone. Two design choices bring the realized STP rate back up to this design's 80% target:
+§4.5's calibrated threshold (0.930, hitting 95% target field precision) plus the sum-check veto yields 14.0% field-level auto-clear at that specific per-field target. That 14.0% comes from §4.5's synthetic mix of hard fields and is not a production rate: at 14% per field, almost no document would clear every field. The STP figures below are planning targets, and they assume per-field clear rates of about 96% to 98%. The document-level auto-post decision (§3's `val` gate) requires **every** required field to clear, which compounds — a document with 12 required fields, each independently clearing at even a generous 97% field-level rate, clears in full only `0.97^12 ≈ 69%` of the time on probability alone. Two design choices bring the realized STP rate back up to this design's 80% target:
 
 1. **Per-field thresholds are not uniform.** A field that is nearly always read correctly even by OCR alone (a printed date on a template invoice) can clear at a lower, cheaper threshold than a field with real extraction difficulty (an OCR'd handwritten quantity). Tuning per-field, not globally, is standard practice and directly analogous to [Model Calibration and Thresholding](cross_cutting/model_calibration_and_thresholding.md)'s cost-sensitive thresholding.
 2. **Vendor graduation (§4.8) concentrates volume on the fields the system is best at.** As head vendors graduate onto the encoder tier, their confirmed error rate — and therefore their contribution to the compounding penalty above — falls each retrain cycle, which is why STP rate is expected to *rise* over the system's first two quarters rather than stay flat.
@@ -843,7 +863,7 @@ The hybrid is **~43% cheaper than all-cloud-managed** while being the only optio
 |---|---|---|---|---|
 | Head-tier OCR | Self-hosted (PaddleOCR/docTR) | Managed (Textract/Document AI/Azure) | $10/1,000-page managed fee x 306,000 pages/mo = $3,060/mo vs ~$734/mo fully GPU-amortized | Head-tier volume dropping far below GPU-amortization break-even, or a compliance requirement that OCR run in a specific managed environment |
 | Tail-tier extraction | Schema-constrained VLM | Managed cloud invoice parser (Textract AnalyzeExpense etc.) | Zero-shot on a never-seen layout; managed parsers are trained on common templates and degrade on genuinely unusual documents (BOLs, non-English invoices) the same way they would on the hybrid-triage design's unlabeled tail categories | Tail volume growing large enough that VLM cost dominates and a managed parser's accuracy on the specific tail mix is verified to be competitive |
-| Head-tier model | LayoutLMv3 (needs OCR boxes) | Donut (OCR-free) | Review UI (§4.9) needs bounding-box grounding for reviewer trust and audit | A fully-automated pipeline with no human review step, where grounding is not needed and Donut's lower cost and simpler pipeline win outright |
+| Head-tier model | LayoutLM (needs OCR boxes) | Donut (OCR-free) | Review UI (§4.9) needs bounding-box grounding for reviewer trust and audit | A fully-automated pipeline with no human review step, where grounding is not needed and Donut's lower cost and simpler pipeline win outright |
 | Validation | Calibrated confidence AND arithmetic check | Confidence threshold alone | §4.5's own numbers: the sum-check catches an error class confidence cannot see | Never — the two checks are independent and near-zero-cost to run together |
 | Vendor familiarity | Graduation gate (volume + error rate) | Static per-vendor allowlist configured by ops | Self-updating; a vendor earns the cheap tier by demonstrated accuracy, not by someone remembering to add them to a list | A regulatory requirement that routing decisions be manually reviewable before taking effect, which favors an explicit allowlist with a human sign-off step |
 
@@ -869,12 +889,12 @@ The hybrid is **~43% cheaper than all-cloud-managed** while being the only optio
 | PaddleOCR | Self-hosted OCR for the head tier — Baidu's toolkit, now the most-starred open-source OCR project on GitHub |
 | docTR (Mindee) | Alternative self-hosted OCR with strong layout-aware output; French-company origin, good multilingual/financial-format coverage |
 | Tesseract | Baseline/fallback OCR engine — originated at HP in the 1980s, now Google-maintained ([tesseract-ocr/tesseract](https://github.com/tesseract-ocr/tesseract)) |
-| Hugging Face `transformers` | LayoutLMv3 fine-tuning and inference (§4.3) |
-| LayoutLMv3 (`microsoft/layoutlmv3-base`) | The head-tier fine-tuned encoder — 133M params, joint text+layout+image pretraining |
+| Hugging Face `transformers` | LayoutLM fine-tuning and inference (§4.3) |
+| LayoutLM (`microsoft/layoutlm-base-uncased`) | The head-tier fine-tuned encoder: about 113M params, joint text+layout pretraining, MIT license |
 | Donut (`clovaai/donut`) | OCR-free alternative encoder; considered and set aside for this design per §4.3/§5.3 |
 | Claude API (Sonnet 5, tool-use/schema-constrained) | The VLM tail tier (§4.3); dated-model-id pinning and golden-set gating follow the same pattern as [LLM + Classical Hybrid Support Triage](design_llm_hybrid_support_triage.md) §4.4 |
 | AWS Textract / Google Document AI / Azure AI Document Intelligence | Managed-cloud comparison baseline (§5.1, §6); a legitimate all-managed alternative at lower engineering cost and higher steady-state spend |
-| ONNX Runtime / NVIDIA Triton | Serving the LayoutLMv3 encoder at low, steady request volume |
+| ONNX Runtime / NVIDIA Triton | Serving the LayoutLM encoder at low, steady request volume |
 | Label Studio / Argilla | Reviewer UI over the queue in §4.9, with bounding-box overlay for grounded correction |
 | MLflow | Model registry, the retrain gate, threshold-sweep run tracking |
 | Prometheus + Grafana | STP rate, per-tier cost/page, review-queue depth, field-level precision by vendor cohort |
@@ -899,7 +919,7 @@ Rollback is config-only at every phase: setting every field's threshold to `1.0`
 
 **Trigger:** VLM extraction error rate above 20% for 10 minutes, or the provider's status page is red.
 
-1. **Confirm the head tier is unaffected.** It is — the encoder tier has no dependency on the VLM at all. State this explicitly in the incident channel; "document extraction is down" is the wrong framing when 64% of pages (§2's born-digital + head-tier share) are untouched.
+1. **Confirm the head tier is unaffected.** It is — the encoder tier has no dependency on the VLM at all. State this explicitly in the incident channel; "document extraction is down" is the wrong framing when 81% of pages (§2's born-digital + head-tier share) are untouched.
 2. **Let tail documents queue.** At 170,000 pages/month (~5,700/day), a queue absorbs hours of outage without meaningful backlog; verify the queue's retention window covers a full-day outage.
 3. **Do not fail the document.** A tail-vendor document waiting on the VLM tier is a normal `Queued` state (§3), workable by a human exactly as it would be pre-automation.
 4. **On recovery, drain at a rate that respects provider rate limits** — do not blast the backlog in one burst.
@@ -943,10 +963,10 @@ Two distinct causes, opposite responses:
 
 ## 10. Capacity Planning
 
-**Encoder-tier throughput.** LayoutLMv3-base (133M params) is comparable in size to the BERT-base+CRF encoder in [NER Pipeline](design_ner_pipeline.md) §10; using that pipeline's measured A10G throughput as a starting estimate:
+**Encoder-tier throughput.** LayoutLM-base (about 113M params) is comparable in size to the BERT-base+CRF encoder in [NER Pipeline](design_ner_pipeline.md) §10; using that pipeline's measured A10G throughput as a starting estimate:
 
 ```
-  LayoutLMv3-base forward pass (batch=32, ~512 tokens, mixed precision) ~ 45ms/batch
+  LayoutLM-base forward pass (batch=32, ~512 tokens, mixed precision) ~ 45ms/batch
   throughput ~ 32 / 45ms x 1000                                          ~ 710 pages/sec/GPU
 
   head-tier design load: 306,000 pages/month / 30 / 86,400               ~ 0.12 pages/sec average
@@ -955,9 +975,9 @@ Two distinct causes, opposite responses:
   utilization at peak on ONE A10G: 0.6 / 710                             ~ 0.08%
 ```
 
-A single GPU is wildly over-provisioned for this volume on throughput grounds alone — the second GPU (§2's cost basis) exists purely for availability, not capacity. This is the same observation the hybrid-triage and NER case studies both make at their own low request rates: the binding constraint is never GPU throughput at this scale, it is cost-per-page and turnaround SLA.
+A single GPU is wildly over-provisioned for this volume on throughput grounds alone. A second GPU exists purely for availability, not capacity. §2 and §5.1 price one GPU, so a standby adds $734 a month and takes the hybrid total to about $3,440. This is the same observation the hybrid-triage and NER case studies both make at their own low request rates: the binding constraint is never GPU throughput at this scale, it is cost-per-page and turnaround SLA.
 
-**VLM-tier throughput and rate limits.** At 170,000 pages/month peak-adjusted to ~28 pages/minute during a month-end burst, the binding constraint is the API provider's rate limit, not compute — batching requests and respecting exponential backoff on a 429 matters more here than any local capacity number.
+**VLM-tier throughput and rate limits.** At 170,000 pages/month peak-adjusted to ~20 pages/minute during a month-end burst, the binding constraint is the API provider's rate limit, not compute — batching requests and respecting exponential backoff on a 429 matters more here than any local capacity number.
 
 **Review-queue capacity — the real bottleneck, and where the money actually goes.**
 
@@ -989,7 +1009,7 @@ The system's entire economic case rests on this last line: the GPU and VLM costs
 
 **Q: Why not just run every document through a general-purpose VLM and skip the fine-tuned encoder entirely?**
 **Short:** Cost and grounding: a schema-constrained VLM call costs 4-5x more per page than a GPU-amortized fine-tuned encoder and lacks the token-level bounding boxes the review UI needs.
-Cost and, less obviously, review-UI grounding. §4.3's worked cost is ~$10.50-11.60 per 1,000 pages for a schema-constrained VLM call versus ~$2.40 per 1,000 pages for a GPU-amortized fine-tuned encoder — a real, computed 4-5x gap at this design's model choice (Sonnet 5), growing toward the commonly-cited "10-100x" range with a stronger model (Opus-class) or added reliability measures like self-consistency (Pitfall 4). The VLM also has no native bounding-box grounding the way a LayoutLMv3 token-classifier does, which matters directly for the reviewer UI in §4.9. The correct read is the same one the hybrid-triage design reaches for its own head/tail split: use the expensive general model only where the cheap specific one cannot go — a vendor it has never seen.
+Cost and, less obviously, review-UI grounding. §4.3's worked cost is ~$10.50-11.60 per 1,000 pages for a schema-constrained VLM call versus ~$2.40 per 1,000 pages for a GPU-amortized fine-tuned encoder — a real, computed 4-5x gap at this design's model choice (Sonnet 5), growing toward the commonly-cited "10-100x" range with a stronger model (Opus-class) or added reliability measures like self-consistency (Pitfall 4). The VLM also has no native bounding-box grounding the way a LayoutLM token-classifier does, which matters directly for the reviewer UI in §4.9. The correct read is the same one the hybrid-triage design reaches for its own head/tail split: use the expensive general model only where the cheap specific one cannot go — a vendor it has never seen.
 
 **Q: Why does a born-digital PDF skip OCR entirely instead of just running OCR at higher confidence?**
 **Short:** OCR can only degrade text that is already exact, and an unconditional OCR pass measurably cost about 3 points of field accuracy on pages that needed no processing.

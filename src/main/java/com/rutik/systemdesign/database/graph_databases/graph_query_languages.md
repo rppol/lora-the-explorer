@@ -112,10 +112,9 @@ first-class place to put an edge property without reifying it.
 A **declarative** language (Cypher, GQL, SPARQL, SQL/PGQ) states constraints and leaves
 execution order to a planner; the same query can run a different physical plan on Monday and
 Tuesday if statistics change, with identical results. An **imperative** language (Gremlin)
-states the walk itself; the traversal executes exactly as written, step by step, and the only
-thing a smart engine can optimize is *within* a step (e.g., pushing a `has()` filter earlier
-in the byte-compiled plan), never the order the human chose between `.out()` calls that
-depend on each other. This single distinction is why Section 6's planning example produces a
+states the walk itself; the traversal runs step by step as written, except where an engine
+rewrites part of it (TinkerPop strategies move some filters earlier, and some engines
+reorder more), so you cannot rely on it to fix the order you chose between `.out()` calls. This single distinction is why Section 6's planning example produces a
 50x gap between two Gremlin traversals that are logically identical but written in a
 different order, while the Cypher/GQL planner picks the cheap plan for both phrasings on its
 own.
@@ -144,7 +143,7 @@ RETURN p.category, count(pu) AS orders, sum(pu.amount) AS revenue
 ORDER BY revenue DESC
 
 // Q4: shortest path — Alice to Zara through FOLLOWS
-MATCH path = shortestPath((alice:Person {name:"Alice"})-[:FOLLOWS*]-(zara:Person {name:"Zara"}))
+MATCH path = shortestPath((alice:Person {name:"Alice"})-[:FOLLOWS*]->(zara:Person {name:"Zara"}))
 RETURN length(path)
 
 // Q5: write/upsert — idempotent purchase record
@@ -382,7 +381,7 @@ linked-data and ontology work standardized on triples rather than property graph
 
 ### Query planning: reorder freedom vs fixed walk order
 
-Take the schema at real scale: 10,000,000 `Person` nodes, 50,000 `Product` nodes, 400,000
+Take the schema at real scale: 10,000,000 `Person` nodes, 50,000 `Product` nodes, 4,000,000
 `PURCHASED` edges. An index exists on both `Person.city` and `Product.category`. The query is
 "people in Reykjavik who purchased a ski product" — 200 people live in Reykjavik; 5,000
 products are tagged `skis`.
@@ -546,8 +545,8 @@ shortest path, or a graph-algorithm library the SQL/PGQ view cannot express.
 # from the FINAL Recommendation during standardization — it appeared in
 # late working drafts and was cut before publication.
 SELECT ?reached WHERE { ex:alice ex:follows+ ?reached }
-# On a densely connected graph this walks every path of every length,
-# which is combinatorial exactly like an uncapped Cypher [:FOLLOWS*].
+# SPARQL reaches each node once (no count of paths), but with no hop cap
+# the work grows with the whole reachable graph.
 
 # Fix (portable SPARQL 1.1): unroll the fixed depths you actually need,
 # unioned together, rather than relying on a vendor-specific {1,3} extension
@@ -565,8 +564,8 @@ module's `[:KNOWS*1..6]` guidance (Best Practice 8) never has to think about in 
 
 ```cypher
 // Broken: two comma-separated patterns share no variable, so Cypher
-// returns every Person paired with every Product — 10,000,000 x 50,000
-// rows before the WHERE clause even runs
+// pairs every matching Person with every Product. The index on city runs first,
+// so this is 200 x 50,000 = 10 million rows
 MATCH (a:Person), (p:Product)
 WHERE a.city = "Reykjavik"
 RETURN a.name, p.name
@@ -633,11 +632,11 @@ requirement before treating SQL/PGQ as a drop-in replacement for a variable-leng
 
 **Q: Why does a standard SPARQL 1.1 property path like `ex:follows+` have no way to cap the number of hops?**
 **Short:** SPARQL 1.1's final Recommendation dropped the {n,m} bounded-repetition syntax that appeared in earlier drafts, leaving `+`/`*` unbounded by design.
-The `{n}`, `{n,m}`, `{n,}` and `{,m}` bounded-repetition forms existed in late SPARQL 1.1 working drafts but were removed before the 2013 Recommendation was published — the working group's own feature tracking documents this explicitly. The practical effect: `ex:follows+` walks paths of every length until it exhausts the graph, which is combinatorial on a densely connected graph the same way an uncapped Cypher `[:FOLLOWS*]` is. Some engines add a nonstandard extension (Apache Jena's ARQ supports `{n,m}`), but relying on it makes the query non-portable. The portable fix is to `UNION` together the fixed depths you actually need, or bound the result set with `LIMIT` after the fact, understanding that `LIMIT` caps output rows, not traversal work already spent.
+The `{n}`, `{n,m}`, `{n,}` and `{,m}` bounded-repetition forms existed in late SPARQL 1.1 working drafts but were removed before the 2013 Recommendation was published — the working group's own feature tracking documents this explicitly. The practical effect: `ex:follows+` follows every hop until it has reached every reachable node. Each node comes back once, with no count of the paths, so the cost grows with the size of the reachable graph, not with the number of paths. Some engines add a nonstandard extension (Apache Jena's ARQ supports `{n,m}`), but relying on it makes the query non-portable. The portable fix is to `UNION` together the fixed depths you actually need, or bound the result set with `LIMIT` after the fact, understanding that `LIMIT` caps output rows, not traversal work already spent.
 
 **Q: Why does an unanchored `MATCH (a), (b)` in Cypher or GQL silently return a Cartesian product instead of an error?**
 **Short:** Two comma-separated patterns that share no variable are treated as independent, so every match of one is paired with every match of the other.
-Cypher and GQL both interpret a comma between node patterns as "these are separate patterns to match independently," which is exactly right when they genuinely are independent and exactly wrong when the author meant to connect them through a relationship and forgot. On a 10M-row `Person` table and a 50K-row `Product` table, an unfiltered cross like this returns 500 billion candidate pairs before any `WHERE` predicate runs. The fix is always to connect the patterns through a relationship (`(a)-[:PURCHASED]->(p)`) or to filter each pattern to a small enough set that the cross product is cheap on purpose — never to rely on `WHERE` to clean it up after the fact, since the cross product is materialized (or at least enumerated) before the filter applies.
+Cypher and GQL both interpret a comma between node patterns as "these are separate patterns to match independently," which is exactly right when they genuinely are independent and exactly wrong when the author meant to connect them through a relationship and forgot. On a 10M-row `Person` table and a 50K-row `Product` table, an unfiltered cross like this returns 500 billion pairs. With `WHERE a.city = "Reykjavik"`, the planner filters `Person` first, but 200 x 50,000 is still 10 million rows. The fix is always to connect the patterns through a relationship (`(a)-[:PURCHASED]->(p)`) or to filter each pattern to a small enough set that the cross product is cheap on purpose — never to rely on `WHERE` alone, since a filter on one side does not connect the two patterns.
 
 **Q: Why can two logically identical Gremlin traversals have a 50x runtime difference depending only on step order?**
 **Short:** Gremlin executes steps exactly in the order written, so anchoring on the larger candidate set first forces far more work than anchoring on the smaller one.
@@ -777,7 +776,7 @@ endpoint — `SERVICE` federates across SPARQL stores, not across paradigms. The
 of a federated query is a property graph, the join has to happen outside either query
 language, which is exactly the constraint this design accepts rather than fights.
 
-**Result**: the government agency's certification data is queried live, at the freshness the
+**Result**: the government agency's certification data is queried on a schedule, at the freshness the
 publishing agency actually offers, with zero ETL pipeline to build or maintain against a
 dataset the team does not own; the operational shipment dashboard keeps its existing Cypher
 query path untouched and fast, because the expensive cross-organization lookup happens on a

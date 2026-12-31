@@ -229,7 +229,7 @@ canaries misses the problem entirely with probability:
 Read the top row carefully: at a genuine 1% extraction rate, 100 canaries wave the release through
 roughly one time in three. So the honest claim a passing gate supports is "extraction is below
 about 3% at this tier with 95% confidence" -- not "we do not memorize." If you need to defend a
-tighter bound to a regulator, the only lever is `n`, and it costs you a log: driving the detectable
+tighter bound to a regulator, the only lever is `n`, and the cost is linear: driving the detectable
 floor from 3% to 0.3% needs roughly 10x the canaries.
 
 **Why the tiers are gated asymmetrically.** The gate demands zero extraction at `duplicates <= 10`
@@ -408,8 +408,9 @@ The two knobs Section 6.3 names combine into one quantity, the noise scale:
 
 This is the most counter-intuitive fact about DP-SGD, and it is why DP training runs use enormous
 batches: **the noise is added once per batch, so doubling the batch halves the noise each example
-has to fight through.** Large batches are a privacy-utility free lunch in a way they never are in
-ordinary training.
+has to fight through.** Large batches help more than in ordinary training, but they are not free: a
+larger batch raises the sampling rate, so at a fixed noise multiplier each step spends more
+privacy budget.
 
 **Why epsilon does not simply add up over steps.** Section 6.3 says the accountant tracks the budget
 "across steps." Naive composition would add epsilon per step, which at thousands of steps is
@@ -487,9 +488,11 @@ three legal pathways, and the framework is now complete: a **CAC security assess
 standard contract**, or **certification**. Two engineering-relevant details. The standard contract is
 the CAC's own template — it is *not* the EU SCC and the two are not interchangeable — and it must be
 filed with the provincial-level CAC together with a **PIPIA** (personal information protection impact
-assessment). The pathway is chosen by volume: transfers covering **sensitive personal information of
-more than 10,000 individuals**, or **general personal information of more than 1,000,000
-individuals**, require the standard-contract filing or certification rather than nothing. The
+assessment). The pathway is chosen by volume, counted from 1 January of the current year. **Sensitive personal
+information of more than 10,000 individuals**, or **general personal information of more than
+1,000,000 individuals**, requires the security assessment. Below that, general information of
+100,000 to 1,000,000 individuals, or any sensitive information, requires the standard contract
+filing or certification. Under 100,000 individuals with no sensitive information needs neither. The
 certification route was operationalised by measures issued 2025-10-14 and effective **2026-01-01**,
 with the technical requirements in **GB/T 46068-2025**, effective **2026-03-01**.
 
@@ -662,7 +665,7 @@ It removes the machine's operator from your trust boundary: the workload runs in
 
 **Q: How do PIPL and DPDP change an LLM architecture in ways GDPR does not?**
 **Short:** GDPR mostly constrains what you may do with personal data and is satisfiable with policy and a DPA, while PIPL and DPDP can constrain where the bytes physically are, which decides your inference topology.
-GDPR is largely a purpose-and-lawful-basis regime, so a DPA plus the redaction and retention pipeline in this file satisfies most of it without changing where compute runs. PIPL is different in kind: moving personal information out of China requires one of exactly three pathways — a CAC security assessment, the China standard contract, or certification — and the pathway is selected by volume, with transfers covering sensitive personal information of more than 10,000 individuals or general personal information of more than 1,000,000 individuals needing the standard-contract filing or certification. Two traps sit in the detail: the China standard contract is the CAC's own template and is not interchangeable with the EU SCC, and it must be filed with the provincial-level CAC alongside a personal information protection impact assessment. India's DPDP is at a different stage — the Act is in force and the DPDP Rules 2025 notified on 2025-11-13 operationalise most delegated provisions on an 18-month runway to mid-May 2027, but cross-border transfer restrictions, Significant Data Fiduciary designation and localisation all await separate notification, so the honest position is that the localisation question is open rather than settled. The architectural consequence in both cases is that you pin inference by region and not merely storage, because the prompt crosses the border at inference time, and you treat prompt and completion logs as personal data from day one since they are the largest uncontrolled copy you hold.
+GDPR is largely a purpose-and-lawful-basis regime, so a DPA plus the redaction and retention pipeline in this file satisfies most of it without changing where compute runs. PIPL is different in kind: moving personal information out of China requires one of exactly three pathways — a CAC security assessment, the China standard contract, or certification — and the pathway is selected by volume, with transfers covering sensitive personal information of more than 10,000 individuals or general personal information of more than 1,000,000 individuals needing the security assessment, and smaller volumes using the standard contract or certification (or none, under 100,000 individuals with no sensitive information). Two traps sit in the detail: the China standard contract is the CAC's own template and is not interchangeable with the EU SCC, and it must be filed with the provincial-level CAC alongside a personal information protection impact assessment. India's DPDP is at a different stage — the Act is in force and the DPDP Rules 2025 notified on 2025-11-13 operationalise most delegated provisions on an 18-month runway to mid-May 2027, but cross-border transfer restrictions, Significant Data Fiduciary designation and localisation all await separate notification, so the honest position is that the localisation question is open rather than settled. The architectural consequence in both cases is that you pin inference by region and not merely storage, because the prompt crosses the border at inference time, and you treat prompt and completion logs as personal data from day one since they are the largest uncontrolled copy you hold.
 
 **Q: Why is region-pinned storage insufficient for a data-residency requirement on an LLM system?**
 **Short:** The prompt crosses the border at inference time, not at save time, so residency is a property of where the model runs and of the logging stack, not of the database region.
@@ -766,7 +769,7 @@ before the deletion silently resurrects the record. Without accounting for it, a
 
 An earlier last snapshot expires earlier. On restore, replay deletions from the ledger before serving traffic. Replay protects the restored live store while the original snapshot keeps its retention schedule. Track backup expiry separately from the response deadline.
 
-**Quantified outcome**: deletion requests close in <72h across 6 stores (vs "technically impossible" in the v1 design); the canary gate has since blocked 2 of 9 fine-tune candidates; PCI assessment passed with the vault pattern (PANs never reach model, logs, or provider); incremental infra cost of the entire privacy layer measured at ~4% of inference spend — against a v1 design whose single cross-tenant leak would have been a contract-terminating event for the affected customers.
+**Quantified outcome**: deletion requests close in <72h across 6 live stores, and backups expire within 38 days (vs "technically impossible" in the v1 design); the canary gate has since blocked 2 of 9 fine-tune candidates; PCI assessment passed with the vault pattern (PANs never reach model, logs, or provider); incremental infra cost of the entire privacy layer measured at ~4% of inference spend — against a v1 design whose single cross-tenant leak would have been a contract-terminating event for the affected customers.
 
 ---
 

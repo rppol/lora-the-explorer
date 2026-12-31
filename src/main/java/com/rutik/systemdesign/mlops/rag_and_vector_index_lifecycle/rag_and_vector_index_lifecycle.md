@@ -513,7 +513,7 @@ Sources of drift:
 ```python
 def search(query, user, index, acl_service, k=10):
     groups = acl_service.groups_for(user, max_age_s=300)      # fresh expansion
-    if index.manifest.acl.source_watermark < now() - ACL_SLA:
+    if index.acl_watermark < now() - ACL_SLA:           # live sync watermark, not the manifest's
         if index.manifest.sensitivity == "restricted":
             raise RetrievalUnavailable("ACL sync stale")        # fail closed
     hits = index.search(embed_query(query), k=k * 3,

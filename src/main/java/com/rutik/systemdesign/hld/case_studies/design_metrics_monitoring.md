@@ -55,11 +55,11 @@
 | Tier | Resolution | Retention | Bytes/sample (compressed) | Series | Storage |
 |---|---|---|---|---|---|
 | Raw | 15s | 15 days | ~1.3 bytes (Gorilla, §4.3) | 100M | `100M x (86400/15) x 15 x 1.3B` ~= **~11 TB** |
-| Rollup 1 | 5m | 90 days | ~2 bytes (less compressible, fewer repeats) | 100M | `100M x (86400/300) x 90 x 2B` ~= **~5.2 TB** |
-| Rollup 2 | 1h | 2 years | ~2 bytes | 100M | `100M x (86400/3600) x 730 x 2B` ~= **~3.5 TB** |
+| Rollup 1 | 5m | 90 days | 5 values x ~2 bytes (§4.4) | 100M | `100M x (86400/300) x 90 x 10B` ~= **~26 TB** |
+| Rollup 2 | 1h | 2 years | 5 values x ~2 bytes | 100M | `100M x (86400/3600) x 730 x 10B` ~= **~18 TB** |
 
-- **Total steady-state storage: roughly 20 TB** across all three tiers for 100M active series — only ~27 days' worth of the raw ingest rate above, for 2 years of queryable history, precisely *because* downsampling (§4.4) discards resolution that long-range queries never need
-- Without downsampling, retaining 15-second resolution for 2 years would be `100M x (86400/15) x 730 x 1.3B` ~= **~550 TB** — a ~27x blowup, which is why retention tiers are not an optimization but a load-bearing design decision
+- **Total steady-state storage: roughly 55 TB** across all three tiers for 100M active series — only ~73 days' worth of the raw ingest rate above, for 2 years of queryable history, precisely *because* downsampling (§4.4) discards resolution that long-range queries never need
+- Without downsampling, retaining 15-second resolution for 2 years would be `100M x (86400/15) x 730 x 1.3B` ~= **~550 TB** — a ~10x blowup, which is why retention tiers are not an optimization but a load-bearing design decision
 
 ### Alert Rule Evaluation Load
 
@@ -223,7 +223,7 @@ This design uses **pull as the primary ingestion path** for the bulk of infrastr
 At 5-10 million points/sec (§2), a generic relational database (one row per point: `(series_id, timestamp, value)`) fails on three axes simultaneously:
 
 1. **Write amplification**: a B-tree index on `(series_id, timestamp)` means every insert is a random-ish write into the index — at 10M inserts/sec, the index itself becomes the bottleneck, and index pages for "hot" recent timestamps thrash constantly
-2. **Storage size**: a naive row is `8 bytes (series_id) + 8 bytes (timestamp) + 8 bytes (value) + row overhead` ~= 30-40 bytes/point. At 10M points/sec that's 300-400 MB/sec, ~26-35 TB/day *before* any retention beyond raw — compare to the ~11 TB-for-15-days figure in §2 achieved via compression
+2. **Storage size**: a naive row is `8 bytes (series_id) + 8 bytes (timestamp) + 8 bytes (value) + row overhead` ~= 30-40 bytes/point. At 10M points/sec that's 300-400 MB/sec, ~26-35 TB/day *before* any retention beyond raw — compare to 1.1-1.7 TB/day for the same stream with compression (below)
 3. **Read pattern mismatch**: "give me the last 6 hours of `cpu_usage{host="x"}` at 15s resolution" is a sequential scan of one series' time range — a row-oriented index optimized for point lookups and arbitrary `WHERE` clauses does this far less efficiently than a format that stores each series' values **contiguously and compressed**
 
 **The fix — time-partitioned, columnar, chunked storage** (the TSM engine in InfluxDB, the chunk format in Prometheus's local TSDB, M3DB's storage layer): data is organized into **chunks**, each covering a fixed time range (e.g., 2 hours) and containing, for each series active in that range, a compressed byte stream of `(timestamp, value)` pairs. Two compression techniques (Gorilla, from Facebook's in-memory TSDB paper) exploit the specific structure of time-series data:
@@ -259,9 +259,9 @@ flowchart LR
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     Raw("Raw tier<br/>15s res, 15d retention")
-    Agg1("Tumbling 5-min window<br/>avg / max / p99")
+    Agg1("Tumbling 5-min window<br/>count, sum, min,<br/>max, increase")
     Rollup1("Rollup tier 1<br/>5m res, 90d retention")
-    Agg2("Tumbling 1-hour window<br/>avg / max / p99")
+    Agg2("Tumbling 1-hour window<br/>count, sum, min,<br/>max, increase")
     Rollup2("Rollup tier 2<br/>1h res, 2y retention")
 
     Raw --> Agg1 --> Rollup1 --> Agg2 --> Rollup2
@@ -289,7 +289,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * This is the write-side analog of design_ad_click_aggregation.md's
  * TumblingWindowAggregator (§4.2) -- "events" here are raw samples,
- * and the rollup functions are avg/max/p99 instead of counts.
+ * and the rollup values are count/sum/min/max/counter increase.
  */
 public class TimeSeriesWriteBuffer {
 
@@ -298,51 +298,43 @@ public class TimeSeriesWriteBuffer {
 
     /** A completed rollup row, ready to write to the rollup tier. */
     public record RollupRow(String seriesId, long bucketStartMillis,
-                             double avg, double max, double p99, long count) {}
+                             long count, double sum, double min, double max,
+                             double counterIncrease) {}
 
-    /** Per-series, per-bucket accumulator for the in-progress rollup window. */
+    /** Per-series, per-bucket accumulator for the in-progress rollup window.
+     *  Every field combines exactly into a coarser window. */
     private static final class BucketAccumulator {
         long bucketStart;
         long count;
         double sum;
+        double min = Double.POSITIVE_INFINITY;
         double max = Double.NEGATIVE_INFINITY;
-        // Reservoir sample of recent values for p99 estimation -- a fixed-size
-        // sample is sufficient for an approximate quantile at this scale,
-        // mirroring how histogram buckets approximate quantiles in PromQL.
-        final double[] reservoir;
-        int reservoirSize = 0;
-        final java.util.Random rng = new java.util.Random(42);
+        double last;      // last value seen, carried into the next bucket
+        double increase;  // growth of a counter, with resets taken into account
 
-        BucketAccumulator(long bucketStart, int reservoirCapacity) {
+        BucketAccumulator(long bucketStart, double last) {
             this.bucketStart = bucketStart;
-            this.reservoir = new double[reservoirCapacity];
+            this.last = last;
         }
 
         void add(double value) {
             count++;
             sum += value;
-            if (value > max) max = value;
-            if (reservoirSize < reservoir.length) {
-                reservoir[reservoirSize++] = value;
-            } else {
-                int idx = rng.nextInt((int) count);
-                if (idx < reservoir.length) reservoir[idx] = value;
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+            if (!Double.isNaN(last)) {
+                increase += value >= last ? value - last : value; // a drop is a counter reset
             }
+            last = value;
         }
 
         RollupRow toRollupRow(String seriesId) {
-            double[] sorted = Arrays.copyOf(reservoir, reservoirSize);
-            Arrays.sort(sorted);
-            double p99 = sorted.length == 0 ? Double.NaN
-                : sorted[(int) Math.min(sorted.length - 1, Math.ceil(0.99 * sorted.length) - 1)];
-            double avg = count == 0 ? Double.NaN : sum / count;
-            return new RollupRow(seriesId, bucketStart, avg, max, p99, count);
+            return new RollupRow(seriesId, bucketStart, count, sum, min, max, increase);
         }
     }
 
     private final long rawFlushIntervalMillis;
     private final long rollupBucketMillis; // e.g., 5 minutes
-    private final int reservoirCapacity;
 
     /** Raw points awaiting flush to the chunk writer. */
     private final List<Sample> pendingRaw = new ArrayList<>();
@@ -350,14 +342,19 @@ public class TimeSeriesWriteBuffer {
     /** seriesId -> current rollup bucket accumulator. */
     private final Map<String, BucketAccumulator> rollupBuckets = new ConcurrentHashMap<>();
 
+    /** seriesId -> last value of the last closed window, for the counter increase. */
+    private final Map<String, Double> lastValues = new ConcurrentHashMap<>();
+
+    /** Start of the oldest window that can still take samples. */
+    private volatile long closedBefore;
+
     private final ChunkWriter chunkWriter;
     private final RollupSink rollupSink;
 
     public TimeSeriesWriteBuffer(long rawFlushIntervalMillis, long rollupBucketMillis,
-                                  int reservoirCapacity, ChunkWriter chunkWriter, RollupSink rollupSink) {
+                                  ChunkWriter chunkWriter, RollupSink rollupSink) {
         this.rawFlushIntervalMillis = rawFlushIntervalMillis;
         this.rollupBucketMillis = rollupBucketMillis;
-        this.reservoirCapacity = reservoirCapacity;
         this.chunkWriter = chunkWriter;
         this.rollupSink = rollupSink;
     }
@@ -376,13 +373,21 @@ public class TimeSeriesWriteBuffer {
         // compute() would stall every other writer hashing to that bin for the
         // duration of a network write. So capture the closed bucket here and
         // flush it AFTER compute() returns.
+        if (bucketStart < closedBefore) {
+            return; // late: its window is already written. The raw tier still keeps it.
+        }
         RollupRow[] closed = new RollupRow[1];
         rollupBuckets.compute(sample.seriesId(), (seriesId, acc) -> {
+            if (acc != null && bucketStart < acc.bucketStart) {
+                return acc; // late sample for an earlier window
+            }
             if (acc == null || acc.bucketStart != bucketStart) {
+                double last = lastValues.getOrDefault(seriesId, Double.NaN);
                 if (acc != null) {
                     closed[0] = acc.toRollupRow(seriesId); // window closed
+                    last = acc.last;
                 }
-                acc = new BucketAccumulator(bucketStart, reservoirCapacity);
+                acc = new BucketAccumulator(bucketStart, last);
             }
             acc.add(sample.value());
             return acc;
@@ -403,11 +408,13 @@ public class TimeSeriesWriteBuffer {
      */
     public void closeExpiredBuckets(long nowMillis) {
         long currentBucket = (nowMillis / rollupBucketMillis) * rollupBucketMillis;
+        closedBefore = currentBucket;
         for (String seriesId : rollupBuckets.keySet()) {
             RollupRow[] closed = new RollupRow[1];
             rollupBuckets.computeIfPresent(seriesId, (id, acc) -> {
                 if (acc.bucketStart >= currentBucket) return acc; // still open
                 closed[0] = acc.toRollupRow(id);
+                lastValues.put(id, acc.last);
                 return null; // drop the accumulator
             });
             if (closed[0] != null) {
@@ -450,7 +457,7 @@ public class TimeSeriesWriteBuffer {
 }
 ```
 
-**Why `avg`/`max`/`p99` and not just `avg`**: a rollup that only stores the average discards exactly the information an on-call engineer needs during an incident — "was there a brief spike to 100% even though the 5-minute average looks like 40%?" Storing `avg`, `max`, and an approximate `p99` per bucket (the reservoir-sampling approach above mirrors how histogram-based quantiles work in PromQL) lets long-range dashboards show *both* the smooth trend (`avg`) and the worst-case behavior (`max`/`p99`) without retaining raw resolution.
+**Why five values and not just `avg`**: a rollup that only stores the average discards the information an on-call engineer needs during an incident — "was there a brief spike to 100% even though the 5-minute average looks like 40%?" `count` and `sum` give the average, `min` and `max` keep the spikes, and the counter increase lets `rate()`-style queries work on old data, resets included. All five combine exactly into the 1-hour window. A p99 does not: 20 samples of 15 s make the p99 equal to the max, and percentiles cannot be combined (§4.8). Latency percentiles come from histogram bucket counters, which roll up like any counter. Thanos keeps count, sum, min, max, and counter for each window.
 
 ### 4.5 Query Layer — Fan-Out, Merge, and PromQL-Style Aggregation
 
@@ -655,8 +662,8 @@ flowchart LR
 
 Two properties make this work:
 
-- **Regional alerting never depends on the global layer.** Each regional stack evaluates its own alert rules (§4.6) against its own local storage — a federation-layer outage degrades *global* dashboards and cross-region rules only, never a region's ability to page on-call for that region's own incidents. This is the single most important availability property of the whole architecture: the system that's supposed to detect "region X is down" cannot itself live only in region X.
-- **Federation moves rollups, not raw data.** Shipping every region's full 15-second-resolution raw tier (§2's ~750 GB/day of raw samples, split across regions) to a central federation point would recreate the exact write-throughput problem §4.3 exists to avoid, just one layer up. Instead, only the 5-minute and 1-hour rollup tiers (§4.4) — already 1-2 orders of magnitude smaller — are federated, which is sufficient for cross-region trend dashboards and SLO burn-rate calculations (cross-ref [`../observability/observability.md`](../observability/observability.md) §6.3) without re-creating a global single point of failure for raw data.
+- **Regional alerting never depends on the global layer.** Each regional stack evaluates its own alert rules (§4.6) against its own local storage — a federation-layer outage degrades *global* dashboards and cross-region rules only, never a region's ability to page on-call for that region's own incidents. This is the single most important availability property of the whole architecture. A region's own stack goes down with the region, so a watcher outside that region must also detect "region X is down" (§8).
+- **Federation moves rollups, not raw data.** Shipping every region's full 15-second-resolution raw tier (§2's ~750 GB/day of raw samples, split across regions) to a central federation point would recreate the exact write-throughput problem §4.3 exists to avoid, just one layer up. Instead, only a curated set of series from the 5-minute and 1-hour rollup tiers (§4.4) is federated, which is sufficient for cross-region trend dashboards and SLO burn-rate calculations (cross-ref [`../observability/observability.md`](../observability/observability.md) §6.3) without re-creating a global single point of failure for raw data.
 
 This mirrors the regional-stack-plus-global-rollup structure in [`./design_ad_click_aggregation.md`](./design_ad_click_aggregation.md) §4.8 — both designs converge on "evaluate locally, federate only aggregates" for the same underlying reason: a global component that everything depends on for *correctness* is acceptable (eventual global dashboards), but a global component that everything depends on for *detection* is not (every region must be able to alert on itself).
 
@@ -699,7 +706,7 @@ The 990th request (99% of the 1,000 total) falls between the `le=0.5` bucket (98
 | Operational signal for "target is down" | Built-in (`up == 0` on scrape failure) | Requires a separate heartbeat/liveness mechanism |
 | Network topology requirements | Scraper needs a path to every target | Targets need egress to the agent/endpoint |
 | Best fit | Long-lived services, Kubernetes/VM fleets with service discovery | Ephemeral/serverless, client-side/mobile, environments where inbound scraping is blocked |
-| This design's choice | **Primary** for infra + service metrics | **Secondary**, via a push-gateway intermediate target |
+| This design's choice | **Primary** for infra + service metrics | **Secondary**: agents for serverless and client-side sources, a push gateway only for batch jobs |
 
 ### Storage Engine: Columnar/Chunked TSDB vs. Generic Relational/KV Store
 
@@ -715,9 +722,9 @@ The 990th request (99% of the 1,000 total) falls between the `le=0.5` bucket (98
 
 | Dimension | Single resolution (15s) forever | Tiered downsampling (this design, §4.4) |
 |---|---|---|
-| Storage for 100M series, 2 years | ~550 TB (§2) | ~20 TB total across 3 tiers (§2) |
+| Storage for 100M series, 2 years | ~550 TB (§2) | ~55 TB total across 3 tiers (§2) |
 | Long-range query cost | Scans full-resolution data even for a 1-year chart | Reads the appropriately coarse tier — orders of magnitude fewer points |
-| Information loss for old data | None | `avg`/`max`/`p99` per bucket retained (§4.4) — enough for trend + worst-case, not enough to reconstruct sub-bucket spikes |
+| Information loss for old data | None | count/sum/min/max/counter increase per bucket (§4.4) — enough for trend + worst-case, not enough to reconstruct sub-bucket spikes |
 | Best fit | Short-term debugging only, unaffordable past days/weeks | Any system with multi-month+ retention requirements |
 
 ### Alerting: Stateless Threshold Check vs. Stateful "for"-Duration Debounce
@@ -875,11 +882,11 @@ The `for` field was omitted — the author's mental model was "if the error rate
 - Steady-state: **5-10 million points/sec** (§2); incident burst: **15-25 million points/sec**
 - A single ingestion-shard process handles roughly **200,000-300,000 points/sec** at sustainable CPU (parsing exposition format, hashing series IDs, writing to the buffer, §4.3)
 - Baseline shard count: `10,000,000 / 250,000` ~= **~40 shards** for steady-state average
-- Provisioned for the 2-3x burst: `25,000,000 / 250,000` ~= **~100 shards** — sized for incident-time load, since incidents are precisely when monitoring must *not* degrade (consistent with the "never apply backpressure to the thing measuring the outage" principle, §8)
+- Provisioned for the 2-3x burst: `25,000,000 / 250,000` ~= **~100 shards** — sized for incident-time load, since incidents are precisely when monitoring must *not* degrade (never apply backpressure to the thing measuring the outage)
 
 ### Storage Tier Sizing
 
-- From §2: **~20 TB total** across raw (15s/15d), rollup-1 (5m/90d), and rollup-2 (1h/2y) tiers for 100M active series
+- From §2: **~55 TB total** across raw (15s/15d), rollup-1 (5m/90d), and rollup-2 (1h/2y) tiers for 100M active series
 - Write path: the ~11 TB raw tier turns over every 15 days ~= **~750 GB/day** of new raw-tier data, plus rollup writes (smaller, derived) — well within the sequential-write throughput of modern SSD-backed storage nodes when spread across the ~40-100 ingestion shards
 - A single storage node, holding a shard of series with its associated chunk files, comfortably handles **low-single-digit millions of active series** at this compression ratio — `100,000,000 / 2,000,000` ~= **~50 storage nodes** for the active-series budget, with replication factor 2-3 for durability -> **~100-150 storage nodes total**
 
@@ -905,7 +912,7 @@ The `for` field was omitted — the author's mental model was "if the error rate
 |---|---|---|
 | Ingestion shards | 25M points/sec burst / ~250K points/sec/shard | ~100 shards |
 | Storage nodes | 100M active series / ~2M series/node, replication 2-3x | ~100-150 nodes |
-| Total storage | 3-tier retention (15s/15d, 5m/90d, 1h/2y) for 100M series | ~20 TB |
+| Total storage | 3-tier retention (15s/15d, 5m/90d, 1h/2y) for 100M series | ~55 TB |
 | Alert rule evaluators | 10K rules / 30s, ~5ms/eval | 4-8 instances with headroom |
 | Query-serving capacity | 5K-15K queries/sec peak, mostly cache-served | Sized for incident-time co-occurrence with ingestion burst |
 
@@ -938,8 +945,8 @@ A: A counter only ever increases (or resets to 0 on process restart) — graphin
 A: First, the label matcher resolves to the set of series matching `http_requests_total` (potentially millions, §4.1) across all shards that own pieces of that series space. Each shard independently reads its local chunks (§4.3) for the requested time range and returns its partial series' values. The query coordinator merges these partial results, then performs the `sum by (service)` grouping — collapsing all labels *except* `service` by summing values across series that share the same `service` label. The critical cost point (§4.5): the work done *before* the `sum by` — resolving and reading every matching series — scales with the metric's full cardinality, regardless of how few distinct `service` values exist in the output. A metric with 10 million series producing 30 summed output rows still costs "read 10 million series," not "read 30 rows."
 
 **Q: Why does this design use three retention tiers instead of one resolution forever?**
-**Short:** Full 15-second resolution for 2 years costs about 550 TB against about 20 TB for three rollup tiers, and long-range dashboards only need hourly trends.
-A: Because the cost of full resolution forever is prohibitive (~550 TB vs. ~20 TB for 100M series over 2 years, §2) and because nobody's *query pattern* needs 15-second resolution for data from 18 months ago — long-range dashboards want hour-by-hour trends, not second-by-second noise. The tiers (15s/15d, 5m/90d, 1h/2y, §4.4) are produced by a streaming rollup pipeline using the same tumbling-window mechanics as click-event aggregation (cross-ref [`./design_ad_click_aggregation.md`](./design_ad_click_aggregation.md) §4.2) — each tier stores `avg`/`max`/`p99` per bucket, preserving enough information for both trend lines and "was there a spike" questions without retaining every raw sample. The query layer automatically picks the tier matching the requested range/resolution (§4.5).
+**Short:** Full 15-second resolution for 2 years costs about 550 TB against about 55 TB for three tiers, and long-range dashboards only need hourly trends.
+A: Because the cost of full resolution forever is prohibitive (~550 TB vs. ~55 TB for 100M series over 2 years, §2) and because nobody's *query pattern* needs 15-second resolution for data from 18 months ago — long-range dashboards want hour-by-hour trends, not second-by-second noise. The tiers (15s/15d, 5m/90d, 1h/2y, §4.4) are produced by a streaming rollup pipeline using the same tumbling-window mechanics as click-event aggregation (cross-ref [`./design_ad_click_aggregation.md`](./design_ad_click_aggregation.md) §4.2) — each tier stores `avg`/`max`/`p99` per bucket, preserving enough information for both trend lines and "was there a spike" questions without retaining every raw sample. The query layer automatically picks the tier matching the requested range/resolution (§4.5).
 
 **Q: Pull-based (Prometheus) vs. push-based (Datadog agent) ingestion — what's the real tradeoff, and when would you pick each?**
 **Short:** Pull gives a free up signal and suits long-lived services behind service discovery, while push suits short-lived jobs and egress-only networks but loses the implicit liveness signal.

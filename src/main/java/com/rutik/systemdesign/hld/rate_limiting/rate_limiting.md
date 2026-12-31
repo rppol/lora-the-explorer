@@ -785,23 +785,26 @@ limiter is perfectly satisfied in both cases while the second one has silently c
 server-side resources. Slow, expensive, long-running endpoints (report generation, bulk export,
 search over a large corpus) are exactly where this bites.
 
-The implementation is a counter, not a bucket: increment on entry, decrement in a `finally`, and
-reject when the count is already at the limit.
+The implementation is a set of requests in flight, not a bucket: add an entry on entry, remove it in
+a `finally`, and reject when the set is already at the limit.
 
 ```lua
--- KEYS[1] = "cc:{api_key}:{endpoint}"   ARGV[1] = max in flight   ARGV[2] = ttl seconds
-local n = tonumber(redis.call('GET', KEYS[1]) or "0")
-if n >= tonumber(ARGV[1]) then return 0 end
-redis.call('INCR', KEYS[1])
-redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))   -- leak guard for crashed callers
+-- KEYS[1] = "cc:{api_key}:{endpoint}"   ARGV[1] = max in flight
+-- ARGV[2] = ttl seconds                 ARGV[3] = unique request id
+local now = tonumber(redis.call('TIME')[1])
+-- drop the entries of crashed callers
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - tonumber(ARGV[2]))
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[1]) then return 0 end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))   -- evict idle keys
 return 1
 ```
 
-The `EXPIRE` is load-bearing. A rate-limit counter self-heals because the window rolls over; a
-concurrency counter does not — every caller that dies between increment and decrement leaks a
-permanently held slot, and enough leaks lock the client out forever. Always pair the counter with
-a TTL comfortably longer than the endpoint's timeout, and derive the decrement from a `finally`
-block rather than the success path.
+The age check is load-bearing. A rate-limit counter self-heals because the window rolls over; an
+in-flight count does not. A caller that dies before it removes its entry holds a slot, and enough
+such slots lock the client out. A TTL on one shared counter does not help, because each new request
+renews it. Give each entry its own timestamp, choose a TTL comfortably longer than the endpoint's
+timeout, and remove the entry (`ZREM`) in a `finally` block rather than on the success path.
 
 This is the server-side mirror of the bulkhead in
 [Resilience Patterns §4.2](../resilience_patterns/resilience_patterns.md) — same mechanism (bounded concurrent
@@ -861,19 +864,19 @@ The table above lists each algorithm's burst handling and complexity separately;
 quadrantChart
     title Rate Limiting Algorithm Tradeoff Space
     x-axis Low Complexity --> High Complexity
-    y-axis Poor Burst Control --> Good Burst Control
+    y-axis Less Burst Allowed --> More Burst Allowed
     quadrant-1 Complex and bursty
     quadrant-2 Simple and bursty
     quadrant-3 Simple and smooth
     quadrant-4 Complex and smooth
-    Fixed Window: [0.12, 0.12]
-    Token Bucket: [0.42, 0.88]
+    Fixed Window: [0.12, 0.92]
+    Token Bucket: [0.42, 0.78]
     Leaky Bucket: [0.42, 0.08]
-    Sliding Log: [0.8, 0.15]
-    Sliding Counter: [0.72, 0.62]
+    Sliding Log: [0.8, 0.58]
+    Sliding Counter: [0.72, 0.66]
 ```
 
-Token Bucket and Sliding Window Counter sit in the upper half because they tolerate bursts; Fixed Window's apparent simplicity comes at the cost of the worst burst control (the 2x boundary spike from §4); Sliding Window Log buys exactness with the most memory and no burst allowance at all.
+Fixed Window sits highest because it lets through twice the limit at the boundary (§4). Token Bucket allows a burst up to its capacity, and the two sliding windows allow a burst up to about the limit. Leaky Bucket sits at the bottom because it releases requests at a constant rate.
 
 ### Distributed Enforcement Strategy Comparison
 
@@ -1061,7 +1064,7 @@ A: One misbehaving sub-merchant exhausts the shared bucket and blocks all 999 in
 **Q: A client is comfortably inside its 100 req/s rate limit and still exhausts the server — what did the limiter miss?**
 **Short:** A rate limiter only meters arrivals, so a compliant client can still exhaust the server via high concurrency on slow endpoints.
 
-A: It missed concurrency — how many of that client's requests are in flight at the same instant, which is a different quantity from how many arrive per second. A rate limiter meters only arrivals, and Little's Law (`concurrency = rate x latency`) means the same 100 req/s is 10 simultaneous requests at 100 ms latency but 1,000 at 10 s. Slow or degraded endpoints therefore let a perfectly compliant client claim orders of magnitude more server-side resources than the rate limit implies. The fix is a second, independent control — a concurrency limiter that caps in-flight requests per key, which is why Stripe runs one alongside its token bucket and returns `global-concurrency`/`endpoint-concurrency` in the `Stripe-Rate-Limited-Reason` header. Implement it as an INCR-on-entry / DECR-in-`finally` counter with a TTL longer than the endpoint timeout, because unlike a windowed rate counter it never self-heals: every caller that dies mid-request leaks a slot permanently. Apply it to the expensive, variable-latency endpoints (export, report generation, search) where rate alone is a poor proxy for cost.
+A: It missed concurrency — how many of that client's requests are in flight at the same instant, which is a different quantity from how many arrive per second. A rate limiter meters only arrivals, and Little's Law (`concurrency = rate x latency`) means the same 100 req/s is 10 simultaneous requests at 100 ms latency but 1,000 at 10 s. Slow or degraded endpoints therefore let a perfectly compliant client claim orders of magnitude more server-side resources than the rate limit implies. The fix is a second, independent control — a concurrency limiter that caps in-flight requests per key, which is why Stripe runs one alongside its token bucket and returns `global-concurrency`/`endpoint-concurrency` in the `Stripe-Rate-Limited-Reason` header. Implement it as a sorted set with one timestamped entry per request in flight: add on entry, remove in `finally`, and drop entries older than a limit that is longer than the endpoint timeout. Unlike a windowed rate counter, an in-flight count never self-heals, and a TTL on one shared counter is renewed by each new request. Apply it to the expensive, variable-latency endpoints (export, report generation, search) where rate alone is a poor proxy for cost.
 
 ---
 
@@ -1143,11 +1146,11 @@ A payments platform exposes a public REST API used by millions of integrations. 
 
 - Total API calls: 5M/day baseline, 50M/day during shopping holidays
 - API keys: ~500k active across all merchants
-- Requests/sec global: 60 baseline, 600 peak (a shopping-holiday spike)
+- Requests/sec global: 60 baseline average, 600 shopping-holiday average, ~1,800 holiday peak (3x the average)
 - Per-key limit: 1000 requests/minute (default), customizable per customer tier
 - Rate-limit check overhead budget: < 1 ms (so it never dominates a 30 ms API call)
 - Availability: 99.99% — rate limiter outage must not block API requests (fail-open with logging)
-- Distributed across 3 datacenters, requests can land on any of them
+- Distributed across 3 datacenters close to each other (under 0.5 ms round trip) that share one Redis cluster; requests can land on any of them
 
 ```
 average_rate = calls_per_day / 86,400
@@ -1175,14 +1178,15 @@ Scale estimation in a rate-limiter design is really two questions: what rate mus
   Baseline rate
     5,000,000 calls/day / 86,400 s = 57.9 req/sec   -> the stated "60"
 
-  Holiday peak rate
-    50,000,000 / 86,400 s          = 578.7 req/sec  -> the stated "600"
-    peak factor = 600 / 60         = 10x
+  Holiday rate
+    50,000,000 / 86,400 s          = 578.7 req/sec  -> the stated "600" average
+    peak = 3 x 600                 = 1,800 req/sec
+    peak factor = 1,800 / 60       = 30x
 
   What one tenant is allowed
     1000 requests/minute / 60 s    = 16.7 req/sec per key
-    at 600 req/sec global, a single key at its full limit is
-    16.7 / 600 = 2.8% of peak traffic -- comfortably contained.
+    at 1,800 req/sec global, a single key at its full limit is
+    16.7 / 1,800 = 0.9% of peak traffic -- comfortably contained.
 
   Blast radius of one rogue key on the Redis cluster
     a key hashes to exactly ONE of the 3 shards
@@ -1371,7 +1375,7 @@ location /v1/ {
 - p50 rate-limit check: 0.4 ms; p99: 0.9 ms (budget: < 1 ms)
 - Throughput: 8k checks/sec sustained per Redis shard; 24k across the 3 shards
 - Target 429 rate for legitimate (non-abusive) traffic: well under 0.1% — worth stating as an explicit SLO, since a limiter that throttles good clients is a product bug, not a security win. No public vendor figure is cited here because none of the major payment APIs publish one
-- At the 600 req/sec holiday peak the limiter is the cheap part of the request: 0.9 ms p99 against a ~30 ms API call is 3% of the budget
+- At the 1,800 req/sec holiday peak the limiter is the cheap part of the request: 0.9 ms p99 against a ~30 ms API call is 3% of the budget
 - Memory per active key: ~80 bytes; 500k keys × 80 = 40 MB cluster-wide, so under 14 MB on each of the 3 shards (the ~50 MB figure in the scale estimate above rounds the per-key cost up to 100 bytes)
 - Cost: 6 × `cache.r6g.large` at the current us-east-1 on-demand list price of ~$0.206/node-hour is ~$150/node-month, so ~$900/month before reserved-node discounts. Re-price before quoting it: ElastiCache list prices change, and AWS now recommends the Valkey engine for new clusters, which is priced ~20% below the Redis OSS engine for node-based deployments
 - Mean time to detect abuse (post-rate-limit alert): 8 min

@@ -456,7 +456,7 @@ public final class WorkerIdAllocator implements Watcher {
         if (clashes != 0) {
             // Another LIVE znode already folds to this workerId. Refuse to
             // start rather than mint duplicates; the supervisor retries and
-            // the next create draws a different ticket, hence a different slot.
+            // the next create draws a different ticket. A nearly full pool takes many tries.
             zk.delete(myZnodePath, -1);
             throw new IllegalStateException(
                 "workerId " + workerId + " already held by " + clashes
@@ -487,7 +487,7 @@ stateDiagram-v2
     [*] --> Unclaimed
     Unclaimed --> Claiming: startup
     Claiming --> Active: workerId assigned
-    Claiming --> Rejected: sequence exceeds<br/>MAX_WORKER_ID
+    Claiming --> Rejected: live nodes exceed<br/>1,024
     Active --> Active: heartbeat OK
     Active --> Fenced: connection lost or session expired
     Fenced --> Claiming: re-claim workerId
@@ -610,7 +610,8 @@ import java.time.format.DateTimeFormatter;
  *   sequence      : 256
  *
  * (Check the arithmetic: 412 = 12 x 32 + 28, so the high 5 bits of the
- *  node field are the datacenter and the low 5 are the worker.)
+ *  node field are the datacenter and the low 5 are the worker. The §4.2
+ *  allocator hands out one flat number, so there the split names no real site.)
  */
 public final class IdDecoderTool {
 
@@ -678,7 +679,7 @@ This is the same tension flagged in §1's preview, and it is **not resolved by p
 |---|---|---|
 | Operational burden at scale | Low — new instances self-register; no human/CI step to assign an ID | High — every new instance needs a manually (or CI-script) assigned, globally-unique ID baked into its config; a copy-paste error assigns a duplicate (a real, recurring incident class — see the companion file's Pitfall 2) |
 | New dependency introduced | Yes — the application now depends on a coordination service being reachable at startup (though not on the hot path, §3) | No additional runtime dependency |
-| Handles dynamic fleets (autoscaling) | Yes — naturally; each new instance draws a fresh claim ticket and folds it to a free slot (§4.2) | Poorly — autoscaling requires either a pre-allocated pool of config templates or a separate ID-assignment automation step, which is itself a form of ad-hoc coordination |
+| Handles dynamic fleets (autoscaling) | Yes — naturally; each new instance draws a fresh claim ticket, folds it to a slot, and retries if a live node holds that slot (§4.2) | Poorly — autoscaling requires either a pre-allocated pool of config templates or a separate ID-assignment automation step, which is itself a form of ad-hoc coordination |
 | Failure mode if coordination service is down at startup | New instances cannot start (or must retry/backoff until it recovers) — existing instances are unaffected (§1 availability requirement) | New instances start fine (no dependency) but risk silent duplicate-ID assignment if the static config has *any* error |
 | Best fit | Fleets that already run ZooKeeper/etcd for other purposes (leader election, service discovery, Kafka controller — cross-ref [`../consensus_algorithms/consensus_algorithms.md`](../consensus_algorithms/consensus_algorithms.md)) — the marginal cost of also using it for worker-ID allocation is small | Small, slowly-changing, manually-managed fleets where the operational discipline to keep a config registry correct is feasible |
 
@@ -755,7 +756,7 @@ A subtler decision, easy to miss until a multi-region deployment is already in f
  |  Fleet: id-generator (1,000 nodes)            Last updated: now  |
  +------------------------------------------------------------------+
  |  Worker-ID pool utilization     [#################.] 1000/1024   |
- |                                   (97.7% -- above 80% warn line) |
+ |                                   (97.7% -- above 95% page line) |
  |                                                                  |
  |  NTP offset, p99 across fleet    3.2 ms        (warn > 10ms)     |
  |  NTP drift, p99 across fleet     18 ppm        (warn > 100ppm)   |

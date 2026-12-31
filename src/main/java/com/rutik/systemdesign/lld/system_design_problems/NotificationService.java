@@ -24,7 +24,7 @@ enum Priority { TRANSACTIONAL, MARKETING }
 enum ChannelType { EMAIL, SMS, PUSH, IN_APP, WEBHOOK }
 
 enum DeliveryStatus {
-    CREATED, FILTERED, QUEUED, SENDING, SENT, FAILED, RETRYING, DEAD_LETTER
+    CREATED, FILTERED, QUEUED, SENDING, SENT, FAILED, RETRYING, DEAD_LETTER, DUPLICATE
 }
 
 final class Notification {
@@ -289,10 +289,12 @@ final class RetryingChannel implements Channel {
     public void send(Notification n) {
         if (!sentKeys.add(n.idempotencyKey())) {
             System.out.println("[DEDUP] skipped duplicate for " + n.idempotencyKey());
+            n.setStatus(DeliveryStatus.DUPLICATE);
             return;
         }
         n.setStatus(DeliveryStatus.SENDING);
-        for (int attempt = n.nextAttempt(); attempt <= policy.maxAttempts(); attempt = n.nextAttempt()) {
+        for (int attempt = 1; attempt <= policy.maxAttempts(); attempt++) {
+            n.nextAttempt();
             try {
                 delegate.send(n);
                 n.setStatus(DeliveryStatus.SENT);
@@ -302,6 +304,7 @@ final class RetryingChannel implements Channel {
                 if (attempt == policy.maxAttempts()) {
                     n.setStatus(DeliveryStatus.DEAD_LETTER);
                     deadLetterQueue.add(n);
+                    sentKeys.remove(n.idempotencyKey()); // never sent: let a resubmit through
                     return;
                 }
                 n.setStatus(DeliveryStatus.RETRYING);

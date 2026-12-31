@@ -216,16 +216,16 @@ Three of these four numbers control how *fast* the breaker reacts. The fourth, `
 | Symbol | What it is |
 |--------|------------|
 | `consecutiveGatewayErrors: 5` | Consecutive gateway errors (502, 503 or 504) from one instance before it becomes a candidate for ejection. `consecutive5xxErrors` counts every 5xx |
-| `interval: 30s` | How often Envoy sweeps the pool and applies the ejection decision |
+| `interval: 30s` | How often Envoy runs its periodic checks and lets ejected hosts back |
 | `baseEjectionTime: 30s` | How long the first ejection lasts. Repeat offenders are ejected for multiples of it |
 | `maxEjectionPercent: 50` | Hard cap on the fraction of the pool ejected at once, regardless of how many are failing |
-| Detection lag | Up to one full `interval` after the fifth error — the sweep is periodic, not event-driven |
+| Detection lag | None after the fifth error: ejection for consecutive errors runs at once, not at the sweep |
 | Load on survivors | `pool size ÷ healthy remaining` — the multiplier each surviving instance absorbs |
 
 **Walk one example.** A pool of 10 instances, with a bad deploy taking out half of them:
 
 ```
-  Detection:   5 consecutive errors, then up to 30 s until the next sweep
+  Detection:   ejected on the 5th consecutive error, no wait for the sweep
 
   Ejection escalation for a repeat offender:
     1st ejection   1 x 30 s  =   30 s
@@ -255,12 +255,12 @@ stateDiagram-v2
     classDef lossN   fill:#e06c75,stroke:#c0392b,color:#fff,font-weight:bold
     [*] --> Healthy
     class Ejected lossN
-    Healthy --> Healthy: re-evaluated<br/>every 30s interval
+    Healthy --> Healthy: fewer than 5<br/>errors in a row
     Healthy --> Ejected: 5 consecutive<br/>gateway 5xx errors
     Ejected --> Healthy: baseEjectionTime<br/>30s elapses, re-admitted
     note right of Ejected: maxEjectionPercent 50 - never eject more than half the pool
 ```
-*Envoy re-evaluates outlier status on the 30s `interval`; five consecutive gateway errors ejects an instance from the load-balancing pool for `baseEjectionTime` (30s), after which it is re-admitted — `maxEjectionPercent` caps ejections at 50% so a partial bad deploy can never take the whole pool down.*
+*Five consecutive gateway errors eject an instance from the load-balancing pool at once for `baseEjectionTime` (30s), after which the next `interval` sweep re-admits it — `maxEjectionPercent` caps ejections at 50% so a partial bad deploy can never take the whole pool down.*
 
 ### mTLS Configuration
 
@@ -517,7 +517,7 @@ Deploy PERMISSIVE mode first so every pod accepts both plaintext and mTLS, confi
 **Q: What is the actual resource and latency cost of putting an Envoy sidecar in front of every pod?**
 **Short:** Roughly 0.20 vCPU and 60MB of RAM per sidecar, and about 2.7ms of added p99 latency for both proxies on a call combined, not per hop.
 
-On Istio's published benchmark (Istio 1.24, bare metal, 1,000 rps, 1KB payload) each sidecar costs about **0.20 vCPU and 60MB of RAM**, multiplied across every pod in the mesh. From the tradeoffs table in §8: with 25 services averaging 4 replicas each, that is roughly 6GB of cluster-wide RAM spent on sidecars alone before any application logic runs, plus a CPU request per sidecar the scheduler must find room for on every node. Latency is much smaller than folklore suggests — the last figure Istio stated in prose (1.13.4, default config with telemetry, 1KB, 1,000 rps) was **+1.7ms p90 and +2.7ms p99 for the two proxies on a call combined**, not per hop, so a request fanning out through 4 services adds single-digit rather than tens of milliseconds. The `5-10ms per hop` figure still repeated in blog posts is high by roughly 6-12x. Ambient mode changes the arithmetic again: a per-node `ztunnel` handling L4 and mTLS costs about 0.06 vCPU and 12MB, with a `waypoint` (0.25 vCPU, 60MB) only for services that need L7. This is why §9 draws the line at roughly 20+ services before a mesh pays for itself; below that, Spring Cloud Gateway plus Resilience4j delivers similar value without the per-hop tax. The proxy-side detail behind these numbers is in [`technologies/envoy_proxy`](../../technologies/envoy_proxy/envoy_proxy.md).
+On Istio's published benchmark (Istio 1.24, bare metal, 1,000 rps, 1KB payload) each sidecar costs about **0.20 vCPU and 60MB of RAM**, multiplied across every pod in the mesh. From the tradeoffs table in §8: with 25 services averaging 4 replicas each, that is roughly 6GB of cluster-wide RAM spent on sidecars alone before any application logic runs, plus a CPU request per sidecar the scheduler must find room for on every node. Latency is much smaller than folklore suggests — the last figure Istio stated in prose (1.13.4, default config with telemetry, 1KB, 1,000 rps) was **+1.7ms p90 and +2.7ms p99 for the two proxies on a call combined**, not per hop, so a request fanning out through 4 services adds single-digit rather than tens of milliseconds. The `5-10ms per hop` figure still repeated in blog posts is high by roughly 2-6x. Ambient mode changes the arithmetic again: a per-node `ztunnel` handling L4 and mTLS costs about 0.06 vCPU and 12MB, with a `waypoint` (0.25 vCPU, 60MB) only for services that need L7. This is why §9 draws the line at roughly 20+ services before a mesh pays for itself; below that, Spring Cloud Gateway plus Resilience4j delivers similar value without the per-hop tax. The proxy-side detail behind these numbers is in [`technologies/envoy_proxy`](../../technologies/envoy_proxy/envoy_proxy.md).
 
 **Q: How does Istio route pod traffic into the Envoy sidecar without any application code changes?**
 **Short:** An init container's iptables rules transparently redirect all pod traffic through the Envoy sidecar's ports.

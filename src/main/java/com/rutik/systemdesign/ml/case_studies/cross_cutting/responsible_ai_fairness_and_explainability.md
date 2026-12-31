@@ -14,7 +14,7 @@ This is not a compliance checkbox. Unfair models cause business risk (regulatory
 
 Mental model: think of fairness as a multi-objective optimization problem. You have a primary objective (maximize predictive accuracy) and fairness constraints (performance metrics must not differ too much across demographic groups). The optimal unconstrained model is almost never fair — fairness requires explicitly constraining the optimization.
 
-**Key insight:** bias is not just a social issue — it is often also a modeling issue. A model that is biased against a protected group is typically also miscalibrated for that group, which means its probability estimates are wrong and its decisions are suboptimal even from a pure profit-maximization standpoint. Fixing fairness often improves overall model quality.
+**Key insight:** bias is not just a social issue — it is often also a modeling issue. A model that is biased against a protected group is typically also miscalibrated for that group, which means its probability estimates are wrong and its decisions are suboptimal even from a pure profit-maximization standpoint. Fixing the cause, such as poor data for one group, can also improve overall model quality.
 
 Why it matters: in credit, employment, housing, and healthcare — all regulated domains in most jurisdictions — disparate impact on protected classes is illegal. GDPR Article 22 gives individuals the right not to be subject to a decision based *solely* on automated processing that produces legal or similarly significant effects, and Article 22(3) requires at minimum human intervention, the ability to express a point of view, and the ability to contest the decision. A standalone "right to explanation" appears in Recital 71, not in Article 22 itself, and whether the recital creates a binding right is genuinely contested (Wachter et al. 2017 vs Selbst and Powles 2017); the binding transparency duties sit in Articles 13(2)(f), 14(2)(g) and 15(1)(h), which require "meaningful information about the logic involved." Ignorance of these requirements is not a defense.
 
@@ -292,7 +292,7 @@ def explain_single_prediction(
     explainer = shap.TreeExplainer(model)
     shap_vals = explainer.shap_values(X_instance)
     return dict(zip(feature_names, shap_vals[0]))
-    # Top 4 negative SHAP values = the 4 adverse factors for adverse-action notice
+    # The model predicts default: the 4 largest positive SHAP values are the adverse factors for adverse-action notice
 ```
 
 ### 6.4 Counterfactual Explanation for Adverse-Action
@@ -377,7 +377,7 @@ There is a fundamental accuracy-fairness tradeoff: any constraint on model behav
 | No fairness intervention | None | Low (if disparate impact) | Trivial |
 | Remove proxy features | Low | Medium | Easy |
 | Reweighing | Low-Medium | Medium | Easy |
-| Threshold adjustment | None (same model) | Context-dependent | Easy |
+| Threshold adjustment | Scores unchanged; decision accuracy can drop | Context-dependent | Easy |
 | Adversarial debiasing | Medium-High | High | Complex |
 | Fairness-constrained opt. | Medium | High | Complex |
 
@@ -446,7 +446,7 @@ Demographic parity requires that the proportion of positive predictions is equal
 SHAP (SHapley Additive exPlanations) computes the contribution of each feature to an individual prediction using Shapley values from cooperative game theory. The Shapley value for feature i is the average marginal contribution of feature i across all possible subsets of features. Properties: efficiency (SHAP values sum to the prediction minus the baseline), symmetry (equal contribution features get equal SHAP), and consistency (a feature that contributes more always gets a higher value). Feature importance (gain or split count) lacks these guarantees — a feature used frequently in shallow splits may get a high gain score but contribute little net effect if it splits in opposite directions equally. SHAP is more reliable for model audits because it is locally faithful (explains individual predictions exactly) and globally consistent (mean absolute SHAP correctly ranks global importance).
 
 **Q: A credit model is denied regulatory approval because adverse-action notices are insufficient. What do you do?**
-Implement SHAP-based adverse-action notices. For each declined application, extract the per-feature SHAP values, identify the top 4 features with the most negative contributions (the factors that reduced the approval probability the most), and generate plain-language reasons: "Your application was declined primarily due to: (1) high debt-to-income ratio, (2) recent delinquency, (3) short credit history, (4) multiple recent inquiries." The reasons must be based on factors specific to the applicant's application, not generic disclaimers. Test the notice generation on held-out cases and have legal review the language against ECOA and FCRA requirements before deployment.
+Implement SHAP-based adverse-action notices. For each declined application, extract the per-feature SHAP values, identify the top 4 features that raised the predicted default risk the most (the largest positive SHAP values), and generate plain-language reasons: "Your application was declined primarily due to: (1) high debt-to-income ratio, (2) recent delinquency, (3) short credit history, (4) multiple recent inquiries." The reasons must be based on factors specific to the applicant's application, not generic disclaimers. Test the notice generation on held-out cases and have legal review the language against ECOA and FCRA requirements before deployment.
 
 **Q: What are proxy features and how do you detect them?**
 Proxy features are features that are not protected attributes themselves but correlate with protected attributes, allowing the model to use them to discriminate. Common proxies: zip code → race (due to residential segregation), name → gender/ethnicity (name etymology), employment gap → gender (caregiving leave), "certain schools attended" → socioeconomic status. Detection: (1) compute point-biserial correlation between each feature and the protected attribute in the training data; (2) compute SHAP values for the protected attribute (if included) and for candidate proxies; (3) run a "feature audit": train a classifier to predict the protected attribute from model features — high accuracy indicates proxy features exist. Remove or adjust any feature where correlation with the protected attribute exceeds a threshold you have documented and agreed with legal — r > 0.3 is a common starting point in practice, but no regulator or standards body sets a numeric proxy-correlation cutoff, so the defensible artifact is the written rationale for whatever number you pick, not the number itself.

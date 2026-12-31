@@ -194,7 +194,7 @@ Caption: the framework layer is where most engineers' portability decision actua
 
 ### Subgroup width across the portable layers
 
-The warp-versus-wavefront trap, a shuffle reduction that starts at offset 16 and so sums only lanes 0-31 of a CDNA wave64, is taught with its fix in [HIP Programming and Porting](../hip_programming_and_porting/hip_programming_and_porting.md) and worked across four vendors in [Cross-Vendor GPU Concept Map](../cross_vendor_gpu_concept_map/cross_vendor_gpu_concept_map.md). A portability layer has a wider version of the same question: how does each API tell a kernel its width?
+The warp-versus-wavefront trap, a shuffle reduction that starts at offset 16 and so sums only lanes 0-31 of a CDNA wave64, has its fix in §14 and is worked across four vendors in [Cross-Vendor GPU Concept Map](../cross_vendor_gpu_concept_map/cross_vendor_gpu_concept_map.md). A portability layer has a wider version of the same question: how does each API tell a kernel its width?
 
 | Layer | Width a kernel sees | How the kernel learns it |
 |-------|---------------------|--------------------------|
@@ -226,7 +226,7 @@ quadrantChart
     Metal: [0.12, 0.75]
 ```
 
-Caption: nothing sits in the top-right — the further a layer reaches across vendors, the more peak it typically gives up; the practical strategy in §9 is to keep a CUDA (or native HIP) fast path for the workload that matters most and accept the portable layer's discount everywhere reach matters more than the last 10-20%.
+Caption: nothing sits near the top-right corner — the further a layer reaches across vendors, the more peak it typically gives up; the practical strategy in §9 is to keep a CUDA (or native HIP) fast path for the workload that matters most and accept the portable layer's discount everywhere reach matters more than the last 10-20%.
 
 ---
 
@@ -542,8 +542,10 @@ xychart-beta
     bar [100, 68, 89, 65, 47]
 ```
 
-Caption: the gap between "HIP untuned" (a raw `hipify` output) and "HIP tuned" is
-almost entirely the wave64 block-size and tile re-tuning that §14 walks through. HIP's peak
+Caption: the bars are illustrative, not measurements, and show a costlier SYCL and OpenCL case
+than the commonly cited 5-20%. The gap between "HIP untuned" (a raw `hipify` output) and "HIP
+tuned" is wave64 block-size and tile re-tuning. In §14 that gap is wider: 31% to 74% of peak,
+about 40% to 95% of the CUDA result. HIP's peak
 recovers close to CUDA's once re-tuned, while SYCL and OpenCL pay a steadier tax
 that re-tuning alone cannot close because it comes from the abstraction itself.
 
@@ -646,7 +648,7 @@ everything that answers "no" to both.
 
 **HIP ports: three wave64 failures that `hipify` never flags**
 
-A hipified kernel can fail in three ways, from loudest to quietest. A `_sync` shuffle with a 32-bit `0xffffffff` mask fails to compile, because HIP's builtins static-assert a 64-bit mask. A reduction loop that starts at offset 16 compiles once the mask is widened, then sums only lanes 0-31 of a CDNA wave64: a wrong answer with no error. A 32-thread block runs correctly and leaves half of every wave64 masked, which is the slow case in §14. The BROKEN→FIX code for all three is in [HIP Programming and Porting](../hip_programming_and_porting/hip_programming_and_porting.md), and the hardware numbers are in [AMD GPU Architecture: CDNA and RDNA](../amd_gpu_architecture_cdna_and_rdna/amd_gpu_architecture_cdna_and_rdna.md).
+A hipified kernel can fail in three ways, from loudest to quietest. A `_sync` shuffle with a 32-bit `0xffffffff` mask fails to compile, because HIP's builtins static-assert a 64-bit mask. A reduction loop that starts at offset 16 compiles once the mask is widened, then sums only lanes 0-31 of a CDNA wave64: a wrong answer with no error. A 32-thread block runs correctly and leaves half of every wave64 masked, which is the slow case in §14. §14 has the BROKEN→FIX code for the reduction and the block size, [HIP Programming and Porting](../hip_programming_and_porting/hip_programming_and_porting.md) covers the 64-bit masks, and the hardware numbers are in [AMD GPU Architecture: CDNA and RDNA](../amd_gpu_architecture_cdna_and_rdna/amd_gpu_architecture_cdna_and_rdna.md).
 
 Shared-memory tiling is the case people get backwards. MI300X (CDNA 3) LDS has 32 banks of 4 bytes, the same as CUDA, so the +1 padding from [Shared Memory & Bank Conflicts](../shared_memory_and_bank_conflicts/shared_memory_and_bank_conflicts.md) carries over unchanged. MI355X (CDNA 4) and RDNA have 64 banks: the +1 padding still works there, but an XOR swizzle derived for exactly 32 banks must be re-derived. What does change on MI300X is the budget, 64 KiB of LDS per CU, and the tile width a wave64 wants.
 

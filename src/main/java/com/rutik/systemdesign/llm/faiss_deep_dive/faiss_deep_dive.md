@@ -1318,8 +1318,8 @@ or more, use the database, and use FAISS only in your eval harness.**
 
 1. **`nprobe` left at its default of 1.** The most common "FAISS has bad recall" report in
    existence. One cluster of `nlist` is scanned; at `nlist = 65536` that is 0.0015% of the
-   corpus. **Fix:** set `nprobe` deliberately as a fraction of `nlist` (1–10% is the usual
-   band) and measure it.
+   corpus. **Fix:** set `nprobe` deliberately as a fraction of `nlist` (1–10% is a common
+   starting band at small `nlist`, large `nlist` often needs well under 1%) and measure it.
 2. **`IndexFlatIP` over un-normalised vectors.** Ranking becomes length-ordering. Silent
    forever, and the results look plausible enough to survive review (§6.2). **Fix:** `L2norm`
    in the factory string, or a wrapper that normalises both paths.
@@ -1438,8 +1438,8 @@ after a corpus exists means a rebuild.
 **Short:** `nprobe`, which defaults to 1 and therefore scans a single cluster of possibly tens of thousands.
 
 FAISS's default `nprobe` is 1, so at `nlist = 65536` a query examines roughly 0.0015% of the
-corpus and any recall number is meaningless. Set it as a fraction of `nlist` — 1–10% is the
-usual band — and never quote it as a bare number, because `nprobe = 32` means something
+corpus and any recall number is meaningless. Set it as a fraction of `nlist`, where 1–10% is a
+common start at small `nlist` and large `nlist` often needs well under 1%. Never quote it as a bare number, because `nprobe = 32` means something
 entirely different at `nlist = 1024` than at `nlist = 262144`. Use
 `faiss.ParameterSpace().set_index_parameter(index, "nprobe", n)` rather than `index.nprobe`,
 because it reaches through `IndexPreTransform` and `IndexRefine` wrappers. Then sweep it

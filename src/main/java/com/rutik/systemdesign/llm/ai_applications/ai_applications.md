@@ -169,7 +169,7 @@ Hallucination risk in legal context:
 **Notable systems:**
 ```
 BloombergGPT:
-  50B params trained on 700B financial tokens + 300B general
+  50B params trained on 363B financial tokens + 345B general
   Outperforms general models on financial tasks (FiQA, ConvFinQA)
   Not deployed as general product; internal Bloomberg use
 

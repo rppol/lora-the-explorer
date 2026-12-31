@@ -6,12 +6,12 @@
 
 Semantic Kernel (SK) is Microsoft's enterprise-grade SDK for building AI applications. Unlike LangChain (Python-first, research-oriented) or LangGraph (graph-based agents), Semantic Kernel is designed for production enterprise integration: it supports C#, Python, and Java; uses dependency injection patterns familiar to enterprise developers; and emphasizes enterprise concerns — multi-tenancy, audit logging, plugin management, and OpenAPI integration.
 
-Semantic Kernel is the foundation of Microsoft's Copilot Stack, powering GitHub Copilot, Microsoft 365 Copilot, and Bing Chat. This gives it production credibility at scale that few other frameworks match.
+Microsoft describes Semantic Kernel as offering the same AI orchestration patterns that power Microsoft 365 Copilot and Bing. This gives it production credibility at scale that few other frameworks match.
 
 **Semantic Kernel's successor is Microsoft Agent Framework 1.0**, which reached general availability on 2026-04-03 as the single, direct successor to both Semantic Kernel and AutoGen (docs: https://learn.microsoft.com/en-us/agent-framework/overview/). Microsoft describes it as combining Semantic Kernel's enterprise-grade plumbing — session-based state management, type safety, filters, telemetry, and broad model/embedding support — with AutoGen's simple agent abstractions, plus new graph-based workflows for explicit multi-agent orchestration. Semantic Kernel continues to receive updates but is no longer where new Microsoft-stack capability lands; Microsoft publishes a Semantic Kernel -> Agent Framework migration guide. This file now documents Semantic Kernel as **lineage**: the DI/plugin/filter enterprise patterns that carried forward, and what breaks if you migrate an existing `semantic-kernel` 1.x codebase. For the sibling migration, see [AutoGen](autogen.md); for the underlying multi-agent orchestration ideas, see [Magentic-One and AutoGen v0.4](../multi_agent_systems/magentic_one_and_autogen_v04.md).
 
 **Current version**: `semantic-kernel` 1.45.0 (Python, 2026-10-06; C# tracks its own 1.x line) — the last widely-used release line before the framework moved into Agent Framework
-**Production adoption signal**: Powered GitHub Copilot Enterprise, Microsoft 365 Copilot, and Bing Chat integration historically. Salesforce used SK for Einstein AI. Thousands of enterprise deployments; new Microsoft-stack work should target Agent Framework instead.
+**Production adoption signal**: Microsoft ties its orchestration patterns to Microsoft 365 Copilot and Bing. Thousands of enterprise deployments; new Microsoft-stack work should target Agent Framework instead.
 
 ---
 
@@ -111,7 +111,7 @@ flowchart LR
 ```
 User Request: "Summarize this document in French"
 
-kernel.invoke("SummaryPlugin", "Summarize", input_vars)
+kernel.invoke(plugin_name="SummaryPlugin", function_name="Summarize")
         |
         v
   Kernel Filters (pre-invocation):
@@ -181,9 +181,7 @@ print(str(result))  # "Hola mundo"
 
 ```python
 from semantic_kernel.functions import kernel_function
-from semantic_kernel.plugin_definition import kernel_plugin
 
-@kernel_plugin(description="Math operations plugin")
 class MathPlugin:
     @kernel_function(
         name="add",
@@ -204,7 +202,7 @@ class MathPlugin:
 
 # Register and use
 kernel.add_plugin(MathPlugin(), plugin_name="Math")
-result = await kernel.invoke("Math", "add", a=5.0, b=3.0)
+result = await kernel.invoke(plugin_name="Math", function_name="add", a=5.0, b=3.0)
 print(float(str(result)))  # 8.0
 ```
 
@@ -246,9 +244,9 @@ summary_plugin = kernel.add_plugin(
 
 # Invoke
 result = await kernel.invoke(
-    "Summary",
-    "Summarize",
-    sk.KernelArguments(
+    plugin_name="Summary",
+    function_name="Summarize",
+    arguments=sk.KernelArguments(
         input="[long article text]",
         style="bullet-points",
         max_words="150"
@@ -259,26 +257,29 @@ result = await kernel.invoke(
 ### OpenAPI Plugin Import
 
 ```python
-from semantic_kernel.plugins.open_api_plugin.open_api_manager import OpenApiKernelPluginFactory
+import os
 
-# Import REST API from OpenAPI spec
-weather_plugin = await OpenApiKernelPluginFactory.create_kernel_plugin_from_openapi(
-    kernel=kernel,
+from semantic_kernel.connectors.openapi_plugin import OpenAPIFunctionExecutionParameters
+from semantic_kernel.functions import KernelArguments
+
+async def add_auth(**headers):
+    return {"Authorization": f"Bearer {os.environ['WEATHER_API_KEY']}"}
+
+# Import REST API from OpenAPI spec (builds the plugin and registers it)
+kernel.add_plugin_from_openapi(
     plugin_name="Weather",
     openapi_document_path="weather_api_openapi.yaml",
-    execution_parameters={
-        "server_url_override": "https://api.openweathermap.org",
-        "auth_callback": lambda: {"Authorization": f"Bearer {os.environ['WEATHER_API_KEY']}"}
-    }
+    execution_settings=OpenAPIFunctionExecutionParameters(
+        server_url_override="https://api.openweathermap.org",
+        auth_callback=add_auth,
+    ),
 )
-
-kernel.add_plugin(weather_plugin)
 
 # Now the entire REST API is callable as SK functions
 result = await kernel.invoke(
-    "Weather",
-    "GetCurrentWeather",
-    sk.KernelArguments(city="San Francisco", units="imperial")
+    plugin_name="Weather",
+    function_name="GetCurrentWeather",
+    arguments=KernelArguments(city="San Francisco", units="imperial"),
 )
 ```
 
@@ -286,19 +287,18 @@ result = await kernel.invoke(
 
 ```python
 from semantic_kernel.filters import FunctionInvocationContext
-from semantic_kernel.filters.functions.function_invocation_filter_base import FunctionInvocationFilterBase
 
-class AuditFilter(FunctionInvocationFilterBase):
+class AuditFilter:  # a filter is any async callable (context, next)
     def __init__(self, audit_logger):
         self.logger = audit_logger
 
-    async def on_function_invocation(self, context: FunctionInvocationContext, next):
+    async def __call__(self, context: FunctionInvocationContext, next):
         # Pre-invocation
         start_time = time.time()
         self.logger.log_invocation(
             function=context.function.fully_qualified_name,
-            user=context.kernel_arguments.get("user_id"),
-            inputs=context.kernel_arguments
+            user=context.arguments.get("user_id"),
+            inputs=context.arguments
         )
 
         try:
@@ -425,11 +425,7 @@ public class AIController : ControllerBase
 
 ## 7. Real-World Examples
 
-**Microsoft 365 Copilot**: SK is the foundation of M365 Copilot. Plugins represent Office365 services (Outlook, Teams, SharePoint). SK orchestrates: "draft an email summarizing the meeting transcript from Teams and send to the attendees" — involves Teams plugin (get transcript), summarize semantic function, Outlook plugin (send email).
-
-**GitHub Copilot Enterprise**: SK powers code review, PR summaries, and repository-level Q&A. Custom plugins wrap GitHub API calls; semantic functions handle code explanation and review generation.
-
-**Salesforce Einstein**: Microsoft partnership brought SK into Salesforce's AI platform. CRM data access via OpenAPI-imported Salesforce REST API; SK's multi-tenant model manages per-org API credentials.
+**Microsoft 365 Copilot**: Microsoft says SK offers the same orchestration patterns that power it. In that pattern, plugins represent Office365 services (Outlook, Teams, SharePoint). The kernel can orchestrate: "draft an email summarizing the meeting transcript from Teams and send to the attendees" — involves Teams plugin (get transcript), summarize semantic function, Outlook plugin (send email).
 
 **Healthcare enterprise**: Hospital system built patient intake automation using SK in C#: pull patient history (native plugin → EHR API), generate summary (semantic function), route to specialist (classification plugin). Full audit trail via Kernel filters for HIPAA compliance.
 
@@ -442,7 +438,7 @@ public class AIController : ControllerBase
 | Dimension | Semantic Kernel | LangChain | LangGraph |
 |-----------|----------------|-----------|-----------|
 | Enterprise patterns | Excellent (DI, filters, audit) | Limited | Limited |
-| Multi-language | C#, Python, Java | Python only | Python only |
+| Multi-language | C#, Python, Java | Python, JS/TS | Python, JS/TS |
 | Agent sophistication | Medium | Good | Excellent |
 | Learning curve | High (many abstractions) | Medium | High |
 | Azure integration | Excellent (native) | Good | Good |
@@ -591,12 +587,12 @@ Kernel filters are middleware that intercepts function invocations (pre and post
 The planners asked the model, through a prompt, to write a plan of plugin calls: `SequentialPlanner` wrote the whole sequence upfront and was prone to hallucinated steps, and `FunctionCallingStepwisePlanner` and the Handlebars planner came later. Once models gained native function calling, Microsoft deprecated the Stepwise and Handlebars planners and removed them from the Semantic Kernel package in Python, .NET, and Java (`SequentialPlanner` predates both and is gone too), so code that constructs `FunctionCallingStepwisePlanner` or `HandlebarsPlanner` no longer compiles or imports on current releases. The replacement is automatic function calling: set `FunctionChoiceBehavior.Auto()` on the execution settings and the kernel runs the call, result, next-call loop itself, adding every step to `ChatHistory`. Microsoft publishes a Stepwise Planner migration guide for existing code. The interview trap is describing planners as a live SK feature.
 
 **Q: How do you import a REST API as a Semantic Kernel plugin?**
-**Short:** `OpenApiKernelPluginFactory` turns an OpenAPI spec into one SK function per endpoint without any hand-written wrapper code.
-Use `OpenApiKernelPluginFactory.create_kernel_plugin_from_openapi()` with the path to an OpenAPI YAML/JSON spec. SK parses the spec, creates one SK function per API endpoint (named by `operationId`), and registers the plugin with the Kernel. The functions accept the endpoint's parameters as SK arguments. Authentication is configured via `execution_parameters`. This pattern enables any REST API to become an AI-callable plugin without writing wrapper code — a significant productivity gain for enterprise integrations with existing APIs.
+**Short:** `add_plugin_from_openapi` turns an OpenAPI spec into one SK function per endpoint without any hand-written wrapper code.
+Use `kernel.add_plugin_from_openapi()` with a plugin name and the path to an OpenAPI YAML/JSON spec. SK parses the spec, creates one SK function per API endpoint (named by `operationId`), and registers the plugin with the Kernel. The functions accept the endpoint's parameters as SK arguments. Authentication is configured via `execution_settings`, for example with an `auth_callback`. This pattern enables any REST API to become an AI-callable plugin without writing wrapper code — a significant productivity gain for enterprise integrations with existing APIs.
 
 **Q: How does Semantic Kernel's memory system work?**
 **Short:** It embeds and stores text for nearest-neighbor search across pluggable backends, simpler than LlamaIndex's advanced retrieval strategies.
-Semantic Memory stores text and vector embeddings for semantic search. Add memories: `kernel.memory.save_information(collection="knowledge_base", id="doc1", text="...")` — this embeds the text and stores it. Query memories: `results = await kernel.memory.search("knowledge_base", "what is the return policy?", limit=3)` — embeds the query, retrieves nearest neighbors. Memory backends: `VolatileMemoryStore` (in-memory, dev only), `AzureAISearchMemoryStore` (production Azure), `ChromaMemoryStore`, `SqliteMemoryStore`. The memory system is simpler than LlamaIndex's advanced RAG — sufficient for most enterprise Q&A but lacks advanced retrieval strategies.
+Semantic Memory stores text and vector embeddings for semantic search. Create `memory = SemanticTextMemory(storage=store, embeddings_generator=embeddings)`, then add memories: `await memory.save_information(collection="knowledge_base", id="doc1", text="...")` — this embeds the text and stores it. Query memories: `results = await memory.search("knowledge_base", "what is the return policy?", limit=3)` — embeds the query, retrieves nearest neighbors. Memory backends: `VolatileMemoryStore` (in-memory, dev only), `AzureAISearchMemoryStore` (production Azure), `ChromaMemoryStore`, `SqliteMemoryStore`. The memory system is simpler than LlamaIndex's advanced RAG — sufficient for most enterprise Q&A but lacks advanced retrieval strategies.
 
 **Q: How does multi-model support work in Semantic Kernel?**
 **Short:** Register several AI services under distinct service IDs, such as gpt-6-luna and gpt-6.2-sol, so each function or chat call routes to a cheap or strong model by task.

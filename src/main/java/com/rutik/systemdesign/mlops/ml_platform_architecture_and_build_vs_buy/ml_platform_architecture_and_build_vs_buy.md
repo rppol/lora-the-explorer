@@ -1,6 +1,6 @@
 # ML Platform Architecture and Build vs Buy
 
-> **Version anchor (2026-11-25).** Kubernetes 1.37 (1.37.0 2026-08-26, 1.37.2 2026-10-13).
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Kubernetes 1.38 (1.38.0 2026-12-16).
 > KServe v0.21.0 (2026-09-25), a CNCF incubating project since 2025-09-29. Kueue v0.20.7
 > (2026-11-19); `kueue.x-k8s.io/v1beta1` is no longer served. Kueue is a Kubernetes SIG project,
 > not a CNCF project. Kubeflow Hub v0.3.18 (2026-10-22; renamed from Model Registry at v0.3.9,
@@ -293,7 +293,7 @@ quadrantChart
     AI gateway: [0.55, 0.78]
     Experiment tracking: [0.15, 0.3]
     Notebook hosting: [0.1, 0.18]
-    Eval sets: [0.9, 0.58]
+    Eval sets: [0.9, 0.42]
     Release bundle: [0.85, 0.3]
     Golden path templates: [0.72, 0.22]
     Cost attribution: [0.65, 0.4]

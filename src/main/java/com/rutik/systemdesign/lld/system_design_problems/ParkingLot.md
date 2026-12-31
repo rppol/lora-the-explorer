@@ -5,7 +5,7 @@
 
 **Key insight**: The hardest design decision is the "find nearest available spot" algorithm — do you store spots in a sorted structure (TreeMap by floor + spot number), or scan linearly? For interview purposes, the class structure matters more than the algorithm. Focus on getting entities, relationships, and pattern applications right.
 
-**Full runnable implementation:** [`ParkingLot.java`](ParkingLot.java) — 471 lines, one file, `main()` at the bottom. It demonstrates `VehicleFactory` over Motorcycle/Car/Truck, an abstract `ParkingSpot` with Small/Medium/Large, three `PricingStrategy` implementations, `DisplayBoard` as a `ParkingSpotObserver`, and `ParkingLotSystem` as the singleton — all five patterns above wired together, with a `main()` that parks, exits and prints the fee.
+**Full runnable implementation:** [`ParkingLot.java`](ParkingLot.java) — 470 lines, one file, `main()` at the bottom. It demonstrates `VehicleFactory` over Motorcycle/Car/Truck, an abstract `ParkingSpot` with Small/Medium/Large, three `PricingStrategy` implementations, `DisplayBoard` as a `ParkingSpotObserver`, and `ParkingLotSystem` as the singleton — all five patterns above wired together, with a `main()` that parks, exits and prints the fee.
 
 ---
 
@@ -151,11 +151,11 @@ classDiagram
 
 | Implementation  | Algorithm                                              | Rates (SMALL / MEDIUM / LARGE) |
 |-----------------|--------------------------------------------------------|--------------------------------|
-| HourlyPricing   | `max(1, ceil(minutes/60))` × rate-per-spot-type        | $2.00 / $3.50 / $5.00 per hour |
-| DailyPricing    | `max(1, ceil(hours/24))` × daily-rate-per-spot-type    | $15 / $25 / $40 per day        |
+| HourlyPricing   | `max(1, ceil(millis/3,600,000))` × rate-per-spot-type  | $2.00 / $3.50 / $5.00 per hour |
+| DailyPricing    | `max(1, ceil(millis/86,400,000))` × daily-rate         | $15 / $25 / $40 per day        |
 | WeekendPricing  | flat fee per entry, independent of duration            | $8 / $12 / $18 flat            |
 
-The `max(1, ...)` floor is not decoration: it is why a vehicle that leaves after 40 seconds is still billed one full hour ($2.00 for a motorcycle in the sample output below), which is how real lots price. Drop it and every stay under one whole minute is free: `Duration.toMinutes()` truncates 40 seconds to 0, and `ceil(0/60.0)` is 0.
+`ceil` bills every started hour in full, so a vehicle that leaves after 40 seconds pays one hour ($2.00 for a motorcycle in the sample output below). The formula starts from milliseconds because `Duration.toMinutes()` or `toHours()` drops the remainder before `ceil` sees it. `max(1, ...)` covers a stay of zero milliseconds.
 
 ---
 
@@ -313,10 +313,10 @@ The design uses two overloads — a two-arg `getInstance(name, strategy)` that i
 
 `VehicleFactory.create(type, plate)` is a static method that switches on a `VehicleType` enum and returns the matching subclass instance — that shape, a single centralized creation point selected by an enum, is a Simple Factory, which isn't even in the GoF catalogue. GoF's actual Factory Method pattern defers instantiation to an overridable method on a subclass (a different class decides *how* to create, not a switch statement deciding *which* to create), and Abstract Factory produces families of related products together, neither of which describes what's happening here. Naming the pattern precisely — "Simple Factory," not "Factory Method" — is a cheap, easy interview point that many candidates lose by reaching for the more famous name.
 
-**Q: Why does `HourlyPricing` use `max(1, ceil(minutes/60))` instead of billing the exact fraction of an hour?**
-**Short:** the floor of 1 full hour is why a 40-second stay still costs a full hour's rate, matching real-world lot pricing.
+**Q: Why does `HourlyPricing` use `max(1, ceil(millis/3,600,000))` instead of billing the exact fraction of an hour?**
+**Short:** `ceil` bills every started hour in full, so a 40-second stay costs one hour, and `max(1, ...)` covers a zero stay.
 
-The `max(1, ...)` floor isn't decoration — it's exactly why the Sample Output shows a motorcycle that parked and exited within seconds still being billed the full $2.00 hourly rate: real parking lots price in whole-hour increments with a one-hour minimum, not by-the-second proration. Drop the `max(1, ...)` and every stay shorter than one whole minute would cost zero, because `Duration.toMinutes()` truncates the 40 seconds to 0 and `ceil(0/60.0)` is 0, which is both wrong for the business model this class is meant to represent and an easy trap for a candidate who implements `ceil(minutes/60)` alone without the floor. `DailyPricing` applies the structurally identical rule at a coarser granularity — `max(1, ceil(hours/24))` — for exactly the same reason.
+A lot sells whole hours, not seconds, so `ceil` rounds any started hour up, and the motorcycle that parked and exited within seconds in the Sample Output pays the full $2.00. The trap is the conversion before `ceil`: `Duration.toMinutes()` truncates 40 seconds to 0, and `ceil(0/60.0)` is 0. Starting from `toMillis()` keeps the remainder, and `max(1, ...)` covers the zero-length stay. `DailyPricing` applies the same rule per 24 hours, so a stay of 24 h 59 min pays two days.
 
 **Q: Why Singleton for `ParkingLotSystem` but not for `VendingMachine`, and is the Singleton actually justified?**
 **Short:** Singleton is the interview convention for the lot, but one coordinator per lot does not need a global instance, so an injected ParkingLotSystem is the stronger answer.
@@ -346,7 +346,7 @@ Double-checked locking (checking the instance is null, then locking, then checki
 **Q: Walk the park flow — what happens if no floor has a spot that fits the vehicle?**
 **Short:** the loop over floors in `findAvailableSpot` exhausts without a match, and `parkVehicle` must surface a clear failure.
 
-The park sequence loops across `ParkingFloor`s calling `findAvailableSpot(type)` until one succeeds; if every floor's sub-list for that vehicle's required type is empty, the loop exhausts with no spot found. The design needs `parkVehicle` to then fail explicitly — throwing a `NoAvailableSpotException` or returning an empty `Optional` — rather than silently doing nothing, since a caller (a customer at the gate) needs a definitive "lot full, do not enter" signal rather than an ambiguous null ticket. This is the same class of "explicit failure over silent boolean" concern `LibraryManagement.md`'s Key insight raises about `borrowBook`/`returnBook`.
+The park sequence loops across `ParkingFloor`s calling `findAvailableSpot(type)` until one succeeds; if every floor's sub-list for that vehicle's required type is empty, the loop exhausts with no spot found. `parkVehicle` then fails explicitly with an `IllegalStateException` (an empty `Optional` is the other good choice), since a caller (a customer at the gate) needs a definitive "lot full, do not enter" signal rather than an ambiguous null ticket. This is the same class of "explicit failure over silent boolean" concern `LibraryManagement.md`'s Key insight raises about `borrowBook`/`returnBook`.
 
 **Q: How would thread safety break under high-throughput concurrent arrivals, and what's the fix beyond the top-level Singleton lock?**
 **Short:** Hold the floor lock across spot lookup and assignment so two threads cannot claim the same spot.

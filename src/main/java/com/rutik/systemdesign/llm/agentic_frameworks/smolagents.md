@@ -18,7 +18,7 @@ The framework offers two agent types: `CodeAgent` (LLM writes Python; executed i
 
 **Mental model**: When the LLM needs to "search the web, read the top result, then summarize," a tool-calling agent does this as three separate LLM calls (search → see results → call read → see content → call summarize). A CodeAgent does it as one LLM response: `results = web_search("query"); content = read_url(results[0]["url"]); print(summarize(content))`. Python's natural composition replaces multi-step orchestration.
 
-**Why it matters**: Code-as-action reduces total LLM calls per task (often 3-5× fewer) because the model can express multi-step plans in one response. On GAIA benchmark, CodeAgent solves Level 1 at ~60% vs ToolCallingAgent's ~45%.
+**Why it matters**: Code-as-action reduces total LLM calls per task (often 3-5× fewer) because the model can express multi-step plans in one response. On the GAIA validation set, Hugging Face's Open Deep Research agent scored 55.15% with actions written in code, and the same setup with JSON tool calls averaged 33%.
 
 **Key insight**: The model is dramatically better at writing Python (which it saw billions of times in training) than at producing nested JSON tool calls (which it saw less of). Aligning the action format with the model's native distribution improves task success.
 
@@ -46,9 +46,9 @@ LLM generates Python code; sandbox executes; output fed back. Best for complex m
 
 Traditional JSON tool calls. Best for simple workflows or when sandboxing isn't feasible.
 
-### 4.3 ManagedAgent (Multi-Agent)
+### 4.3 Managed Agents (Multi-Agent)
 
-Wrap an agent as a tool for another agent. Hierarchical orchestration.
+Give an agent a `name` and a `description`, then pass it to another agent in `managed_agents`. Hierarchical orchestration.
 
 ### 4.4 Custom Tools
 
@@ -132,7 +132,11 @@ def web_search(query: str, num_results: int = 5) -> list[dict]:
 
 @tool
 def read_url(url: str) -> str:
-    """Fetch the full text content of a URL."""
+    """Fetch the full text content of a URL.
+
+    Args:
+        url: Address of the page to fetch
+    """
     import httpx
     return httpx.get(url, timeout=10).text[:50_000]
 
@@ -172,14 +176,15 @@ e2b_agent = CodeAgent(
 
 
 # MCP tool integration
+from mcp import StdioServerParameters
 from smolagents.tools import ToolCollection
 
-mcp_tools = ToolCollection.from_mcp(
-    {"command": "python", "args": ["mcp_server.py"]},
-    trust_remote_code=True,
-)
+server = StdioServerParameters(command="python", args=["mcp_server.py"])
 
-mcp_agent = CodeAgent(tools=[*mcp_tools.tools, web_search], model=model)
+# from_mcp is a context manager: run the agent inside the block
+with ToolCollection.from_mcp(server, trust_remote_code=True) as mcp_tools:
+    mcp_agent = CodeAgent(tools=[*mcp_tools.tools, web_search], model=model)
+    mcp_agent.run("Same task")
 ```
 
 ---
@@ -199,7 +204,6 @@ mcp_agent = CodeAgent(tools=[*mcp_tools.tools, web_search], model=model)
 | Dimension | CodeAgent | ToolCallingAgent | LangGraph | OpenAI Agents SDK |
 |---|---|---|---|---|
 | LLM calls per task | Fewest (code chains) | Standard | Standard | Standard |
-| Task success (GAIA L1) | ~60% | ~45% | ~50% | ~55% |
 | Sandbox required | Yes | No | No | No |
 | Setup complexity | Medium (sandbox) | Low | Medium | Low |
 | Debugging | Hard (read code traces) | Easy (JSON traces) | Easy (graph) | Easy (tracing) |
@@ -240,7 +244,7 @@ code_agent = CodeAgent(
     tools=[...], model=model,
     executor_type="e2b",  # Cloud microVM, isolated
 )
-# Or carefully restrict imports for LocalPythonExecutor
+# Trusted input only (never untrusted users): local executor with an import whitelist
 code_agent_local = CodeAgent(
     tools=[...], model=model,
     executor_type="local",
@@ -254,7 +258,11 @@ code_agent_local = CodeAgent(
 # BROKEN: model doesn't know when to use this
 @tool
 def lookup(id: str) -> dict:
-    """Get info."""
+    """Get info.
+
+    Args:
+        id: The ID
+    """
     ...
 ```
 
@@ -283,7 +291,7 @@ def lookup_customer(customer_id: str) -> dict:
 |---|---|
 | `smolagents` package | Main framework |
 | `LiteLLMModel` | Any provider via LiteLLM |
-| `HfApiModel` | HuggingFace Hub models |
+| `InferenceClientModel` | HuggingFace Hub models |
 | `TransformersModel` | Local transformers |
 | LocalPythonExecutor | Built-in sandbox (limited) |
 | E2B | Recommended cloud sandbox |
@@ -301,7 +309,7 @@ CodeAgent lets the LLM write actual Python code as actions (with tools available
 
 **Q: Why does CodeAgent perform better on benchmarks like GAIA?**
 **Short:** Code-as-action matches the model's native training distribution far better than JSON tool-call sequences, boosting GAIA success significantly.
-LLMs were trained on far more Python code than on JSON tool-call sequences. Code-as-action aligns the agent's action format with the model's native distribution, improving task success ~15 percentage points on GAIA Level 1 compared to ToolCallingAgent at similar model sizes.
+LLMs were trained on far more Python code than on JSON tool-call sequences. Code-as-action aligns the agent's action format with the model's native distribution, which can improve task success. In Hugging Face's Open Deep Research test on the GAIA validation set, the code agent scored 55.15% and the same setup with JSON tool calls averaged 33%.
 
 **Q: What sandboxing options does smolagents support?**
 **Short:** `LocalPythonExecutor` is a lightweight in-process AST filter, while `E2BExecutor` runs code in an isolated cloud microVM for real security.
@@ -321,19 +329,19 @@ Decorate a Python function with `@tool`. The function signature with type hints 
 
 **Q: Can smolagents work with non-HF models?**
 **Short:** Yes -- `LiteLLMModel` proxies to any provider via LiteLLM, alongside native classes for direct OpenAI access.
-Yes — `LiteLLMModel` proxies to any provider (OpenAI, Anthropic, Google, etc) via LiteLLM. Native classes also exist for OpenAI direct. Default examples use HfApiModel for HuggingFace Hub models.
+Yes — `LiteLLMModel` proxies to any provider (OpenAI, Anthropic, Google, etc) via LiteLLM. Native classes also exist for OpenAI direct. Default examples use InferenceClientModel for HuggingFace Hub models.
 
 **Q: How does smolagents integrate with MCP?**
 **Short:** `ToolCollection.from_mcp()` connects to an MCP server and exposes its tools as Python callables inside a context manager.
-`ToolCollection.from_mcp(server_config)` connects to an MCP server, lists its tools, and exposes them as Python callables. Use `with ToolCollection(...) as tc:` context manager to ensure server cleanup.
+`ToolCollection.from_mcp(server_config)` connects to an MCP server, lists its tools, and exposes them as Python callables. Use `with ToolCollection.from_mcp(...) as tc:` context manager to ensure server cleanup.
 
 **Q: What's the difference between `max_steps` and `additional_authorized_imports`?**
 **Short:** `max_steps` caps agent iterations, while `additional_authorized_imports` whitelists which modules the generated code may import.
 `max_steps` caps the number of agent iterations (LLM calls). `additional_authorized_imports` is a whitelist for LocalPythonExecutor — specifies which Python modules the agent's code can import. Default whitelist is minimal (built-ins only).
 
 **Q: Can a smolagent itself manage other agents?**
-**Short:** `ManagedAgent` wraps a specialist agent as a callable tool that an orchestrator CodeAgent can invoke like any other tool.
-Yes — `ManagedAgent` wraps an agent as a tool that another agent can call. Pattern: define specialist agents (search, analysis), wrap with `ManagedAgent`, give to an orchestrator CodeAgent as tools.
+**Short:** Yes, an agent with a `name` and `description` goes in the `managed_agents` list, and the orchestrator calls it like a tool.
+Yes, an agent can call another agent like a tool. Pattern: define specialist agents (search, analysis), give each a `name` and a `description`, and pass them to an orchestrator CodeAgent as `managed_agents`.
 
 **Q: Do variables persist between code steps in a CodeAgent run?**
 **Short:** Yes -- the executor's Python namespace stays alive within one run, so large objects stay in the sandbox instead of entering the prompt.
@@ -367,7 +375,7 @@ Yes for narrow tasks with proper sandboxing. The minimalist code base is auditab
 6. For multi-tenant SaaS, isolate E2B sandboxes per user (separate workspaces).
 7. Log every generated code block in production for debugging and audit.
 8. Combine with LiteLLM for provider failover (Claude primary → GPT-4o fallback).
-9. Use `ManagedAgent` for multi-agent setups instead of building orchestration from scratch.
+9. Use `managed_agents` for multi-agent setups instead of building orchestration from scratch.
 10. Test with small models first (e.g., Llama 3.1 8B) — if it works there, it'll work on larger models.
 
 ---
@@ -425,9 +433,10 @@ Yes for narrow tasks with proper sandboxing. The minimalist code base is auditab
 ```
 
 A sixth of the questions consume nearly two-fifths of the compute. This is the same tail
-shape that justifies the Section 14 lesson about routing the hard 15% to Sonnet: those runs
-are already costing ~3.7× a normal one on Haiku, so escalating them to a stronger model is
-close to cost-neutral while removing most of the retries.
+shape that the Section 14 lesson about routing the hard 15% to Sonnet works on. Escalation
+is not free: these runs cost ~3.7× a normal one on Haiku, but a Sonnet 5.5 token costs 20×
+a Haiku 5.5 token ($2/$10 against $0.10/$0.50), so escalate only when the better answer is
+worth the extra cost.
 
 **Why CodeAgent's iteration count is lower than a tool-calling agent's to begin with.** A
 `ToolCallingAgent` needs one LLM round-trip per tool — search, then read, then summarize is

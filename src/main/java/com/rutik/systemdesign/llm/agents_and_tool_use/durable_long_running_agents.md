@@ -164,7 +164,6 @@ The pause is a lifecycle transition, not a sleep: state persists, the process ex
 from typing import TypedDict, Annotated
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver  # pip install langgraph-checkpoint-sqlite
-from langgraph.types import Command
 import operator
 import anthropic
 import json
@@ -265,11 +264,18 @@ async def resume_after_approval(compiled, thread_id: str, approved: bool) -> dic
         async for event in compiled.astream(None, config=config):
             print(event)
     else:
-        # Inject denial as a tool result and continue
-        async for event in compiled.astream(
-            Command(update={"messages": [{"role": "user", "content": "User denied action"}]}),
-            config=config,
-        ):
+        # Answer every tool call with an error result, written as the "tools" node,
+        # so the resumed graph goes back to the agent and the tool never runs.
+        state = await compiled.aget_state(config)
+        denials = [
+            {"type": "tool_result", "tool_use_id": b.id,
+             "content": "User denied action", "is_error": True}
+            for b in state.values["messages"][-1]["content"] if b.type == "tool_use"
+        ]
+        await compiled.aupdate_state(
+            config, {"messages": [{"role": "user", "content": denials}]}, as_node="tools"
+        )
+        async for event in compiled.astream(None, config=config):
             print(event)
     
     return await compiled.aget_state(config)
@@ -296,7 +302,9 @@ from datetime import timedelta
 @activity.defn
 async def llm_call(messages: list, model: str = "claude-sonnet-5-5") -> dict:
     """Idempotent: only called once per attempt; result cached."""
-    resp = await client.messages.create(model=model, max_tokens=2048, messages=messages)
+    resp = await client.messages.create(
+        model=model, max_tokens=2048, messages=messages, tools=YOUR_TOOLS
+    )
     return {
         "content": [b.model_dump() for b in resp.content],
         "stop_reason": resp.stop_reason,
@@ -399,7 +407,7 @@ class DurableAgentWorkflow:
 
 **OpenHands** (formerly OpenDevin) persists agent state per session; sessions can be paused and resumed days later.
 
-**Cursor Background Agents** run for hours editing entire codebases; checkpointed via internal storage.
+**Grok Build (formerly Cursor) Background Agents** run for hours editing entire codebases; checkpointed via internal storage.
 
 **Production legal contract analysis agent** (illustrative composite, not a named public deployment): processes 10K contracts/day; each contract is a workflow that can run hours. Temporal workflow per contract; survives deployments and partial failures.
 
@@ -483,7 +491,8 @@ async def send_email(to: str, body: str) -> str:
 ```
 
 ```python
-# FIXED: idempotency key
+# FIXED: idempotency key. SendGrid does not dedupe on it, so a crash between
+# send and record_email still sends twice.
 async def send_email(to: str, body: str, idempotency_key: str) -> str:
     cached = await db.get_email_status(idempotency_key)
     if cached:
@@ -512,7 +521,7 @@ The Temporal activity above caches with `ttl=86400`. That number has to be compa
   ----------------------------  --------------  --------------------------
   patent analysis (Section 14)   32 min          0.02x TTL   safe
   legal contract workflow        "hours"         ~0.2x TTL   safe
-  Cursor background agent        hours           ~0.2x TTL   safe
+  Grok Build background agent    hours           ~0.2x TTL   safe
   code migration                 days            > 1x TTL    UNSAFE
   B2B onboarding (7-day waits)   30 days         30x TTL     UNSAFE
 

@@ -412,7 +412,7 @@ async def hammer(r: aioredis.Redis, check_fn, key: str) -> int:
 
 
 async def demo() -> None:
-    r = aioredis.Redis(decode_responses=True)
+    r = aioredis.Redis(decode_responses=True, max_connections=200)  # one per call in flight
     admitted_broken = await hammer(r, _check_limit_broken, "demo::broken")
     admitted_fixed = await hammer(r, _check_limit_lua, "demo::fixed")
     print(f"broken admitted: {admitted_broken} (limit 100) | Lua admitted: {admitted_fixed}")

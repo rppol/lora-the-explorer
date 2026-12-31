@@ -446,9 +446,8 @@ public class OrderProcessor {
 ```java
 // BROKEN: Lombok @Builder generates build() with no validation.
 // Invalid state (negative amount, null orderId) passes through silently.
-// This was the cause of a production incident at a payment company in 2022:
-// null customerId reached the database and caused a constraint violation
-// 500ms later — far from the null origin, hard to debug.
+// A null customerId reaches the database and fails there on a constraint,
+// far from the null origin and hard to debug.
 
 @Builder  // generates: Builder.orderId(), Builder.customerId(), Builder.build()
 @Value   // Lombok immutable class: final class + private final fields + getters + equals/hashCode/toString
@@ -559,19 +558,16 @@ public final class Query {
 ### Anti-Pattern 3: Builder Shared Across Threads During Construction
 
 ```java
-// BROKEN: builder is not thread-safe; sharing across threads during construction
-// causes lost updates and corrupted state. This pattern appears in async frameworks
-// where futures complete on different threads.
+// BROKEN: a shared builder keeps what earlier calls added, and it is not thread-safe.
+// This pattern appears in async frameworks where futures complete on different threads.
 public class SharedBuilderAntiPattern {
     private static final HttpRequest.Builder SHARED_BUILDER =
         HttpRequest.newBuilder().uri(URI.create("https://api.example.com")); // WRONG: shared builder
 
     public HttpRequest buildForUser(String userId) {
-        // Thread A and Thread B both call this simultaneously:
-        // Thread A: SHARED_BUILDER.header("X-User-Id", "user-A")
-        // Thread B: SHARED_BUILDER.header("X-User-Id", "user-B")
-        // Thread A: build() — may get "user-B" header — data leakage between users
-        return SHARED_BUILDER.header("X-User-Id", userId).build(); // RACE CONDITION
+        // header() adds a value and does not replace one. After a call for user-A,
+        // the call for user-B sends both IDs: data leaks between users, even on one thread.
+        return SHARED_BUILDER.header("X-User-Id", userId).build(); // LEAK AND RACE
     }
 }
 ```

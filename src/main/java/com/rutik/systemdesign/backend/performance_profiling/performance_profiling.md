@@ -105,12 +105,12 @@ stateDiagram-v2
 Width = time spent (or allocation count)
 Y-axis = call stack depth (bottom = thread root, top = leaf)
 
-|                    main                          |
-|         run()                         wait()     |
-|  processRequest()           ...                  |
-|  queryDB()  serialize()                          |
-|  execute()  toJson()                             |
 |  parse()    format()                             |
+|  execute()  toJson()                             |
+|  queryDB()  serialize()                          |
+|  processRequest()           ...                  |
+|         run()                         wait()     |
+|                    main                          |
 
 Reading: frames at the bottom are wide because every sample passes through them.
 Self time sits in the frames at the top of each tower.
@@ -347,8 +347,9 @@ Found 1 deadlock:
 # Thread dump patterns by problem:
 # CPU spike: many threads RUNNABLE in the same method
 # Deadlock: cyclic BLOCKED chains
-# Thread pool exhaustion: WAITING in pool.take() + many tasks queued
-# Slow dependency: many threads WAITING/BLOCKED in external call
+# Thread pool exhaustion: all workers busy or blocked in a task while the queue grows
+# Slow dependency: many threads RUNNABLE with a socket read or epollWait frame on top
+#   (a virtual thread, or a thread that waits on a future, shows as waiting)
 ```
 
 The jstack excerpt above is a textbook circular wait: Thread-1 is BLOCKED on a lock held by Thread-2, while Thread-2 is BLOCKED on a lock held by Thread-1. Drawing the wait-for graph makes the cycle — and why neither thread can ever proceed — immediately obvious:
@@ -422,7 +423,7 @@ jstack's automatic deadlock detector flags exactly this pattern — each thread 
 
 **Treating `jdk.ExecutionSample` as a CPU profile**: The classic JFR method sampler fires on elapsed-time intervals for a subset of threads running Java code, skips native frames, and can lose samples without reporting it, so a JNI-heavy or many-thread service looks different from its real CPU use. On JDK 25 on Linux, enable `jdk.CPUTimeSample` for CPU questions and check `jdk.CPUTimeSamplesLost` before trusting the flamegraph.
 
-**Profiling the wrong thing**: A service is slow. The profiler shows 80% of CPU in `serialize()`. The developer optimizes serialization. But the actual slowness was 500ms DB query latency invisible to CPU profiling because the thread was WAITING (not RUNNABLE) during the query. CPU profilers only show CPU time — use wall-clock profiling (`-e wall`) to see where threads spend time including I/O waits.
+**Profiling the wrong thing**: A service is slow. The profiler shows 80% of CPU in `serialize()`. The developer optimizes serialization. But the actual slowness was 500ms DB query latency invisible to CPU profiling because the thread was blocked in a socket read during the query. A platform thread in such a read still shows as RUNNABLE in a dump, but it uses no CPU. CPU profilers only show CPU time — use wall-clock profiling (`-e wall`) to see where threads spend time including I/O waits.
 
 ---
 
@@ -496,15 +497,18 @@ Take a thread dump with jstack. Count threads in BLOCKED state — high BLOCKED 
 **Short:** A production Spring Boot JVM sets heap sizing, G1 with a pause target, OOM heap dumps, GC logging, and continuous JFR.
 
 ```bash
+# heap sizing; G1 (stated explicitly) and its pause target
+# heap dump on OOM and where to put it; exit on OOM so k8s restarts the pod
+# GC log; continuous JFR
 java \
-  -Xms512m -Xmx2g \                          # heap sizing
-  -XX:+UseG1GC \                             # G1 GC (the JVM default; stated explicitly)
-  -XX:MaxGCPauseMillis=200 \                 # G1 pause target
-  -XX:+HeapDumpOnOutOfMemoryError \          # capture OOM heap dump
-  -XX:HeapDumpPath=/var/log/app/heap.hprof \ # heap dump location
-  -XX:+ExitOnOutOfMemoryError \              # restart on OOM (let k8s restart pod)
+  -Xms512m -Xmx2g \
+  -XX:+UseG1GC \
+  -XX:MaxGCPauseMillis=200 \
+  -XX:+HeapDumpOnOutOfMemoryError \
+  -XX:HeapDumpPath=/var/log/app/heap.hprof \
+  -XX:+ExitOnOutOfMemoryError \
   -Xlog:gc*:file=/var/log/app/gc.log:time,uptime:filecount=5,filesize=20m \
-  -XX:StartFlightRecording=maxsize=200m,maxage=1h \ # continuous JFR
+  -XX:StartFlightRecording=maxsize=200m,maxage=1h \
   -Dfile.encoding=UTF-8 \
   -jar app.jar
 ```
@@ -577,10 +581,9 @@ Choose G1 as the default for most services, and move to ZGC or Shenandoah when t
 **Problem**: A Spring Boot microservice handling product search was experiencing p99 latency of 800ms while p50 was 50ms. The service was not CPU-bound (40% CPU utilization). No errors in logs.
 
 **Investigation**:
-1. Thread dump during a slow period: 12 threads in WAITING state inside `GarbageFirstHeapRegionManager.allocateContiguous()`. These were threads waiting for GC.
-2. GC log showed: Young GC happening every 1.2 seconds, Mixed GC every 8 seconds, each Mixed GC pausing for 400-600ms.
-3. JFR recording showed allocation rate of 800 MB/s — extremely high.
-4. async-profiler allocation profile: top allocator was `JsonNode.deepCopy()` — the service was deep-copying the entire product catalog JSON (2 MB) for every search request to avoid mutation.
+1. GC log showed: Young GC happening every 1.2 seconds, Mixed GC every 8 seconds, each Mixed GC pausing for 400-600ms.
+2. JFR recording showed allocation rate of 800 MB/s — extremely high.
+3. async-profiler allocation profile: top allocator was `JsonNode.deepCopy()` — the service was deep-copying the entire product catalog JSON (2 MB) for every search request to avoid mutation.
 
 **Root Cause**: Each of the 50 concurrent search requests was allocating 2 MB of JSON nodes per request for 100 MB across 50 requests. JFR measured 800 MB/s. At 2 MB per request, that rate corresponds to 400 requests/s. G1 could not keep up, causing Mixed GC pauses that blocked all threads.
 
@@ -596,4 +599,4 @@ processSearchResultImmutable(productData);
 // OR: project only needed fields using a streaming approach
 ```
 
-**Results**: Allocation rate dropped from 800 MB/s to 15 MB/s. Young GC from every 1.2s to every 3 minutes. Mixed GC eliminated. p99 dropped from 800ms to 45ms.
+**Results**: Allocation rate dropped from 800 MB/s to 15 MB/s. Young GC from every 1.2s to about once a minute. Mixed GC eliminated. p99 dropped from 800ms to 45ms.

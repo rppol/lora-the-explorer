@@ -423,7 +423,7 @@ class MagenticOneOrchestrator:
             agent = self._agents.get(progress_ledger.assigned_agent)
             if agent:
                 observation = await agent.handle(progress_ledger.instruction_to_agent)
-                progress_ledger.last_observation = observation[:2000]  # truncate
+                progress_ledger.last_observation = observation[-2000:]  # keep the tail
             else:
                 progress_ledger.last_observation = "No agent assigned."
 
@@ -985,16 +985,16 @@ cheap summarization call instead of throwing 90% of the observation away.
 
 ### Pitfall 4: Missing message type registration in AutoGen v0.4 RoutedAgent
 
-**Broken — message handler silently dropped:**
+**Broken — the agent fails to register:**
 ```python
 from autogen_core import RoutedAgent, message_handler
 
 class MyAgent(RoutedAgent):
     @message_handler
-    async def handle_text(self, message: str, ctx) -> str:  # BROKEN: str is not a registered type
+    async def handle_text(self, message: str, ctx) -> str:  # BROKEN: str has no serializer
         return message.upper()
-# Runtime never routes plain str messages to this handler
-# No error raised; messages silently discarded
+# MyAgent.register(...) raises ValueError:
+#   No serializers found for type <class 'str'>
 ```
 
 **Fixed — use a dataclass or Pydantic model as the message type:**
@@ -1059,7 +1059,7 @@ AutoGen v0.2 uses synchronous, blocking `initiate_chat` calls and routes message
 
 **Q: What is a RoutedAgent and how does message routing work in AutoGen v0.4?**
 **Short:** A RoutedAgent dispatches by the first parameter's type annotation, silently dropping any message with no matching handler.
-A `RoutedAgent` is a base class whose subclasses declare message handlers with the `@message_handler` decorator. Each handler's first parameter type annotation (a dataclass or Pydantic model) is registered with the runtime as the message type that handler accepts. When a message is sent to the agent's `AgentId`, the runtime inspects the message type and calls the matching handler. If no handler matches, the message is dropped silently — hence the pitfall of using plain `str` as a message type.
+A `RoutedAgent` is a base class whose subclasses declare message handlers with the `@message_handler` decorator. Each handler's first parameter type annotation (a dataclass or Pydantic model) is registered with the runtime as the message type that handler accepts. When a message is sent to the agent's `AgentId`, the runtime inspects the message type and calls the matching handler. If no handler matches, the default `on_unhandled_message` only logs it at info level. A plain `str` handler fails earlier, because registration raises `ValueError`.
 
 **Q: What is the difference between RoundRobinGroupChat and SelectorGroupChat in AutoGen v0.4?**
 **Short:** RoundRobinGroupChat cycles agents deterministically for free; SelectorGroupChat spends an extra LLM call to pick the next speaker.
@@ -1070,8 +1070,8 @@ A `RoutedAgent` is a base class whose subclasses declare message handlers with t
 Termination conditions are composable objects passed to the team constructor. `MaxMessageTermination(n)` stops after n total messages. `TextMentionTermination("DONE")` stops when any agent's message contains the string "DONE". `StopMessageTermination()` stops when an agent returns a `StopMessage`. Conditions combine with `|` (OR) and `&` (AND) operators, e.g., `MaxMessageTermination(10) | TextMentionTermination("DONE")`.
 
 **Q: Why is the observation truncated before being passed back to the Orchestrator?**
-**Short:** Raw observations can overflow the context window and are re-paid on every later step, so truncating to the last few thousand characters keeps cost and size predictable.
-LLM context windows have hard limits (about 1M tokens on current frontier APIs such as gpt-6.2-sol, 128K on many self-hosted models). A WebSurfer observation can include full HTML (50-200 KB), and a Coder observation can include verbose stdout. Passing raw observations to the Orchestrator would overflow the context window, cause API errors, and dilute the prompt with irrelevant content. The cost effect is per-step rather than dramatic per-call — a 128K-token prompt on gpt-6.2-sol is about $0.26 of input, but it is re-paid on every remaining step of the run. Truncating to the last 2,000-3,000 characters preserves the most recent (most relevant) output while keeping costs predictable.
+**Short:** Raw observations can overflow the context window and cost tokens on each decision that reads one, so truncating to the last few thousand characters keeps cost and size predictable.
+LLM context windows have hard limits (about 1M tokens on current frontier APIs such as gpt-6.2-sol, 128K on many self-hosted models). A WebSurfer observation can include full HTML (50-200 KB), and a Coder observation can include verbose stdout. Passing raw observations to the Orchestrator would overflow the context window, cause API errors, and dilute the prompt with irrelevant content. The cost effect is per-step rather than dramatic per-call — a 128K-token prompt on gpt-6.2-sol is about $0.26 of input, and it is paid on each step whose latest observation is that large. Truncating to the last 2,000-3,000 characters preserves the most recent (most relevant) output while keeping costs predictable.
 
 **Q: What security risks does Magentic-One's ComputerTerminal agent introduce and how are they mitigated?**
 **Short:** ComputerTerminal runs arbitrary shell commands, so sandbox it in a network-restricted Docker container with an explicit executor set.

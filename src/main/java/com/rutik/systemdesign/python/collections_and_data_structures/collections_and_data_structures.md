@@ -37,7 +37,7 @@ This module covers:
 
 **Reference semantics throughout.** A Python `list` stores pointers to objects, not the objects themselves. `a = b = []` creates two names pointing to the same list. Mutations through one name are visible through the other.
 
-**Memory over-allocation is intentional.** `list.append()` is O(1) amortized because CPython over-allocates when growing, paying an O(n) copy only on capacity doubling. The over-allocation growth factor is approximately 1.125 (12.5%) for large lists.
+**Memory over-allocation is intentional.** `list.append()` is O(1) amortized because CPython over-allocates when growing, paying an O(n) copy only when it has to grow the array. The over-allocation growth factor is approximately 1.125 (12.5%) for large lists.
 
 ---
 
@@ -787,7 +787,7 @@ flowchart LR
     class Idx,Ends,Key,Order,Sorted,Count mathOp
     class L,DQ,D,S,H,B,C,DD train
 ```
-*A quick triage map across the seven collections in this module — the subsections below spell out the exceptions each yes/no answer glosses over.*
+*A quick triage map across the collections in this module — the subsections below spell out the exceptions each yes/no answer glosses over.*
 
 ### Use `list` when:
 - You need O(1) random access by integer index.
@@ -1047,9 +1047,9 @@ def add_item(item: str, container: list[str] | None = None) -> list[str]:
 ## 12. Interview Questions with Answers
 
 **Q1: What is the time complexity of `list.append()` and why is it amortized O(1) rather than O(1)?**
-**Short:** list.append() is amortized O(1) because CPython only occasionally reallocates and doubles capacity.
+**Short:** list.append() is amortized O(1) because CPython reallocates only now and then, each time adding spare room in proportion to the size.
 
-`list.append()` is O(1) amortized because CPython occasionally performs an O(n) reallocation when the underlying array is full. The reallocation doubles (approximately) the allocated capacity, so the total cost of n appends is O(n), giving O(1) per append on average. CPython's `list_resize` computes `new_allocated = (newsize + (newsize >> 3) + 6) & ~3` — 12.5% headroom plus a flat 6 slots, rounded to a multiple of 4 — so the growth factor tends to 1.125 for large lists while the `+6` dominates for short ones. In practice you see reallocs at len 1, 5, 9, 17, 25, 33, 41, 53. Never use `list.insert(0, x)` in a loop — each insert is O(n) with no amortization.
+`list.append()` is O(1) amortized because CPython occasionally performs an O(n) reallocation when the underlying array is full. Each reallocation grows the capacity by a factor, not by a fixed count, so the total cost of n appends is O(n), giving O(1) per append on average. CPython's `list_resize` computes `new_allocated = (newsize + (newsize >> 3) + 6) & ~3` — 12.5% headroom plus a flat 6 slots, rounded to a multiple of 4 — so the growth factor tends to 1.125 for large lists while the `+6` dominates for short ones. In practice you see reallocs at len 1, 5, 9, 17, 25, 33, 41, 53. Never use `list.insert(0, x)` in a loop — each insert is O(n) with no amortization.
 
 **Q2: How does Python 3.7+ guarantee dict insertion order, and does this affect performance?**
 **Short:** CPython's compact dict keeps a dense entries array in insertion order, guaranteed by spec since 3.7.
@@ -1272,20 +1272,19 @@ class Leaderboard:
         return self.scores[user_id]
 ```
 
+At about 22 ms per call, 500 reads/second still need about 11 seconds of CPU per second. Cache the `get_top_k()` result and rebuild it once a second. The reads then cost about 22 ms of CPU per second, and the board is at most about one second old.
+
 ---
 
 ### Demonstrating the Difference
 
 ```python
-import time, random, string
-
-def random_user() -> str:
-    return "user_" + "".join(random.choices(string.digits, k=6))
+import time, random
 
 board = Leaderboard(top_k=10)
 
 # Seed 500,000 users
-users = [random_user() for _ in range(500_000)]
+users = [f"user_{i}" for i in range(500_000)]
 for u in users:
     board.record_score(u, random.randint(1, 1_000))
 

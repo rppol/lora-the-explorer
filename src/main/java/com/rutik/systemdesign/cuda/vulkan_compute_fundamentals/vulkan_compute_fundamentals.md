@@ -1133,7 +1133,7 @@ The lifecycle is Initial, Recording, Executable, Pending, and Invalid. `vkQueueS
 
 ### Porting an RMSNorm plus scale pipeline from CUDA to Vulkan for desktop and Android
 
-**Context.** A team ships an on-device assistant built on a 1B-parameter model. On NVIDIA laptops it runs CUDA kernels; the product now needs Windows AMD laptops and Android phones (the Adreno device above). They port the per-layer `RMSNorm -> scale -> matmul` chain to Vulkan compute in GLSL, keeping the CUDA kernel structure: one workgroup of 256 invocations per row, hidden size 2048, 16 layers, about 5 dispatches per layer, so about 80 dispatches per token recorded in one command buffer.
+**Context.** A team ships an on-device assistant built on a 1B-parameter model. On NVIDIA laptops it runs CUDA kernels; the product now needs Windows AMD laptops and Android phones (the Adreno device above). They port the per-layer `RMSNorm -> scale -> matmul` chain to Vulkan compute in GLSL, keeping the CUDA kernel structure: one workgroup of 256 invocations per row, hidden size 2048, 16 layers, the scale folded into the RMSNorm shader, so 2 dispatches per layer and 32 dispatches per token recorded in one command buffer.
 
 **Step 1: map the kernel.** `blockIdx.x` becomes `gl_WorkGroupID.x`, `threadIdx.x` becomes `gl_LocalInvocationID.x`, `__shared__ float red[256]` becomes `shared float red[256]` (1 KiB), and `__syncthreads()` becomes `barrier()`. The kernel arguments `n` and `eps` become an 8-byte push-constant block. Weights move into one `DEVICE_LOCAL` block per memory type, suballocated, because the phone allows 1 GiB per allocation.
 

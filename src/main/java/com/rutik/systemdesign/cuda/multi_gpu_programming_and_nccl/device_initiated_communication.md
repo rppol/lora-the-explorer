@@ -214,7 +214,7 @@ SM occupancy on an 8-GPU node, 132 SMs/GPU (illustrative allocation):
 
 *The EP 8x2 vs EP 8x4 rows are the same operation at two different topology configurations from DeepEP's V2 measured table (Section 7): 12 SMs at 90 GB/s logical RDMA bandwidth on 2 nodes, 6 SMs at 61 GB/s on 4 nodes. Because the node count changes too, the pair shows that SM count is a real, reported cost of dispatch, not that doubling SMs alone buys 1.5x.*
 
-**Worked example: one-shot vs. two-shot bytes moved per rank.** Take an 8-rank expert-parallel group (`N = 8`) dispatching a `size = 256 KB` batch of token activations:
+**Worked example: one-shot vs. two-shot bytes moved per rank.** Take an 8-rank expert-parallel group (`N = 8`) all-reducing a `size = 256 KB` activation tensor:
 
 ```
   ONE-SHOT: every rank writes its full contribution to every OTHER rank
@@ -684,7 +684,7 @@ routerKernel<<<grid, block, 0, stream>>>(tokens, routingTable, numTokens);
 NCCLCHECK(ncclGroupStart());
 for (int t = 0; t < numTokens; ++t) {
     int destGPU = routingTableHost[t];   // requires a device->host copy first!
-    ncclSend(&tokens[t], tokenDim, ncclFloat, destGPU, comm, stream);
+    ncclSend(&tokens[t * tokenDim], tokenDim, ncclFloat, destGPU, comm, stream);
 }
 NCCLCHECK(ncclGroupEnd());
 // Total latency = full router kernel duration + host sync + dispatch duration,
@@ -709,8 +709,10 @@ __global__ void routerAndDispatchFused(ncclDevComm devComm, ncclWindow_t win,
         // FIX: dispatch THIS token to its expert the instant its destination
         // is known -- no waiting for sibling tokens, no host round trip.
         float* peerPtr = (float*)ncclGetLsaPointer(win, offset, destGPU);
+        // Each source rank writes its own section of the peer's window.
+        int slot = devComm.lsaRank * numTokens + t;
         for (int d = 0; d < tokenDim; ++d) {
-            peerPtr[t * tokenDim + d] = tokens[t * tokenDim + d];
+            peerPtr[slot * tokenDim + d] = tokens[t * tokenDim + d];
         }
     }
 

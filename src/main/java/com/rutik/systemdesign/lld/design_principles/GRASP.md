@@ -181,8 +181,8 @@ quadrantChart
     quadrant-3 "Ideal"
     quadrant-4 "Acceptable"
     "Name in one class": [0.15, 0.1]
-    "Position across modules": [0.6, 0.45]
-    "Meaning across services": [0.85, 0.5]
+    "Position across modules": [0.6, 0.62]
+    "Meaning across services": [0.85, 0.55]
     "Value inside one aggregate": [0.2, 0.8]
     "Value across services": [0.9, 0.85]
     "Execution order in one class": [0.25, 0.65]

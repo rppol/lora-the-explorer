@@ -1,7 +1,7 @@
 # System Design: Email Service (Gmail / Outlook Scale)
 ## Intuition
 
-> **Design intuition**: Every messaging system in this section ([`./design_whatsapp.md`](./design_whatsapp.md)) gets to design its own wire protocol and its own client. Email cannot — it is the one large-scale system in this section whose interoperability contract was frozen by RFCs written between 1982 and 2008, and whose client population includes software you will never control: a decade-old Outlook install, a phone's stock mail app, a cron job piping `sendmail`. **The entire design problem is building a fast, proprietary, well-indexed mailbox system underneath a protocol floor you are not allowed to break.** SMTP ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321)) governs how mail moves between servers; IMAP ([RFC 9051](https://www.rfc-editor.org/rfc/rfc9051.html)) and POP3 ([RFC 1939](https://www.rfc-editor.org/rfc/rfc1939)) govern how a generic client reads a mailbox — and a modern provider treats both as **compatibility surfaces**, not as the system's actual architecture. Gmail's own apps do not speak IMAP to Gmail's own backend; they speak a proprietary sync API with a change-log cursor, and IMAP exists so that a foreign client (Thunderbird, Apple Mail, a script) can still get in.
+> **Design intuition**: Every messaging system in this section ([`./design_whatsapp.md`](./design_whatsapp.md)) gets to design its own wire protocol and its own client. Email cannot — it is the one large-scale system in this section whose interoperability contract was set by RFCs that go back to 1982, and whose client population includes software you will never control: a decade-old Outlook install, a phone's stock mail app, a cron job piping `sendmail`. **The entire design problem is building a fast, proprietary, well-indexed mailbox system underneath a protocol floor you are not allowed to break.** SMTP ([RFC 5321](https://www.rfc-editor.org/rfc/rfc5321)) governs how mail moves between servers; IMAP ([RFC 9051](https://www.rfc-editor.org/rfc/rfc9051.html)) and POP3 ([RFC 1939](https://www.rfc-editor.org/rfc/rfc1939)) govern how a generic client reads a mailbox — and a modern provider treats both as **compatibility surfaces**, not as the system's actual architecture. Gmail's own apps do not speak IMAP to Gmail's own backend; they speak a proprietary sync API with a change-log cursor, and IMAP exists so that a foreign client (Thunderbird, Apple Mail, a script) can still get in.
 >
 > **Key insight**: Once you accept the mailbox as the unit of everything — one mailbox, one owner, almost never contended — email becomes **one of the cleanest single-tenant-partition designs in all of system design**. There is no cross-user transaction on the hot path (contrast [`./design_digital_wallet.md`](./design_digital_wallet.md), where a transfer touches two ledgers), no fan-out write storm (contrast [`./design_twitter.md`](./design_twitter.md)'s celebrity-follower problem), and no global ordering requirement (contrast [`./design_stock_exchange.md`](./design_stock_exchange.md)'s single-writer-per-symbol book). Shard by `user_id`, and 95% of the hard problems — mailbox durability, sync, search, threading — become problems solved *once per user*, embarrassingly parallel across a billion users. The two things that break this clean story are exactly the two things this design has to name explicitly: **shared mailboxes and delegated access** (§4.b, §9), which reintroduce multi-writer contention into a model built assuming there is none; and **deliverability** (§4.f), which is the one part of the system that is not internal at all — it depends on the reputation judgment of servers you do not operate.
 
@@ -202,15 +202,16 @@ sequenceDiagram
         InMTA->>Spam: Hand off for content and behavioral scoring
         Spam->>Spam: Score against layered pipeline
         alt Score above reject threshold
-            Spam-->>InMTA: Drop, no bounce generated
-        else Score in quarantine band
-            Spam->>MDA: Deliver to spam folder
-        else Score clean
-            Spam->>MDA: Deliver to inbox
+            Spam-->>InMTA: Reject
+            InMTA-->>OutMTA: 5xx permanent failure
+        else Score below reject threshold
+            Spam->>MDA: Deliver to spam folder or inbox
+            MDA->>Store: Write metadata and blob
+            Store-->>MDA: Delivery committed
+            MDA-->>InMTA: Stored
+            InMTA-->>OutMTA: 250 OK
+            MDA->>IndexQueue: Queue message for indexing
         end
-        MDA->>Store: Write metadata and blob
-        Store-->>MDA: Delivery committed
-        MDA->>IndexQueue: Queue message for indexing
     end
 ```
 
@@ -294,13 +295,15 @@ Bucket "lunch?" -> 5 messages:
 ```java
 // FIXED -- union-find over the References/In-Reply-To graph. A message with
 // no References header is its own singleton root; it only ever merges with
-// another message by being explicitly referenced, never by subject text alone.
+// another message through an explicit reference, never by subject text alone.
 static Map<String, List<Message>> threadByReferences(List<Message> messages) {
     Map<String, String> parent = new HashMap<>();
     for (Message m : messages) parent.put(m.messageId(), m.messageId());
     for (Message m : messages)
-        for (String ref : m.references())
-            if (parent.containsKey(ref)) union(parent, m.messageId(), ref);
+        for (String ref : m.references()) {
+            parent.putIfAbsent(ref, ref);   // a missing ancestor still joins its replies
+            union(parent, m.messageId(), ref);
+        }
 
     Map<String, List<Message>> buckets = new LinkedHashMap<>();
     for (Message m : messages)
@@ -333,7 +336,7 @@ The design instead builds **one small inverted index per user**, co-located with
 ```java
 public final class IncrementalIndexer {
     public void indexOnArrival(String userId, Message msg) {
-        Set<String> tokens = tokenize(msg.subject() + " " + msg.bodyPreview());
+        Set<String> tokens = tokenize(msg.subject() + " " + msg.body());
         for (String token : tokens) {
             perUserIndex(userId).appendPosting(token, msg.messageId());
         }

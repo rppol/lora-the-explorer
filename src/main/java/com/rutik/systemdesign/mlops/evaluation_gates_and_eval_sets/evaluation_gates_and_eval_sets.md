@@ -923,8 +923,8 @@ systems, and check success against a state change, not a judge reading the final
 **Short:** Only that the true success rate is probably below about 0.75% (3/400 by the rule of three), not that it is zero.
 
 With zero failures in n independent trials, the 95% upper bound on the failure rate is about 3/n.
-400 items bound it at 0.75%; at 10M requests a month that still allows tens of thousands of
-successful attacks if the set represents real attacks. A tighter bound needs more items, and the
+400 items bound it at 0.75% of attacks; at 10,000 attack attempts a month that still allows
+about 75 successes if the set represents real attacks. A tighter bound needs more items, and the
 set needs new attack classes as they appear. Report the bound with the result, and add items for
 each new attack class within a week of its publication.
 
@@ -1030,7 +1030,7 @@ alias, and the rule "challenger mean at least the stored champion mean".
 
 **Incident.** A prompt change that shortened answers passed the gate with a 0.8-point aggregate
 gain. Eight days later the Spanish support lead reported a rise in refund escalations. The
-Spanish refund slice had 41 items in the golden set; on a rebuilt slice of 240 items the change
+Spanish refund slice had 41 items in the golden set; on a separate diagnosis set of 240 Spanish refund items the change
 had cost 9 points of task success (the grid in §5). Refund escalations in Spanish rose 31% in
 that week, at an average handling cost of $14 per escalation.
 
@@ -1052,7 +1052,7 @@ a stale number. It was rejected in review.
 **Executed fix.**
 
 1. Rebuilt the gate set at 2,400 items, sampled from the last 30 days of traffic, with at least
-   240 items per language and intent slice that has an owner. Two annotators per item, kappa 0.84.
+   240 items in each language slice and each intent slice that has an owner. Two annotators per item, kappa 0.84.
 2. Pinned the set by content hash and added a 600-item sealed holdout drawn from the same
    traffic window, visible only to the release owner.
 3. Switched the bulk judge to a decision model pinned by snapshot id, calibrated per slice on 250

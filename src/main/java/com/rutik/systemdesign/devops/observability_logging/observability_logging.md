@@ -175,7 +175,7 @@ stateDiagram-v2
 
     state "Hot (0-7d)<br/>SSD, fully indexed ~$$$" as Hot
     state "Warm (7-30d)<br/>cheaper, slower queries ~$$" as Warm
-    state "Cold (30-365d)<br/>archive, restore-to-query ~$" as Cold
+    state "Cold (30-365d)<br/>archive, searchable snapshot ~$" as Cold
     state "Deleted<br/>TTL: 90d app / 1y audit" as Deleted
 
     [*] --> Hot

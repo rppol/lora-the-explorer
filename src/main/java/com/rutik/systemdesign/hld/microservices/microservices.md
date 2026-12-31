@@ -211,7 +211,7 @@ Application code never talks mTLS directly — every sidecar proxy handles encry
 
 A microservices architecture is built from five recurring mechanisms: services need to find each other (discovery), external clients need a single entry point (gateway), services need to talk to each other (communication), each service needs to own its data (data management), and an existing monolith needs an incremental path to get there (migration).
 
-### 4.1 Service Discovery
+### 6.1 Service Discovery
 
 In a dynamic environment (containers, auto-scaling), service instances have ephemeral IP addresses. Service discovery solves: "How does Service A find Service B?"
 
@@ -276,7 +276,7 @@ sequenceDiagram
 
 No external registry is involved — Kubernetes' own DNS and kube-proxy's iptables or nftables rules do the discovery and routing.
 
-### 4.2 API Gateway
+### 6.2 API Gateway
 
 The API Gateway is the single entry point for all external clients. It handles cross-cutting concerns so individual services do not have to.
 
@@ -321,7 +321,7 @@ Every cross-cutting concern is handled once at the gateway instead of duplicated
 - **Nginx**: lightweight, high-performance, manual configuration.
 - **Envoy**: data plane proxy, forms the basis of Istio service mesh.
 
-### 4.3 Service Communication
+### 6.3 Service Communication
 
 #### Synchronous (Request-Response)
 
@@ -378,7 +378,7 @@ flowchart LR
 
 One publish fans out to three independent consumers — Payment Service never learns who is listening, and a slow/down consumer does not block the others.
 
-### 4.4 Data Management
+### 6.4 Data Management
 
 #### Database per Service
 
@@ -489,7 +489,7 @@ Costs: event replay can be slow for old aggregates (mitigate with snapshots), ev
 
 For the full event-sourcing model — append-only event store, snapshots, projections, and replay mechanics — see [Event Sourcing & CQRS](../event_sourcing_cqrs/event_sourcing_cqrs.md).
 
-### 4.5 Migration Strategy: The Strangler Fig Pattern
+### 6.5 Migration Strategy: The Strangler Fig Pattern
 
 Most real microservices adoptions are not greenfield — they are extractions from an existing monolith. The **Strangler Fig pattern** (named after the vine that grows around a tree and gradually replaces it) lets you migrate incrementally instead of attempting a "big bang" rewrite.
 
@@ -558,7 +558,7 @@ Key properties:
 
 See [§7.4](#74-e-commerce-platform-migration-strangler-fig-in-practice) for a worked example of this pattern end-to-end. [System Migrations](../system_migrations/system_migrations.md) covers the data side: backfill, shadow reads, cutover and rollback.
 
-### 4.6 Keeping Contracts Compatible Across Independent Deploys
+### 6.6 Keeping Contracts Compatible Across Independent Deploys
 
 Independent deployment is the headline benefit of §2's Loose Coupling, and the mechanism that
 actually delivers it is contract compatibility. During any rolling deploy, canary, or
@@ -604,9 +604,9 @@ genuinely unavoidable and expand-and-contract cannot absorb it.
 
 ### Resilience, Tracing, Security & Deployment
 
-Beyond the core request-handling mechanics in §4, every production microservices system needs a layer of cross-cutting resilience and operations concerns: how to fail gracefully (circuit breakers), how to keep data consistent across services without 2PC (sagas), how to debug a request that touched 10 services (tracing), how to secure service-to-service traffic (mesh/mTLS), and how to ship code (deployment).
+Beyond the core request-handling mechanics in §6.1 to §6.6, every production microservices system needs a layer of cross-cutting resilience and operations concerns: how to fail gracefully (circuit breakers), how to keep data consistent across services without 2PC (sagas), how to debug a request that touched 10 services (tracing), how to secure service-to-service traffic (mesh/mTLS), and how to ship code (deployment).
 
-### 6.1 Circuit Breaker
+### 6.7 Circuit Breaker
 
 The circuit breaker pattern prevents a failing service from causing cascading failures through the entire system.
 
@@ -644,7 +644,7 @@ Implementations: Resilience4j (JVM), Polly (.NET), pybreaker (Python), or the si
 
 For the full circuit-breaker state machine, bulkhead sizing, and retry/backoff/jitter mechanics, see [Resilience Patterns](../resilience_patterns/resilience_patterns.md).
 
-### 6.2 Saga Pattern (Distributed Transactions)
+### 6.8 Saga Pattern (Distributed Transactions)
 
 Sagas manage distributed transactions across multiple services without 2-Phase Commit (2PC), which does not scale in microservices. A saga is a sequence of local transactions; each transaction publishes an event that triggers the next step. On failure, compensating transactions undo previous steps.
 
@@ -664,9 +664,9 @@ sequenceDiagram
     O->>Pay: 2. Charge Payment
     Pay-->>O: FAIL
     Note over O: Saga triggers compensation
-    O->>Inv: 4. Release Inventory
+    O->>Inv: 3. Release Inventory
     Inv-->>O: Inventory released
-    Note over O,Ship: 3. Create Shipment never runs (compensated)
+    Note over O,Ship: Create Shipment never runs
 ```
 
 **Choreography-based** — each service reacts to the previous event and publishes the next one; there is no coordinator:
@@ -694,7 +694,7 @@ For the full deep-dive — compensating-transaction design, the Outbox pattern f
 
 For full coverage of 2PC, 3PC, TCC, the outbox pattern, and idempotency keys alongside the saga orchestration vs. choreography tradeoffs, see [Distributed Transactions](../distributed_transactions/distributed_transactions.md).
 
-### 6.3 Distributed Tracing
+### 6.9 Distributed Tracing
 
 In a microservices system, a single user request may touch 10+ services. Distributed tracing provides end-to-end visibility.
 
@@ -740,7 +740,7 @@ Every hop creates its own span but tags it with the same trace ID, so a tracing 
 
 For the full three-pillars (metrics, logs, traces) treatment, RED/USE methods, and the SLI/SLO/error-budget framework, see [Observability](../observability/observability.md).
 
-### 6.4 Security: Service Mesh & mTLS
+### 6.10 Security: Service Mesh & mTLS
 
 #### Service Mesh (Istio)
 
@@ -799,7 +799,7 @@ For authentication/authorization patterns beyond service-to-service traffic (OAu
 
 For the architectural overview of AuthN vs AuthZ, OAuth2/OIDC, JWT vs sessions, mTLS, and RBAC vs ABAC, see [Security and Authentication/Authorization](../security_and_auth/security_and_auth.md).
 
-### 6.5 Deployment
+### 6.11 Deployment
 
 #### Containers and Docker
 
@@ -909,7 +909,7 @@ Key insight: at Uber's scale (an engineering org that grew from hundreds to thou
 
 ### 7.4 E-Commerce Platform Migration (Strangler Fig in Practice)
 
-**Context**: A monolithic Java application handles an e-commerce platform. During Black Friday, the recommendation engine overwhelms the database, causing the entire site to go down. The team applies the [Strangler Fig pattern from §4.5](#45-migration-strategy-the-strangler-fig-pattern), extracting the recommendation engine first (the bottleneck), then the product catalog, then order/payment.
+**Context**: A monolithic Java application handles an e-commerce platform. During Black Friday, the recommendation engine overwhelms the database, causing the entire site to go down. The team applies the [Strangler Fig pattern from §6.5](#65-migration-strategy-the-strangler-fig-pattern), extracting the recommendation engine first (the bottleneck), then the product catalog, then order/payment.
 
 **Resulting architecture:**
 
@@ -1111,7 +1111,7 @@ This is why the bug is structurally invisible before production. Nothing is slow
 | `15 ms` | Cost of one sequential HTTP round trip to the Product service |
 | `N x 15 ms` | Total added latency, because the calls are sequential rather than overlapped |
 | batch endpoint | Collapses `N` round trips into `1`, making latency independent of `N` |
-| pool saturation | Concurrent users x `N` = in-flight connections. The second, larger failure |
+| pool saturation | One call in flight per concurrent page load, and users x `N` calls in total. The second, larger failure |
 
 **Walk one example.** The same code path at both data volumes, then after batching:
 
@@ -1148,7 +1148,7 @@ Batching cuts calls per page from 50 to one and reduces the time each page spend
 | Container Orchestration | Kubernetes, AWS ECS, AWS Fargate, Docker Swarm, Nomad | Kubernetes is the de-facto standard; ECS/Fargate is simpler if fully AWS-committed |
 | Messaging / Event Bus | Apache Kafka, RabbitMQ, AWS SNS, AWS SQS, Google Pub/Sub | Kafka for high-throughput event streams with replay; SQS/RabbitMQ for simpler point-to-point queues |
 | Saga Orchestration | Temporal, Camunda, AWS Step Functions, Conductor OSS (maintained by Orkes) | Temporal/Camunda are general workflow engines often repurposed for sagas; Step Functions if AWS-native |
-| Configuration & Secrets | Spring Cloud Config, Consul KV, AWS Parameter Store / Secrets Manager, HashiCorp Vault | Vault adds dynamic secrets and auto-rotation, useful with the Vault Agent sidecar from §6.5 |
+| Configuration & Secrets | Spring Cloud Config, Consul KV, AWS Parameter Store / Secrets Manager, HashiCorp Vault | Vault adds dynamic secrets and auto-rotation, useful with the Vault Agent sidecar from §6.11 |
 
 ---
 
@@ -1364,13 +1364,13 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     clients([Mobile / Smart TV / Browser]) --> zuul("Zuul<br/>API Gateway<br/>auth · routing · aggregation")
-    zuul --> eureka("Eureka<br/>Discovery<br/>registry · heartbeats")
+    zuul -.->|"lookup"| eureka("Eureka<br/>Discovery<br/>registry · heartbeats")
 
-    eureka --> user("User svc")
-    eureka --> playbk("Playback svc")
-    eureka --> recomm("Recommendation svc")
-    eureka --> billing("Billing svc")
-    eureka --> search("Search svc")
+    zuul --> user("User svc")
+    zuul --> playbk("Playback svc")
+    zuul --> recomm("Recommendation svc")
+    zuul --> billing("Billing svc")
+    zuul --> search("Search svc")
 
     user --> stores("Per-service data stores<br/>Cassandra · MySQL · EVCache")
     playbk --> stores
@@ -1473,7 +1473,7 @@ public class PlaybackServiceApplication {
 
 | Aspect | Monolith | Microservices (Netflix) |
 |--------|----------|------------------------|
-| Deploy frequency | Weekly, all-or-nothing | 1000s/day per service |
+| Deploy frequency | Weekly, all-or-nothing | 4000+/day across all services |
 | Failure blast radius | Entire site down | One service degraded |
 | Operational complexity | Low | Very high (700 services) |
 | Latency overhead | In-process | Network hops + serialization |

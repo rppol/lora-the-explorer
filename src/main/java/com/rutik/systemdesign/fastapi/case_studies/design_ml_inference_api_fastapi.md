@@ -988,7 +988,7 @@ retry on 503, so a rolling restart looks like a brief admission squeeze, not an 
 | Signal | Threshold | Response |
 |--------|-----------|----------|
 | `admission_shed_total` rate | > 1% for 5 min | Fleet undersized; scale replicas or raise `GPU_SLOTS` if headroom exists |
-| Micro-batch queue depth | > `max_batch_size`, sustained | Drain loop falling behind arrival rate (§2) |
+| Micro-batch queue depth | at `max_batch_size`, sustained | Drain loop at its limit: a full batch always waits (§2) |
 | TTFT p99 | > 800 ms for 5 min | Sidecar cold or overloaded; check admission-shed rate first |
 | Idle-gap timeout rate | > 0.1% of streams | Sidecar stalling mid-generation; page on-call, do not wait for total-latency alert (§9) |
 | Cost-accumulator daily total | > 1/30th of monthly ceiling by day N | Quota enforcement failing or a caller regression (§9) |

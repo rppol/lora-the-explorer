@@ -340,7 +340,7 @@ Query:
 | Metric | Formula | Best For |
 |--------|---------|---------|
 | Cosine Similarity | `A·B / (|A||B|)` | Normalized vectors; direction matters |
-| Dot Product | `A·B` | When magnitude encodes relevance (OpenAI embeddings) |
+| Dot Product | `A·B` | When magnitude encodes relevance (models trained for dot product) |
 | Euclidean (L2) | `√Σ(a_i - b_i)²` | When absolute position matters |
 | Manhattan (L1) | `Σ|a_i - b_i|` | Sparse vectors; rare |
 
@@ -930,8 +930,9 @@ flowchart LR
     Q("Query:<br/>'warm jacket for hiking in winter'") --> EMB(BGE-M3 embedding<br/>1024 dim, dense mode)
     EMB --> IDX(HNSW Index in Milvus<br/>50M vectors, M=32, ef_construction=200)
     IDX --> C200(Top-200 candidates<br/>recall ~97%)
-    C200 --> BM25(BM25 scores<br/>fetched from Elasticsearch)
-    BM25 --> RRF(RRF hybrid merge<br/>Reciprocal Rank Fusion)
+    Q --> BM25(BM25 top-200<br/>from Elasticsearch)
+    C200 --> RRF(RRF hybrid merge<br/>Reciprocal Rank Fusion)
+    BM25 --> RRF
     RRF --> C50(Top-50 candidates)
     C50 --> RR(BGE-reranker-large<br/>cross-encoder, GPU batch)
     RR --> TOP10(Top-10 final results)
@@ -945,7 +946,7 @@ flowchart LR
 
 **Infrastructure:**
 - 50M x 1,024 x 4 bytes = 204.8 GB for flat vectors before index overhead
-- Used HNSW-PQ with 256-byte compressed vectors: 50M × 256 = 12.8GB
+- Used HNSW-PQ with 256-byte compressed vectors: 50M × 256 = 12.8GB of codes, plus about 12.8GB of graph links at M=32
 - 4 Milvus nodes, 32GB RAM each, replicated
 - Query latency: HNSW 3ms + BM25 5ms + reranker 80ms = ~90ms end-to-end P99
 
@@ -994,16 +995,20 @@ def index_product_safe(
         {"model_version": model_version, "embedding_dim": truncate_dim}
     )])
 
-# Before deploying a new model: validate that dimension ordering is consistent
-def validate_matryoshka_ordering(old_model, new_model, test_texts: list[str]) -> float:
-    """Verify top-256 dims of new model preserve ordering from old model."""
-    cosine_similarities = []
-    for text in test_texts:
-        old_emb = old_model.encode(text)[:256]
-        new_emb = new_model.encode(text)[:256]
-        sim = float(old_emb @ new_emb / (np.linalg.norm(old_emb) * np.linalg.norm(new_emb)))
-        cosine_similarities.append(sim)
-    return float(np.mean(cosine_similarities))  # expect > 0.90 for safe truncation
+# Before deploying a new model: re-embed a sample and check truncation inside that model
+def validate_matryoshka_truncation(new_model, queries: list[str], docs: list[str],
+                                   dim: int = 256, k: int = 10) -> float:
+    """Share of the full-dimension top-k that the truncated vectors still find."""
+    q = new_model.encode(queries, normalize_embeddings=True)
+    d = new_model.encode(docs, normalize_embeddings=True)
+
+    def top_k(n: int) -> np.ndarray:
+        a = q[:, :n] / np.linalg.norm(q[:, :n], axis=1, keepdims=True)
+        b = d[:, :n] / np.linalg.norm(d[:, :n], axis=1, keepdims=True)
+        return np.argsort(-(a @ b.T), axis=1)[:, :k]
+
+    full, cut = top_k(q.shape[1]), top_k(dim)
+    return float(np.mean([len(set(f) & set(c)) / k for f, c in zip(full, cut)]))  # expect > 0.90
 ```
 
 **Additional interview Q&As:**

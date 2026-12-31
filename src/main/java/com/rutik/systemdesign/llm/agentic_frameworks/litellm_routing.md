@@ -149,7 +149,7 @@ flowchart TD
   tier             p_i      failure (1 - p_i)
   A1 Anthropic    0.99          0.01
   A2 Bedrock      0.98          0.02
-  A3 OpenAI       0.95          0.05
+  A3 Azure        0.95          0.05
 
   all three fail  =  0.01 x 0.02 x 0.05      =  0.00001
   availability    =  1 - 0.00001             =  99.999%
@@ -227,6 +227,11 @@ model_list:
       api_key: os.environ/AZURE_API_KEY
       api_version: "2024-08-01-preview"
 
+  - model_name: text-embedding-3-small  # embeds prompts for the semantic cache
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+
   - model_name: llama-3.3-70b       # self-hosted, 128K context window
     litellm_params:
       model: hosted_vllm/meta-llama/Llama-3.3-70B-Instruct
@@ -244,7 +249,8 @@ router_settings:
 litellm_settings:
   cache: true
   cache_params:
-    type: redis
+    type: redis-semantic
+    redis_semantic_cache_embedding_model: text-embedding-3-small
     host: os.environ/REDIS_HOST
     similarity_threshold: 0.95  # Semantic cache match threshold
     ttl: 3600
@@ -532,7 +538,7 @@ net savings = completion cost avoided on hits - extra embedding and cache costs
 |--------|------------|
 | `S` | Monthly LLM spend without the cache |
 | `h` | Fraction of requests answered from the semantic cache |
-| `0.85` | The cosine-similarity threshold that decides what counts as a hit |
+| `0.95` | The cosine-similarity threshold that decides what counts as a hit |
 
 **Walk one example.** Estimate the monthly spend without the cache.
 
@@ -544,7 +550,7 @@ net savings = completion cost avoided on hits - extra embedding and cache costs
 Measure the hit rate from request counts. The savings figure alone cannot give the hit rate.
 
 **Lower similarity thresholds.** It is tempting to lift `h` by lowering the
-0.85 cosine threshold. The war story earlier in this file is what that costs: "Q1 sales" and
+0.95 cosine threshold. The war story earlier in this file is what that costs: "Q1 sales" and
 "Q2 sales" are lexically near-identical and clear a loose threshold easily, so the cache
 returns last quarter's numbers with full confidence. Check the quality of matches when tuning the threshold.
 

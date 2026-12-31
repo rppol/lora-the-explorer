@@ -884,7 +884,7 @@ A feature-augmentation hybrid feeds content features as inputs into a single mod
 ## 13. Best Practices
 
 1. Use SBERT or other pre-trained sentence transformers instead of TF-IDF for text-heavy catalogs — semantic matching significantly outperforms keyword matching.
-2. Apply recency weighting to user profiles — exponential decay with 180-day half-life is a robust default for most domains.
+2. Apply recency weighting to user profiles — exponential decay, with the half-life picked by an offline replay on next-item prediction.
 3. For hybrid systems, tune the alpha blending parameter per user segment, not globally — cold-start users need CBF, warm users need CF.
 4. Always maintain a separate "freshness" retrieval source alongside CBF/CF — ensures new items are surfaced even before their content embeddings fully represent them.
 5. Set max_df=0.9 and min_df=3 in TF-IDF to eliminate stop words and ultra-rare jargon without requiring a custom stop list.

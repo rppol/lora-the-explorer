@@ -9,7 +9,7 @@
 
 **Key insight**: The hardest design decision is the dispatch interface — `ElevatorScheduler.selectElevator(List<ElevatorCar>, Request)`. Get this abstraction right and swapping algorithms becomes trivial. Get it wrong and every algorithm change requires touching `ElevatorCar`.
 
-**Full runnable implementation:** [`ElevatorSystem.java`](ElevatorSystem.java) — 476 lines, one file, `main()` at the bottom. It demonstrates three state handlers behind `ElevatorStateHandler` (Moving / Stopped / Maintenance), `FCFSScheduler` and `SCANScheduler` behind one `ElevatorScheduler` interface, and `ElevatorController` dispatching hall calls across cars — the scheduling seam is a strategy swap, exactly as the design argues.
+**Full runnable implementation:** [`ElevatorSystem.java`](ElevatorSystem.java) — 480 lines, one file, `main()` at the bottom. It demonstrates three state handlers behind `ElevatorStateHandler` (Moving / Stopped / Maintenance), `FCFSScheduler` and `SCANScheduler` behind one `ElevatorScheduler` interface, and `ElevatorController` dispatching hall calls across cars — the scheduling seam is a strategy swap, exactly as the design argues.
 
 ---
 
@@ -90,6 +90,7 @@ classDiagram
         +closeDoor()
         +emergencyStop()
         +stateName() String
+        +inService() boolean
     }
     class MovingState {
         +requestFloor()
@@ -229,7 +230,7 @@ sequenceDiagram
     Alice-->>Car: boarding!
     Car->>Car: closeDoor()
     Client->>Car: emergencyStop()
-    Note over Car: MOVING to MAINTENANCE, all requests now rejected
+    Note over Car: STOPPED to MAINTENANCE, all requests now rejected
 ```
 
 *Strategy (`ElevatorScheduler`) picks the car, State (`ElevatorCar`'s current handler) governs whether `requestFloor`/`openDoor`/`emergencyStop` are honoured at each step, and Observer (`onArrival`) fans the arrival out to `WaitingPassenger` Alice — the same three patterns from the class diagram, now shown collaborating at runtime.*

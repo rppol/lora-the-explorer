@@ -878,9 +878,9 @@ for 19 hours until the rejected-or-edited rate moved. Fix: `adapter.base` must e
 base digest on the phone, and the release controller refuses a manifest whose adapter `base`
 field does not match the variant's base.
 
-**4 GB in Settings.** The first base wave kept the old base, the new base and an assembly copy
-on disk for 9 days. T3 phones on 64 GB storage showed the app at 4.2 GB, and uninstall rate in
-T3 rose 0.4 pp in two weeks. Fix: delete each chunk once it is appended to the assembled file,
+**5 GB in Settings.** The first base upgrade kept the old base, the new base and an assembly copy
+on disk for 9 days. T2 phones on 64 GB storage showed the app above 5 GB, and uninstall rate in
+T2 rose 0.4 pp in two weeks. Fix: delete each chunk once it is appended to the assembled file,
 evict the previous base after 7 days or below 4 GB free, and show the model size in the app's
 own settings with a delete button.
 

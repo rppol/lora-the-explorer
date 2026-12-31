@@ -2,7 +2,7 @@
 
 ## Purpose & How to Use This Guide
 
-The 25 pattern files in this section each have their own §7 Problem Bank —
+The 26 pattern files in this section each have their own §7 Problem Bank —
 but those banks are organized for *depth within a pattern*, not for
 *sequencing across patterns*. This guide does the opposite: it takes the two
 lists this repo builds its tables on — **Blind 75** and **NeetCode 150** —
@@ -178,6 +178,8 @@ how many rows per phase you drill, and the phase order never changes.
   total   8.5 weeks     24 pattern files + appendix
 ```
 
+The appendix holds `matrix_traversal.md`. [sweep_line.md](sweep_line.md) has no phase; read it with merge intervals in Phase 6.
+
 **Why weeks do not track pattern count.** Phase 3 covers four patterns in one
 week; Phase 6 covers three in two. The duration tracks *problem difficulty and
 variation count*, not how many files there are — DP alone is NC150's largest
@@ -307,7 +309,7 @@ room for the mock interviews the plan assumes you will run at the end.
 
 > "Maximum non-overlapping intervals" (LC 435) and "minimum meeting rooms"
 > (LC 253) are *selection/counting* problems, not merging — see
-> [greedy.md](greedy.md) §4.8 and [two_heaps.md](two_heaps.md) §4.13.
+> [greedy.md](greedy.md) and [two_heaps.md](two_heaps.md) (§4.23 and §4.13 below).
 
 ---
 

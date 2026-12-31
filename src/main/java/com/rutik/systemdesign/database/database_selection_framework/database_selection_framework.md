@@ -131,7 +131,7 @@ Read scale:
   → Elasticsearch (read-heavy search with horizontal scale)
 
 Write scale:
-  → Cassandra / DynamoDB (leaderless, horizontal write scale)
+  → Cassandra (leaderless) / DynamoDB (leader per partition), horizontal write scale
   → CockroachDB / TiDB (distributed SQL, horizontal write scale)
   → ClickHouse (batch writes at massive scale)
   → Redis (in-memory; ~100-200K ops/second per node unpipelined, ~1M with deep pipelining)
@@ -253,7 +253,7 @@ xychart-beta
     y-axis "Annual cost ($K)" 0 --> 280
     bar [12, 14, 32, 60, 64, 70, 270]
 ```
-Two things jump out. First, every managed option sits in the same $12-64K band while the two self-hosted options are the expensive ones — because a fraction of an engineer costs more than the entire infrastructure bill at this size. Second, the distributed-SQL tax is real but it is an *operational* tax, not a hosting one: managed CockroachDB is a few tens of thousands per year, self-hosting the same nine nodes is $270K because it demands a full-time distributed-systems engineer. That is the concrete form of Section 9's advice to avoid the added complexity until a proven requirement demands it.
+The bars are different workloads (the listed sizes above), so read them as cost bands, not as a price for one job. Two things jump out. First, every managed option sits in the same $12-64K band while the two self-hosted options are the expensive ones — because a fraction of an engineer costs more than the entire infrastructure bill at this size. Second, the distributed-SQL tax is real but it is an *operational* tax, not a hosting one: managed CockroachDB is a few tens of thousands per year, self-hosting the same nine nodes is $270K because it demands a full-time distributed-systems engineer. That is the concrete form of Section 9's advice to avoid the added complexity until a proven requirement demands it.
 
 **The idea behind it.** "The invoice is only part of the bill — the engineer time spent operating a database is a real, recurring line item, and on small deployments it is the largest one." TCO comparisons that stop at the hosting cost systematically favour self-hosting, which is exactly why self-hosting keeps getting chosen and then regretted.
 
@@ -310,7 +310,7 @@ For each candidate database, score 1-5 on each dimension:
 
 Context: Strong consistency required, SQL queries, moderate scale, no NoSQL expertise → PostgreSQL wins clearly.
 
-Same scorecard with: no consistency requirement, 1M writes/second, managed cloud → DynamoDB might score higher (flip operational and scale weights).
+Same scorecard with: no consistency requirement, 1M writes/second, managed cloud → DynamoDB might score higher, because the scores change and not only the weights.
 
 ```
 weighted_score = Sigma over i of (weight_i x score_i)
@@ -348,7 +348,7 @@ weighted_score = Sigma over i of (weight_i x score_i)
   gap between 1st and 2nd:  4.45 - 3.45  =  1.00   ->  decisive, not a coin flip
 ```
 
-The gap is the part worth reading. A 1.00 spread on a 1-5 scale means no single scoring judgement flips the outcome — PostgreSQL could lose a full point on scale and still win. Compare that to the sensitivity noted just above: change the *context* rather than the scores, weighting scale at 30% and consistency at 10%, and DynamoDB overtakes. That is the honest reading of any scorecard — it is a record of which requirements you decided mattered, not an objective measurement of the databases.
+The gap is the part worth reading. A 1.00 spread on a 1-5 scale means no one-point change to a single score flips the outcome — PostgreSQL could lose a full point on scale and still win. Compare that to the sensitivity noted just above: change the *context*. New weights alone are not enough: scale at 40% and consistency at 10% still leaves PostgreSQL ahead, 4.05 to 3.85. DynamoDB overtakes when the new requirements also change the scores. That is the honest reading of any scorecard — it is a record of which requirements you decided mattered, not an objective measurement of the databases.
 
 ---
 
@@ -378,7 +378,7 @@ PostgreSQL handles this easily on a single node.
 There is NO published PostgreSQL TPS limit. The 50K figure used throughout this module
 is an arbitrary planning THRESHOLD for sustained durable writes, chosen so the decision
 trees have a number — it is not a measured constant and not a property of the engine.
-Read and write ceilings differ by three orders of magnitude:
+Read and write ceilings come from different limits:
 
   reads   a single node has been measured at 3.75M TPS (pgbench -S, PG 16.3,
           360-vCPU EPYC, everything cached, clients on the same box over a Unix
@@ -613,9 +613,9 @@ Decompose by data type: (1) User accounts (ACID, relational, moderate write rate
 Methodology: (1) Generate representative data: production-sized dataset with realistic cardinality distributions (not uniformly random — real data has skew). (2) Define benchmark scenarios: the 10 most critical query patterns from production logs. Include P99, not just average. (3) Load data into both databases with representative indexing (don't benchmark without the indexes you'd use in production). (4) Warm the buffer pool (run the workload for 10 minutes before measuring). (5) Run at realistic concurrency (match production peak connection count). (6) Measure: throughput (TPS), P50/P95/P99/P999 latency, CPU, memory, I/O utilization. (7) Run for 30+ minutes (short runs hide warming and compaction effects). (8) Include write workload in the mix (not read-only benchmarks for write-heavy systems). (9) Test failure scenarios: one node down, high memory pressure.
 
 **Q: What is the right database for a high-frequency trading system?**
-**Short:** A high-frequency trading system keeps the execution path fully in-memory with async disk writes, since disk latency breaks the sub-1ms requirement.
+**Short:** An HFT system runs execution in memory and protects confirmed trades with replicas or a synchronous command log, since slow disk writes break the sub-1ms budget.
 
-HFT requires: P99 latency < 1ms for trade execution reads/writes; strict ACID for position management; no complex analytics on the hot path. Selection: Volt Active Data (formerly VoltDB) or another in-memory RDBMS of the H-Store family for the execution engine — stored procedures avoid network overhead, serializable isolation without lock overhead (partitioned execution). For the audit log: append-only Cassandra or ClickHouse (high write throughput, never reads in hot path). For risk calculations: Redis or in-memory compute (Apache Ignite). Key principle: the hot execution path must be in-memory with no disk I/O; all disk writes are async (command log in Volt Active Data, AOF in Redis).
+HFT requires: P99 latency < 1ms for trade execution reads/writes; strict ACID for position management; no complex analytics on the hot path. Selection: Volt Active Data (formerly VoltDB) or another in-memory RDBMS of the H-Store family for the execution engine — stored procedures avoid network overhead, serializable isolation without lock overhead (partitioned execution). For the audit log: append-only Cassandra or ClickHouse (high write throughput, never reads in hot path). For risk calculations: Redis or in-memory compute (Apache Ignite). Key principle: the hot execution path stays in memory. Disk writes for caches and analytics are async (AOF in Redis). A confirmed trade must first be on a replica or in a synchronous command log (Volt Active Data offers both), or a crash can lose it.
 
 **Q: How do you choose between self-hosted and managed database?**
 **Short:** Self-hosting only wins once the managed price premium on your fleet exceeds a loaded DBA's salary, which rarely holds at small scale.
@@ -743,7 +743,7 @@ Monitoring:
   - pganalyze: query performance, index recommendations
 
 3-year scaling plan:
-  At 5M patients → ~1,450 TPS combined → same instance class, scale vertically
+  At 5M patients → ~1,450 TPS combined → same instance family, scale vertically
   At 100M patients → evaluate Citus extension for sharding (milestone, not now)
 
 Not chosen:

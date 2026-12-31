@@ -941,7 +941,7 @@ Ten pitfalls, three root causes. (a), (c), (f) and (g) are legibility and enforc
 
 | Tool / Resource | What it is | Notes |
 |---|---|---|
-| **AGENTS.md** (agents.md) | Open, plain-Markdown repo instruction file, "a README for agents" | No required fields. Nearest file to the edited path wins, explicit user prompts override all. Stewarded by the Agentic AI Foundation (Linux Foundation). Read by Codex, Cursor, Copilot coding agent, Devin, Aider, Gemini CLI, Jules and others |
+| **AGENTS.md** (agents.md) | Open, plain-Markdown repo instruction file, "a README for agents" | No required fields. Nearest file to the edited path wins, explicit user prompts override all. Stewarded by the Agentic AI Foundation (Linux Foundation). Read by Codex, Grok Build (formerly Cursor), Copilot coding agent, Devin, Aider, Gemini CLI, Jules and others |
 | `CLAUDE.md` / `GEMINI.md` | Vendor-specific instruction files | See [Coding Agents](../coding_agents/coding_agents.md) §4.9 for resolution rules |
 | Claude Agent SDK | Anthropic's general-purpose agent harness as a library, used for the long-running harness experiments | See [Claude Agent SDK](../agentic_frameworks/claude_agent_sdk.md) |
 | OpenAI Codex (CLI and cloud) | The agent OpenAI's team drove | See [Coding Agents](../coding_agents/coding_agents.md) §4.7 |

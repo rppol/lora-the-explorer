@@ -131,7 +131,7 @@ class HourlyPricing implements PricingStrategy {
 
     @Override
     public double calculateFee(Duration duration, ParkingSpotType spotType) {
-        long hours = Math.max(1, (long) Math.ceil(duration.toMinutes() / 60.0));
+        long hours = Math.max(1, (long) Math.ceil(duration.toMillis() / 3_600_000.0));
         return hours * RATES.get(spotType);
     }
 }
@@ -145,7 +145,7 @@ class DailyPricing implements PricingStrategy {
 
     @Override
     public double calculateFee(Duration duration, ParkingSpotType spotType) {
-        long days = Math.max(1, (long) Math.ceil(duration.toHours() / 24.0));
+        long days = Math.max(1, (long) Math.ceil(duration.toMillis() / 86_400_000.0));
         return days * DAILY_RATES.get(spotType);
     }
 }
@@ -346,8 +346,7 @@ class ParkingLotSystem {
                 return ticket;
             }
         }
-        System.out.println("[Lot] No available " + required + " spot for " + vehicle);
-        return null;
+        throw new IllegalStateException("Lot full: no " + required + " spot for " + vehicle);
     }
 
     /**
@@ -447,19 +446,19 @@ public class ParkingLot {
 
         // 7. Exit with HourlyPricing (Strategy pattern in action)
         System.out.println("\n--- Exiting vehicles (Hourly pricing) ---");
-        if (t1 != null) lot.exitVehicle(t1);
-        if (t2 != null) lot.exitVehicle(t2);
+        lot.exitVehicle(t1);
+        lot.exitVehicle(t2);
 
         // 8. Switch to WeekendPricing at runtime (Strategy swap)
         System.out.println("\n--- Switching to Weekend flat pricing ---");
         lot.setPricingStrategy(new WeekendPricing());
-        if (t3 != null) lot.exitVehicle(t3);
-        if (t4 != null) lot.exitVehicle(t4);
+        lot.exitVehicle(t3);
+        lot.exitVehicle(t4);
 
         // 9. Attempt double-exit to demonstrate guard
         System.out.println("\n--- Double-exit attempt (expected error) ---");
         try {
-            if (t1 != null) lot.exitVehicle(t1);
+            lot.exitVehicle(t1);
         } catch (IllegalStateException e) {
             System.out.println("Caught: " + e.getMessage());
         }

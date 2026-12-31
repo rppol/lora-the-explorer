@@ -3,7 +3,7 @@
 
 > **Design intuition**: Google Drive is two systems wearing one UI: underneath is a **dumb, durable blob store** — content-addressed chunks of bytes, replicated or erasure-coded, that don't know or care what a "file" or "folder" is (cross-ref [`./design_object_storage_s3.md`](./design_object_storage_s3.md)) — and on top of that is a **smart, mutable, hierarchical metadata tree** that knows everything: which chunks make up which version of which file, who owns it, who it's shared with, where it sits in a folder hierarchy, and what it looked like five edits ago. The blob layer almost never changes once a chunk is written — it is, in effect, append-only. The metadata tree changes constantly: every rename, move, share, permission change, sync cursor advance, and "restore version 12" is a metadata-only write. Almost every interesting problem in this case study — sync, sharing, versioning, deduplication, conflict resolution — lives in the metadata tree, not in the bytes.
 
-**Key insight**: The single hardest tradeoff is **how much intelligence to push into the chunking layer versus the metadata layer**. Inserting a byte shifts later content across fixed chunk boundaries. This can change the hashes of chunks after the insertion. Content-defined chunking (boundaries determined by the data itself, via a rolling hash) fixes this at the cost of variable chunk sizes and a heavier chunking computation on the client. Meanwhile, the metadata tree has its own hard problem: two devices edit the *same file* while offline, and both reconnect — this is a coarser-grained cousin of the concurrent-editing problem Google Docs solves with Operational Transformation (cross-ref [`./design_google_docs.md`](./design_google_docs.md)), but Drive resolves it at the *file* level (last-writer-wins plus a "conflicted copy," §4.4) rather than the *character/operation* level, because most files in Drive (PDFs, images, zip archives, spreadsheets edited by desktop apps) have no well-defined merge operation below the level of "two whole versions now exist."
+**Key insight**: The single hardest tradeoff is **how much intelligence to push into the chunking layer versus the metadata layer**. Inserting a byte shifts later content across fixed chunk boundaries. This can change the hashes of chunks after the insertion. Content-defined chunking (boundaries determined by the data itself, via a rolling hash) fixes this at the cost of variable chunk sizes and a heavier chunking computation on the client. Meanwhile, the metadata tree has its own hard problem: two devices edit the *same file* while offline, and both reconnect — this is a coarser-grained cousin of the concurrent-editing problem Google Docs solves with Operational Transformation (cross-ref [`./design_google_docs.md`](./design_google_docs.md)), but Drive resolves it at the *file* level (keep both, as a "conflicted copy," §4.4) rather than the *character/operation* level, because most files in Drive (PDFs, images, zip archives, spreadsheets edited by desktop apps) have no well-defined merge operation below the level of "two whole versions now exist."
 
 ---
 
@@ -62,7 +62,7 @@ The practical consequence (mirrors §2 of [`./design_object_storage_s3.md`](./de
 ### Operation Volume
 
 - **Metadata operations** (list folder, get file metadata, check permission, rename, move) dominate request *volume*: estimate **2 billion metadata reads/day** and **200 million metadata writes/day** across the fleet -> roughly **23,000 metadata reads/sec average** and **2,300 metadata writes/sec average**, with peaks (business-hours concentration) of **3-4x average**, i.e., roughly **90,000 reads/sec and 9,000 writes/sec at peak**
-- **Metadata read:write ratio is roughly 10:1** — every "open Drive," "list this folder," "load file properties," and sync-cursor poll is a read; only an actual edit, rename, move, share, or new version is a write
+- **Metadata read:write ratio is roughly 10:1** — every "open Drive," "list this folder," and "load file properties" is a read (sync checks are counted separately below); only an actual edit, rename, move, share, or new version is a write
 - **Sync events**: with 300M DAU and an average sync client checking for updates (via push notification or long-poll, §4.3) roughly once every few seconds while active, plus periodic background syncs for idle clients -> on the order of **5-10 million sync-check operations/sec** at peak across the fleet — almost all of which resolve to "no changes since your cursor" and are answered from the metadata tree without touching blob storage
 - **Upload/download volume**: roughly **50 million file uploads/day** and **500 million file downloads/day** (a ~10:1 read:write ratio consistent with most content-serving systems) -> ~580 uploads/sec average, ~5,800 downloads/sec average, both ~3-4x at peak
 
@@ -130,7 +130,7 @@ The foundational question: **how do we turn an arbitrary file into a set of immu
 
 **Fixed-size chunking** (split every N bytes, e.g., 4MB) is simple but has a fatal flaw for sync: inserting or deleting even **one byte** near the start of a file shifts every byte after it, while the cut positions stay fixed. With no repeated chunks, every subsequent chunk gets a different hash, even though most of the file's *content* is unchanged. A byte insertion at the start of a 1 GB file would, under fixed-size chunking, invalidate ~250 chunks (at 4MB each) instead of the 1-2 chunks that actually contain the edit.
 
-**Content-defined chunking (CDC)** solves this by choosing chunk boundaries based on the *content itself*, using a rolling hash (e.g., a Rabin fingerprint or Buzhash) over a sliding window of bytes. A boundary is declared wherever the rolling hash's low N bits equal a fixed pattern — purely a function of the local bytes, independent of position in the file. The practical effect: inserting a byte shifts the rolling-hash window forward by one position, but **as soon as the window slides past the inserted byte, the hash sequence "resynchronizes"** with what it would have been without the insertion — so only the chunk(s) containing the edit change; everything before and after converges back to the original chunk boundaries.
+**Content-defined chunking (CDC)** solves this by choosing chunk boundaries based on the *content itself*, using a rolling hash (e.g., a Rabin fingerprint or Buzhash) over a sliding window of bytes. A boundary is declared wherever the rolling hash's low N bits equal a fixed pattern — purely a function of the local bytes, independent of position in the file. The practical effect: inserting a byte shifts the rolling-hash window forward by one position, but **as soon as the window slides past the inserted byte, the hash sequence "resynchronizes"** with what it would have been without the insertion — so only the chunk(s) containing the edit change (the 2 MB size floor can move the next cuts too); everything before and after converges back to the original chunk boundaries.
 
 <!-- clip one-byte-moves-every-cut -->
 
@@ -157,7 +157,7 @@ import java.util.List;
 public class FileChunker {
 
     private static final int MIN_CHUNK_SIZE = 2 * 1024 * 1024;   // 2 MB floor
-    private static final int TARGET_CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB target average
+    private static final int TARGET_CHUNK_SIZE = 4 * 1024 * 1024; // mean gap between hits; mean chunk is about 5 MB
     private static final int MAX_CHUNK_SIZE = 8 * 1024 * 1024;   // 8 MB ceiling
     private static final int WINDOW_SIZE = 64;                    // rolling-hash window in bytes
 
@@ -277,7 +277,7 @@ The key efficiency property: when a user edits one paragraph of a 50MB document,
 
 #### Cross-File and Cross-User Dedup
 
-Because chunks are addressed purely by `sha256(bytes)`, **the Chunk Hash Index has no concept of "owner"** — if two different users upload byte-identical files (a popular conference PDF, a stock company logo, a software installer both downloaded from the same vendor), their chunk hashes collide, and the second uploader's chunks are never physically duplicated in Blob Storage; only a refcount increments. This is the source of the **20-30% dedup ratio** estimated in §2. The privacy implication is subtle but important: dedup at the storage layer must **never leak whether another user has the same content** — the dedup check happens server-side, the refcount is invisible to clients, and a chunk's *existence* in the index reveals nothing about *who* uploaded it (cross-ref [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md) for the broader principle that storage-layer optimizations must not become a side-channel).
+Because chunks are addressed purely by `sha256(bytes)`, **the Chunk Hash Index has no concept of "owner"** — if two different users upload byte-identical files (a popular conference PDF, a stock company logo, a software installer both downloaded from the same vendor), their chunk hashes collide, and the second uploader's chunks are never physically duplicated in Blob Storage; only a refcount increments. This is the source of the **20-30% dedup ratio** estimated in §2. The privacy implication is subtle but important: dedup at the storage layer must **never leak whether another user has the same content** — the refcount is invisible to clients, and the index does not say *who* uploaded a chunk. A client that asks which hashes exist, and skips those, still learns that someone already stored that content. Where this matters, the server answers "exists" only for chunks the same account already holds and dedups across accounts after the upload, at the cost of that bandwidth (cross-ref [`../security_and_auth/security_and_auth.md`](../security_and_auth/security_and_auth.md) for the broader principle that storage-layer optimizations must not become a side-channel).
 
 ### 4.2 The Metadata Tree
 
@@ -298,9 +298,9 @@ Each file or folder is a **node** in a tree:
 | `createdAt`, `modifiedAt`, `size` | Standard metadata, `size` derived from the current manifest |
 | `trashedAt` | Soft-delete marker — non-null means "in trash," subject to a retention-window GC |
 
-**Why `parent_id` (adjacency list) over materialized path**: a materialized path (`/Documents/Work/Q3/report.docx` stored as a literal string column) makes "list children of X" a prefix-match query and "show full path" trivial, but makes **renaming or moving a folder an operation whose cost is proportional to the size of the subtree** — every descendant's path string must be rewritten. With `parent_id`, **renaming or moving a folder is a single-row update** — only the moved folder's own `parentId` (or `name`) changes; every descendant's `parentId` still points to the same (unmoved, unrenamed) folder `nodeId`, so the *effective* path of every descendant changes implicitly without writing a single descendant row. This is the concrete reason "moves are metadata-only operations, regardless of subtree size" holds: moving a 10,000-file folder and moving a single file are both **one row update** in the adjacency-list model.
+**Why `parent_id` (adjacency list) over materialized path**: a materialized path (`/Documents/Work/Q3/report.docx` stored as a literal string column) makes "list children of X" a prefix-match query and "show full path" trivial, but makes **renaming or moving a folder an operation whose cost is proportional to the size of the subtree** — every descendant's path string must be rewritten. With `parent_id`, **renaming or moving a folder is a single-row update** in the tree — only the moved folder's own `parentId` (or `name`) changes; every descendant's `parentId` still points to the same (unmoved, unrenamed) folder `nodeId`, so the *effective* path of every descendant changes implicitly without writing a single descendant row. This is the concrete reason "moves are metadata-only operations, regardless of subtree size" holds: moving a 10,000-file folder and moving a single file are both **one row update** in the adjacency-list model.
 
-The cost is that "list the full path to root" or "list every descendant of folder X" requires walking the tree — either recursively (a chain of `parentId` lookups, bounded by tree depth, which in practice rarely exceeds a few dozen levels) or via a denormalized **closure table** / **ancestor index** that's eagerly maintained for fast "all descendants" queries (used heavily by the Permission Service, §4.4, to answer "does this user have access to this deeply-nested file via an ancestor share").
+The cost is that "list the full path to root" or "list every descendant of folder X" requires walking the tree — either recursively (a chain of `parentId` lookups, bounded by tree depth, which in practice rarely exceeds a few dozen levels) or via a denormalized **closure table** / **ancestor index** that's eagerly maintained for fast "all descendants" queries (used heavily by the Permission Service, §4.4, to answer "does this user have access to this deeply-nested file via an ancestor share"). A move of a folder then rewrites the index rows of everything below it, so with this index only a rename stays a single write.
 
 ```
 Adjacency-list tree (parent_id), illustrating a move:
@@ -368,7 +368,7 @@ The client's only job on each cycle is to compare cursors and pull the delta —
 
 #### Version Vectors and the "Conflicted Copy"
 
-Each device tracks, per file, the **manifest version it last synced** (`baseVersion`). On reconnect:
+Each device tracks, per file, the **manifest version it last synced** (`baseVersion`). The server issues the version numbers, so comparing one number is enough and no per-device vector is needed. On reconnect:
 
 - **Fast-forward (no conflict)**: if the server's current manifest version for the file is still `baseVersion` (nobody else changed it while this device was offline), the device's new manifest becomes the next version — a simple linear append, no conflict.
 - **Divergence (conflict)**: if the server's current manifest version is *newer* than `baseVersion` — meaning another device (or the same user from a different device) already pushed a new version while this device was offline — the device's locally-edited version cannot simply become "the next version," because that would silently discard the intervening edit. Drive's resolution: **both versions are kept**. The server's current version remains the file's "real" version under its original name; the reconnecting device's version is uploaded as a **new file** with a name like `report (conflicted copy 2026-06-12).docx`, placed in the same folder.
@@ -505,7 +505,7 @@ flowchart LR
 Chunk B never changes across all four versions and is simply referenced again by each manifest instead of being recopied — this is why version history is nearly free once chunks are content-addressed.
 
 - **Each manifest is a complete, immutable description of one version** — a list of `(chunkHash, offset, length)` tuples. Chunks shared between versions (B and C above never changed) are referenced by *both* manifests' chunk lists — there is no "diff" stored; the dedup mechanism (§4.1) means an unchanged chunk simply appears in multiple manifests with no duplication of bytes.
-- **Restoring a previous version** (e.g., "restore v2") is implemented exactly like a metadata-tree move (§4.2): the node's `currentManifestId` pointer is updated to point at v2's manifest, and a **new version (v5) is appended that is a copy of v2's chunk list** — restore is itself a forward-moving operation (never a destructive rewind), which (a) preserves v3 and v4 in history for "undo the restore," and (b) requires **zero chunk re-upload**, since v2's chunks are all still in Blob Storage (they were never garbage-collected, because v2's manifest still referenced them until — and even after — v4 became current).
+- **Restoring a previous version** (e.g., "restore v2") is implemented exactly like a metadata-tree move (§4.2): a **new version (v5) is appended that is a copy of v2's chunk list**, and the node's `currentManifestId` pointer moves to v5. So restore is itself a forward-moving operation (never a destructive rewind), which (a) preserves v3 and v4 in history for "undo the restore," and (b) requires **zero chunk re-upload**, since v2's chunks are all still in Blob Storage (they were never garbage-collected, because v2's manifest still referenced them until — and even after — v4 became current).
 - **Retention and GC**: a chunk becomes garbage-collection-eligible only when **no manifest within the retention window** (e.g., 30 days of version history, or "forever" for paid tiers with longer retention) references it. This is a reference-counted GC problem structurally identical to the object store's tombstone-and-sweep approach (cross-ref [`./design_object_storage_s3.md`](./design_object_storage_s3.md) §4.6), with the added wrinkle that a chunk's refcount spans **both** "how many manifests reference it" **and** "how many *different users'* files reference it" (§4.1's cross-user dedup) — a chunk is only deleted from Blob Storage when its global refcount across the entire Chunk Hash Index drops to zero.
 
 ### 4.6 Sharing and Permissions
@@ -570,7 +570,7 @@ When User A shares a file with User B, the file does **not** get copied into Use
 
 #### Resumable/Multipart Uploads for Large Files
 
-A 2GB video cannot be uploaded as one HTTP request without risking a full restart on any network blip — and on a mobile connection, a multi-minute upload *will* be interrupted. The chunker targets 4 MiB, with a 2 MiB floor for content cuts and an 8 MiB cap (§4.1). The final chunk can be smaller. Each chunk boundary is also a resume point: the client opens an **upload session** (`POST /uploads -> {sessionId}`), then uploads each chunk as its own multipart-upload part against Blob Storage's [multipart upload API](./design_object_storage_s3.md) (§4.1), tagged with that chunk's content hash.
+A 2GB video cannot be uploaded as one HTTP request without risking a full restart on any network blip — and on a mobile connection, a multi-minute upload *will* be interrupted. The chunker targets 4 MiB, with a 2 MiB floor for content cuts and an 8 MiB cap (§4.1). The final chunk can be smaller. Each chunk boundary is also a resume point: the client opens an **upload session** (`POST /uploads -> {sessionId}`), then uploads each chunk as its own object in [Blob Storage](./design_object_storage_s3.md), keyed by that chunk's content hash, so that any manifest can use it (§4.1).
 
 ```mermaid
 sequenceDiagram
@@ -581,17 +581,17 @@ sequenceDiagram
     C->>S: POST /uploads
     S-->>C: sessionId returned
     C->>S: PUT chunk h7a3 (4MB)
-    S->>B: multipart part
+    S->>B: put object h7a3
     C->>S: PUT chunk b291 (4MB)
-    S->>B: multipart part
+    S->>B: put object b291
     Note over C,S: connection drops
     C->>S: GET /uploads/sessionId
     S-->>C: received so far: h7a3, b291
     C->>S: PUT chunk f00d (4MB)
-    S->>B: multipart part
+    S->>B: put object f00d
     Note over C,S: resumes from the 3rd chunk
     C->>S: POST /uploads/id/commit
-    S->>B: complete multipart
+    S->>S: write the new manifest
     S-->>C: manifest committed
 ```
 
@@ -680,7 +680,7 @@ Deleting a file is a **two-phase, soft-then-hard delete**, mirroring the referen
 | Blob storage (chunks) | S3-class object storage / custom (Magic Pocket-style) erasure-coded storage | §3, §4.1 — cross-ref [`./design_object_storage_s3.md`](./design_object_storage_s3.md) for the durability/erasure-coding layer |
 | Chunk hash index | Sharded KV store, key = `sha256(chunk)`, value = `{location, refcount}` | §4.1 — ~72TB at 1T unique chunks (§2); same sharded-KV pattern as [`./design_key_value_store.md`](./design_key_value_store.md) |
 | Metadata tree DB | Sharded relational or wide-column store, sharded by owning account | §4.2 — cross-ref [`../../database/sharding_and_partitioning/sharding_and_partitioning.md`](../../database/sharding_and_partitioning/sharding_and_partitioning.md) |
-| Ancestor/closure index | Denormalized "all ancestors" table, maintained on move/rename | §4.2, §4.6 — makes permission-inheritance checks O(1) instead of O(depth) |
+| Ancestor/closure index | Denormalized "all ancestors" table, maintained on move | §4.2, §4.6 — makes permission-inheritance checks O(1) instead of O(depth) |
 | Permission/ACL store | Sharded KV, key = `nodeId`, cached aggressively | §4.6 — cross-ref [`../../database/database_caching_patterns/database_caching_patterns.md`](../../database/database_caching_patterns/database_caching_patterns.md) |
 | Change log / sync cursor stream | Append-only per-account event log (Kafka-style or log-structured store) | §4.3 — cross-ref [`../event_sourcing_cqrs/event_sourcing_cqrs.md`](../event_sourcing_cqrs/event_sourcing_cqrs.md) |
 | Push notifications for sync | Persistent websocket / long-poll gateway | §4.3 — cross-ref [`../../backend/websockets_and_sse/websockets_and_sse.md`](../../backend/websockets_and_sse/websockets_and_sse.md) |
@@ -783,7 +783,7 @@ As a defense-in-depth measure, a **rate limit on conflicted-copy creation per fi
 - Peak sync-check volume: **5-10 million/sec** (§2)
 - Each sync check (cursor comparison against the change log, returning either "no changes" or a small delta) costs roughly **1-2ms** of server-side work for the common "no changes" case
 - Required concurrent sync-handling capacity (Little's Law): `7.5M/sec x 1.5ms` ~= **~11,250 concurrent sync-request handlers** at peak
-- At ~500 concurrent requests/instance (lightweight, mostly cache-hit reads against the change log): `11,250 / 500` ~= **~23 instances** for sync-check handling alone — small relative to the metadata-DB and chunk-hash-index fleets, because the *vast* majority of sync checks resolve to "no changes" from a hot cache (cross-ref [`../caching/caching.md`](../caching/caching.md)) without touching the underlying change-log store
+- At ~500 concurrent requests/instance (lightweight, mostly cache-hit reads against the change log): `11,250 / 500` ~= **~23 instances** for sync-check handling alone — small relative to the metadata-DB and chunk-hash-index fleets, because the *vast* majority of sync checks resolve to "no changes" from a hot cache (cross-ref [`../caching/caching.md`](../caching/caching.md)) without touching the underlying change-log store. That concurrency assumes a check mostly waits on the cache: at about 326,000 checks/sec for each instance, it can cost only microseconds of CPU
 
 ### Summary Table
 
@@ -865,7 +865,7 @@ A: Deduplication (§4.1, §10) — the difference between storing 5 EB and stori
 
 **Q: A user uploads a 2GB video on a flaky mobile connection and the app is killed by the OS halfway through — what's lost?**
 **Short:** At most the one chunk in flight, because the server-side upload session records each chunk and the client resumes from the first missing one.
-A: At most one in-flight chunk (§4.7) — up to 8 MiB. Because §4.1 already splits the file into independently-addressable, content-hashed chunks before upload begins, each chunk is uploaded as its own multipart-upload part (§4.7) against an **upload session** that persists server-side. On relaunch, the client calls `GET /uploads/{sessionId}` to learn which chunk hashes the session already has durably, diffs that against its local chunk list, and resumes from the first missing chunk — it never re-uploads bytes the server already acknowledged. This is the same chunk boundary doing double duty: in §4.1 it's the unit of deduplication, in §4.7 it's the unit of resumability.
+A: At most one in-flight chunk (§4.7) — up to 8 MiB. Because §4.1 already splits the file into independently-addressable, content-hashed chunks before upload begins, each chunk is uploaded as its own object (§4.7) within an **upload session** that persists server-side. On relaunch, the client calls `GET /uploads/{sessionId}` to learn which chunk hashes the session already has durably, diffs that against its local chunk list, and resumes from the first missing chunk — it never re-uploads bytes the server already acknowledged. This is the same chunk boundary doing double duty: in §4.1 it's the unit of deduplication, in §4.7 it's the unit of resumability.
 
 **Q: Two accounts upload byte-identical files, so the chunks are deduplicated and physically stored once — whose storage quota gets charged, and for how much?**
 **Short:** Both accounts pay the full logical size, because quota that tracked shared physical bytes would leak whether another account holds the same file.

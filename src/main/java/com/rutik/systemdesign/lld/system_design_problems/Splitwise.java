@@ -117,7 +117,7 @@ class EqualSplitStrategy implements SplitStrategy {
 
 /**
  * Uses caller-provided exact amounts (extraData: User -> amount).
- * Validates the provided amounts sum to totalAmount within a 1-cent tolerance.
+ * Validates that the provided amounts sum exactly to totalAmount.
  */
 class ExactSplitStrategy implements SplitStrategy {
     @Override
@@ -138,8 +138,7 @@ class ExactSplitStrategy implements SplitStrategy {
             splits.add(new Split(u, amount));
         }
 
-        BigDecimal diff = sum.subtract(totalAmount).abs();
-        if (diff.compareTo(new BigDecimal("0.01")) > 0) {
+        if (sum.compareTo(totalAmount.setScale(2, RoundingMode.HALF_UP)) != 0) {
             throw new IllegalArgumentException(
                     "Exact split amounts (" + sum + ") do not sum to total (" + totalAmount + ").");
         }

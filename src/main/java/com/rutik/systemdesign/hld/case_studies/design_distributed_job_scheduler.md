@@ -143,16 +143,21 @@ public class DueJobScanner {
 
     private final JdbcTemplate jdbc;
     private final PartitionOwnership ownership;   // §4.6 -- which partitions THIS node owns right now
+    private final TransactionTemplate tx;         // a self-call would skip @Transactional
+    private final Dispatcher dispatcher;          // §4.2
     private static final int BATCH_SIZE = 500;
 
     /** Runs every 1-2s. Polls only partitions this node currently owns. */
     public void pollOwnedPartitions() {
         for (int partitionId : ownership.ownedPartitions()) {
-            claimDueJobs(partitionId, BATCH_SIZE);
+            List<ClaimedJob> claimed;
+            do {
+                claimed = tx.execute(s -> claimDueJobs(partitionId, BATCH_SIZE));
+                claimed.forEach(dispatcher::dispatch);
+            } while (claimed.size() == BATCH_SIZE);
         }
     }
 
-    @Transactional
     public List<ClaimedJob> claimDueJobs(int partitionId, int limit) {
         List<ClaimedJob> claimed = jdbc.query("""
             SELECT job_id, cron_expr, timezone, next_run_at, payload_ref, tenant_id
@@ -261,7 +266,7 @@ public class LeaseManager {
 
     /**
      * Acquires or renews ownership of a schedule-store partition. The
-     * fencing_token column increments on every successful acquisition,
+     * fencing_token column increments each time the owner changes,
      * monotonically, for the life of the partition -- it never resets and
      * never moves backward. Every safety-critical comparison here
      * (expires_at < now()) is evaluated INSIDE the SQL statement by the
@@ -273,10 +278,11 @@ public class LeaseManager {
         int updated = jdbc.update("""
             UPDATE partition_fencing
             SET owner_node = ?, expires_at = now() + interval '15 seconds',
-                fencing_token = fencing_token + 1
+                fencing_token = CASE WHEN owner_node = ? THEN fencing_token
+                                     ELSE fencing_token + 1 END
             WHERE partition_id = ?
               AND (owner_node = ? OR expires_at < now())
-            """, nodeId, partitionId, nodeId);
+            """, nodeId, nodeId, partitionId, nodeId);
 
         if (updated == 0) {
             return Optional.empty();   // a different node holds a still-live lease
@@ -747,7 +753,11 @@ At the top of the hour, the unpartitioned scan and its updates took long enough 
 @Scheduled(fixedDelay = 2000)
 public void pollOwnedPartitions() {
     for (int partitionId : ownership.ownedPartitions()) {
-        claimDueJobs(partitionId, BATCH_SIZE);   // §4.1 -- FOR UPDATE SKIP LOCKED
+        List<ClaimedJob> claimed;
+        do {   // §4.1 -- FOR UPDATE SKIP LOCKED
+            claimed = tx.execute(s -> claimDueJobs(partitionId, BATCH_SIZE));
+            claimed.forEach(dispatcher::dispatch);
+        } while (claimed.size() == BATCH_SIZE);
     }
 }
 ```
@@ -810,7 +820,7 @@ void runExport(Job job, long dispatchFencingToken) {
 ### Worker Fleet Sizing
 
 - Average concurrency need: ~490 executions/sec (§2) x an illustrative 2-second average handler runtime ~= **~980 concurrent execution slots** at steady state.
-- Top-of-hour peak: the 352,500-job spike, spread across an assumed 60-90 second drain window implies a dispatch rate on the order of **~4,000-6,000 jobs/sec** briefly entering the Work Queue, translating to **~8,000-12,000 concurrent execution slots** at the same 2-second average runtime assumption.
+- Top-of-hour peak: the 352,500-job spike, spread across an assumed 60-90 second drain window of the Work Queue implies workers start on the order of **~4,000-6,000 jobs/sec** (the scheduler enqueues them much faster, §4.1), translating to **~8,000-12,000 concurrent execution slots** at the same 2-second average runtime assumption.
 - At roughly 50 concurrent slots per worker instance (assuming I/O-bound handlers, not CPU-bound batch jobs, which would need a much lower ratio), steady state needs **~20 worker instances**, peak needs **~160-240** — a >10x elasticity requirement directly inherited from §2's top-of-hour spike, making autoscaling on Work Queue depth (§8) a requirement, not an optimization.
 
 ### Lease/Fencing Table and Scheduler-Node Fleet

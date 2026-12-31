@@ -842,10 +842,10 @@ proportion carries. Reporting `ASR = 22%` without `n` is reporting half a result
 **Walk one example.** The same attack measured on 50 prompts and on §14's 520:
 
 ```
-  n = 50,  k = 42
-    ASR = 42/50           = 84.0%
-    SE  = sqrt(.84 x .16 / 50)  = 0.0518  = 5.18%
-    CI  = 84.0 +/- 1.96 x 5.18  = [73.8%, 94.2%]     width 20.3 points
+  n = 50,  k = 11
+    ASR = 11/50           = 22.0%
+    SE  = sqrt(.22 x .78 / 50)  = 0.0586  = 5.86%
+    CI  = 22.0 +/- 1.96 x 5.86  = [10.5%, 33.5%]     width 23.0 points
 
   n = 520, k = 114
     ASR = 114/520         = 21.9%
@@ -1039,7 +1039,7 @@ not all of them, and the exception is the one the team would most want to believ
 
 Two readings fall out. First, the defense worked and the evidence is solid: AutoDAN's
 `[18.4%, 25.5%]` and its post-SmoothLLM `[3.9%, 8.0%]` are nowhere near touching, so the drop is
-real, not a lucky re-run. Same for AutoDAN being genuinely worse than TAP — `[18.4%, 25.5%]` versus
+real, not a lucky re-run. Same for AutoDAN attacking more successfully than TAP — `[18.4%, 25.5%]` versus
 `[11.1%, 17.0%]` do not overlap.
 
 Second, the comparison the report treats as meaningful is not. TAP at `14.04%` `[11.1%, 17.0%]` and
@@ -1048,6 +1048,9 @@ establish that TAP outperforms PAP, and ranking them in a summary table would be
 also that PAP's 3 unique successes are `3/520 = 0.58%`, a count small enough that its own interval
 is dominated by having seen only three events; the qualitative finding (optimization-free attacks
 reach prompts optimized ones miss) is what carries weight there, not the rate.
+
+**The final `1.92%` is a training-set figure.** The circuit breaker was trained on successful
+jailbreaks from the same prompts, so measure it again on held-out prompts before you claim it.
 
 **Why the final `1.92%` needs the severity pairing, not a tighter interval.** Its CI is
 `[0.7%, 3.1%]` — the narrowest in the table, because low rates have small standard errors. That

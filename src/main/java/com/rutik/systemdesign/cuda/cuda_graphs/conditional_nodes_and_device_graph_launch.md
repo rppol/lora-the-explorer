@@ -182,7 +182,7 @@ flowchart LR
     class STOP node
 ```
 
-The dashed arrow is the self-relaunch: `RL` schedules the *same* graph exec to run again via tail launch, and because the relaunch is unconditional inside the kernel's own code path, the actual stopping decision lives in `CK` deciding whether to call the relaunch kernel's logic at all — which is exactly the WHILE-node pattern from §4.2, here expressed at the level of whole-graph relaunch rather than a body-graph iteration.
+The dashed arrow is the self-relaunch: `RL` schedules the *same* graph exec to run again via tail launch, and because the relaunch kernel launches the graph again only when the stop check passes (`stop_flag == 0` in §6.3), `CK` makes the stopping decision — which is exactly the WHILE-node pattern from §4.2, here expressed at the level of whole-graph relaunch rather than a body-graph iteration.
 
 ---
 
@@ -450,7 +450,7 @@ launcherKernel<<<1, 1, 0, stream>>>(graphExec);
 **Other common pitfalls:**
 - **Creating a conditional handle after the node that references it, or against the wrong graph.** `cudaGraphConditionalHandleCreate` must run before any conditional node uses the handle, and the handle is created against a specific `cudaGraph_t` — passing it into a node in a different, unrelated graph is a correctness bug the API does not catch for you.
 - **Assuming a WHILE node's body runs at least once by default.** The default value passed to `cudaGraphConditionalHandleCreate` (via `cudaGraphCondAssignDefault`) governs the very first read; a default of `0` means the body never runs at all on some launches, which is easy to get backwards relative to what the loop's semantics actually require.
-- **Writing the conditional handle from a kernel that is not guaranteed to run before the conditional node re-reads it.** If the stop-check kernel is not correctly ordered as the last dependency inside the WHILE body, the conditional node can read a stale value from a prior iteration — an ordering bug that produces one extra or one fewer iteration, not a crash, making it easy to miss in testing.
+- **Running the stop-check kernel before the data it checks is ready.** The WHILE node reads the handle after the whole body completes, so it sees every write from the body. If the stop-check kernel does not depend on the sampling kernel, it can read the previous token — an ordering bug that produces one extra or one fewer iteration, not a crash, making it easy to miss in testing.
 - **Using a SWITCH node and assuming an out-of-range value is an error.** It is not — `phGraph_out[n]` simply does not run when the handle's value is `>= size`, silently doing nothing for that visit to the node. Code that relies on an out-of-range value being caught needs to add that check itself, typically in the kernel that writes the handle.
 - **Mixing a host-side and device-side launch of the same `cudaGraphExec_t` concurrently.** This is explicitly undefined behavior per §3 — a design that sometimes launches a decode graph from the host (for the first token) and sometimes expects a prior device-side self-relaunch to still be in flight needs an explicit synchronization boundary between the two, not an assumption that the driver serializes them safely.
 - **Putting a Dynamic-Parallelism kernel launch inside a conditional body or a device-launched graph.** Both node-type restrictions in §3 disallow it; the fix is to restructure the work as an ordinary graph node (kernel, memcpy, memset, or child graph) rather than a nested dynamic launch.
@@ -494,8 +494,8 @@ No. IF and WHILE nodes, with `cudaGraphConditionalHandleCreate` and `cudaGraphSe
 Kernel, empty, memcpy, memset, child-graph, and conditional nodes — a body graph can itself contain nested conditional nodes, applied recursively. Kernel nodes inside a body graph cannot use CUDA Dynamic Parallelism or device graph launch (cooperative launches are allowed unless MPS is in use), and memcpy/memset nodes inside a body are restricted to device memory and pinned, device-mapped host memory rather than arbitrary pageable host memory.
 
 **Q: How does a kernel actually change what a WHILE node does on its next iteration?**
-**Short:** By calling the device-side cudaGraphSetConditional on the loop's handle, typically as the last node in the body graph, right before the node's next re-check.
-By calling `cudaGraphSetConditional(handle, value)` from device code — the only channel that changes what a conditional handle holds. The idiomatic placement is as the last node in the WHILE body's own dependency chain, so the write happens immediately before the WHILE node re-checks the handle for the next iteration; ordering it incorrectly relative to the body's other work risks the conditional node reading a stale value from a prior pass.
+**Short:** By calling the device-side cudaGraphSetConditional on the loop's handle, from a body-graph kernel that depends on the data it checks.
+By calling `cudaGraphSetConditional(handle, value)` from device code — the only channel that changes what a conditional handle holds. The idiomatic placement is as the last node in the WHILE body's own dependency chain. The WHILE node re-checks the handle only after the whole body completes, so the order matters for the inputs of the check: a check kernel that runs before sampling finishes reads the previous token.
 
 **Q: What does cudaGraphInstantiateFlagDeviceLaunch actually enable, and what step is easy to forget after using it?**
 **Short:** It makes a graph launchable from device code, but the graph must also be uploaded to the device — via cudaGraphUpload or an implicit host launch — before any device-side launch will work.
@@ -530,8 +530,8 @@ Both restrictions are explicit, documented limitations in the Programming Guide'
 A graph can have up to 120 fire-and-forget graphs in total during one execution (launched as children of the launching graph; the count resets between launches of the same parent), and up to 255 pending tail launches (which run strictly after the parent completes, in enqueue order). A graph can also have only one tail *self*-launch enqueued at a time. A design issuing device-side launches in a tight loop needs to respect these ceilings rather than assuming unbounded fan-out.
 
 **Q: A team wraps a decode loop's stop-check in a WHILE node but the loop runs one extra iteration past when EOS was generated. What's the most likely bug?**
-**Short:** The stop-check kernel that writes the conditional handle is not correctly ordered as the body's last dependency, so the WHILE node re-reads a stale value from before the current iteration's EOS check ran.
-The most likely cause is an ordering bug: the kernel that checks for EOS and calls `cudaGraphSetConditional` is not correctly positioned as the final dependency in the WHILE body's chain, so the conditional node's next re-read sees the handle's value from before the current iteration's check actually ran — effectively reading one iteration late. Fixing it means verifying the stop-check kernel genuinely depends on (and runs strictly after) every node whose output it needs to evaluate, including the token-sampling step.
+**Short:** The stop-check kernel does not depend on the sampling kernel, so it reads the previous iteration's token and stops the loop one iteration late.
+The most likely cause is an ordering bug: the kernel that checks for EOS and calls `cudaGraphSetConditional` has no dependency on the sampling kernel, so it can read the token of the previous iteration — the loop then stops one iteration late. Fixing it means verifying the stop-check kernel genuinely depends on (and runs strictly after) every node whose output it needs to evaluate, including the token-sampling step.
 
 **Q: Does using a conditional node change what node types are allowed anywhere else in the parent graph?**
 **Short:** No — the restricted node-type set applies only inside the conditional node's own body graphs, not to the rest of the parent graph surrounding it.
@@ -546,7 +546,7 @@ A WHILE node is the simpler choice: one host-issued `cudaGraphLaunch` starts the
 ## 13. Best Practices
 
 - **Verify the exact CUDA Toolkit version before using an IF else-branch or a SWITCH node.** They require CUDA 12.8+; plain IF and WHILE nodes require 12.3+ (and some frameworks, PyTorch among them, gate on 12.4) — check the build's minimum supported toolkit before assuming either is available.
-- **Always position the handle-writing kernel as the true last dependency of a WHILE body.** An ordering mistake here produces a subtly wrong iteration count, not a crash, and is easy to miss without deliberately testing the exact iteration where the stop condition first becomes true.
+- **Make the handle-writing kernel depend on every node whose output it checks.** An ordering mistake here produces a subtly wrong iteration count, not a crash, and is easy to miss without deliberately testing the exact iteration where the stop condition first becomes true.
 - **Explicitly call `cudaGraphUpload` for any graph that is only ever launched from device code.** Do not rely on an incidental host launch to have triggered the implicit upload — a design that removes the host launch path entirely also removes that implicit trigger.
 - **Set the conditional handle's default value deliberately, not by omission.** Whether a WHILE body should run at least once, or an IF node's branch should default to the "safe" side, is a real design decision `cudaGraphCondAssignDefault` controls — verify it matches the loop or branch's intended semantics.
 - **Debug the eager (unconditioned, non-device-launched) version of the logic first**, exactly as the parent module recommends for graphs generally — validate correctness with ordinary host-driven control flow before wrapping it in a conditional node or a self-relaunch chain, where conventional breakpoint debugging stops working the way it does for host code.
@@ -640,6 +640,7 @@ struct GraphDrivenDecodeLoop {
     }
 
     int runToCompletion() {
+        cudaMemsetAsync(d_step_count, 0, sizeof(int), stream);   // new request
         cudaGraphLaunch(wholeRequestGraph, stream);   // 1 host round trip,
         cudaStreamSynchronize(stream);                // for the WHOLE request
         int step_count_result;

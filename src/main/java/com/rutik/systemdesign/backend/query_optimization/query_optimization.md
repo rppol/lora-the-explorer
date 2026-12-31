@@ -227,14 +227,14 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    SS["Seq Scan orders<br/>actual 1.25M rows<br/>no index"] --> HJ["Hash Join<br/>actual 245K rows"]
+    SS["Seq Scan orders<br/>actual 1.25M rows"] --> HJ["Hash Join<br/>actual 245K rows"]
     IS(["Index Scan users<br/>actual 10.7K rows"]) --> H(("Hash"))
     H --> HJ
     HJ --> HA["HashAggregate<br/>actual 8.2K rows"]
     HA --> SO["Sort top-N heapsort<br/>25kB in memory"]
     SO --> LM(["Limit 10<br/>final result"])
 
-    class SS lossN
+    class SS mathOp
     class IS,SO train
     class H,HJ,HA mathOp
     class LM io
@@ -798,7 +798,7 @@ PostgreSQL 18 adds an AIO subsystem: a backend queues several block reads and ke
 
 ## 14. Case Study
 
-**Problem** (illustrative walkthrough; the numbers are internally consistent, not a published incident): An order management system had a "Get Orders with Customer Details" endpoint taking 8 seconds to return 50 orders. The dashboard auto-refreshed roughly once a second for about 200 concurrent managers, so ~200 requests/s x 51 queries per request ≈ **10,200 DB queries/s**.
+**Problem** (illustrative walkthrough; the numbers are internally consistent, not a published incident): An order management system had a "Get Orders with Customer Details" endpoint taking 8 seconds to return 50 orders. The dashboard auto-refreshed roughly once a second for about 200 concurrent managers, without waiting for the last reply, so ~200 requests/s x 51 queries per request ≈ **10,200 DB queries/s**.
 
 **Where every latency below comes from.** This example assumes latency values for the original request, join, and cache path. Dividing the original 8 seconds by 51 round trips gives about 157 ms per trip if the trips account for the full time. Query count alone gives neither the revised latency nor its p99.
 

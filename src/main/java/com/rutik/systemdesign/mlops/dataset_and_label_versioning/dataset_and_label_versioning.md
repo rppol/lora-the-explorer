@@ -430,10 +430,14 @@ def sig(text: str, k: int = 5, perms: int = 128) -> MinHash:
     return m
 
 lsh = MinHashLSH(num_perm=128, params=(16, 8))   # explicit bands x rows; threshold= lets datasketch pick
-for eid, text in eval_items:
-    lsh.insert(f"eval:{eid}", sig(text))
+eval_sigs = {f"eval:{eid}": sig(text) for eid, text in eval_items}
+for key, m in eval_sigs.items():
+    lsh.insert(key, m)
 
-leaked_eval = {hit for _, t in train_items for hit in lsh.query(sig(t))}
+leaked_eval = set()
+for _, t in train_items:
+    m = sig(t)
+    leaked_eval |= {k for k in lsh.query(m) if m.jaccard(eval_sigs[k]) >= 0.8}   # drop false candidates
 rate = len(leaked_eval) / len(eval_items)
 assert rate < 0.001, f"{len(leaked_eval)} eval items have a training near-duplicate"
 ```
@@ -805,7 +809,7 @@ flowchart LR
 
 4. **Eval set.** 6,000 human-only, adjudicated tickets in a private Hub dataset repo, referenced by commit sha. A separate 1,500-item slice is regenerated quarterly from tickets created after the last training cutoff, as the freshness control.
 5. **Manifest and registry.** Each run writes the manifest of §6.10. The registry rejects a model version without a manifest whose data commit resolves.
-6. **Erasure.** A request resolves `subject_id` to ticket ids, queries the lineage store, deletes on an `erase-<request_id>` branch (tickets, labels, synthetic children by `parent_item_id`), bumps the eval set if hit, and merges. The classifier picks it up at the next monthly retrain, inside the one-month window. The quarterly fine-tune is the gap: requests that hit its training set trigger an out-of-cycle retrain if more than 30 days remain before the scheduled one. Pre-erasure training branches are not retained for audit beyond 30 days after a request; the audit retention policy names this exception and the legal basis.
+6. **Erasure.** A request resolves `subject_id` to ticket ids, queries the lineage store, deletes on an `erase-<request_id>` branch (tickets, labels, synthetic children by `parent_item_id`), bumps the eval set if hit, and merges. The classifier picks it up at the next monthly retrain, inside the one-month window. The quarterly fine-tune is the gap: requests that hit its training set trigger an out-of-cycle retrain if more than 30 days remain before the scheduled one. Pre-erasure training branches are not retained for audit beyond 30 days after a request; the audit retention policy names this exception and the legal basis. Garbage collection can add up to the 14 day retention to those 30 days, under the same exception.
 
 **Numbers after two quarters.**
 

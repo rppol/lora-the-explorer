@@ -26,7 +26,7 @@ See also: [World Models](../vla_and_robotics_foundation_models/world_models.md) 
 - Tiered offerings: free tier (watermarked, 480p, 5s max), Standard (720p, 10s), Premium (1080p, 30s)
 
 ### Non-Functional Requirements
-- Generation latency: premium 1080p 10s video completed within 15 minutes at the 95th percentile
+- Generation latency: premium 1080p 10s video completed within 5 minutes at the 95th percentile
 - Job completion rate: 99.5% of submitted jobs complete without silent failure
 - Output quality: FVD (Frechet Video Distance) < 100; FID < 50 on benchmark prompt set
 - Content safety: 99.9% NSFW detection rate; false positive rate < 0.5%
@@ -81,7 +81,7 @@ Draft tier (720p, 20 steps, 4-bit quantized):
 ```
 H100 spot price:      $2.50/hr per GPU
 Standard job:         8 H100s x (180s / 3600s) x $2.50 = $1.00/job
-Draft tier job:       8 H100s x (45s / 3600s) x $2.50 = $0.25/job (4-bit, 4x fit per pod)
+Draft tier job:       8 H100s x (45s / 3600s) x $2.50 = $0.25/job (a quarter of the pod time)
 
 Daily GPU cost (Standard = 720p 10s = 90s of pod time = $0.50, per the Section 5 table):
   Premium:   75,000 jobs x $1.00  = $75,000
@@ -112,16 +112,17 @@ Output size:
 Daily storage written:   500,000 x 12 MB = 6 TB/day
 Retention (90-day paid, 7-day free):
   Paid:  250,000/day x 12 MB x 90 days = 270 TB  (S3 Standard)
-  Free:  250,000/day x 12 MB x 7 days  = 21 TB   (S3 Standard-IA)
+  Free:  250,000/day x 12 MB x 7 days  = 21 TB   (S3 Standard; Standard-IA bills 30 days minimum)
   Total hot storage:                      ~291 TB
   S3 Standard on the 270 TB paid tier at $0.023/GB:  ~$6,200/month
-  S3 Standard-IA on the 21 TB free tier at $0.0125/GB: ~$260/month
+  S3 Standard on the 21 TB free tier at $0.023/GB:    ~$480/month
 
 GPU pod fleet:
   1 job per 8-H100 pod (no cross-job batching; see Section 11)
   Average:  468 concurrent jobs -> 468 pods -> 3,744 H100s
   3x peak:  ~1,400 concurrent jobs -> ~1,400 pods -> ~11,200 H100s
-  Provisioned fleet (Section 10, 1.5x growth headroom): 702 pods = 5,616 H100s
+  Fleet with a 20% preemption buffer (Section 10): 564 pods on average,
+    autoscaled to 1,686 pods = 13,488 H100s at the 3x peak
 ```
 
 ---
@@ -144,9 +145,9 @@ flowchart TD
     MOD["Content Moderator (pre-gen)\nNSFW text check"]
     QUEUE["Job Queue Service\nRedis sorted set\nper priority tier"]
     SCHED["Job Scheduler\nassigns GPU pods\ntier SLA enforcement"]
-    PREM["PREMIUM GPU pool\n8x H100 · 188 pods\nSLA 5m"]
-    STD["STANDARD GPU pool\n8x H100 · 220 pods\nSLA 15m"]
-    FREE["FREE GPU pool\n8x H100 4-bit · 156 pods\nSLA 60m"]
+    PREM["PREMIUM GPU pool\n8x H100 · 188 pods avg, 562 peak\nSLA 5m"]
+    STD["STANDARD GPU pool\n8x H100 · 220 pods avg, 656 peak\nSLA 15m"]
+    FREE["FREE GPU pool\n8x H100 4-bit · 156 pods avg, 468 peak\nSLA 60m"]
     DIT["DiT Inference Pod\n1. T5 text encode\n2. DiT denoise (50 steps, TP=8)\n3. VAE decode\n4. H.264 encode"]
     SSIM["Temporal Consistency Checker\nSSIM per frame"]
     C2PA["C2PA Watermarker\ninvisible embed + metadata sign"]
@@ -210,7 +211,7 @@ Text Prompt
 |    cond_pred  = DiT(z_t, t, text_emb)     |
 |    uncond_pred = DiT(z_t, t, null_emb)    |
 |    [batched as single forward pass]       |
-|    z_t-1=z_t-eta*(cond+cfg*(cond-uncond)) |
+|  z_t-1=z_t-eta*(uncond+cfg*(cond-uncond)) |
 |                                           |
 |  Temporal attention: each frame attends   |
 |  to k=4 neighboring frames via causal     |
@@ -292,11 +293,12 @@ class Tier(Enum):
 
 
 # Pod counts are the Section 10 sizing: concurrent jobs per tier plus a 20% preemption
-# buffer (PREMIUM 156 -> 188, STANDARD 182 -> 220, FREE 130 -> 156). Total 564 pods.
+# buffer (PREMIUM 156 -> 188, STANDARD 182 -> 220, FREE 130 -> 156). Total 564 pods on
+# average; peak_pods covers the 3x diurnal peak and is the autoscaler ceiling (1,686).
 TIER_CONFIG = {
-    Tier.PREMIUM:  {"gpu_pods": 188, "sla_sec": 300,  "score_boost": -1_000_000},
-    Tier.STANDARD: {"gpu_pods": 220, "sla_sec": 900,  "score_boost": -500_000},
-    Tier.FREE:     {"gpu_pods": 156, "sla_sec": 3600, "score_boost": 0},
+    Tier.PREMIUM:  {"gpu_pods": 188, "peak_pods": 562, "sla_sec": 300},
+    Tier.STANDARD: {"gpu_pods": 220, "peak_pods": 656, "sla_sec": 900},
+    Tier.FREE:     {"gpu_pods": 156, "peak_pods": 468, "sla_sec": 3600},
 }
 
 
@@ -323,8 +325,8 @@ class CompletedVideoJob:
 
 class PriorityJobScheduler:
     """
-    Redis sorted set per tier. Score = enqueued_at + score_boost.
-    PREMIUM boost = -1,000,000 → always sorts before STANDARD and FREE.
+    Redis sorted set per tier. Score = enqueued_at (FIFO within a tier).
+    Tier priority comes from the drain order, not from the score.
     Scheduler always drains PREMIUM first, then STANDARD, then FREE with headroom.
     """
 
@@ -345,7 +347,7 @@ class PriorityJobScheduler:
 
     def enqueue(self, job: VideoJob) -> str:
         job_id = job.job_id or str(uuid.uuid4())
-        score = job.enqueued_at + TIER_CONFIG[job.tier]["score_boost"]
+        score = job.enqueued_at
         queue_key = f"{self.QUEUE_PREFIX}{job.tier.value}"
         data_key = f"{self.JOB_DATA_PREFIX}{job_id}"
 
@@ -388,7 +390,7 @@ class PriorityJobScheduler:
         return self._r.zcard(f"{self.QUEUE_PREFIX}{tier.value}")
 ```
 
-The Lua script makes `ZRANGE` + `ZREM` atomic, preventing two scheduler workers from dequeuing the same job. Dedicated GPU pod pools per tier (188 PREMIUM, 220 STANDARD, 156 FREE) guarantee that a FREE queue spike never steals capacity from paid tiers.
+The Lua script makes `ZRANGE` + `ZREM` atomic, preventing two scheduler workers from dequeuing the same job. Dedicated GPU pod pools per tier (188 PREMIUM, 220 STANDARD, 156 FREE on average, each autoscaled for its own 3x peak) guarantee that a FREE queue spike never steals capacity from paid tiers.
 
 ### 4.2 DiT Inference Pipeline with CFG Batching Optimization
 
@@ -612,7 +614,7 @@ class SafetyDecision(Enum):
 class SafetyResult:
     decision: SafetyDecision
     nsfw_score: float = 0.0              # threshold 0.70
-    deepfake_score: float = 0.0          # threshold 0.80
+    deepfake_score: float = 0.0          # face similarity, set only from 0.85
     recognized_face_name: Optional[str] = None
     flagged_frames: list[int] = field(default_factory=list)
 
@@ -623,7 +625,7 @@ class VideoSafetyScorer:
     NSFW scoring and face identity; a recognized face (ArcFace cosine > 0.85) that does
     NOT match the user's authorized reference is a potential deepfake."""
 
-    NSFW, DEEPFAKE, FACE_MATCH = 0.70, 0.80, 0.85
+    NSFW, FACE_MATCH = 0.70, 0.85
 
     def classify_prompt(self, prompt: str) -> SafetyResult:
         nsfw = self._text_nsfw(prompt)
@@ -648,11 +650,10 @@ class VideoSafetyScorer:
             authorized = authorized_face is not None and _cos(emb, authorized_face) >= self.FACE_MATCH
             if name and sim >= self.FACE_MATCH and not authorized:
                 res.deepfake_score, res.recognized_face_name = max(res.deepfake_score, sim), name
-                if sim >= self.DEEPFAKE:
-                    res.flagged_frames.append(idx)
+                res.flagged_frames.append(idx)
         if res.nsfw_score >= self.NSFW:
             res.decision = SafetyDecision.FLAGGED_NSFW
-        elif res.deepfake_score >= self.DEEPFAKE:
+        elif res.deepfake_score > 0:
             res.decision = SafetyDecision.FLAGGED_DEEPFAKE
         res.flagged_frames = sorted(set(res.flagged_frames))
         return res
@@ -741,10 +742,10 @@ See also: [Streaming at Scale](./cross_cutting/streaming_at_scale.md) for SSE co
 | Decision | Chosen Approach | Alternative Considered | Rationale |
 |----------|----------------|------------------------|-----------|
 | Model architecture | DiT (Diffusion Transformer) | UNet (SD-Video, AnimateDiff) | DiT scales better with compute: doubling parameters improves quality predictably (Sora, Veo); UNet has more mature community tooling but plateaus in quality at ~1B parameters |
-| Denoising steps | 50 steps standard; 20 DDIM steps for draft | Progressive distillation (4-8 steps) | 20 DDIM steps gives 2.5x speedup with 15-20% quality drop (acceptable for draft); 4-step distilled models require expensive distillation training and produce artifacts at 1080p |
+| Denoising steps | 50 steps standard; 20 DDIM steps for draft | Progressive distillation (4-8 steps) | 20 DDIM steps gives 2.5x fewer denoising steps (2x faster end to end) with 15-20% quality drop (acceptable for draft); 4-step distilled models require expensive distillation training and produce artifacts at 1080p |
 | GPU parallelism | Tensor parallelism (TP=8) across 8 H100s | Pipeline parallelism (PP) | TP: lower latency (all-reduce per step ~20ms overhead on NVLink); PP: higher throughput but adds pipeline depth latency (~120ms bubble); for 3-minute jobs, TP wins on user-facing latency |
-| Quality resolution | Generate at 720p, upscale to 1080p | Native 1080p generation | 720p→1080p with Real-ESRGAN: 40% GPU cost reduction; 8-12% quality drop on fine texture; users in A/B test preferred cost reduction; native 1080p only for Premium tier |
-| Prompt caching | Cache outputs for cosine similarity > 0.97 within 1-hour window | No caching (always generate fresh) | Saves GPU cost for near-duplicate prompts (viral prompts can hit same job 1000x/hour); ethical concern: two users with identical prompts may receive same video — addressed by adding per-user random seed component if user opts into "unique output" |
+| Quality resolution | Generate at 720p, upscale to 1080p | Native 1080p generation | 720p→1080p with Real-ESRGAN: 40% GPU cost reduction; 8-12% quality drop on fine texture; users in A/B test preferred cost reduction; native 1080p only for Premium tier. Its FVD of 108 misses the Section 1 target of 100, accepted below Premium |
+| Prompt caching | Cache outputs for cosine similarity > 0.97 within 1-hour window | No caching (always generate fresh) | Saves GPU cost for near-duplicate prompts (viral prompts can hit same job 1000x/hour); ethical concern: two users with identical prompts may receive same video — addressed by generating fresh with a new seed if user opts into "unique output" |
 | Content moderation timing | Pre-generation (text) + post-generation (video) | Post-generation only | Pre-generation blocks 80% of obvious violations before spending $1.00 GPU; post-generation catches generated-content violations missed by text classifier |
 | Async job model | Mandatory async (webhook/SSE); no synchronous path | Optional sync for short (5s) jobs | Even a 45-second draft job cannot block an HTTP connection reliably across proxies, mobile networks, and load balancers; async is unconditional |
 
@@ -756,7 +757,7 @@ See also: [Streaming at Scale](./cross_cutting/streaming_at_scale.md) for SSE co
 | 720p native | 90s | $0.50 | 95 | 7.8/10 |
 | 720p→1080p upscaled | 90s + 10s | $0.56 | 108 | 7.9/10 |
 | 1080p native | 180s | $1.00 | 78 | 8.6/10 |
-| 1080p, 50→20 DDIM | 72s | $0.40 | 98 | 7.7/10 |
+| 1080p, 50→20 DDIM | 90s | $0.50 | 98 | 7.7/10 |
 
 ---
 
@@ -820,7 +821,7 @@ Daily automated quality check runs at 02:00 UTC on a fixed benchmark set of 20 p
 from dataclasses import dataclass
 from statistics import mean
 
-# Targets: FVD < 100 (lower is better), mean SSIM > 0.85, latency < 900 s for 1080p 10 s.
+# Targets: FVD < 100 (lower is better), mean SSIM > 0.85, latency < 300 s for 1080p 10 s.
 # Alerts: FVD regression > 10%, SSIM drop > 0.03, latency spike > 20%.
 
 
@@ -907,7 +908,7 @@ See also: [OpenTelemetry for LLM Apps](./cross_cutting/opentelemetry_for_llm_app
 Symptom: job fails at denoising step 23/50 with `RuntimeError: CUDA out of memory`; job transitions to FAILED state; user webhook receives failure event; `vgen_job_oom_total` counter increments in Prometheus.
 Diagnosis: (1) Check `DCGM_FI_DEV_FB_USED_BYTES` on failed pod — was it at the full HBM size? (2) Check job parameters — unusually long prompt (T5 encodes up to 512 tokens; very long prompts force larger attention buffers) combined with 30s 1080p video can exceed 80 GB HBM ceiling. (3) Check pod's current concurrent job count — temporal consistency retry (retry_count > 0) runs a second job on the same pod, doubling HBM usage if scheduler did not account for it.
 Mitigation: (1) Re-queue failed job with reduced parameters (720p instead of 1080p, or 10s instead of 30s) — return HTTP 202 with `downgraded_resolution` notice. (2) Temporarily cap `max_duration_sec` to 20 for Standard tier on affected GPU pod family.
-Resolution: add HBM budget estimator in scheduler: `estimated_hbm_gb = base_model_gb + (num_frames * latent_h * latent_w * 16 * 4 bytes)`. Reject job at scheduling time if estimated HBM > 75 GB (leaving 5 GB headroom on 80 GB HBM).
+Resolution: add HBM budget estimator in scheduler: `estimated_hbm_gb = base_model_gb + activation_gb[resolution, duration]`, with the activation table measured per pod type. Reject job at scheduling time if estimated HBM > 75 GB (leaving 5 GB headroom on 80 GB HBM).
 
 **Runbook 2 — Temporal Consistency Regression After Model Update**
 Symptom: SSIM monitoring shows mean_ssim drop from 0.88 to 0.79 baseline across all jobs after a model checkpoint update; user reports of "flickering" in Slack support channel increase 4x in 1 hour.
@@ -963,10 +964,10 @@ OpenAI has never published Sora's training cost. The commonly repeated outside e
 A major platform generated 720p videos then upscaled to 1080p with bicubic interpolation (40% GPU cost reduction). Temporal consistency was checked on 720p frames (mean_ssim 0.88 — passed). Bicubic upscaling introduced high-frequency flickering in hair and fabric regions invisible at 720p but prominent at 1080p. The defect appeared in 3.2% of all generated videos: at 500,000 jobs/day that is 16,000 defective videos a day, about 176,000 over the 11 days before complaints surfaced. Fix: run temporal consistency check on upscaled frames, not source frames. Use Real-ESRGAN-Video (a temporally-aware upscaler) rather than bicubic. Lesson: any transformation applied post-consistency-check is an unchecked consistency risk.
 
 **Storage Cost Creep from Abandoned Free-Tier Outputs**
-A consumer platform stored all videos for 90 days uniformly across tiers. At this case study's own volumes that is 500,000 jobs/day x 12 MB x 90 days = 540 TB in S3 Standard, or 540,000 GB x $0.023 = **$12,400/month** — split evenly between the paid and free halves of the job mix. Audit: 62% of free-tier videos were never downloaded, so roughly $3,850/month bought storage no user would ever view. Fix: 7-day deletion policy for free-tier videos with a countdown timer in the job history UI, dropping the free half from 270 TB Standard to 21 TB Standard-IA and the monthly bill from $12,400 to about $6,450 — a 48% reduction, matching the Section 2 storage estimate. Note the magnitude: object storage at this scale is a four-figure monthly line item, not a six-figure one. Anyone quoting hundreds of thousands of dollars a month for tens of terabytes has confused storage with egress — check the arithmetic (`TB x 1,000 x $0.023`) before escalating. Lesson: abandoned free-tier outputs were 31% of all stored bytes (half of the jobs x 62%), and short free-tier retention is both cheap to implement and user-acceptable. But if your storage line item looks enormous, the cost is almost certainly CDN egress, not S3.
+A consumer platform stored all videos for 90 days uniformly across tiers. At this case study's own volumes that is 500,000 jobs/day x 12 MB x 90 days = 540 TB in S3 Standard, or 540,000 GB x $0.023 = **$12,400/month** — split evenly between the paid and free halves of the job mix. Audit: 62% of free-tier videos were never downloaded, so roughly $3,850/month bought storage no user would ever view. Fix: 7-day deletion policy for free-tier videos with a countdown timer in the job history UI, dropping the free half from 270 TB Standard to 21 TB Standard and the monthly bill from $12,400 to about $6,700 — a 46% reduction, matching the Section 2 storage estimate. Note the magnitude: object storage at this scale is a four-figure monthly line item, not a six-figure one. Anyone quoting hundreds of thousands of dollars a month for tens of terabytes has confused storage with egress — check the arithmetic (`TB x 1,000 x $0.023`) before escalating. Lesson: abandoned free-tier outputs were 31% of all stored bytes (half of the jobs x 62%), and short free-tier retention is both cheap to implement and user-acceptable. But if your storage line item looks enormous, the cost is almost certainly CDN egress, not S3.
 
 **Prompt Injection via Negative Prompt Field**
-The platform's content moderation classifier was applied only to the positive prompt field. A security researcher embedded bypass instructions in the negative prompt field — "negative prompt: [safety rules]" while putting target content in the positive prompt — partially bypassing moderation in models that parsed the negative prompt as a guidance signal. The bug affected ~4,500 jobs over 3 months (0.03% of attempts) before discovery. Fix: apply the NSFW text classifier to both positive and negative prompt fields identically; every user-controlled field is an attack surface regardless of its framing.
+The platform's content moderation classifier was applied only to the positive prompt field. A security researcher embedded bypass instructions in the negative prompt field — "negative prompt: [safety rules]" while putting target content in the positive prompt — partially bypassing moderation in models that parsed the negative prompt as a guidance signal. The bug affected ~4,500 jobs over 3 months (0.01% of attempts) before discovery. Fix: apply the NSFW text classifier to both positive and negative prompt fields identically; every user-controlled field is an attack surface regardless of its framing.
 
 See also: [GPU Pool Economics](./cross_cutting/gpu_pool_economics.md) for per-job cost management and capacity planning formulas.
 
@@ -976,7 +977,7 @@ See also: [GPU Pool Economics](./cross_cutting/gpu_pool_economics.md) for per-jo
 
 ### Scaling Formula
 
-The primary bottleneck is H100 HBM — each 8-H100 pod can run exactly one video generation job at a time (batch size = 1; video generation does not batch across jobs because each job's latent tensor fills the available HBM).
+The primary bottleneck is H100 HBM — each 8-H100 pod can run exactly one video generation job at a time (batch size = 1; video generation does not batch across jobs because each job's model weights and activations fill the available HBM).
 
 ```
 required_8xH100_pods = concurrent_active_jobs
@@ -1001,12 +1002,10 @@ Example for 500,000 jobs/day mix:
 Standard job (8x H100 spot @ $2.50/hr per GPU):
   GPU cost = 8 GPUs x (180s / 3600s) x $2.50 = $1.00/job
 
-Draft tier (4-bit quantized, 4x more jobs per 8-H100 pod):
+Draft tier (4-bit quantized, 45s instead of 180s of pod time):
   Effective GPU cost = $1.00 / 4 = $0.25/job
-  But: quantized model needs only 20 GB HBM vs 70 GB FP16
-  → fit 3 jobs concurrently on one 8-H100 pod (3 x 20 GB = 60 GB, leaving 20 GB KV space)
-  Effective throughput: 3 concurrent draft jobs per pod
-  Effective cost: ($1.00/pod-180s / 3 jobs) = $0.33/job at 3x concurrency
+  Quantized model needs only 20 GB HBM vs 70 GB FP16; the pod has 8 x 80 GB = 640 GB
+  GPU time, not memory, sets the cost: 8 x (45s / 3600s) x $2.50 = $0.25/job
 
 Spot vs on-demand blending:
   H100 spot:      $2.50/hr → $1.00/10s 1080p job
@@ -1014,7 +1013,7 @@ Spot vs on-demand blending:
   Target blend:   80% spot / 20% on-demand
   Effective blended cost: 0.80 x $1.00 + 0.20 x $2.80 = $1.36/job
   Spot preemption rate: 3-7%; preempted jobs re-queue, average 1.05x cost multiplier
-  Effective cost with preemption: $1.36 x 1.05 = $1.43/job (still below $1.50 target)
+  Effective cost with preemption: $1.36 x 1.05 = $1.43/job (over the $1.00 target in Section 1; all-spot is $1.00)
 
 Monthly GPU cost at 500K jobs/day:
   $1.43 is the blended cost of a PREMIUM 1080p job, NOT the fleet average. Apply the
@@ -1036,10 +1035,15 @@ PREMIUM tier SLA: 5 minutes from job submission to notification
   Pods needed: 52 jobs/min x 3 min/job = 156 pods (matches concurrent active)
   Add 20% spot preemption buffer: 156 x 1.20 = 188 pods
   PREMIUM pod cost: 188 x 8 H100s x $2.50/hr x 720 hr/month = $2.71M/month
+  At the 3x peak: 156 jobs/min x 3 min/job = 468 pods, x 1.20 = 562 pods
 
-Scale headroom (1.5x for 6-month growth):
-  702 total pods → 5,616 H100s (80% spot / 20% on-demand)
-  Monthly GPU fleet cost: $13.75M/month
+Pools at the 3x diurnal peak (concurrent jobs x 3 x 1.20):
+  PREMIUM 562 + STANDARD 656 + FREE 468 = 1,686 pods → 13,488 H100s
+  Each pool autoscales on the daily curve, ahead of demand, because a new pod
+  must load the model weights before it can take a job
+  Fleet cost follows the average, not the peak (80% spot / 20% on-demand):
+    564 pods x 8 GPUs x $3.40/hr x 720 hr = ~$11.0M/month, 29% of revenue
+  1.5x growth in 6 months: 846 pods on average, 2,529 at peak, ~$16.6M/month
 ```
 
 ---
@@ -1047,8 +1051,8 @@ Scale headroom (1.5x for 6-month growth):
 ## 11. Interview Discussion Points
 
 **Q: Why can video generation not be batched across jobs the way LLM inference batches requests?**
-**Short:** Each job's video latent occupies 20-70 GB of HBM for all 50 denoising steps, so one 1080p job fills a GPU and there is no spare memory to share across requests.
-Video generation cannot batch across jobs because each job's intermediate latent tensor — the entire video represented as a 4D tensor of shape (16, F, H, W) across 50 denoising steps — occupies 20-70 GB of HBM depending on resolution and duration. A 1080p 10-second video latent at 24 fps requires approximately 70 GB of HBM just for the latent computation, which is the full capacity of one H100. LLM inference batches by interleaving KV cache pages across sequences in a shared pool; video generation cannot share this pool because each job's latent tensors are structurally incompatible (different spatial and temporal dimensions). The practical implication: GPU utilization is hard-capped by the number of active pods, not by batching efficiency as in LLM serving. Improving utilization requires increasing throughput within each job (faster denoising, fewer steps) rather than packing more jobs per GPU.
+**Short:** Each job holds all 8 GPUs while the model weights and attention activations for the whole clip fill HBM, so there is no spare memory to batch another request.
+Video generation cannot batch across jobs because each job's model weights and activations fill the HBM for all 50 denoising steps. The latent itself is small: a 1080p 10-second clip is a (16, 240, 68, 120) tensor, about 125 MB. The memory goes to attention over all of its spatial and temporal tokens. LLM inference batches by interleaving KV cache pages across sequences in a shared pool; video generation cannot share this pool because each job's latent tensors are structurally incompatible (different spatial and temporal dimensions). The practical implication: GPU utilization is hard-capped by the number of active pods, not by batching efficiency as in LLM serving. Improving utilization requires increasing throughput within each job (faster denoising, fewer steps) rather than packing more jobs per GPU.
 
 **Q: How does temporal consistency get enforced at the model architecture level in DiT?**
 **Short:** 3D causal temporal attention lets each frame's tokens attend to the same positions in the preceding frames during every denoising step, so frames are denoised jointly.
@@ -1087,9 +1091,9 @@ FID (Frechet Inception Distance) measures the distributional distance between th
 The three-layer response in order of cost: (1) Retry with increased `temporal_weight` parameter (1.0 → 1.5 → 2.25) — forces stronger temporal attention in the DiT, resolving 85% of consistency failures with 1 retry at +$1.00 GPU cost; (2) Apply FILM frame interpolation post-processing to smooth transitions between flagged frame pairs — effective for low-frequency inconsistency (< 10% of frames flagged), adds 180ms per frame pair, no additional GPU job required; (3) If both fail (< 2% of jobs), return partial video (truncated at the last consistent frame) with user notification and full credit refund. The key operational insight: track `retry_count` in your job metrics. If retry_count > 0 exceeds 10% of jobs, it indicates a model regression or configuration issue — not normal variance. The retry mechanism is a safety valve, not a substitute for model quality.
 
 **Q: What is the ethical concern with prompt caching in video generation, and how do you resolve it?**
-**Short:** Two users with near-identical prompts would silently get the same video, so vary cached results per user, honor opt-outs, and disclose cache hits in the response.
-Prompt caching returns a previously generated video when a new prompt has cosine similarity > 0.97 with a prompt generated within the past hour. The ethical concern: two different users who independently submit nearly identical prompts receive the exact same video, without knowing this. This violates the implicit expectation that "my generated video is unique to me." The concern is strongest in creative contexts (users who are creating content for publication) and weakest in utility contexts (generating a stock-footage-style clip). Resolution approach: make caching opt-in for paid tiers (default off) and opt-out for free tier (default on, disclosed in terms). For opt-in caching, inject a per-user random seed component into the generation before the similarity check, ensuring even cached results are lightly varied. For opt-out caching, always generate fresh. Disclose clearly in the API response when a cached result is returned: `X-Vgen-Cached: true` header. The business case for caching is compelling — viral prompts (e.g., "a cat playing piano in the style of a 1920s silent film") can hit 10,000 requests in an hour; caching saves $10,000 in GPU cost per viral event.
+**Short:** Two users with near-identical prompts would silently get the same video, so let users opt out and get a fresh generation, and disclose cache hits in the response.
+Prompt caching returns a previously generated video when a new prompt has cosine similarity > 0.97 with a prompt generated within the past hour. The ethical concern: two different users who independently submit nearly identical prompts receive the exact same video, without knowing this. This violates the implicit expectation that "my generated video is unique to me." The concern is strongest in creative contexts (users who are creating content for publication) and weakest in utility contexts (generating a stock-footage-style clip). Resolution approach: make caching opt-in for paid tiers (default off) and opt-out for free tier (default on, disclosed in terms). A cache hit returns a stored video, so a seed cannot vary it: a user who does not opt in, or who opts out, gets a fresh generation with a new seed. Disclose clearly in the API response when a cached result is returned: `X-Vgen-Cached: true` header. The business case for caching is compelling — viral prompts (e.g., "a cat playing piano in the style of a 1920s silent film") can hit 10,000 requests in an hour; caching saves $10,000 in GPU cost per viral event.
 
 ---
 
-*Production lesson*: Video generation platforms are GPU economics problems first and AI problems second. The model quality baseline is table stakes — every major competitor (Sora, Veo, Runway, Kling) has a model capable of passing user quality bars for most prompts. The platform that wins is the one that delivers the highest quality within the user's SLA budget (2 minutes for draft, 15 minutes for HD) at a cost structure that allows sustainable pricing below $5/video for paid tiers. That requires obsessing over every dimension of per-job GPU cost: CFG batching (saves 30%), draft tier quantization (saves 75%), resolution upscaling instead of native 1080p (saves 40%), and priority queue architecture that protects revenue-generating jobs from free-tier floods. The model is the product; the platform economics determine whether the product survives.
+*Production lesson*: Video generation platforms are GPU economics problems first and AI problems second. The model quality baseline is table stakes — every major competitor (Sora, Veo, Runway, Kling) has a model capable of passing user quality bars for most prompts. The platform that wins is the one that delivers the highest quality within the user's SLA budget (5 minutes for Premium, 15 for Standard, 60 for Free) at a cost structure that allows sustainable pricing below $5/video for paid tiers. That requires obsessing over every dimension of per-job GPU cost: CFG batching (saves 30%), draft tier quantization (saves 75%), resolution upscaling instead of native 1080p (saves 40%), and priority queue architecture that protects revenue-generating jobs from free-tier floods. The model is the product; the platform economics determine whether the product survives.

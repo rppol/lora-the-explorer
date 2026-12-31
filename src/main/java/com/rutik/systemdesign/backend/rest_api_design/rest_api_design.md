@@ -232,14 +232,18 @@ sequenceDiagram
     Note over C,R: Idempotent by nature: PUT, DELETE<br/>Not idempotent: POST (creates a new order every call)
 
     C->>S: POST /orders<br/>Idempotency-Key: 550e8400-...
-    S->>R: check idempotency key
+    S->>R: reserve key if absent<br/>(SET NX, 24h TTL)
 
-    alt key exists
+    alt key has a response
         R-->>S: cached response
         S-->>C: return cached response
+    else key is reserved, no response yet
+        R-->>S: in progress
+        S-->>C: 409 Conflict
     else key is new
+        R-->>S: reserved
         S->>S: process order
-        S->>R: store key + response<br/>(24h TTL)
+        S->>R: store response under key
         S-->>C: return response
     end
 ```

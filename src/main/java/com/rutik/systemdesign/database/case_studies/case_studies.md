@@ -33,7 +33,7 @@ In dependency order: each case study comes after the ones it builds on (see the 
 
 | Case Study | Primary Concern | What It Teaches |
 |------------|----------------|----------------|
-| [Banking Ledger](design_banking_ledger/design_banking_ledger.md) | SERIALIZABLE isolation, double-entry, idempotency | How to implement a correct double-entry ledger: SERIALIZABLE vs REPEATABLE READ tradeoffs at scale; advisory locks for account-level serialization; immutable event log as the source of truth; RPO=0 replication setup with Patroni. |
+| [Banking Ledger](design_banking_ledger/design_banking_ledger.md) | SERIALIZABLE isolation, double-entry, idempotency | How to implement a correct double-entry ledger: SERIALIZABLE vs REPEATABLE READ tradeoffs at scale; `SELECT ... FOR UPDATE` in a fixed account order; immutable event log as the source of truth; RPO=0 replication setup with Patroni. |
 
 ### Queueing Inside the Database
 
@@ -45,14 +45,14 @@ In dependency order: each case study comes after the ones it builds on (see the 
 
 | Case Study | Primary Concern | What It Teaches |
 |------------|----------------|----------------|
-| [Social Media Feed Storage](design_social_media_feed_storage/design_social_media_feed_storage.md) | Cassandra wide-rows, fan-out, Redis leaderboards | Fan-out-on-write vs fan-out-on-read at 500M users; Cassandra TWCS for time-ordered feeds; Redis ZADD for trending posts with HyperLogLog for unique count; celebrity problem mitigation. |
+| [Social Media Feed Storage](design_social_media_feed_storage/design_social_media_feed_storage.md) | Cassandra wide-rows, fan-out, Redis leaderboards | Fan-out-on-write vs fan-out-on-read at 500M users; Cassandra TWCS for time-ordered feeds; Redis ZADD for trending posts; celebrity problem mitigation. |
 | [E-Commerce Catalog](design_ecommerce_catalog/design_ecommerce_catalog.md) | Polyglot: OLTP + search + analytics + cache | How to serve 50M SKUs with OLTP writes, full-text search, faceted filtering, and sub-millisecond inventory reads: CDC sync from PostgreSQL to Elasticsearch; Redis counters for inventory; ClickHouse for analytics aggregations. |
 
 ### Ordered History & Cursor Correctness
 
 | Case Study | Primary Concern | What It Teaches |
 |------------|----------------|----------------|
-| [Chat Message Store](design_chat_message_store/design_chat_message_store.md) | Clustering key, cursor pagination, read receipts | What the message *row* looks like once delivery is someone else's problem: the clustering key that makes exact-order retrieval a single seek; **why `OFFSET` pagination silently skips or duplicates messages the moment a concurrent insert shifts row positions, and why every cursor here — pagination, read receipt, multi-device sync — is the same fix applied four times: replace a position with an identity**; unread-count and receipt write amplification in a 500-member group. Pairs with [Design WhatsApp](../../hld/case_studies/design_whatsapp.md), which answers the transport question this one sits underneath. |
+| [Chat Message Store](design_chat_message_store/design_chat_message_store.md) | Clustering key, cursor pagination, read receipts | What the message *row* looks like once delivery is someone else's problem: the clustering key that makes exact-order retrieval a single seek; **why `OFFSET` pagination silently skips or duplicates messages the moment a concurrent insert shifts row positions, and why the clustering key and every cursor here — pagination, read receipt, multi-device sync — are the same fix applied four times: replace a position with an identity**; unread-count and receipt write amplification in a 500-member group. Pairs with [Design WhatsApp](../../hld/case_studies/design_whatsapp.md), which answers the transport question this one sits underneath. |
 
 ### Analytics & Real-Time Aggregations
 
@@ -111,21 +111,21 @@ No `cross_cutting/` directory here — the shared primitives live as deep-dive m
 
 | Primitive | Used By | Deep Dive | Phase |
 |---|---|---|---|
-| SERIALIZABLE isolation + advisory locks | Banking Ledger (the only file that uses it) | `../concurrency_control_and_locking/concurrency_control_and_locking.md` | 1 — Foundations |
+| SERIALIZABLE isolation + ordered row locks | Banking Ledger | `../concurrency_control_and_locking/concurrency_control_and_locking.md` | 1 — Foundations |
 | Idempotency (request + consumer) | Banking Ledger (core), Feed Storage, Real-Time Analytics, Migration, Global Multi-Region OLTP, DynamoDB Order Service | `../distributed_transactions/distributed_transactions.md` | 5 — Distributed |
-| Transactional outbox | Banking Ledger, Migration, Feed Storage, Global Multi-Region OLTP | `../distributed_transactions/distributed_transactions.md` | 5 |
+| Transactional outbox | Banking Ledger, Migration, Feed Storage | `../distributed_transactions/distributed_transactions.md` | 5 |
 | Immutable event log / double-entry | Banking Ledger | `../schema_design_and_normalization/schema_design_and_normalization.md` | 2 — Relational |
 | RLS + `SET app.tenant_id` | Multi-Tenant SaaS | `../database_security_and_compliance/database_security_and_compliance.md` | 6 — Production Ops |
-| PgBouncer pooling at scale | Multi-Tenant SaaS | `../connection_pool_management/connection_pool_management.md` | 6 |
+| PgBouncer pooling at scale | Multi-Tenant SaaS, Job Queue, Chat Message Store | `../connection_pool_management/connection_pool_management.md` | 6 |
 | CDC (Debezium) + dual-write validation | Migration, E-Commerce Catalog | `../polyglot_persistence_patterns/polyglot_persistence_patterns.md` | 7 — Architecture |
-| Redis counters / leaderboards / HyperLogLog | E-Commerce, Feed Storage, Analytics | `../key_value_stores/key_value_stores.md` | 3 — NoSQL |
+| Redis counters / leaderboards; HyperLogLog | E-Commerce, Feed Storage; HyperLogLog: Analytics | `../key_value_stores/key_value_stores.md` | 3 — NoSQL |
 | Cassandra wide rows + TWCS | Feed Storage | `../wide_column_databases/wide_column_databases.md` | 3 |
 | Columnar storage + materialized views | Real-Time Analytics | `../analytical_databases_and_olap/analytical_databases_and_olap.md`, `../storage_engines_internals/storage_engines_internals.md` | 3 / 1 |
 | Keyset (cursor) pagination over a growing list | Chat Message Store (core), 10TB Table Migration (backfill cursor), Migration (backfill) | `../sql_query_optimization/sql_query_optimization.md` | 2 — Relational |
 | `SKIP LOCKED` claim + row-level locking | Job Queue on PostgreSQL (core), Banking Ledger | `../concurrency_control_and_locking/concurrency_control_and_locking.md` | 1 — Foundations |
 | Expand/contract + online DDL + throttled backfill | 10TB Table Migration (core), Migration | `../database_migrations_zero_downtime/database_migrations_zero_downtime.md` | 2 |
 | Bloat, autovacuum and hot-row table health | Job Queue on PostgreSQL, 10TB Table Migration | `../postgresql_internals/postgresql_internals.md` | 2 |
-| Replication + RPO=0 failover (Patroni) | Banking Ledger, Migration | `../replication_and_high_availability/replication_and_high_availability.md` | 5 |
+| Replication + RPO=0 failover (Patroni) | Banking Ledger | `../replication_and_high_availability/replication_and_high_availability.md` | 5 |
 | Write-ahead log + immutable, compacted blocks | Metrics Platform (core) | `../storage_engines_internals/storage_engines_internals.md`, `../time_series_databases/time_series_databases.md` | 1 / 3 |
 | Inverted (postings) index over label pairs | Metrics Platform | `../indexing_deep_dive/indexing_deep_dive.md` | 1 — Foundations |
 | Fact grain, SCD type 2, conformed dimensions | Data Warehouse & Semantic Layer (core) | `../data_warehouse_modeling/data_warehouse_modeling.md` | 3 — NoSQL & Analytical |

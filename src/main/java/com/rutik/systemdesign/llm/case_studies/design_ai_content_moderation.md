@@ -54,8 +54,9 @@ Average text length:
 Tier distribution (based on Tier 1 confidence):
   Tier 1 clear pass (confidence > 0.95 safe): 65M posts (65%)
   Tier 1 clear violation (confidence > 0.95 violating): 15M posts (15%)
-  Tier 2 LLM review (borderline, 0.4-0.95): 15M posts (15%)
+  Tier 2 LLM decides (Tier 1 confidence under 0.95): 15M posts (15%)
   Tier 3 human review (low confidence or appeals): 5M posts (5%)
+  Tier 3 posts pass through Tier 2 first, so Tier 2 calls are 20M (20%)
 
 Peak throughput:
   Average: 100M / 86,400s = 1,157 posts/sec
@@ -69,12 +70,12 @@ Tier 1 (fast classifier): not token-based -- BERT inference
   Input: average 50 tokens per item
   GPU inference: < 10ms per item (batched)
 
-Tier 2 (LLM judge): 15M posts/day
+Tier 2 (LLM judge): 20M posts/day
   System prompt + policy context: 800 tokens
   Post content + surrounding context (parent post, thread): 300 tokens
   LLM output (verdict + reasoning): 150 tokens
   Total per call: 1,250 tokens
-  Daily tokens: 15M x 1,250 = 18.75B tokens/day
+  Daily tokens: 20M x 1,250 = 25B tokens/day
 
 Tier 3 (human review): 5M posts/day
   AI-generated context summary for reviewer: 200 tokens
@@ -122,10 +123,10 @@ flowchart TD
     t1 --> conf{"Tier 1\nconfidence?"}
     conf -->|"high-confidence SAFE\nscore under 0.05,\nconf 0.95 or more (65%)"| pub(["PUBLISH immediately\nlog decision"])
     conf -->|"high-confidence VIOLATION\nscore over 0.95,\nconf 0.95 or more (15%)"| act["ACTION immediately\nremove / warn / restrict\nuser notified + appeal link"]
-    conf -->|"borderline 0.4–0.95 (15%)\npublished with under-review flag"| t2["Tier 2: LLM Judge\nClaude Sonnet 5.5 / gpt-6-luna + policy prompt · 500ms–2s"]
+    conf -->|"borderline, conf under 0.95 (20%)\npublished with under-review flag"| t2["Tier 2: LLM Judge\nClaude Sonnet 5.5 / gpt-6-luna + policy prompt · 500ms–2s"]
     pub -.->|"async spot-check (1% sample)"| t2
     t2 --> t2conf{"LLM\nconfidence?"}
-    t2conf -->|"confident (over 0.85)\nexecute decision"| exec["Decision Execution Layer\nremove / warn / restrict · notify user\nupdate trust score · immutable audit trail"]
+    t2conf -->|"confident (0.70 or more)\nexecute decision"| exec["Decision Execution Layer\nremove / warn / restrict · notify user\nupdate trust score · immutable audit trail"]
     t2conf -->|"uncertain OR high-severity\n(CSAM, credible threats) (5%)"| t3["Tier 3: Human Review Queue\nAI-assisted moderators · minutes to hours"]
     t3 --> exec
     act --> exec
@@ -148,7 +149,7 @@ flowchart TD
     class exec mathOp
 ```
 
-The three-tier cascade fans out at each confidence gate: Tier 1 clears 80% of the 100M posts/day in < 10ms, Tier 2 reasons over the 15% borderline slice, and only 5% reaches human review. The dotted edges are the feedback loops — human decisions and appeals outcomes retrain Tier 1 weekly, which is what lets the classifier absorb more volume over time.
+The three-tier cascade fans out at each confidence gate: Tier 1 clears 80% of the 100M posts/day in < 10ms, Tier 2 reasons over the 20% borderline slice and decides 15% of posts, and only 5% reaches human review. The dotted edges are the feedback loops — human decisions and appeals outcomes retrain Tier 1 weekly, which is what lets the classifier absorb more volume over time.
 
 ---
 
@@ -195,7 +196,7 @@ Serving (size from FLOPs, not from a quoted items/sec figure):
 ```
 ### 4.2 Tier 2: LLM Judge
 
-Tier 2 handles the 15% of content where Tier 1 is unsure. It is an LLM, not a bigger classifier,
+Tier 2 handles the 20% of content where Tier 1 is unsure. It is an LLM, not a bigger classifier,
 because it reasons over context: sarcasm ("Oh great, another genius take"), quoting ("He called me
 a [slur]" is reporting, not using), community-specific rules. It also writes the human-readable
 reasoning that appeals and DSA statements of reasons need.
@@ -298,7 +299,7 @@ class FastClassifier:
         raise NotImplementedError  # ONNX Runtime session
 
 class LLMJudge:
-    """gpt-6-luna or Claude Sonnet 5.5 with the versioned policy prompt; ~180 ms p50."""
+    """gpt-6-luna or Claude Sonnet 5.5 with the versioned policy prompt; ~600 ms p50."""
     def classify(self, content: str, policy_version: str) -> dict:
         raw = self._call_llm(system=POLICY_PROMPTS[policy_version], user=f"POST: {content}")
         try:
@@ -330,16 +331,16 @@ class ModerationCascade:
         t0 = time.monotonic()
         cid = hashlib.sha256(content.encode()).hexdigest()[:12]
         ms = lambda: (time.monotonic() - t0) * 1000
-        if len(content) < 20 or content_type == "metadata_only":      # "ok", "thanks"
+        if content_type == "metadata_only":                         # no text to judge
             return ModerationResult(cid, 1, Decision.ALLOW, 1.0, latency_ms=ms(),
-                                    reasoning="below minimum length")
+                                    reasoning="no text")
         t1 = self._fast.classify(content)
         top = max(t1["scores"].values())
         if top > 0.95 and t1["confidence"] >= TIER1_REMOVE_CONF:
             return ModerationResult(cid, 1, Decision.REMOVE, t1["confidence"], t1["triggered"], ms())
         if top < 0.05 and t1["confidence"] >= TIER1_ALLOW_CONF:
             return ModerationResult(cid, 1, Decision.ALLOW, t1["confidence"], latency_ms=ms())
-        t2 = self._llm.classify(content, policy_version)            # ~15% of volume
+        t2 = self._llm.classify(content, policy_version)            # ~20% of volume
         conf = float(t2.get("confidence", 0.0))
         if conf >= TIER2_CONF and t2["verdict"] != "borderline":
             cats = [t2["category"]] if t2.get("category") not in (None, "none") else []
@@ -363,7 +364,7 @@ Per-item Tier 2 cost at gpt-6-luna rates ($0.10/M in, $0.50/M out), 1,100 in + 1
   Total per item = $0.000185  ->  $0.185 per 1K items
 
 BROKEN: send ALL content to the Tier 2 LLM judge
-  Latency: 180 ms on every post
+  Latency: 600 ms on every post
   Cost:    input  100M x 1,100 tok = 110B x $0.10/1M = $11,000/day
            output 100M x   150 tok =  15B x $0.50/1M =  $7,500/day
            = $18,500/day = $0.185/1K items
@@ -372,15 +373,15 @@ BROKEN: send ALL content to the Tier 2 LLM judge
 
 FIX: the cascade, with the Section 2 tier split
   Tier 1: 80M posts at   8 ms, GPU cost $0.00034/1K
-  Tier 2: 15M posts at 180 ms, $0.185/1K
+  Tier 2: 20M posts at 600 ms, $0.185/1K (15M end here, 5M go on to humans)
   Tier 3:  5M posts queued for humans (costed in Section 10)
 
-  Take 8 ms and 180 ms as mean end-to-end times of the Tier 1 and Tier 2 paths
+  Take 8 ms and 600 ms as mean end-to-end times of the Tier 1 and Tier 2 paths
   (the Tier 2 time includes its Tier 1 call). They are modeled means, not p50s.
-  Automated outcomes: (0.80 x 8 ms + 0.15 x 180 ms) / 0.95 = 35.2 ms mean.
-  Overall mean: 33.4 ms + 0.05 x mean latency for the human path.
-  Blended AI cost: 0.80 x $0.00034 + 0.15 x $0.185 = $0.028 per 1K items
-                   vs $0.185/1K for all-Tier-2: an 85% reduction
+  Automated outcomes: (0.80 x 8 ms + 0.15 x 600 ms) / 0.95 = 101.5 ms mean.
+  Overall mean: 96.4 ms + 0.05 x mean latency for the human path.
+  Blended AI cost: 0.80 x $0.00034 + 0.20 x $0.185 = $0.037 per 1K items
+                   vs $0.185/1K for all-Tier-2: an 80% reduction
 ```
 ### 4.3 Context-Aware Moderation
 
@@ -404,9 +405,6 @@ community_type]` outputs an adjustment in [-0.4, +0.3] that is added to the base
 "I'll kill you" in a gaming community:   0.85 base - 0.40 = 0.45 -> borderline -> Tier 2
 "I'll kill you" in political discussion: 0.85 base + 0.05 = 0.90 -> Tier 2
 ```
-
-These scores assume the phrase sits in a post of 20 characters or more. `classify` auto-allows a
-shorter post, such as the bare 13-character phrase, before it scores it.
 
 ### 4.4 False Positive Minimization
 
@@ -611,7 +609,7 @@ Drift alarms (> 2 sigma from the 30-day mean): Tier 2 escalation rate, appeal
 
 Distillation is how Tier 1 absorbs more traffic over time: every borderline pattern the LLM
 resolves confidently becomes a Tier 1 training example. That is the lever behind Section 10's
-"each point of Tier 1 absorption is worth ~$115M/year".
+"each point of traffic that stops reaching Tier 3 is worth ~$115M/year".
 
 ---
 
@@ -620,7 +618,7 @@ resolves confidently becomes a Tier 1 training example. That is the lever behind
 | Decision | Chosen | Alternative | Reason |
 |----------|--------|-------------|--------|
 | Tier 1 model | DistilBERT (66M params) | BERT-large (340M params) | 97% of BERT-base quality at 1.6x its speed and ~5x less GPU cost than BERT-large; Tier 2 handles the residual gap |
-| Borderline content handling | Publish with "under review" flag | Hold until Tier 2 decides | User experience: 15% of content delayed 1-2s kills engagement; accept brief exposure risk |
+| Borderline content handling | Publish with "under review" flag | Hold until Tier 2 decides | User experience: 20% of content delayed 1-2s kills engagement; accept brief exposure risk |
 | Multi-language strategy | Hybrid (dedicated + multilingual) | Single multilingual model | Tier A languages get best quality; manageable complexity at 7 models |
 | False positive target | < 1% (aggressive) | < 3% | Platform differentiation. Note there is no published "industry standard" FP rate and no public study linking an FP rate to a DAU delta — set this target from your own retention experiments, not from a number you read somewhere |
 | LLM for Tier 2 | Claude Sonnet 5.5 + gpt-6-luna | Self-hosted open-weights guard model (e.g. Llama Guard 4 12B) | Reasoning quality matters for nuance; self-hosting saves cost but loses rapid model improvement |
@@ -790,16 +788,16 @@ score), and the canary compares action rates per category before full rollout.
 
 Tier 1 GPU: 4x NVIDIA T4 (2 for the 5,000/s peak + 2 failover) x $0.35/h = $34/day
 
-Tier 2 LLM: 15M borderline - 8% exact dedup = 13.8M calls/day, 1,100 in + 150 out
-  Claude Sonnet 5.5, 30% = 4.14M calls at $2/M in, $10/M out:
-    input  4.55B tokens x $2/M  = $9,108
-    output 621M tokens x $10/M  = $6,210
-    prompt caching (40% of input, conservative) = -$3,643
-    subtotal                     = $11,675/day
-  gpt-6-luna, 70% = 9.66M calls at $0.10/M in, $0.50/M out:
-    input 10.63B x $0.10/M = $1,063; output 1.45B x $0.50/M = $725
-    subtotal                     = $1,788/day
-  Tier 2 total                   = $13,463/day
+Tier 2 LLM: 20M borderline - 8% exact dedup = 18.4M calls/day, 1,100 in + 150 out
+  Claude Sonnet 5.5, 30% = 5.52M calls at $2/M in, $10/M out:
+    input  6.07B tokens x $2/M  = $12,144
+    output 828M tokens x $10/M  = $8,280
+    prompt caching (40% of input, conservative) = -$4,858
+    subtotal                     = $15,566/day
+  gpt-6-luna, 70% = 12.88M calls at $0.10/M in, $0.50/M out:
+    input 14.17B x $0.10/M = $1,417; output 1.93B x $0.50/M = $966
+    subtotal                     = $2,383/day
+  Tier 2 total                   = $17,949/day
 
 Tier 3 humans: 5M/day, 30% removed by AI pre-screening = 3.5M reviews
   x 90 s = 87,500 reviewer-hours/day x $18/h = $1,575,000/day
@@ -816,20 +814,20 @@ Infrastructure: Kafka $500, PostgreSQL $300, S3 audit (200 GB/day) $15,
 ```
 
 ```mermaid
-pie title Total daily moderation cost, $2,266,612/day ($827M/year)
+pie title Total daily moderation cost, $2,271,098/day ($829M/year)
     "Tier 3 human review" : 1575000
     "Appeals handling" : 675000
-    "Tier 2 LLM judge" : 13463
+    "Tier 2 LLM judge" : 17949
     "Retroactive scan" : 1300
     "Infrastructure" : 1815
     "Tier 1 GPU" : 34
 ```
 
-Humans are 99.3% of the bill; the AI tiers are a rounding error.
+Humans are 99.1% of the bill; the AI tiers are a rounding error.
 
 ```
-Per decision: all-in $2,266,612 / 100M = about $0.023 per post
-  AI only ($34 + $13,463 + $1,300 + $1,815 = $16,612) = $0.00017 per post
+Per decision: all-in $2,271,098 / 100M = about $0.023 per post
+  AI only ($34 + $17,949 + $1,300 + $1,815 = $21,098) = $0.00021 per post
   Per human review: $2,250,000 / 3.905M = about $0.58
 
 The lever: cutting Tier 3 by 1 point of traffic (1M posts, 700K reviews after
@@ -837,17 +835,17 @@ The lever: cutting Tier 3 by 1 point of traffic (1M posts, 700K reviews after
   Moving Tier 1 absorption from 80% to 85% is worth $100M+/year.
 
 Fully human baseline: 100M x 90 s = 2.5M reviewer-hours/day x $18 = $45M/day
-  = $16.4B/year; the cascade costs about $827M/year, a 95.0% reduction
+  = $16.4B/year; the cascade costs about $829M/year, a 95.0% reduction
 ```
 
 Scaling scenarios:
 
 | Scenario | Tier 1 | Tier 2 | Tier 3 | Binding constraint |
 |----------|--------|--------|--------|--------------------|
-| Baseline, 100M posts/day | 2 GPUs busy of 4 | 13.8M calls, $13.5K/day | 3.5M reviews | human headcount |
-| Growth to 200M posts/day | 3 busy at the 10,000/s peak, provision 6 | 27.6M calls, ~$27K/day | 7M reviews, +14,600 shifts | hiring and training reviewers (8-12 weeks) |
+| Baseline, 100M posts/day | 2 GPUs busy of 4 | 18.4M calls, $17.9K/day | 3.5M reviews | human headcount |
+| Growth to 200M posts/day | 3 busy at the 10,000/s peak, provision 6 | 36.8M calls, ~$36K/day | 7M reviews, +14,600 shifts | hiring and training reviewers (8-12 weeks) |
 | Viral event, 10x average (~11,600 posts/s) for 2 hours | fits on 4 GPUs (~19,600 posts/s) but uses the failover headroom | queue lag; autoscale consumers | surge pool plus temporary 0.90 thresholds (Runbook 3) | Tier 2 provider rate limits |
-| Tier 1 absorbs 85% (from 80%) | unchanged | 10% of traffic, ~$9K/day | 3.5% of traffic | none: saves $100M+/year |
+| Tier 1 absorbs 85% (from 80%) | unchanged | 13.5% of traffic, ~$12K/day | 3.5% of traffic | none: saves $100M+/year |
 
 The pattern holds in every row: GPUs and tokens scale linearly and cheaply, while human review
 scales with hiring lead times. Capacity planning for moderation is mostly workforce planning.
@@ -867,7 +865,7 @@ Over-moderation disproportionately affects marginalized communities who discuss 
 A DistilBERT classifier at 4ms cannot understand sarcasm or cultural context. An LLM at 1 second cannot process 100M posts/day affordably. The 80/15/5 tier split is not arbitrary: it reflects the empirical distribution of content clarity, where most content is obviously safe or obviously violating and only a minority needs reasoning. The art is calibrating the confidence thresholds that set the tier boundaries.
 
 **Q: Where is the money in a moderation system, and what is the highest-ROI investment?**
-**Short:** Humans are over 99% of the cost, so every point of traffic Tier 1 absorbs saves ~$115M a year; the feedback loop from human decisions to Tier 1 is the best investment.
+**Short:** Humans are over 99% of the cost, so every point of traffic kept out of human review saves ~$115M a year; the feedback loop from human decisions to Tier 1 is the best investment.
 
 This makes the feedback loop the highest-leverage engineering investment. Every human decision should flow back as training data, and every overturned appeal should trigger root-cause analysis. The system should be designed so that Tier 3 (human) shrinks as Tier 1 (classifier) absorbs more patterns. Target: reduce Tier 3 from 5% to 3% of traffic within 12 months.
 

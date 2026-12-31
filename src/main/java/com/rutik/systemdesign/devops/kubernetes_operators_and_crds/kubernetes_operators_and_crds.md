@@ -2,7 +2,7 @@
 
 > Phase 2 — Containers & Kubernetes · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** Kubernetes **1.37** is the current minor; **`StorageVersionMigration` is GA and on by default in 1.37**, which is what makes the storage-version workflow in §6 a built-in step rather than a separate controller. Operator toolchains named here: **Kubebuilder v4.16.0** (2026-09-10) and **Operator SDK v1.42.3** (2026-06-26). Checked 2026-12-06: **controller-runtime v0.25.3** (2026-11-16), whose webhook interfaces are generic (`admission.Validator[T]`, `admission.Defaulter[T]`); ValidatingAdmissionPolicy is GA since 1.30 and MutatingAdmissionPolicy since 1.36.
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** Kubernetes **1.38** (2026-12-16) is the current minor; **`StorageVersionMigration` is GA and on by default since 1.37**, which is what makes the storage-version workflow in §6 a built-in step rather than a separate controller. Operator toolchains named here: **Kubebuilder v4.16.0** (2026-09-10) and **Operator SDK v1.42.3** (2026-06-26). Checked 2026-12-06: **controller-runtime v0.25.3** (2026-11-16), whose webhook interfaces are generic (`admission.Validator[T]`, `admission.Defaulter[T]`); ValidatingAdmissionPolicy is GA since 1.30 and MutatingAdmissionPolicy since 1.36.
 
 Kubernetes is extensible: you can teach it new object types (**Custom Resource Definitions**) and write controllers (**operators**) that reconcile them — applying the same "declare desired state, reconcile continuously" model to anything, from databases to certificates to your own platform abstractions. Operators are how complex stateful software (Postgres, Kafka, Prometheus) gets day-2 automation (backups, failover, upgrades) encoded as code.
 

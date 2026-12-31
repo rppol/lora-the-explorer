@@ -146,8 +146,7 @@ Every taxonomy node gets promoted to exactly one rung. Climb only when forced.
 
 Rung costs assume a ~1,200-token trace and a small judge model priced at $0.20 per million input
 tokens and $0.80 per million output tokens — a modelling assumption, not a vendor quote. The shape
-of the table, not the cents, is the point: **rungs 0-2 are free and rung 4 is not**, and the gap is
-about four orders of magnitude.
+of the table, not the cents, is the point: **rungs 0-2 are free and rung 4 is not**.
 
 ### 4.4 Annotation Configurations
 
@@ -236,7 +235,7 @@ flowchart LR
     C --> D("7 failure modes<br/>after axial coding")
     D --> E{{"Pareto:<br/>3 modes = 72%"}}
     E --> F("4 assertions<br/>rungs 0-2")
-    E --> G("1 LLM-judge<br/>rung 4")
+    E --> G("2 LLM-judges<br/>rung 4")
     F --> H([Runs on all<br/>10,000/day])
     G --> H
 
@@ -249,7 +248,7 @@ flowchart LR
 ```
 
 The width collapse from 10,000 to 120 is what makes the loop affordable; the width expansion from
-5 instruments back to 10,000 is what makes it durable. Everything hard happens in the middle.
+6 instruments back to 10,000 is what makes it durable. Everything hard happens in the middle.
 
 ### Saturation — When to Stop Reading
 
@@ -645,7 +644,7 @@ def run_assertions(trace: dict, suite: list[Assertion]) -> list[str]:
 
 def valid_tool_payload(trace: dict) -> bool:
     try:
-        payload = json.loads(trace["answer"])
+        payload = json.loads(trace["tool_payload"])
     except (json.JSONDecodeError, KeyError, TypeError):
         return False
     return isinstance(payload, dict) and all(
@@ -1461,7 +1460,7 @@ noticed the next morning.
 
 ### Round 1 — Annotation and Judge Alignment
 
-The F2 judge needs alignment. Three engineers rate the original 120 traces and 60 additional traces before adjudication.
+The F2 judge needs alignment. Three engineers first rate 60 traces on their own, before adjudication.
 
 **First agreement is too low to gate on.** Fleiss' kappa across three raters on the 3-category severity
 scale is 0.572. The disagreement matrix shows 15 of
@@ -1483,7 +1482,7 @@ v3 holds on a fresh 120-item test set at 0.89 / 0.90 — within the 5-point tole
 pinned to a specific judge model id, with the alignment set frozen as its regression suite.
 
 **Correcting the headline.** The v3 judge flags F2 on 18% of production traces. Corrected for its
-own error rates, `(0.18 - 0.086) / (0.90 - 0.086) = 0.115`. The team reports **11.5%**, not 18%.
+held-out error rates, `(0.18 - 0.10) / (0.89 - 0.10) = 0.101`. The team reports **10.1%**, not 18%.
 
 ### Round 1 — Fix and Re-measure
 
@@ -1494,7 +1493,7 @@ ungrounded ids and triggers a re-generation (F3).
 | Metric | Before | After |
 |--------|--------|-------|
 | F1 date-handling success | 33% | 95% |
-| F2 corrected failure rate | 11.5% | 2.1% |
+| F2 corrected failure rate | 10.1% | 2.1% |
 | F3 ungrounded-citation assertion failures / day | 412 | 38 |
 | Support escalations (QoQ) | +40% | -12% |
 | Aggregate "answer quality" judge score | 4.3 / 5 | 4.4 / 5 |
@@ -1534,7 +1533,7 @@ work gets funded.
    button.
 3. **Frequency ranking would have funded the wrong sprint.** F6 was second by count and sixth by
    impact.
-4. **Re-weighting changed the diagnosis.** F3 looked like a grounding problem and was an OCR problem.
+4. **Re-weighting changes the picture.** OCR holds 9 of the 14 F3 notes in the sample, and a smaller share after re-weighting.
 5. **The first agreement number was too low, and that was the process working.** Kappa 0.572 caught an
    ambiguous rubric before it could contaminate 300 annotations and a judge.
 6. **The loop ran twice and the second taxonomy was different.** Round 2's top new mode was created

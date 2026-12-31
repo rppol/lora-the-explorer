@@ -236,7 +236,7 @@ Two sub-patterns:
 
 **Sectioning**: Split a large input into N independent chunks, process all N in parallel, merge results. With enough workers, elapsed time is the slowest chunk plus the merge. A model-based merge adds one call.
 
-**Voting**: Send the same prompt to the LLM N times (often with temperature > 0), collect N independent answers, pick the majority. Reduces variance on stochastic tasks; useful for classification, fact verification, and risk assessment. Cost multiplies by N.
+**Voting**: Send the same prompt to the LLM N times, collect N independent answers, pick the majority. The answers differ because each call samples on its own (the 5.5 models reject `temperature`). Reduces variance on stochastic tasks; useful for classification, fact verification, and risk assessment. Cost multiplies by N.
 
 **The speedup and cost arithmetic.** "Latency drops from O(N) to O(1)" is the headline; the real formula has two terms the headline hides:
 
@@ -667,7 +667,7 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     IN["Input"]
-    L1["LLM (temp > 0)"] & L2["LLM (temp > 0)"] & L3["LLM (temp > 0)"] & L4["LLM (temp > 0)"] & L5["LLM (temp > 0)"]
+    L1["LLM (own sample)"] & L2["LLM (own sample)"] & L3["LLM (own sample)"] & L4["LLM (own sample)"] & L5["LLM (own sample)"]
     VOTE["Majority vote"]
     OUT["Output: A (3/5)"]
 
@@ -1316,7 +1316,7 @@ Routing reduces cost by directing low-complexity queries to cheaper models and r
 
 **Q: What is the difference between sectioning and voting in parallelization?**
 **Short:** Sectioning splits one input into parallel chunks merged afterward, capping speedup below N; voting reruns the same prompt N times to cut variance.
-Sectioning splits a single large input into N independent chunks, processes each in parallel, and merges results. Speedup is always less than N, because the serial merge step sets a latency floor — with 20 chunks, 2 minutes each and a 1-minute merge, the win is 13.3x, not 20x — and the merge adds one model call. Voting sends the same prompt to the LLM N times with non-zero temperature and picks the majority result. It does not reduce latency (all calls start at the same time and finish at similar times) but reduces variance — it is useful when a single call might produce different correct-looking but wrong answers due to sampling randomness.
+Sectioning splits a single large input into N independent chunks, processes each in parallel, and merges results. Speedup is always less than N, because the serial merge step sets a latency floor — with 20 chunks, 2 minutes each and a 1-minute merge, the win is 13.3x, not 20x — and the merge adds one model call. Voting sends the same prompt to the LLM N times and picks the majority result. It does not reduce latency (all calls start at the same time and finish at similar times) but reduces variance — it is useful when a single call might produce different correct-looking but wrong answers due to sampling randomness.
 
 **Q: When does voting fail to improve accuracy?**
 **Short:** Voting only cancels random sampling errors, so a systematic model bias makes all N votes confidently agree on the same wrong answer.
@@ -1360,7 +1360,7 @@ Assign a trace ID to the entire pipeline at entry. Assign a span ID to each step
 
 **Q: What is the risk of using the same model for both generation and evaluation in evaluator-optimizer?**
 **Short:** The evaluator tends to approve outputs matching its own generation style even when they violate the actual intended criteria.
-When the generator and evaluator are the same model, the evaluator tends to approve outputs that match its own generation style — even if those outputs violate the intended criteria. It is a form of self-affirmation. The evaluator should ideally use a different model or a different temperature/system-prompt configuration. At minimum, the evaluator prompt should include specific, objective criteria (a rubric with numeric thresholds) rather than asking for general quality assessment.
+When the generator and evaluator are the same model, the evaluator tends to approve outputs that match its own generation style — even if those outputs violate the intended criteria. It is a form of self-affirmation. The evaluator should ideally use a different model or a different system prompt. At minimum, the evaluator prompt should include specific, objective criteria (a rubric with numeric thresholds) rather than asking for general quality assessment.
 
 **Q: How does the evaluator-optimizer pattern relate to RLHF?**
 **Short:** Evaluator-optimizer steers the generator in-context each call with no weight updates; RLHF's reward model permanently updates the weights.
@@ -1372,7 +1372,7 @@ The evaluator-optimizer inference loop is a lightweight, inference-time analog o
 
 **Match pattern complexity to task complexity**: A single well-engineered prompt beats a poorly designed pipeline every time. Before adding any pattern, document the specific failure mode you observed and confirm the pattern fixes it.
 
-**Use cheap models for control, expensive models for content**: Route classification, gate checks, and orchestration decomposition are control-plane operations. Use claude-haiku-5-5 or similar cheap models for these. Reserve claude-opus-5-5 for content generation, reasoning, and evaluation where quality matters.
+**Use cheap models for control, expensive models for content**: Route classification and gate checks are control-plane operations. Use claude-haiku-5-5 or similar cheap models for these. Reserve claude-opus-5-5 for content generation, reasoning, evaluation, and orchestrator task decomposition, where quality matters.
 
 **Define gates as code, not LLM calls, when possible**: A JSON schema validator, a regex, or a numeric range check is deterministic, free, and instant. An LLM gate adds ~100-200ms and roughly $0.0001 per check on claude-haiku-5-5 (~500 input tokens at $0.10 per 1M plus ~100 thinking and output tokens at $0.50 per 1M). Use programmatic gates whenever the validation criterion can be expressed as code.
 
@@ -1427,7 +1427,8 @@ flowchart TD
     MRG --> RISK{"Routing — Risk Classification\nClassifier (claude-haiku)\nlow / medium / high"}
     RISK -->|"low: 60%"| LOW["claude-haiku\nSummary only"]
     RISK -->|"medium/high: 40%"| HIGH["claude-opus-5-5\nFull clause analysis"]
-    LOW --> EO["Evaluator-Optimizer — Non-Standard Clause Flags\nGenerator: flag unusual clauses\nEvaluator: verify flags against standard clause library\nMax rounds: 3"]
+    LOW --> OUTJ
+    EO["Evaluator-Optimizer — Non-Standard Clause Flags\nGenerator: flag unusual clauses\nEvaluator: verify flags against standard clause library\nMax rounds: 3"]
     HIGH --> EO
     EO --> OUTJ(["Structured JSON Output\n(parties, dates, amounts, risk_tier, clause_flags, summary)"])
 
@@ -1614,13 +1615,13 @@ Cost derivation, at claude-haiku-5-5 $0.10/$0.50 per 1M input/output (every call
 
 1. Sectioning parallelization on chunks of 10 pages keeps each chunk (~7.5K tokens) far below claude-haiku-5-5's 100K-token price threshold, past which input cost rises 5x, while enabling 8× parallel speedup.
 
-2. Only medium- and high-risk contracts use Claude Opus 5.5 for clause flagging. Each low-risk document costs about $0.0081 for extraction and risk classification.
+2. Only medium- and high-risk contracts use Claude Opus 5.5 for clause flagging. Each low-risk document costs about $0.0081 for extraction and risk classification. The `flag_clauses` code sends only the first 8,000 characters, and the cost above assumes that excerpt. To cover a whole 60K-token contract, each generator call needs about $0.24 of input at $4/1M.
 
 3. Evaluator-optimizer on clause flagging limited to 3 rounds with a hard cap. Modeled average rounds to approval: 1.8, because many drafts start nearer to the threshold than the 6.0 in the Section 4 example. A well-tuned loop should rarely hit the cap — but the cap must stay in place regardless, because its purpose is to bound the pathological inputs, not the typical ones.
 
 4. Programmatic gate after parallel extraction: if the merged JSON is missing parties or effective_date, the document is flagged for manual review rather than continuing through the pipeline.
 
-**Failure modes encountered in production**:
+**Failure modes to plan for**:
 
 - Chunk boundary splitting a clause mid-sentence: fixed by overlapping chunks by 200 tokens and deduplicating at merge.
 - Orchestrator (risk classifier) returning "moderate" instead of "medium": fixed by enumerating the exact set of allowed labels and defaulting to "high" on non-match.

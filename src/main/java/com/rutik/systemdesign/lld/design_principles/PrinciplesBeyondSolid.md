@@ -241,7 +241,7 @@ class TicketCounter {
     private int next = 1;
     int getNextTicket() { return next++; }        // "get" that mutates
 }
-// log.debug("next ticket {}", counter.getNextTicket());   // skips a ticket when DEBUG is on
+// log.debug("next ticket {}", counter.getNextTicket());   // takes a ticket even with DEBUG off
 
 // FIX: separate the command from the query, or name the command honestly.
 class TicketCounter {
@@ -497,7 +497,7 @@ The shown `Captured` constructor accepts a null `authCode`. Add a null check if 
 ## 10. Common Pitfalls
 
 1. **Getter eradication in the name of Tell-Don't-Ask.** A team removed every getter from `Order`, so the PDF invoice renderer had to be passed into `order.renderInvoice(pdfWriter)`, pulling a PDF library into the domain module. Queries for display are fine; TDA is about decisions.
-2. **A query that mutates.** `getNextSequence()` incremented a counter. Enabling DEBUG logging, which called it inside a log statement, skipped every second invoice number for a day and broke the gapless numbering an auditor required.
+2. **A query that mutates.** `getNextSequence()` incremented a counter. A debug log statement passed it as an argument. Java evaluates the argument even with DEBUG off, so every second invoice number was skipped and the gapless numbering an auditor required broke.
 3. **Splitting an atomic operation to satisfy CQS.** `if (!queue.isEmpty()) item = queue.remove();` on a shared queue threw `NoSuchElementException` under load; `poll()` combines the query and the command atomically and is the correct design.
 4. **Postel applied to known fields.** An API accepted dates as `dd/MM/yyyy` or `MM/dd/yyyy` "for robustness" and guessed. `03/04/2026` was stored as 4 March for some clients and 3 April for others; untangling it took a manual review of 18,000 bookings.
 5. **Validation in the controller only.** Email format was checked in the REST controller; the CSV import job called the service directly and loaded 2,300 rows with blank emails, which then failed in the email-sending job a week later. Parsing into `EmailAddress` in the domain makes every entry point equally strict.

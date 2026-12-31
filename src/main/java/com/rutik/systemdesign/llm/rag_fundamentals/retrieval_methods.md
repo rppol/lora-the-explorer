@@ -157,12 +157,13 @@ flowchart TD
 
     Q([User Query]) --> TE["Text Embedding\n→ dense vector"]
     Q --> BM["BM25 Tokenization\n→ token list + scoring"]
-    TE --> ANN["ANN Search (HNSW)\ntop-100 dense candidates"]
-    BM --> BSC["BM25 Scoring\ntop-100 sparse candidates"]
+    TE --> ANN["Filtered ANN Search (HNSW)\ntop-100 dense candidates"]
+    BM --> BSC["Filtered BM25 Scoring\ntop-100 sparse candidates"]
     ANN --> RRF["RRF Fusion\nscore = Σ 1/(60+rank_dense)\n      + Σ 1/(60+rank_sparse)"]
     BSC --> RRF
-    RRF --> MF["Metadata Filter\ndate · source · category"]
-    MF --> RNK["Reranker\ncross-encoder: top-100 → top-5"]
+    MF(["Metadata Filter\ndate · source · category"]) --> ANN
+    MF --> BSC
+    RRF --> RNK["Reranker\ncross-encoder: top-100 → top-5"]
     RNK --> GEN["LLM Generation"]
     GEN --> ANS([Final Answer])
 
@@ -874,7 +875,7 @@ A: Start with Reciprocal Rank Fusion at k=60 and do not weight at all — RRF ha
 
 **Q: How does ColBERT's late interaction scale compared to bi-encoder retrieval?**
 **Short:** Storing per-token embeddings instead of one vector per document inflates index size roughly 33x, so a 10M-document corpus needs about 1TB versus 30GB for a standard bi-encoder.
-A: ColBERT stores per-token embeddings (128 dimensions each) rather than a single document vector. A document with 200 tokens produces 200 × 128 = 25,600 floats, compared to 768 floats for a standard bi-encoder — a 33× storage increase per document. For a 10M document corpus, a bi-encoder index requires ~30GB; a ColBERT index requires ~1TB. ColBERT retrieval uses PLAID (a two-stage approximation): fast approximate centroid scoring first, then exact MaxSim on the top candidates — enabling sub-10ms retrieval despite large storage. ColBERT's late interaction generally beats a single-vector bi-encoder on out-of-domain retrieval benchmarks, but the margin is model- and benchmark-specific and no single headline percentage transfers — check the current BEIR numbers for the exact checkpoints you are comparing. Use ColBERT when recall is the primary constraint, GPU storage is available (ColBERT-on-GPUs for fast MaxSim), and the 33× storage increase is acceptable.
+A: ColBERT stores per-token embeddings (128 dimensions each) rather than a single document vector. A document with 200 tokens produces 200 × 128 = 25,600 floats, compared to 768 floats for a standard bi-encoder — a 33× storage increase per document. For a 10M document corpus, a bi-encoder index requires ~30GB; a ColBERT index requires ~1TB. ColBERT retrieval uses PLAID (a two-stage approximation): fast approximate centroid scoring first, then exact MaxSim on the top candidates — enabling search in tens of milliseconds on a GPU despite large storage. ColBERT's late interaction generally beats a single-vector bi-encoder on out-of-domain retrieval benchmarks, but the margin is model- and benchmark-specific and no single headline percentage transfers — check the current BEIR numbers for the exact checkpoints you are comparing. Use ColBERT when recall is the primary constraint, GPU storage is available (ColBERT-on-GPUs for fast MaxSim), and the 33× storage increase is acceptable.
 
 **Q: What is SPLADE and how does it compare to BM25?**
 **Short:** SPLADE is a learned sparse model that expands query and document terms into the same inverted-index structure BM25 uses, so it stores and searches like BM25 but scores more like semantics.
@@ -882,7 +883,7 @@ A: SPLADE (Sparse Lexical and Expansion model) is a learned sparse retrieval mod
 
 **Q: How do you evaluate retrieval quality independently from generation?**
 **Short:** Label 200-500 (query, relevant_document_ids) pairs, measure Recall@K, MRR and NDCG@K on the retriever alone, and fix retrieval first whenever Recall@5 sits below 80%.
-A: Build a retrieval-only evaluation set: 200-500 (query, relevant_document_ids) pairs labeled by domain experts or derived from user click logs (clicked document = relevant). Run the retriever in isolation and measure: Recall@K (fraction of queries where a relevant document appears in top-K results), MRR (Mean Reciprocal Rank — the mean of 1/rank_of_first_relevant_document), and NDCG@K (Normalized Discounted Cumulative Gain — weights earlier positions more heavily). Recall@5 and Recall@10 are the most actionable metrics for RAG because they directly measure whether the LLM will have the right information to generate a correct answer. If retrieval Recall@5 is below 80%, no amount of LLM quality improvement will consistently compensate — invest in retrieval improvements first. Evaluate the retriever in isolation before optimizing the generator.
+A: Build a retrieval-only evaluation set: 200-500 (query, relevant_document_ids) pairs labeled by domain experts or derived from user click logs (clicked document = relevant). Run the retriever in isolation and measure: Recall@K (share of a query's relevant documents that appear in the top-K results, averaged over queries), MRR (Mean Reciprocal Rank — the mean of 1/rank_of_first_relevant_document), and NDCG@K (Normalized Discounted Cumulative Gain — weights earlier positions more heavily). Recall@5 and Recall@10 are the most actionable metrics for RAG because they directly measure whether the LLM will have the right information to generate a correct answer. If retrieval Recall@5 is below 80%, no amount of LLM quality improvement will consistently compensate — invest in retrieval improvements first. Evaluate the retriever in isolation before optimizing the generator.
 
 **Q: Your top-5 retrieved chunks are near-duplicates of each other. How do you fix it?**
 **Short:** Apply Maximal Marginal Relevance to pick each next chunk by relevance minus its similarity to chunks already selected, since independent ranking never penalizes near-duplicate results.
@@ -916,7 +917,7 @@ A: Tree traversal starts at the top layer and follows only the best matches at e
 
 **Problem Statement**
 
-A software company's developer documentation platform serves 500,000 monthly active developers. The corpus: 120,000 document chunks from API references, tutorials, changelog entries, and error code guides. Initial system: dense-only retrieval with text-embedding-3-small. Problems observed: (1) queries containing exact error codes (e.g., "ERR_SOCKET_TIMEOUT_4203") returned semantically related but incorrect chunks — the embedding model had no strong signal for arbitrary alphanumeric identifiers; (2) queries for specific function signatures ("pandas DataFrame.merge() with how='left'") retrieved generic pandas documentation instead of the specific method page. Recall@5 on a 500-query eval set: 61% for semantic queries but 34% for exact-identifier queries — the identifier query failure drove overall recall@5 to 54%.
+A software company's developer documentation platform serves 500,000 monthly active developers. The corpus: 120,000 document chunks from API references, tutorials, changelog entries, and error code guides. Initial system: dense-only retrieval with text-embedding-3-small. Problems observed: (1) queries containing exact error codes (e.g., "ERR_SOCKET_TIMEOUT_4203") returned semantically related but incorrect chunks — the embedding model had no strong signal for arbitrary alphanumeric identifiers; (2) queries for specific function signatures ("pandas DataFrame.merge() with how='left'") retrieved generic pandas documentation instead of the specific method page. Recall@5 on a 500-query eval set: 64% for semantic queries but 34% for exact-identifier queries — the identifier query failure drove overall recall@5 to 54%.
 
 **Architecture Overview**
 
@@ -953,7 +954,7 @@ User Query
     |
     +-- Metadata Pre-filter:
     |   product = user.selected_product
-    |   version >= user.min_version (version-aware retrieval)
+    |   min_version <= user_version <= max_version
     |
     +-- Reranker: BGE-reranker-large (self-hosted)
     |   100 candidates → top-5
@@ -964,11 +965,11 @@ User Query
 
 **Key Design Decisions**
 
-1. Custom tokenizer for technical identifiers: Elasticsearch's default tokenizer splits "ERR_SOCKET_TIMEOUT_4203" into ["ERR", "SOCKET", "TIMEOUT", "4203"] — each sub-token is common, giving low IDF and weak BM25 signal. A custom tokenizer configured with `word_delimiter_graph` and `preserve_original=true` indexes both the full identifier ("ERR_SOCKET_TIMEOUT_4203") and sub-tokens, giving the full identifier a separate high-IDF entry. This single change improved exact-identifier query recall@5 from 34% to 71%.
+1. Custom tokenizer for technical identifiers: Elasticsearch's default tokenizer splits "ERR_SOCKET_TIMEOUT_4203" into ["ERR", "SOCKET", "TIMEOUT", "4203"] — each sub-token is common, giving low IDF and weak BM25 signal. A custom tokenizer configured with `word_delimiter_graph` and `preserve_original=true` indexes both the full identifier ("ERR_SOCKET_TIMEOUT_4203") and sub-tokens, giving the full identifier a separate high-IDF entry. With this tokenizer, BM25 alone reached 67% recall@5 on exact-identifier queries, against 34% for dense alone.
 
 2. Query classification for adaptive retrieval: queries classified as "exact-match" skip dense retrieval entirely (reducing latency by 40ms) and route to BM25 only. Classification uses a simple heuristic: if the query contains 2+ uppercase letter sequences or identifiers matching `[A-Z][A-Z_0-9]{3,}`, it is flagged as exact-match. False positive rate: 8% (semantic queries misclassified as exact-match) — acceptable because BM25 still retrieves reasonable results for semantic queries with technical terms.
 
-3. Version-aware pre-filtering: every chunk carries `product_version` and `min_version_applies` metadata. Developers working on product v3.2 should not retrieve deprecated v2.x API documentation. The pre-filter `version >= user.min_version AND version <= user.max_version` scopes retrieval to relevant versions before any similarity computation. This filter eliminated 23% of previously retrieved results that were correct but version-mismatched.
+3. Version-aware pre-filtering: every chunk carries `min_version` and `max_version` metadata. Developers working on product v3.2 should not retrieve deprecated v2.x API documentation. The pre-filter `min_version <= user_version AND max_version >= user_version` scopes retrieval to relevant versions before any similarity computation. This filter eliminated 23% of previously retrieved results that were correct but version-mismatched.
 
 4. Code identifier field with high boost: API reference pages contain function signatures, class names, and parameter names. Indexing these as a separate `code_identifiers` field with boost 5.0 (vs. content boost 1.0) means a query containing `DataFrame.merge` strongly prioritizes chunks with that exact function name in the identifiers field. Code identifiers are extracted using a regex pass during indexing.
 
@@ -1005,6 +1006,7 @@ def retrieve(query: str, user_product: str, user_version: str,
     query_type = classify_query(query)
     metadata_filter = {
         "product": user_product,
+        "min_version": {"$lte": user_version},
         "max_version": {"$gte": user_version}
     }
 
@@ -1041,7 +1043,7 @@ def reciprocal_rank_fusion(dense: list, sparse: list, k: int = 60) -> list:
 | Metric | Dense Only | BM25 Only | Hybrid RRF | Hybrid + Reranker |
 |--------|-----------|-----------|------------|-------------------|
 | Overall Recall@5 | 54% | 48% | 71% | 82% |
-| Semantic query Recall@5 | 61% | 39% | 68% | 79% |
+| Semantic query Recall@5 | 64% | 39% | 68% | 79% |
 | Exact-match query Recall@5 | 34% | 67% | 77% | 88% |
 | P95 retrieval latency | 45ms | 18ms | 62ms | 158ms |
 | Index storage | 3.2GB | 1.1GB | 4.3GB | 4.3GB |

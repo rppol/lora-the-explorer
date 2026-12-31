@@ -294,7 +294,7 @@ async def publish_order_event(producer: AIOKafkaProducer, order_id: str) -> None
 `acks=1` — leader acknowledges, followers might not have replicated.
 `acks="all"` — all in-sync replicas acknowledge; survives a leader failure.
 
-`enable_idempotence=True` deduplicates producer retries using a per-producer sequence number, independently of the `acks` durability setting:
+`enable_idempotence=True` deduplicates producer retries using a per-producer sequence number. It needs `acks="all"`: aiokafka raises `ValueError` for any other value.
 
 ```mermaid
 sequenceDiagram
@@ -313,8 +313,8 @@ The broker tracks the last committed sequence number per producer ID; a retried 
 ### 6.2 aiokafka Consumer — Manual Offset Commit
 
 ```python
-from aiokafka import AIOKafkaConsumer
-from aiokafka.errors import KafkaError
+from aiokafka import AIOKafkaConsumer, TopicPartition
+import asyncio
 
 async def consume_orders() -> None:
     consumer = AIOKafkaConsumer(
@@ -333,8 +333,10 @@ async def consume_orders() -> None:
                 # Commit AFTER successful processing — at-least-once
                 await consumer.commit()
             except Exception as exc:
-                # Do NOT commit — message will be redelivered after rebalance / restart
+                # Rewind, or the next commit() moves past this message and loses it
                 print(f"Processing failed, will retry: {exc}")
+                consumer.seek(TopicPartition(msg.topic, msg.partition), msg.offset)
+                await asyncio.sleep(1)
     finally:
         await consumer.stop()
 ```
@@ -344,7 +346,7 @@ async def consume_orders() -> None:
 ```python
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from aiokafka import AIOKafkaProducer, AIOKafkaConsumer
+from aiokafka import AIOKafkaProducer, AIOKafkaConsumer, TopicPartition
 import asyncio
 
 kafka_producer: AIOKafkaProducer | None = None
@@ -383,8 +385,13 @@ async def run_consumer() -> None:
     await consumer.start()
     try:
         async for msg in consumer:
-            await handle_payment_event(msg)
-            await consumer.commit()
+            try:
+                await handle_payment_event(msg)
+                await consumer.commit()
+            except Exception as exc:   # an uncaught error would end this task for good
+                print(f"Payment event failed, will retry: {exc}")
+                consumer.seek(TopicPartition(msg.topic, msg.partition), msg.offset)
+                await asyncio.sleep(1)
     except asyncio.CancelledError:
         pass
     finally:
@@ -431,6 +438,10 @@ async def consume_via_rabbitmq() -> None:
     await channel.set_qos(prefetch_count=10)  # backpressure: max 10 unacked messages
 
     exchange = await channel.declare_exchange("events", ExchangeType.TOPIC, durable=True)
+    # RabbitMQ drops rejected messages when the dead-letter exchange or its queue is missing
+    dlx = await channel.declare_exchange("events.dlx", ExchangeType.FANOUT, durable=True)
+    dlq = await channel.declare_queue("invoicing.dlq", durable=True)
+    await dlq.bind(dlx)
     queue = await channel.declare_queue("invoicing", durable=True, arguments={
         "x-dead-letter-exchange": "events.dlx",  # DLQ on rejection
     })
@@ -458,14 +469,14 @@ async def idempotent_handler(
 ) -> bool:
     """Returns True if processed, False if duplicate."""
     dedup_key = f"processed:{message_id}"
-    # SET NX EX: set only if key does not exist; expires after 24 h
-    was_set = await redis_client.set(dedup_key, "1", nx=True, ex=86_400)
-    if not was_set:
-        # Duplicate — skip silently
-        return False
+    if await redis_client.exists(dedup_key):
+        return False  # Duplicate: skip silently
 
     data = json.loads(payload)
-    await do_business_logic(data)
+    # A crash before the SET below redelivers, so the side effect dedups on the same ID
+    await do_business_logic(data, idempotency_key=message_id)
+    # Mark only after success; expires after 24 h
+    await redis_client.set(dedup_key, "1", ex=86_400)
     return True
 ```
 
@@ -487,13 +498,14 @@ async def create_order_broken(order: dict) -> dict:
 async def create_order_fixed(order: dict, session: AsyncSession) -> dict:
     async with session.begin():
         db_order = Order(**order)
+        session.add(db_order)
+        await session.flush()      # assigns db_order.id
         outbox_event = OutboxEvent(
             aggregate_id=str(db_order.id),
             event_type="order.created",
             payload=json.dumps(order),
             sent=False,
         )
-        session.add(db_order)
         session.add(outbox_event)  # Atomic with the business record — one commit or both fail
     # The outbox poller (separate task) reads unsent rows and publishes to Kafka:
     #   SELECT * FROM outbox WHERE sent=False ORDER BY created_at LIMIT 100
@@ -657,19 +669,20 @@ async for msg in consumer:
     await consumer.commit()            # if this line crashes, card charged twice on retry
 
 
-# FIX: Check deduplication key before executing the side-effect.
+# FIX: check the key, charge with the same key, record it only after success.
 async for msg in consumer:
-    msg_id = msg.headers.get("idempotency_key", f"{msg.topic}-{msg.partition}-{msg.offset}")
-    if not await redis_client.set(f"charged:{msg_id}", "1", nx=True, ex=86_400):
-        await consumer.commit()
-        continue  # Already processed — skip
-    await charge_customer(msg.value)
+    header = dict(msg.headers).get("idempotency_key")   # headers are (str, bytes) pairs
+    msg_id = header.decode() if header else f"{msg.topic}-{msg.partition}-{msg.offset}"
+    if not await redis_client.exists(f"charged:{msg_id}"):
+        # The payment provider dedups on msg_id if we crash before the SET
+        await charge_customer(msg.value, idempotency_key=msg_id)
+        await redis_client.set(f"charged:{msg_id}", "1", ex=86_400)
     await consumer.commit()
 ```
 
 ### Pitfall 5: Ignoring Consumer Lag Until Queues Blow Up
 
-Consumer lag (difference between latest offset and committed offset) is the primary health signal for a Kafka consumer. Teams that only monitor HTTP error rates miss growing backlogs. With a 6-partition topic and each consumer processing 500 msg/s, a consumer processing 400 msg/s accumulates 36 k messages of lag per minute. A full outage is much worse. On a topic that takes 10,000 msg/s, 30 minutes without consumers builds a backlog of 18 million messages, and 500 msg/s of spare capacity needs 10 hours to drain it. Alert when lag exceeds a threshold that would breach your processing SLA.
+Consumer lag (difference between latest offset and committed offset) is the primary health signal for a Kafka consumer. Teams that only monitor HTTP error rates miss growing backlogs. With a 6-partition topic that takes 3,000 msg/s, 6 consumers that each process 400 msg/s instead of 500 build up 36 k messages of lag per minute. A full outage is much worse. On a topic that takes 10,000 msg/s, 30 minutes without consumers builds a backlog of 18 million messages, and 500 msg/s of spare capacity needs 10 hours to drain it. Alert when lag exceeds a threshold that would breach your processing SLA.
 
 ```mermaid
 xychart-beta
@@ -738,7 +751,7 @@ alerting signal.
 |------|----------|------------|--------|---------|---------------|
 | Apache Kafka | Proprietary | Millions msg/s | Yes (log retention) | Topic + partition key | aiokafka |
 | RabbitMQ | AMQP 0-9-1, AMQP 1.0 | ~30 k msg/s per quorum queue at 1 KB, RF=3 | Streams only (offset/timestamp) | Exchange types | aio-pika |
-| AWS SQS | HTTP/HTTPS | ~3 k msg/s per queue (standard) | No | Queue + SNS fan-out | aiobotocore |
+| AWS SQS | HTTP/HTTPS | Nearly unlimited (standard); 3 k msg/s batched (FIFO default mode) | No | Queue + SNS fan-out | aiobotocore |
 | Redis Streams | RESP3 | ~500 k msg/s | Yes (XREAD > last ID) | Consumer groups | redis.asyncio |
 | NATS JetStream | NATS | ~10 M msg/s | Yes | Subject matching | nats-py |
 | Google Pub/Sub | HTTP/gRPC | Auto-scaled | 7-day replay | Topic + subscription | google-cloud-pubsub |
@@ -788,9 +801,9 @@ not on the FastAPI event loop.
 Use a direct exchange when routing is 1:1 between routing key and queue — simple task queues. Use a topic exchange when multiple queues need to subscribe based on patterns (e.g., `order.*` for all order events, `*.failed` for all failures). Fanout exchange is appropriate when every bound queue must receive every message regardless of routing key — e.g., cache invalidation broadcast.
 
 **Q6: How do you implement an idempotent consumer?**
-**Short:** An idempotent consumer uses SET NX EX in Redis to skip messages it has already processed.
+**Short:** An idempotent consumer records each processed message ID in Redis with a TTL and skips the IDs it finds there.
 
-Store a unique message ID (Kafka `topic-partition-offset` or a business-level idempotency key) in Redis using `SET NX EX`. Before executing the side-effect, attempt to set the key. If the key already exists the message was already processed — skip and commit the offset. Set TTL to at least the maximum possible retry window (e.g., 24 hours).
+Store a unique message ID (Kafka `topic-partition-offset` or a business-level idempotency key) in Redis with a TTL. Before executing the side-effect, check for the key; if it exists, skip and commit the offset. Set it only after the side-effect succeeds, and pass the same ID to the side-effect as its idempotency key so that a crash in between does not repeat it. A key set before the side-effect loses the work when the process dies in between. Set TTL to at least the maximum possible retry window (e.g., 24 hours).
 
 **Q7: What is `prefetch_count` in RabbitMQ and why does it matter?**
 **Short:** prefetch_count limits unacknowledged messages pushed to a consumer, preventing memory exhaustion.
@@ -800,7 +813,7 @@ Store a unique message ID (Kafka `topic-partition-offset` or a business-level id
 **Q8: What is consumer lag, and how do you alert on it?**
 **Short:** Consumer lag is the gap between the latest offset and the group's committed offset per partition.
 
-Consumer lag is the difference between the latest available offset (log end offset) and the consumer group's committed offset per partition. It measures how far behind consumers are. Expose it via `kafka-consumer-groups.sh --describe` or the JMX metric `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*,attribute=records-lag-max`. Alert when lag exceeds the number of messages that would accumulate during your acceptable recovery time (e.g., `> 10_000` for a queue that produces 500 msg/s and must drain within 20 s).
+Consumer lag is the difference between the latest available offset (log end offset) and the consumer group's committed offset per partition. It measures how far behind consumers are. Expose it via `kafka-consumer-groups.sh --describe` or the JMX metric `kafka.consumer:type=consumer-fetch-manager-metrics,client-id=*,attribute=records-lag-max`. A backlog drains at the spare rate (consume capacity minus produce rate), so alert when lag exceeds spare rate times your acceptable recovery time (e.g., `> 10_000` for a group with 500 msg/s of spare capacity that must drain within 20 s).
 
 **Q9: How do you handle message ordering in Kafka when you need order per customer?**
 **Short:** Keying messages by customer ID routes them to the same partition, guaranteeing per-customer order.
@@ -880,7 +893,7 @@ time to avoid false-positive evictions that cause needless rebalance churn.
 
 3. **Implement the outbox pattern** for any write that must be consistent between a database and a message broker. Never produce to the broker inside a database transaction and never write to the database after a broker produce.
 
-4. **Make all consumer handlers idempotent** before relying on at-least-once delivery. Use a Redis `SET NX EX` check keyed on a unique message ID derived from `topic-partition-offset` or a business idempotency key.
+4. **Make all consumer handlers idempotent** before relying on at-least-once delivery. Use a Redis key with a TTL, set after the side effect succeeds and keyed on a unique message ID derived from `topic-partition-offset` or a business idempotency key.
 
 5. **Set `prefetch_count`** on every RabbitMQ consumer channel. A value of 10–50 is safe for CPU-bound tasks; 100–200 for I/O-bound tasks that complete quickly.
 
@@ -979,7 +992,7 @@ async def outbox_poller(producer: AIOKafkaProducer) -> None:
                         await producer.send_and_wait(
                             "orders",
                             value=row.payload.encode(),
-                            key=row.event_type.encode(),
+                            key=json.loads(row.payload)["order_id"].encode(),  # spreads partitions
                         )
                         await session.execute(
                             text("UPDATE outbox SET sent = true WHERE id = :id"),
@@ -1051,10 +1064,10 @@ async def create_order(
 ### Sizing the Poller
 
 `LIMIT 100` and `asyncio.sleep(0.5)` are not arbitrary — together they set a hard throughput
-ceiling and the event's worst-case delay:
+ceiling and the event's polling delay:
 
 ```
-  poller_ceiling = batch_size / poll_interval
+  poller_ceiling < batch_size / (poll_interval + time to send one batch), per poller
   added_latency  = 0 .. poll_interval        (uniform; mean = poll_interval / 2)
 ```
 
@@ -1062,31 +1075,33 @@ ceiling and the event's worst-case delay:
 per second the outbox can move at all, and the sleep decides how long an event waits before
 anyone looks at it."
 
-Raising `LIMIT` buys throughput for free; shortening the sleep buys latency but costs a query
+Raising `LIMIT` buys throughput only as far as the send time allows; shortening the sleep buys latency but costs a query
 against the primary database on every tick, whether or not there is anything to publish.
 
 | Symbol | What it is |
 |--------|------------|
 | `batch_size` | The `LIMIT 100` — rows claimed per poll under `FOR UPDATE SKIP LOCKED` |
 | `poll_interval` | The `asyncio.sleep(0.5)` — 500 ms between polls |
-| `poller_ceiling` | Maximum sustainable events/s. Exceed it and the outbox table grows without bound |
+| `poller_ceiling` | Maximum sustainable events/s of one poller. The 3 replicas run 3 pollers, and `SKIP LOCKED` gives each its own rows |
 | `added_latency` | Delay between the DB commit and the Kafka publish, on top of send time |
 
 **Walk one example.** Check the ceiling against both load targets in this case study:
 
 ```
-  ceiling = 100 rows / 0.5 s                         =  200 events/s
+  send time: send_and_wait waits per row; at an assumed 5 ms a row, 100 rows take 0.5 s
+  one poller = 100 rows / (0.5 s + 0.5 s)            =  100 events/s
+  3 replicas = 3 pollers                             =  300 events/s
 
-  at  50,000 orders/hr:  50,000 / 3600  =  13.9 ev/s  ->  200 / 13.9  = 14.4x headroom
-  at 500,000 orders/hr: 500,000 / 3600  = 138.9 ev/s  ->  200 / 138.9 =  1.44x headroom
+  at  50,000 orders/hr:  50,000 / 3600  =  13.9 ev/s  ->  300 / 13.9  = 21.6x headroom
+  at 500,000 orders/hr: 500,000 / 3600  = 138.9 ev/s  ->  300 / 138.9 =  2.16x headroom
 
   latency added by polling: 0 to 500 ms, mean 250 ms
 ```
 
-The 10x scale-up in Discussion Question 4 quietly eats 90% of the poller's headroom: 1.44x is
-inside normal burst variance, so the same `LIMIT 100 / sleep(0.5)` that looked generous at 50 k
-orders/hour is a bottleneck at 500 k. Raise `LIMIT` to 500 (ceiling 1,000 events/s, 7.2x
-headroom) before scaling the topic, or move to CDC — Debezium's ~50 ms commit-to-Kafka latency
+The 10x load in Discussion Question 4 takes away 90% of the headroom if the replica count stays at
+3: 2.16x leaves little room for bursts. A larger `LIMIT` alone helps little while each row waits for
+its own acknowledgement. Queue the whole batch with `send()` and await the acknowledgements together,
+or move to CDC — Debezium's ~50 ms commit-to-Kafka latency
 removes both the ceiling and the polling load on the primary, which is exactly the trade
 Discussion Question 2 is asking you to price.
 
@@ -1118,7 +1133,7 @@ async def create_order_broken(order_data: dict) -> dict:
 
 3. If invoice-svc processes an `order.created` event, charges the customer, then crashes before committing the offset, what happens on restart?
 
-   The consumer reads the uncommitted offset and redelivers the `order.created` event. Invoice-svc will attempt to charge the customer a second time. The fix is idempotent processing: store the order ID in Redis with `SET NX EX 86400` before charging; if the key already exists, skip the charge and commit the offset.
+   The consumer reads the uncommitted offset and redelivers the `order.created` event. Invoice-svc will attempt to charge the customer a second time. The fix is idempotent processing: pass the order ID to the payment provider as its idempotency key, and after the charge succeeds store it in Redis with a 24 h TTL; if the key already exists, skip the charge and commit the offset.
 
 4. How would you scale this system to handle 500 k orders/hour?
 

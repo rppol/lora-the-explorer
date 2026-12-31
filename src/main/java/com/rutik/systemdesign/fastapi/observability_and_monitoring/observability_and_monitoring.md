@@ -71,8 +71,9 @@ Prometheus counters or produce log lines — otherwise a K8s liveness loop creat
 
 **Sampling is necessary at scale.** At 10 000 req/s a service emits 864 million traces per day;
 retaining all of them is a storage and query-cost problem long before it is a usefulness problem.
-Head-based sampling at 1–5% with tail-based sampling for errors and slow requests (p99 > 1 s) is the
-production-proven approach.
+Tail-based sampling that keeps every error and slow request (over 1 s) plus 1-5% of the rest is the
+usual approach. The SDK must then send every span to the collector: head sampling would drop errors
+before the collector sees them.
 
 ---
 
@@ -520,7 +521,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
 ```
 
 The `finally` block is mandatory. Without `reset()`, the ContextVar value from request A can leak
-into request B on the same event-loop iteration — a subtle and hard-to-reproduce bug.
+into a later request on the same keep-alive connection, because Uvicorn copies the context into each new request task unless `reset_contextvars` is on — a subtle and hard-to-reproduce bug.
 
 ### 6.4 Prometheus metrics
 
@@ -782,7 +783,7 @@ sampling is a configuration decision in a supported component, not a bespoke bui
 | Dimension | Pull (Prometheus) | Push (StatsD/InfluxDB) |
 |-----------|-------------------|----------------------|
 | Reliability | App survives collector outage | Data lost if collector down |
-| Cardinality enforcement | Yes — scrape fails before OOM | No — sink may accept then drop |
+| Cardinality enforcement | Only with `sample_limit` set (off by default): the scrape fails | No — sink may accept then drop |
 | Setup complexity | Scrape config per service | Simpler per-service config |
 | Latency | Scrape interval (1 m default, 15 s typical) | Near-real-time |
 | K8s fit | Native (ServiceMonitor CRD) | Requires DaemonSet agent |
@@ -947,7 +948,7 @@ async def readiness(
 ) -> dict[str, str]:
     async with engine.connect() as conn:
         await conn.execute(text("SELECT 1"))
-    return {"status": "ready"}   # 503 removes pod from LB; DB recovers, pod rejoins
+    return {"status": "ready"}   # DB error = 500: probe fails, pod leaves the LB, rejoins later
 ```
 
 ### Pitfall 4: Missing span context in background tasks
@@ -963,7 +964,7 @@ async def create_order(bg: BackgroundTasks):
 
 async def send_confirmation_email():
     with tracer.start_as_current_span("send_email"):
-        pass   # This span has no parent — it appears as a separate root trace in Jaeger.
+        pass   # Not a child of create_order: it sits under the request span, or starts a new trace.
 
 # FIX: capture context and restore it in the background task
 from opentelemetry import context as otel_context
@@ -1069,7 +1070,7 @@ boundaries and you cannot see cross-service latency.
 Head-based sampling makes the keep/drop decision at trace ingestion (before the trace completes) — it
 is fast but cannot preferentially keep slow or erroneous traces. Tail-based sampling buffers all
 spans for a trace until the trace completes, then applies rules: keep all traces with errors, keep
-all traces with p99 > 1 s, sample 1% of healthy fast traces. This preserves 100% of actionable
+all traces that took longer than 1 s, sample 1% of healthy fast traces. This preserves 100% of actionable
 signals at a fraction of the storage cost. The downside: the tail-based collector must buffer
 in-flight spans in memory, requiring more collector resources.
 
@@ -1094,12 +1095,13 @@ exporting on the request path. `SimpleSpanProcessor` exports each span synchrono
 or testing where you want immediate span visibility. In production, always use `BatchSpanProcessor`.
 
 **Q10: How do you propagate OpenTelemetry trace context into a Celery or asyncio background task?**
-**Short:** Capture the OTel context before spawning a background task and reattach it inside the task itself.
+**Short:** asyncio.create_task copies the context itself; for BackgroundTasks, capture it in the handler and attach it inside the task.
 
-The OTel context is stored per-`asyncio.Task` via ContextVar. When you spawn a background task (via
-`asyncio.create_task`, `BackgroundTasks`, or Celery), the new execution context does not automatically
-inherit the parent's OTel context. The fix is to capture the context with `otel_context.get_current()`
-before spawning the task, pass it as an argument, and restore it with `otel_context.attach(ctx)` at
+The OTel context lives in a ContextVar. `asyncio.create_task` copies the current context, so the new
+task sees the parent span. A `BackgroundTasks` function runs after the handler has returned, so the
+spans that the handler opened are no longer current, and a Celery worker is another process with no
+context at all. For `BackgroundTasks`, capture the context with `otel_context.get_current()`
+inside the handler's span, pass it as an argument, and restore it with `otel_context.attach(ctx)` at
 the start of the task — followed by `otel_context.detach(token)` in a `finally` block. For Celery,
 OpenTelemetry provides a `CeleryInstrumentor` that handles propagation via task headers.
 
@@ -1372,6 +1374,7 @@ order_value_hist = Histogram(
     "Order value distribution",
     buckets=[1, 10, 25, 50, 100, 250, 500, 1000, 5000],
 )
+order_latency = Histogram("order_create_seconds", "Order creation latency", ["tenant_id"])
 
 # ── Health probes ─────────────────────────────────────────────────────────────
 @app.get("/health", status_code=200, include_in_schema=False)
@@ -1390,15 +1393,18 @@ async def create_order(
     tenant_id: str = "tenant-1",   # simplified; real: extracted from JWT
 ) -> dict:
     tenant_id_var.set(tenant_id)   # inject into logging context
+    method = order.get("payment_method")
+    if method not in ("card", "wallet", "crypto"):
+        method = "other"           # a label taken from the body has no bound
 
-    with tracer.start_as_current_span("order.create") as span:
+    with order_latency.labels(tenant_id).time(), tracer.start_as_current_span("order.create") as span:
         span.set_attribute("tenant.id", tenant_id)
         span.set_attribute("order.amount_usd", order.get("amount", 0))
 
         log.info("order.create.started", amount=order.get("amount"))
         orders_created.labels(
             tenant_id=tenant_id,
-            payment_method=order.get("payment_method", "unknown"),
+            payment_method=method,
         ).inc()
         order_value_hist.observe(float(order.get("amount", 0)))
 

@@ -18,7 +18,7 @@ PydanticAI targets production systems where reliability and developer ergonomics
 
 **Mental model**: An `Agent[Deps, Result]` is a typed function that takes a user input (string), receives runtime dependencies of type `Deps` (via injection), and produces a validated `Result` (Pydantic model). Tools are async functions decorated with `@agent.tool`; their signatures become the LLM's tool schema. The agent runs an internal loop until the model produces a final output matching the `Result` type.
 
-**Why it matters**: 80% of bugs in production LLM systems trace to schema drift — a tool returns slightly different keys, the agent expects field X but gets Y, code silently breaks at 3am. PydanticAI catches these statically and validates at runtime. Type safety isn't a luxury; it's the difference between agents that work in dev and agents that survive 12 months in production.
+**Why it matters**: Schema drift is a common source of bugs in production LLM systems: a tool returns slightly different keys, the agent expects field X but gets Y, code silently breaks at 3am. PydanticAI catches these statically and validates at runtime. Type safety isn't a luxury; it's the difference between agents that work in dev and agents that survive 12 months in production.
 
 **Key insight**: PydanticAI's dependency injection (`Deps`) replaces global state with explicit, testable dependencies. A DB connection isn't a module-level singleton — it's a typed dep passed at run time. This makes agents trivially mockable in tests.
 
@@ -48,7 +48,7 @@ PydanticAI targets production systems where reliability and developer ergonomics
 
 ### 4.3 Streaming Structured Output
 
-`agent.run_stream()` async context manager; `.stream_text()` for tokens, `.stream_structured()` for progressively-validated partial results.
+`agent.run_stream()` async context manager; `.stream_text()` for tokens, `.stream_output()` for progressively-validated partial results.
 
 ### 4.4 Multi-Turn with Message History
 
@@ -345,7 +345,7 @@ Override the model with `TestModel` (canned responses) or `FunctionModel` (custo
 After `result = await agent.run(...)`, `result.new_messages()` returns the conversation messages from that run. Pass into the next call's `message_history` parameter to continue a multi-turn conversation. PydanticAI is stateless — you manage history explicitly.
 
 **Q: How does streaming work for structured outputs?**
-**Short:** `stream_structured()` yields progressively validated partial Pydantic objects as the model's tokens arrive.
+**Short:** `stream_output()` yields progressively validated partial Pydantic objects as the model's tokens arrive.
 `async with agent.run_stream(...) as result:` then `async for partial in result.stream_output(debounce_by=0.1):` — yields partially-validated Pydantic objects as the model streams tokens. Useful for UI rendering of structured data progressively.
 
 **Q: What's the role of Logfire?**

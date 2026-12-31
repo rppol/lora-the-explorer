@@ -480,8 +480,8 @@ def build_rope_freqs(
     angle_{m,i} = m * θ_i
 
     Applied to a vector at position m:
-    RoPE(x, m)_{2i}   = x_{2i}   * cos(m*θ_i) - x_{2i+1} * sin(m*θ_i)
-    RoPE(x, m)_{2i+1} = x_{2i+1} * cos(m*θ_i) + x_{2i}   * sin(m*θ_i)
+    RoPE(x, m)_{i}     = x_{i}     * cos(m*θ_i) - x_{i+d/2} * sin(m*θ_i)
+    RoPE(x, m)_{i+d/2} = x_{i+d/2} * cos(m*θ_i) + x_{i}     * sin(m*θ_i)
 
     Returns cos_table: (max_seq_len, d_head/2)
             sin_table: (max_seq_len, d_head/2)
@@ -712,11 +712,12 @@ def position_interpolation(
         current_seq_len = x.shape[-2]
 
     # Scale factor to interpolate positions
-    scale = (original_max_len - 1) / (current_seq_len - 1) if current_seq_len > 1 else 1.0
+    # min(1.0, ...): only compress; a short prompt keeps its real positions
+    scale = min(1.0, (original_max_len - 1) / (current_seq_len - 1)) if current_seq_len > 1 else 1.0
 
     # Create scaled position indices
     positions = torch.arange(current_seq_len, device=x.device).float() * scale
-    # positions now ranges 0..original_max_len-1 even for long sequences
+    # positions now stays within 0..original_max_len-1 even for long sequences
 
     # Interpolate cos/sin values for fractional positions
     pos_floor = positions.long().clamp(0, original_max_len - 2)

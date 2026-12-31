@@ -250,10 +250,10 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    PR(["Payment Request"]) --> SEL["StrategySelector<br/>registry: currency + country +<br/>cardNetwork + availability"]
-    SEL -->|"selects one of"| STRIPE["StripeStrategy<br/>EU / Visa, MC (stateless)"]
-    SEL -->|"selects one of"| ADYEN["AdyenStrategy<br/>APAC / Amex (stateless)"]
-    SEL -->|"selects one of"| BRAINTREE["BraintreeStrategy<br/>US / Discover (stateless)"]
+    PR(["Payment Request"]) --> SEL["StrategySelector<br/>asks each supports():<br/>currency + availability"]
+    SEL -->|"selects one of"| STRIPE["StripeStrategy<br/>USD, EUR, GBP (stateless)"]
+    SEL -->|"selects one of"| ADYEN["AdyenStrategy<br/>SGD, JPY (stateless)"]
+    SEL -->|"selects one of"| BRAINTREE["BraintreeStrategy<br/>its own rules (stateless)"]
     STRIPE --> HTTP(["Processor HTTP Call<br/>200ms SLA, circuit-breaker gated"])
     ADYEN --> HTTP
     BRAINTREE --> HTTP
@@ -264,7 +264,7 @@ flowchart LR
     class HTTP frozen
 ```
 
-*`StrategySelector` is the single registry-backed decision point: currency, country, card network, and live processor availability route each of the ~80 TPS peak requests to exactly one stateless strategy, which then makes the outbound call under the 200ms, circuit-breaker-gated SLA.*
+*`StrategySelector` is the single registry-backed decision point: currency and live processor availability route each of the ~80 TPS peak requests to exactly one stateless strategy, which then makes the outbound call under the 200ms, circuit-breaker-gated SLA.*
 
 ```java
 // Java 25 LTS — Payment strategy interface and registry
@@ -296,7 +296,7 @@ public class StripeStrategy implements PaymentStrategy {
 
 @Component
 public class AdyenStrategy implements PaymentStrategy {
-    // ... similar structure for APAC + Amex routing
+    // ... similar structure for SGD and JPY routing
     @Override
     public boolean supports(PaymentRequest req) {
         return "SGD".equals(req.currency()) || "JPY".equals(req.currency());

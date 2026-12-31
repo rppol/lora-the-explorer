@@ -92,8 +92,8 @@ for EVERY field on EVERY request that a compiled design pays for ONCE, at import
 
 The concrete cost of skipping that hoist is measured directly in §4.6 and §10, on a stated
 machine: a per-field validator that re-resolves its owning class's annotations from scratch
-on every assignment does roughly 1.6-2.0x the work of one that reads a pre-resolved attribute,
-and the ratio widens as field count grows because the naive rebuild is `O(fields)` work
+on every assignment takes about 4x as long as one that reads a pre-resolved attribute,
+and the ratio widens at large field counts because the naive rebuild is `O(fields)` work
 repeated once *per field* — `O(fields^2)` total per object — while the hoisted version is
 `O(fields)` total, done once. At the `M = 10,000` rps end of the range, an extra microsecond
 per field across 10 fields is 100ms of CPU-time consumed per second of wall time — 10% of one
@@ -342,6 +342,7 @@ def _generate_init(cls: type, field_names: list[str]) -> None:
         "_MISSING": _MISSING, "ValidationError": ValidationError, "FieldError": FieldError,
     }
     exec(compile(source, f"<generated-init:{cls.__qualname__}>", "exec"), namespace)
+    cls.__generated_source__ = source
     cls.__init__ = namespace["__init__"]
 ```
 
@@ -429,25 +430,27 @@ def __set__(self, obj: object, value: Any) -> None:
     obj.__dict__[self.private_name] = value
 ```
 
-**Measured, not asserted.** On this machine — Python 3.13.11, arm64, macOS-26.6.2 (`platform.
-platform()`); `annotationlib` itself is 3.14-only and unavailable to import on this interpreter,
-so the harness substitutes direct `cls.__dict__.get("__annotations__", {})` access as a stand-in
-for `Format.VALUE` resolution, which is object-for-object identical to it here since nothing in
-this file uses `from __future__ import annotations` — constructing the SAME two-field model
-`K` times with the broken vs. the fixed descriptor, varying `K` from 2 to 40 fields:
+This snippet shows only the type check. The `__set__` in §4.2 also handles the missing value, the
+default, and coercion, and it keeps doing so.
+
+**Measured, not asserted.** On this machine (Python 3.15.2, arm64, macOS-26.7.3), with the real
+`annotationlib.get_annotations()` call, constructing a model with the broken vs. the fixed
+descriptor, varying `K` from 2 to 2,000 fields:
 
 ```
-fields=  2  slow=   1781ns/construct  fast=   1145ns/construct  ratio=1.56x
-fields=  5  slow=   3997ns/construct  fast=   2374ns/construct  ratio=1.68x
-fields= 10  slow=   8097ns/construct  fast=   4489ns/construct  ratio=1.80x
-fields= 20  slow=  17743ns/construct  fast=   8753ns/construct  ratio=2.03x
-fields= 40  slow=  43139ns/construct  fast=  21721ns/construct  ratio=1.99x
+fields=   2  slow=    702ns/construct  fast=    181ns/construct  ratio= 3.9x
+fields=   5  slow=   1597ns/construct  fast=    387ns/construct  ratio= 4.1x
+fields=  10  slow=   3126ns/construct  fast=    692ns/construct  ratio= 4.5x
+fields=  20  slow=   6536ns/construct  fast=   1630ns/construct  ratio= 4.0x
+fields=  40  slow=  15622ns/construct  fast=   3369ns/construct  ratio= 4.6x
+fields= 100  slow=  38951ns/construct  fast=   6587ns/construct  ratio= 5.9x
+fields= 500  slow= 467341ns/construct  fast=  39419ns/construct  ratio=11.9x
+fields=2000  slow=7122496ns/construct  fast= 248741ns/construct  ratio=28.6x
 ```
 
-The ratio climbs from 1.56x to roughly 2x as field count grows from 2 to 20-40, which is the
-`O(K^2)` vs `O(K)` shape becoming visible — at these small `K` the constant overhead of
-`dict.get()` and exception machinery still dominates enough to keep the curve from looking purely
-quadratic, but the direction is unambiguous and matches the algorithmic argument above. A model
+Up to 40 fields the ratio stays near 4x, because the fixed cost of each `get_annotations()` call is
+much larger than the cost of copying `K` entries. From 100 fields the copy takes over and the
+`O(K^2)` vs `O(K)` shape shows. A model
 with hundreds of fields (a large configuration object, a wide analytics event) is exactly where
 this stops being a rounding error.
 
@@ -682,7 +685,7 @@ stores `int("1") == 1`. That is the intended behavior for, say, an environment-v
 config field. The failure mode is when coercion is applied — often by copy-pasting a working
 `Field(coerce=True)` from a config model — to a field that receives **untrusted external input**:
 a query parameter, a JSON body field that should be a strict integer ID. A caller sending
-`"1' OR '1'='1"` or a value that happens to coerce (`bool("anything non-empty")` is always
+a value that happens to coerce (`bool("anything non-empty")` is always
 `True`, `int("007")` silently drops the leading zeros a caller may have depended on as a fixed-
 width field) gets accepted where a strict field would have rejected it outright, and the
 corrupted value then feeds downstream arithmetic, a database key lookup, or a fixed-width
@@ -702,7 +705,7 @@ validation — but a code review later finds the *same* small lookup/reference s
 currency code, a country code) reconstructed fresh from a dict literal inside the loop on every
 iteration, when it is identical across the whole batch. **Quantified impact:** for a batch of
 1,000 items each carrying one repeated 3-field reference sub-model, that is 1,000 redundant
-constructions of a value that only needed validating once — at the §4.6-measured cost of roughly
+constructions of a value that only needed validating once — at the §10-measured cost of roughly
 1.5-1.6 microseconds per field on this machine, a 3-field sub-model built once vs. 1,000 times is
 the difference between ~5 microseconds and ~5 milliseconds of pure validation overhead for
 information that provably does not change within the batch. **Fix:** hoist the construction of
@@ -730,10 +733,9 @@ impossible to lose the path without deliberately deleting the prefixing line in 
 
 ## 10. Capacity Planning
 
-**Validation cost as a share of the request budget**, using the §4.6-measured, machine-specific
+**Validation cost as a share of the request budget**, using measured, machine-specific
 numbers (Python 3.13.11, arm64, macOS-26.6.2; `annotationlib` unavailable on this interpreter, so
-`__annotations__` direct access stood in for `Format.VALUE` resolution — see §4.6 for the exact
-caveat):
+`__annotations__` direct access stood in for `Format.VALUE` resolution at class creation):
 
 ```
 Measured directly:

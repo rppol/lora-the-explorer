@@ -1408,7 +1408,8 @@ Block 2 — Reward model training and evaluation (production concern):
 ```python
 from __future__ import annotations
 import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer, Trainer, TrainingArguments
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
+from trl import RewardConfig, RewardTrainer
 from datasets import Dataset
 from dataclasses import dataclass
 
@@ -1441,27 +1442,13 @@ def train_reward_model(
     # Replace CausalLM head with regression head
     model.config.pad_token_id = tokenizer.pad_token_id
 
-    def tokenize_pair(example: dict) -> dict:
-        chosen_enc = tokenizer(
-            example["prompt"] + example["chosen"],
-            truncation=True, max_length=512, padding="max_length",
-        )
-        rejected_enc = tokenizer(
-            example["prompt"] + example["rejected"],
-            truncation=True, max_length=512, padding="max_length",
-        )
-        return {
-            "input_ids_chosen": chosen_enc["input_ids"],
-            "attention_mask_chosen": chosen_enc["attention_mask"],
-            "input_ids_rejected": rejected_enc["input_ids"],
-            "attention_mask_rejected": rejected_enc["attention_mask"],
-        }
-
-    dataset = Dataset.from_list(preference_data).map(tokenize_pair)
+    # RewardTrainer tokenizes the (prompt, chosen, rejected) columns itself
+    dataset = Dataset.from_list(preference_data)
     train_test = dataset.train_test_split(test_size=0.2, seed=42)
 
-    training_args = TrainingArguments(
+    training_args = RewardConfig(
         output_dir=output_dir,
+        max_length=512,
         num_train_epochs=3,
         per_device_train_batch_size=8,
         learning_rate=1e-5,
@@ -1473,9 +1460,8 @@ def train_reward_model(
         load_best_model_at_end=True,
     )
 
-    # Custom trainer for pairwise reward model
-    # (simplified — production uses RewardTrainer from TRL)
-    trainer = Trainer(
+    # Pairwise Bradley-Terry loss; reports eval_accuracy
+    trainer = RewardTrainer(
         model=model,
         args=training_args,
         train_dataset=train_test["train"],
@@ -1662,6 +1648,8 @@ extraction_refusal_examples = [
 | Training time (1×A100) | 2h (SFT) | 45 min (DPO) | 6h (PPO, 4×A100) |
 | Training cost | $3 | $1.50 | $48 |
 | DPO chosen: DPO preferred over PPO | — | 3/5 evaluators | — |
+
+Neither path passes the 90% adversarial refusal target yet. Add the failing adversarial prompts to the preference data and test again before release.
 
 **Interview Q&As:**
 

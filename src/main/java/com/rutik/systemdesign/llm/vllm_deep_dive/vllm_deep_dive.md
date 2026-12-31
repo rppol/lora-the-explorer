@@ -543,7 +543,7 @@ FREE → ALLOCATED (ref_count=1) → SHARED (ref_count>1, copy-on-write) → FRE
 
 ### Copy-on-Write (CoW)
 
-When prefix caching is active and two sequences share a physical block, writing a new token to that block would corrupt the other sequence's cache. vLLM uses CoW: before writing, allocate a new physical block and copy — same as OS virtual memory CoW.
+With prefix caching, sequences share full blocks, and no sequence writes to a full block again. When a request hits only part of a cached block, it must write the rest, so vLLM first copies that block into a new one. This is copy-on-write (CoW), as in OS virtual memory.
 
 ### `gpu_memory_utilization`
 
@@ -1196,7 +1196,7 @@ manager you already run, not on which one is newer.
 | ≤8B | 1× A100 80GB | TP=1 (single GPU) |
 | 70B FP16 | 2× A100 80GB | TP=2 |
 | 70B FP8 | 1× H100 80GB | TP=1 |
-| 405B | 8× H100 80GB | TP=8 |
+| 405B FP8 | 8× H100 80GB | TP=8 |
 | 405B | 2 nodes × 8× H100 | TP=8, PP=2 |
 | Mixtral 8x22B | 4× A100 80GB | TP=4 + `--enable-expert-parallel` |
 
@@ -1219,12 +1219,13 @@ Multiple adapters can be hot-swapped or served simultaneously per request.
 ### Configuration
 
 ```bash
+# --max-loras: LoRA adapters in memory. --max-cpu-loras: adapters cached on CPU.
 vllm serve \
     --model meta-llama/Meta-Llama-3-8B-Instruct \
     --enable-lora \
     --max-lora-rank 64 \
-    --max-loras 4 \           # max simultaneous LoRA adapters in memory
-    --max-cpu-loras 16 \      # LoRAs cached on CPU (paged in/out as needed)
+    --max-loras 4 \
+    --max-cpu-loras 16 \
     --lora-modules \
         customer-support=/path/to/customer-lora \
         code-gen=/path/to/code-lora \
@@ -1446,10 +1447,12 @@ vLLM uses the model's built-in image processor (from the Hugging Face config). I
 
 ```bash
 # Cap multimodal input to control KV cache and encoder cost.
+# --limit-mm-per-prompt: max images per request. --mm-processor-kwargs: passed to the
+# HF image processor. --mm-processor-cache-gb: cache for preprocessed inputs.
 --max-num-seqs 16 \
---limit-mm-per-prompt '{"image": 2}' \       # max images accepted per request
---mm-processor-kwargs '{"max_pixels": 1003520}' \  # passed to the HF image processor
---mm-processor-cache-gb 4                    # cache for preprocessed multimodal inputs
+--limit-mm-per-prompt '{"image": 2}' \
+--mm-processor-kwargs '{"max_pixels": 1003520}' \
+--mm-processor-cache-gb 4
 ```
 
 ---
@@ -1862,7 +1865,8 @@ Values shown are illustrative; the **defaults** are called out where they matter
 `vllm/config/*.py` at v0.27.1).
 
 ```bash
-vllm serve \
+# Flag reference: one flag per line, not a command to paste
+vllm serve
 
 # Model
   --model meta-llama/Meta-Llama-3-8B-Instruct  # HF model ID or local path
@@ -2517,6 +2521,8 @@ def broken_prompt(user_msg: str) -> str:
 
 # FIX: keep the static prefix strictly constant; inject dynamic context
 # only AFTER the static system block so prefix cache hits the first N tokens.
+# The prefix is shortened here. A hit covers whole blocks only, so the real
+# static text must be longer than one block (16 tokens here, 64 by default).
 STATIC_PREFIX = "System: You are helpful.\nUser: "
 
 def fixed_prompt(user_msg: str, date_str: str) -> str:

@@ -256,8 +256,8 @@ Reach for it for well-scoped, test-covered issues where the review surface -- a 
 **Lang:** *
 **Roles:** workbench/issue-tracking-and-docs @1, frontend/browser-platform-apis @3
 
-### Cursor IDE
-**Short:** AI-native code editor with inline edit, composer and background agents, and a built-in MCP client.
+### Grok Build
+**Short:** Grok Build (formerly Cursor) is an AI-native code editor with inline edit, composer and background agents, and a built-in MCP client.
 **Kind:** tech
 **Lang:** *
 **Roles:** workbench/ai-coding-agent @1, workbench/ide-editor-and-notebook @2, llm-apps/tool-use-and-mcp @3

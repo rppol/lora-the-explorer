@@ -796,13 +796,13 @@ Random 2-to-4-shard workloads reproduce this on roughly 4% of instances. The fix
 
 ## 7. Real-World Usage
 
-**Twitter / X — Trending Topics**
+**Trending Topics**
 
-Twitter's trending algorithm computes top-K hashtag frequencies over a sliding time window. The naive approach would require O(n) per hashtag per query on billions of tweets. Production uses a Count-Min Sketch to maintain approximate hashtag frequencies, then a min-heap of size k to track the top-K trending topics. The CMS fits in a few MB regardless of the number of unique hashtags. Window decay is handled by periodically halving all sketch counts (exponential decay).
+A trending list is a top-K of hashtag frequencies over a sliding time window. Exact counting needs one counter per distinct hashtag. A Count-Min Sketch keeps approximate frequencies in a few MB regardless of the number of unique hashtags, and a min-heap of size k tracks the top-K. One way to decay old data is to halve all sketch counts at fixed intervals (exponential decay).
 
-**Google Ads — Top-K Bidders**
+**Auctions — Top-K Bidders**
 
-Google Ads runs real-time auctions with millions of active bidders. Finding the top-K bidders for a given keyword requires scanning bid logs. Google's internal systems maintain per-keyword min-heaps of size k in memory on each shard. Distributed merge happens at query time across shards. The heap-based approach keeps memory proportional to K (typically 10–20 per keyword) rather than the number of bidders.
+To find the top-K bidders for a keyword, a system can keep a min-heap of size k per keyword on each shard and merge the shard heaps at query time. Memory grows with K (for example 10–20 per keyword) rather than with the number of bidders.
 
 **Apache Kafka — Consumer Lag Monitoring**
 
@@ -814,15 +814,15 @@ PostgreSQL's `pg_stat_statements` extension tracks query execution statistics. T
 
 **DDoS Detection — Top-K Source IPs**
 
-Network intrusion detection systems (Cisco, Cloudflare, Fastly) maintain a Count-Min Sketch indexed by source IP to detect IP addresses generating disproportionate traffic volume. A min-heap of size k sits on top of the CMS to surface the current heavy hitters. The system triggers alerts or automatic blocks when a source IP's estimated count exceeds a threshold. This design handles 10M+ packets/sec on a single NIC with <1% CPU overhead.
+A network intrusion detection system can keep a Count-Min Sketch indexed by source IP to detect addresses that send a disproportionate share of traffic. A min-heap of size k sits on top of the sketch to surface the current heavy hitters. The system raises an alert or blocks a source when its estimated count exceeds a threshold. Memory stays fixed however many source addresses appear.
 
 **Prometheus / Grafana — Top-K Metrics**
 
 Prometheus `topk(k, metric_name)` is one of the most-used PromQL aggregations. Under the hood it is the bounded min-heap of this study, not a partial sort: the aggregation in `promql/engine.go` holds a `vectorByValueHeap` of at most k samples per grouping key and admits a new sample only if it beats the root (`bottomk` uses the mirrored `vectorByReverseValueHeap`). Grafana dashboards rely on this to surface the top-k CPU-consuming pods in a Kubernetes cluster without transferring all pod metrics to the frontend.
 
-**Apache Flink / Spark Streaming — Real-Time Leaderboards**
+**Apache Flink — Real-Time Leaderboards**
 
-Both Flink and Spark Streaming's window aggregations for leaderboards (e.g., game high scores, e-commerce bestsellers) use heap-based top-K operators. Flink's `TopNFunction` maintains a min-heap of size k per partition key (e.g., per-game-room) and merges results across parallel tasks. This supports leaderboard updates in under 100ms end-to-end at 100K events/sec.
+Leaderboards (e.g., game high scores, e-commerce bestsellers) need a top-K per key. Flink SQL's Top-N operator keeps the best N rows of each partition key (e.g., per game room) in a sorted `TreeMap` rather than a heap, and saves them in keyed state.
 
 ---
 
@@ -1007,10 +1007,10 @@ At n = 10K events in the window (all figures below measured on CPython 3.13, not
 
 Fix: replace the sorted list with two heaps (one max-heap, one min-heap), using lazy deletion to handle the window expiry (mark-as-deleted + clean up on pop). Result:
 - Each event: a push and a pop on each heap, four `heapq` operations at O(log n) with n = 10K.
-- Measured: **0.311 microseconds per event.**
-- At 1M events/sec: 0.31 seconds of CPU work per second of data, so roughly 3x headroom on a single core — enough to stop the lag growing, and the reason the deployment also sharded the stream rather than relying on one consumer.
+- Measured: **about 0.8 microseconds per event.**
+- At 1M events/sec: 0.8 seconds of CPU work per second of data, so only about 1.25x headroom on a single core — enough to stop the lag growing, and the reason the deployment also sharded the stream rather than relying on one consumer.
 
-**Numbers summary:** BROKEN = 21.9 us per event. FIXED = 0.311 us per event — a 70x reduction in per-event cost, which is what turns 22x oversubscribed into 3x spare. Note how much smaller that is than the 1,850x separating the *sort-every-query* median in §4 from the two-heap one: an incrementally maintained sorted list is a far less stupid baseline than a re-sort, and quoting the re-sort number for it would overstate the win by 25x.
+**Numbers summary:** BROKEN = 21.9 us per event. FIXED = about 0.8 us per event — a 27x reduction in per-event cost, which is what turns 22x oversubscribed into 1.25x spare. Note how much smaller that is than the 1,850x separating the *sort-every-query* median in §4 from the two-heap one: an incrementally maintained sorted list is a far less stupid baseline than a re-sort, and quoting the re-sort number for it would overstate the win by about 68x.
 
 ---
 
@@ -1088,10 +1088,10 @@ Each shard independently maintains its local top-K using a min-heap. At query ti
 A Fenwick tree over the value range works when values are bounded integers (e.g., ages 0–150, scores 0–1000, response times 0–10000 ms). The BIT supports prefix sum queries in O(log M) where M = range size. To find the median: query the BIT for the prefix sum at each candidate position using binary search (O(log^2 M)) or via BIT binary lifting (O(log M)). This is better than two heaps when M << n (many repeated values) and you want exact O(log M) rather than O(log n). For unbounded integer streams or non-integer streams, two heaps are superior.
 
 **Q: If someone asked you to add a p99 latency tracker to a high-throughput service with 1M requests/sec and 100 million requests per day, what approach would you use?**
-For approximate p99, a t-digest or HdrHistogram is the production choice. t-digest maintains a compressed digest of the distribution in O(1/epsilon) space, supports O(log n) insertions and O(1) quantile queries with bounded error near the tails (where p99 lives). HdrHistogram is a fixed-size histogram over a configurable range with sub-microsecond recording per call, effectively O(1) per event. Netflix's Hystrix metrics used HdrHistogram; Elasticsearch's percentiles aggregation and Apache Druid's quantiles sketches use t-digest. Prometheus belongs to the fixed-bucket family rather than either: `histogram_quantile()` interpolates within pre-declared bucket boundaries (or, for native histograms, exponentially spaced ones), which is why bucket choice — not the query — determines its accuracy. Exact p99 with a sorted structure is infeasible at 1M events/sec — see the §9 incident for the concrete numbers.
+For approximate p99, a t-digest or HdrHistogram is the production choice. t-digest maintains a compressed digest of the distribution in O(1/epsilon) space, supports O(log n) insertions and O(1) quantile queries with bounded error near the tails (where p99 lives). HdrHistogram is a fixed-size histogram over a configurable range with sub-microsecond recording per call, effectively O(1) per event. Netflix's Hystrix metrics used HdrHistogram; Elasticsearch's percentiles aggregation uses t-digest, while Apache Druid recommends the DataSketches quantiles sketch. Prometheus belongs to the fixed-bucket family rather than either: `histogram_quantile()` interpolates within pre-declared bucket boundaries (or, for native histograms, exponentially spaced ones), which is why bucket choice — not the query — determines its accuracy. Exact p99 with a sorted structure is infeasible at 1M events/sec — see the §9 incident for the concrete numbers.
 
 **Q: What are the tradeoffs between exact and approximate top-K at web scale?**
-Exact top-K requires storing the frequency of every distinct item seen — O(d) space where d can be hundreds of millions for items like URLs or user IDs. At 1 billion distinct items with 8 bytes per count: 8 GB per counter table. Approximate top-K via Count-Min Sketch uses O(w*d) space where typical parameters give 5 KB total, achieving ~1% error with 99% confidence. The cost: the sketch can report false positives (items that look like heavy hitters due to hash collisions but are not). Production systems use a two-phase approach: CMS for candidate selection, then exact counts only for the top-K candidates. This gives exact results for the true top-K while keeping memory bounded.
+Exact top-K requires storing the frequency of every distinct item seen — O(d) space where d can be hundreds of millions for items like URLs or user IDs. At 1 billion distinct items with 8 bytes per count: 8 GB per counter table. Approximate top-K via Count-Min Sketch uses O(w*d) space where typical parameters give 5 KB total, achieving ~1% error with 99% confidence. The cost: the sketch can report false positives (items that look like heavy hitters due to hash collisions but are not). Production systems use a two-phase approach: CMS for candidate selection, then exact counts only for the top-K candidates. Memory stays bounded, but the result is not exact: counts from before an item became a candidate stay estimates, and a true top-K item can be missed. An exact answer needs a second pass over the stored data.
 
 **Q: How does the size-k min-heap invariant prove that the root is always the k-th largest?**
 By construction: the heap always contains exactly the k largest elements seen so far (assuming at least k elements have been seen). The root of a min-heap is the minimum element in the heap. The minimum of the k largest elements is, by definition, the k-th largest. Proof by contradiction: suppose element x is the true k-th largest but is not in the heap. Then the heap contains k elements all larger than x. But then there are k elements larger than x that have been seen, meaning x is the (k+1)-th largest or smaller — contradiction. Therefore the heap must contain x. And x must be the root (minimum of the k largest), since all other heap elements are larger.

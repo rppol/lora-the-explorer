@@ -2,7 +2,7 @@
 
 > Phase 2 — Containers & Kubernetes · Difficulty: Advanced
 
-> **Version anchor (2026-11-25).** **Kubernetes v1.37 "Garhwal"** (2026-08-26) is current; **v1.36 "Haru"** (2026-04-22) is the prior minor. **User namespaces** (`hostUsers: false`) reached **stable/GA in v1.36** (beta and on-by-default since v1.33). `ValidatingAdmissionPolicy` has been **stable since v1.30**; `MutatingAdmissionPolicy` reached **stable and enabled-by-default in v1.36**, removing the feature gate. The OCI **image volume source** (mounting an OCI artifact as a read-only volume) reached **GA in v1.36** (alpha v1.31, beta v1.32). In v1.37, **Pod certificates** and **ClusterTrustBundles** reached **stable**, and **manifest-based admission configuration** (`staticManifestsDir`, KEP-5793) reached **beta, on by default**. Every version-tagged claim on this page is checked against these anchors.
+> **Version anchor (2026-11-25; Kubernetes facts checked 2026-12-31).** **Kubernetes v1.38** (2026-12-16) is current; **v1.37 "Garhwal"** (2026-08-26) is the prior minor. **User namespaces** (`hostUsers: false`) reached **stable/GA in v1.36** (beta and on-by-default since v1.33). `ValidatingAdmissionPolicy` has been **stable since v1.30**; `MutatingAdmissionPolicy` reached **stable and enabled-by-default in v1.36**, removing the feature gate. The OCI **image volume source** (mounting an OCI artifact as a read-only volume) reached **GA in v1.36** (alpha v1.31, beta v1.32). In v1.37, **Pod certificates** and **ClusterTrustBundles** reached **stable**, and **manifest-based admission configuration** (`staticManifestsDir`, KEP-5793) reached **beta, on by default**. Every version-tagged claim on this page is checked against these anchors.
 
 A Kubernetes cluster is a large attack surface: an API server, thousands of credentials (ServiceAccount tokens), Secrets, a shared kernel across tenants, and a network where everything talks to everything by default. Securing it means defense in depth across four planes — **authentication/authorization (RBAC)**, **workload hardening (Pod Security, securityContext)**, **network segmentation (NetworkPolicy)**, and **secrets + admission control**. This is among the most-tested DevOps interview areas.
 
@@ -23,7 +23,7 @@ Kubernetes security spans the request lifecycle and the workload runtime:
 
 **Network & data:**
 - **NetworkPolicy** — segment Pod-to-Pod traffic (default-allow until a policy applies — see [kubernetes_networking](../kubernetes_networking/kubernetes_networking.md)).
-- **Secrets** — base64-encoded by default; require encryption-at-rest and tight RBAC (see [secrets_management](../secrets_management/secrets_management.md)).
+- **Secrets** — unencrypted in etcd by default; require encryption-at-rest and tight RBAC (see [secrets_management](../secrets_management/secrets_management.md)).
 - **Supply chain** — image scanning, signing, admission gating (see [devsecops_and_supply_chain_security](../devsecops_and_supply_chain_security/devsecops_and_supply_chain_security.md)).
 
 ---
@@ -105,7 +105,7 @@ Subject → RoleBinding → Role stays namespace-scoped even when the RoleBindin
 |---------|--------|-----|
 | Privileged | Everything (host access) | Trusted system components only |
 | Baseline | Blocks known privilege escalations | Default for most apps |
-| Restricted | Hardened: non-root, no caps, seccomp, read-only-ish | Security-sensitive / multi-tenant |
+| Restricted | Hardened: non-root, no caps, seccomp, no privilege escalation | Security-sensitive / multi-tenant |
 
 Enforced per namespace via labels (`pod-security.kubernetes.io/enforce: restricted`), with `audit`/`warn` modes for rollout.
 
@@ -245,7 +245,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted      # audit-log violations
 ```
 
-### Encrypt Secrets at rest (they're only base64 by default)
+### Encrypt Secrets at rest (unencrypted in etcd by default)
 
 ```yaml
 # EncryptionConfiguration on the API server: encrypt secrets in etcd with a KMS provider.
@@ -264,7 +264,7 @@ resources:
 
 ```bash
 # Without this, anyone with etcd access reads secrets trivially:
-etcdctl get /registry/secrets/shop/db-password   # base64 -> plaintext
+etcdctl get /registry/secrets/shop/db-password   # prints the value in plain text
 ```
 
 ### Audit the surface
@@ -339,7 +339,7 @@ Put a policy and its binding in the same file so they reload together. Use the m
 
 ### KMS v2 envelope encryption — why it replaced v1
 
-KMS v1 called out to the external KMS plugin on **every** Secret write to encrypt a fresh Data Encryption Key (DEK), which is why it needed a configurable DEK cache (`cacheSize`) just to keep write latency and KMS API cost bounded. **KMS v2** removes that tradeoff structurally: it generates one 32-byte random **DEK seed** on API server startup and again only when the KMS plugin reports the remote Key Encryption Key (KEK) has rotated — not on every write. Each individual write still gets its own unique derived key (via HKDF-Expand from that seed, keyed by a per-write random nonce), so no two Secrets ever share literal key material, but deriving a key from an in-memory seed is a cheap, deterministic, memoized CPU operation rather than a network call — which is also why KMS v2 has **no `cacheSize` knob**: there is nothing sized to tune, the seed just lives in memory until the next KEK rotation.
+KMS v1 called out to the external KMS plugin on **every** Secret write to encrypt a fresh Data Encryption Key (DEK), and it needed a configurable DEK cache (`cacheSize`) to keep read latency and KMS API cost bounded. **KMS v2** removes that tradeoff structurally: it generates one 32-byte random **DEK seed** on API server startup and again only when the KMS plugin reports the remote Key Encryption Key (KEK) has rotated — not on every write. Each individual write still gets its own unique derived key (via HKDF-Expand from that seed, keyed by a per-write random nonce), so no two Secrets ever share literal key material, but deriving a key from an in-memory seed is a cheap, deterministic, memoized CPU operation rather than a network call — which is also why KMS v2 has **no `cacheSize` knob**: there is nothing sized to tune, the seed just lives in memory until the next KEK rotation.
 
 ```yaml
 apiVersion: apiserver.config.k8s.io/v1
@@ -414,11 +414,12 @@ roleRef: {kind: ClusterRole, name: cluster-admin, apiGroup: rbac.authorization.k
 **Pitfall 2 — Running containers as root with a writable rootfs.** A compromised root container can write anywhere, install tools, and (with a host mount or capability) escalate.
 
 ```yaml
-# FIX: enforce non-root + read-only + dropped caps (see §6 hardened securityContext),
-# and enforce it cluster-wide via Restricted Pod Security Admission so it can't be forgotten.
+# FIX: set non-root, read-only rootfs and dropped caps (see §6 hardened securityContext).
+# Restricted Pod Security Admission enforces non-root and dropped caps, not the read-only rootfs:
+# require readOnlyRootFilesystem with a ValidatingAdmissionPolicy, Gatekeeper or Kyverno.
 ```
 
-**Pitfall 3 — Treating Secrets as secure because they're "Secrets".** They're base64-encoded, stored plaintext in etcd by default, and readable by anyone with `get secrets` RBAC or etcd access.
+**Pitfall 3 — Treating Secrets as secure because they're "Secrets".** The API shows them as base64, etcd stores them in plain text by default, and they are readable by anyone with `get secrets` RBAC or etcd access.
 
 ```bash
 # FIX: enable encryption-at-rest (KMS), tightly scope `get/list secrets` RBAC,
@@ -469,8 +470,8 @@ By default a Pod mounts a token for its ServiceAccount at a known path. The Pod 
 Pod Security Admission (PSA) with Pod Security Standards (Privileged/Baseline/Restricted), enforced per namespace via labels (`pod-security.kubernetes.io/enforce: restricted`). PSP was removed in 1.25 because it was hard to use and inconsistent. PSA is simpler (three built-in profiles, with `warn`/`audit` modes for safe rollout) but less flexible. For custom rules, reach first for the in-tree CEL policies — a `ValidatingAdmissionPolicy` plus a `ValidatingAdmissionPolicyBinding` in `admissionregistration.k8s.io/v1`, which run inside the API server with no webhook to deploy — and layer OPA Gatekeeper or Kyverno when you need policy logic, external data, or reporting that CEL alone can't express.
 
 **Q: Are Kubernetes Secrets encrypted? How do you actually protect them?**
-**Short:** Secrets are only base64-encoded plaintext in etcd by default, so protect them with KMS envelope encryption and tight RBAC, and keep the source of truth in a store like Vault.
-By default Secrets are only base64-encoded and stored as plaintext in etcd — anyone with `get secrets` RBAC or etcd access can read them. To protect them: enable encryption-at-rest with a KMS provider (envelope encryption) so etcd holds ciphertext; tightly scope RBAC on secrets; and keep the source of truth in an external store such as Vault. The External Secrets Operator copies the value into a Kubernetes Secret, so it is still in etcd. To keep a value out of etcd, mount it straight from the store, for example with the Secrets Store CSI Driver without its optional sync to a Kubernetes Secret.
+**Short:** Secrets are stored unencrypted in etcd by default, so protect them with KMS envelope encryption and tight RBAC, and keep the source of truth in a store like Vault.
+By default Secrets are stored as plaintext in etcd (the base64 in API output is only an encoding) — anyone with `get secrets` RBAC or etcd access can read them. To protect them: enable encryption-at-rest with a KMS provider (envelope encryption) so etcd holds ciphertext; tightly scope RBAC on secrets; and keep the source of truth in an external store such as Vault. The External Secrets Operator copies the value into a Kubernetes Secret, so it is still in etcd. To keep a value out of etcd, mount it straight from the store, for example with the Secrets Store CSI Driver without its optional sync to a Kubernetes Secret.
 
 **Q: How do admission controllers enforce security, and what's the risk?**
 **Short:** Mutating then validating webhooks intercept requests after authn/authz to reject non-compliant objects, but a slow or down webhook can block or silently allow writes.
@@ -514,7 +515,7 @@ It depends on the phase. Mutating webhooks are called in serial, so three mutati
 
 **Q: Why did Kubernetes replace KMS v1 with KMS v2 for Secrets encryption?**
 **Short:** KMS v1 called the external KMS on every write to get a fresh key, while KMS v2 derives a per-write key locally from a seed cached until the next KEK rotation.
-KMS v1 generated a brand-new Data Encryption Key (DEK) for every Secret write and had to call the external KMS plugin over the network each time, which is why it needed a configurable DEK cache just to bound latency and KMS API cost. KMS v2 generates one random DEK seed at API server startup (and again only on a reported Key Encryption Key rotation), then derives a unique per-write key from that seed locally via HKDF — a cheap, deterministic, memoized computation instead of a network round trip — which is also why KMS v2 has no `cacheSize` knob to tune. The practical effect: KMS v2 removes the KMS-call-per-write bottleneck entirely while still giving every Secret its own unique key material.
+KMS v1 generated a brand-new Data Encryption Key (DEK) for every Secret write and had to call the external KMS plugin over the network each time. It also needed a configurable DEK cache so that reads did not call the KMS again for every object. KMS v2 generates one random DEK seed at API server startup (and again only on a reported Key Encryption Key rotation), then derives a unique per-write key from that seed locally via HKDF — a cheap, deterministic, memoized computation instead of a network round trip — which is also why KMS v2 has no `cacheSize` knob to tune. The practical effect: KMS v2 removes the KMS-call-per-write bottleneck entirely while still giving every Secret its own unique key material.
 
 **Q: Why is a pod-level user namespace a stronger control than `runAsNonRoot`, and what does it require?**
 **Short:** runAsNonRoot only blocks UID 0 in the host's own UID space, while a user namespace maps in-container UIDs to unprivileged host UIDs, so even root-in-container has no host privilege.
@@ -603,6 +604,11 @@ kind: Namespace
 metadata:
   name: shop
   labels: {pod-security.kubernetes.io/enforce: restricted}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-egress, namespace: shop}
+spec: {podSelector: {}, policyTypes: [Egress]}   # add allow rules for DNS and the flows web needs
 ---
 # 4) Cloud creds via IRSA (no static keys to steal) + secrets encrypted at rest + scoped RBAC.
 #    Runtime detection (Falco) alerts on "shell spawned in container" / outbound to mining pools.

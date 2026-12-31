@@ -377,14 +377,16 @@ class AuditingProxy<T> implements InvocationHandler {
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         long start = System.currentTimeMillis();
-        Object result = method.invoke(target, args);
-        long elapsed = System.currentTimeMillis() - start;
-
-        // Notify observers without changing target
-        AuditEvent event = new AuditEvent(method.getName(), args, elapsed);
-        observers.forEach(o -> o.onEvent(event));
-
-        return result;
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();   // the caller gets the target's own exception
+        } finally {
+            // Runs for success and failure, without changing target
+            long elapsed = System.currentTimeMillis() - start;
+            AuditEvent event = new AuditEvent(method.getName(), args, elapsed);
+            observers.forEach(o -> o.onEvent(event));
+        }
     }
 }
 ```

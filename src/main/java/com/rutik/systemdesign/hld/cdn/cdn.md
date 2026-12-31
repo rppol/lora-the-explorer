@@ -1091,7 +1091,7 @@ That last row is the alarm to know: a 95% CHR sitting next to an 83% bandwidth s
 A photo-sharing platform (Unsplash-like) delivers images globally with on-the-fly transformations.
 
 - **Traffic:** 10M req/sec peak (87 billion req/day) for image assets
-- **Catalog:** 8B images, 300TB total origin storage
+- **Catalog:** 100M images, 300TB total origin storage (about 3 MB an original)
 - **Transformations:** WEBP/AVIF conversion, dynamic resize (50+ size variants per image), EXIF stripping, watermarking
 - **Latency SLA:** p99 < 100ms globally, p50 < 30ms in-region
 - **Cache hit-rate target:** > 95% (origin bandwidth budget is 500k req/sec max)
@@ -1138,7 +1138,7 @@ flowchart LR
 
 1. **Tiered cache (edge -> regional -> origin).** 330+ edge cities cache locally; a regional Tiered Cache tier consolidates misses, multiplexing 1000 edge misses into 1 origin fetch for the same asset. *Alternative rejected:* flat edge-only — cold edges hammer origin in parallel; tiered cache reduces origin requests by 60%.
 
-2. **Cloudflare Workers for on-the-fly image transformation.** Resize/format conversion runs at the edge in a V8 isolate (~5ms cold start, ~50ms transform). *Alternative rejected:* pre-generate all variants at upload — 50 variants x 8B images = 400B objects, 15PB storage, infeasible.
+2. **Cloudflare Workers for on-the-fly image transformation.** Resize/format conversion runs at the edge in a V8 isolate (~5ms cold start, ~50ms transform). *Alternative rejected:* pre-generate all variants at upload — 50 variants x 100M images = 5B objects and 500 TB more storage, mostly for sizes that few users request.
 
 3. **Content-addressed URLs with `immutable` Cache-Control.** Asset URL contains sha256 of bytes (`/img/<hash>/800x600.webp`). Once cached, never invalidated; new versions get a new URL. Header: `Cache-Control: public, max-age=31536000, immutable`. *Alternative rejected:* mutable URLs — cache invalidation storms on every reupload.
 
@@ -1216,42 +1216,42 @@ location ~ ^/user/ {
 
 | Strategy                      | Pre-generate all  | On-demand at edge (chosen) | Origin transform |
 |-------------------------------|-------------------|----------------------------|------------------|
-| Storage cost                  | 15 PB ($345,000/mo)   | 300 TB ($6,900/mo)           | 300TB            |
+| Storage cost                  | 800 TB ($18,400/mo)   | 300 TB ($6,900/mo)           | 300TB            |
 | First-byte latency (cold)     | 30ms              | 80ms (transform)           | 200ms (transit)  |
 | First-byte latency (warm)     | 25ms              | 25ms                       | 200ms            |
-| Adding a new variant          | Re-process 8B img | Free (next request)        | Free             |
+| Adding a new variant          | Re-process 100M img | Free (next request)        | Free             |
 | Origin bandwidth              | 0 (all cached)    | 5% miss rate               | 100%             |
-| Compute cost                  | Big upfront batch | Per-request ($0.0001/req)  | Centralized      |
+| Compute cost                  | Big upfront batch | Per transform              | Centralized      |
 
-**The idea behind it.** "Pre-generating variants multiplies your object count by the number of variants, and storage cost is linear in bytes — so 50 sizes of every image is a 50x storage bill you pay forever for variants most users never request."
+**The idea behind it.** "Pre-generating variants multiplies your object count by the number of variants. Storage cost is linear in bytes, so you pay for every variant each month, also for those that few users request."
 
-The transform-at-edge alternative inverts the tradeoff: you pay compute per request instead of storage per variant. That only wins because variant demand is long-tailed — a handful of sizes serve almost all traffic, and paying to store the other 45 is pure waste.
+The transform-at-edge alternative inverts the tradeoff: you pay compute per transform instead of storage per variant. That only wins because variant demand is long-tailed — a handful of sizes serve almost all traffic, and paying to store the other 45 is pure waste.
 
 | Symbol | What it is |
 |--------|------------|
-| catalog size | `8B` original images, `300TB` on S3 |
+| catalog size | `100M` original images, `300TB` on S3 |
 | variants | `50+` size/format combinations per image |
 | object count | `catalog x variants` — what pre-generation actually creates |
 | storage cost | `bytes x $/GB-month`; S3 Standard is about `$0.023/GB-month` |
-| avg variant size | `total bytes / object count` — the number that makes 15PB plausible |
+| avg variant size | assumed `100 KB`, against `3 MB` for an original |
 
 **Walk one example.** Decision 2's rejected alternative, priced out:
 
 ```
   objects to pre-generate
-    50 variants x 8,000,000,000 images        = 400,000,000,000 objects
+    50 variants x 100,000,000 images          = 5,000,000,000 objects
 
-  implied average variant size
-    15 PB / 400B objects = 15e15 / 4e11       = 37.5 KB each   (thumbnail-sized)
+  extra bytes at 100 KB a variant
+    5B objects x 100 KB = 5e9 x 1e5           = 500 TB
 
   monthly storage bill at $0.023/GB-month
-    pre-generate :  15 PB  = 15,000,000 GB x 0.023 = $345,000/mo
-    on-demand    : 300 TB  =     300,000 GB x 0.023 = $  6,900/mo
+    pre-generate :  300 + 500 = 800,000 GB x 0.023 = $18,400/mo
+    on-demand    :  300 TB    = 300,000 GB x 0.023 = $ 6,900/mo
 
-  ratio  345,000 / 6,900 = 50x     <- exactly the variant count. Not a coincidence.
+  ratio  18,400 / 6,900 = 2.7x     <- 50x the objects, but each variant is small
 ```
 
-The 50x storage ratio is the variant multiplier showing through unchanged, because storage is perfectly linear in bytes. The chosen design converts that permanent 50x into a per-request `$0.0001` compute charge that is only incurred for variants someone actually asks for.
+The object count grows 50x, but the bytes grow 2.7x, because a variant is much smaller than an original. The chosen design does not store those variants. It pays compute for each transform instead, only for variants that someone asks for, and a new variant needs no batch run over 100M images.
 
 ### Metrics & Results
 
@@ -1311,7 +1311,7 @@ The `$0.021` blended figure reconciles only against the 99.1% combined hit rate,
 ### Interview Discussion Points
 
 **Q: Why not use S3 + CloudFront instead of a custom CDN?**
-For 90% of CDN workloads, CloudFront is the right choice. We chose Cloudflare specifically for: (1) Workers running V8 isolates (1ms cold start vs Lambda@Edge 100ms), (2) 330+ edge cities against CloudFront's 750+ PoPs, but with lower egress price, (3) Cloudflare Images native transform API. The decision is workload-specific.
+For 90% of CDN workloads, CloudFront is the right choice. We chose Cloudflare specifically for: (1) Workers running V8 isolates (~5ms cold start vs Lambda@Edge 100ms), (2) 330+ edge cities against CloudFront's 750+ PoPs, but with lower egress price, (3) Cloudflare Images native transform API. The decision is workload-specific.
 
 **Q: How do you handle a viral image causing a hot key?**
 Cloudflare PoPs already shard the cache by hash within a PoP, so a single hot URL hits multiple cache nodes per PoP. For truly extreme cases (a single image at > 100k RPS in one PoP), request collapsing turns concurrent misses into one fetch per PoP, and Tiered Cache sends those fetches to an upper-tier PoP, so origin sees about one request per object.

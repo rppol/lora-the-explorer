@@ -173,7 +173,8 @@ sequenceDiagram
         Auth->>Role: handle(request)
         Role->>Rate: handle(request)
         Rate->>Real: handle(request)
-        Real-->>Client: response
+        Real-->>Proxy: response
+        Proxy-->>Client: response
     end
 ```
 

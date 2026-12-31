@@ -246,11 +246,10 @@ classDiagram
     S3Client --> Crc32Checksum : checks
     S3Client --> ErrorParser : parses errors
     HttpTransport --> EndpointResolver
-    HttpTransport --> CredentialsProviderChain
     Sigv4Signer --> CredentialsProviderChain
 ```
 
-*S3Client is the Facade; callers depend only on it while it internally coordinates transport, signing, retry, checksum, and error-parsing subsystems that in turn share endpoint and credential resolution.*
+*S3Client is the Facade; callers depend only on it while it internally coordinates transport, signing, retry, checksum, and error-parsing subsystems; signing also resolves credentials, and transport uses the resolved endpoint.*
 
 ```java
 // Caller-side: one line. The Facade hides the entire subsystem.

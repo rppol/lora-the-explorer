@@ -258,7 +258,7 @@ The key insight: every object in the chain sees the same interface. Decorators a
 
 *Worked scenario, not a report on a named company. Every figure below (call volumes, error rates, per-layer overhead) is an illustrative number for this one hypothetical setup — not a published benchmark.*
 
-A backend service makes ~100k HTTP calls/day to a flaky third-party payments API. The team needs retries with exponential backoff, a circuit breaker to fail fast during outages, Prometheus metrics on every call, and a mutating header injector for the auth token. Each concern must be independently testable, removable, and orderable — and a junior engineer should be able to disable retries in dev without touching production code. Decorator stack: `MetricsClient -> CircuitBreakerClient -> RetryClient -> AuthClient -> BaseHttpClient`. After deployment, the retry decorator dropped the user-visible error rate from 2.0% to 0.10% (transient 502s now recovered); the circuit breaker cut the caller's wait during an outage from a 30s timeout to a 5ms fast-fail, with the breaker itself staying open for 5s between probes.
+A backend service makes ~100k HTTP calls/day to a flaky third-party payments API. The team needs retries with exponential backoff, a circuit breaker to fail fast during outages, Prometheus metrics on every call, and a mutating header injector for the auth token. Each concern must be independently testable, removable, and orderable — and a junior engineer should be able to disable retries in dev without touching production code. Decorator stack: `MetricsClient -> CircuitBreakerClient -> RetryClient -> AuthClient -> BaseHttpClient`. After deployment, the retry decorator dropped the user-visible error rate from 2.0% to 0.10% (transient 502s now recovered); the circuit breaker cut the caller's wait during an outage from about 15s (3 tries with a 5s timeout each) to a 5ms fast-fail, with the breaker itself staying open for 5s between probes.
 
 ```mermaid
 flowchart LR
@@ -284,7 +284,7 @@ flowchart LR
     class BaseHttp io
 ```
 
-*The call threads through every decorator in a fixed order before reaching the real network I/O — the retry decorator dropped the user-visible error rate from 2.0% to 0.10%, and the circuit breaker cut the caller's wait during an outage from a 30s timeout to a 5ms fast-fail (numbers from the scenario above).*
+*The call threads through every decorator in a fixed order before reaching the real network I/O — the retry decorator dropped the user-visible error rate from 2.0% to 0.10%, and the circuit breaker cut the caller's wait during an outage from about 15s (3 tries with a 5s timeout each) to a 5ms fast-fail (numbers from the scenario above).*
 
 ```java
 public interface HttpClient {
@@ -478,7 +478,7 @@ public final class StandardHeadersDecorator extends HttpClientDecorator {   // m
 
 - Per-call decorator overhead (5-layer stack): ~3µs total — negligible vs. typical 50-200ms HTTP round trips.
 - Retry decorator: dropped the user-visible error rate from 2.0% to 0.10% on a flaky upstream; cost 1.2x extra outbound bandwidth during incident windows.
-- Circuit breaker (sliding window of 100 calls, open at 50% failure rate, half-open after 5s): cut p99 latency during a downstream outage from 30s (timeout) to 5ms (fast-fail) — a 6000x improvement that prevented thread-pool exhaustion in the upstream service.
+- Circuit breaker (sliding window of 100 calls, open at 50% failure rate, half-open after 5s): cut p99 latency during a downstream outage from about 15s (3 tries with a 5s timeout each) to 5ms (fast-fail) — a 3000x improvement that prevented thread-pool exhaustion in the upstream service.
 - Metrics decorator: records 1 timer sample per call, tagged with the status (the timer also keeps the call count); ~800ns overhead with Micrometer + Prometheus registry.
 
 ### Migration Story

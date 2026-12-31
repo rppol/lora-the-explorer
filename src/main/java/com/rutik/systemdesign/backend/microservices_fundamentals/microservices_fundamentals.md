@@ -288,19 +288,19 @@ public class OrderService {
         InventoryReservation reservation = inventoryClient.reserve(
             command.getItems(), Duration.ofMinutes(15));
 
-        // 3. Process payment (sync — need payment result)
+        // 3. Save the order as PENDING before any money moves
+        Order pending = orderRepository.save(order);
+
+        // 4. Process payment (sync, need payment result). The order id is the idempotency key.
         PaymentResult payment = circuitBreaker.executeSupplier(
-            () -> paymentClient.charge(command.getPaymentDetails(), order.getTotal())
+            () -> paymentClient.charge(pending.getId(), command.getPaymentDetails(), pending.getTotal())
         );
 
-        // 4. Save order
-        Order savedOrder = orderRepository.save(order.withPayment(payment));
+        // 5. One local transaction marks the order PAID and writes the event to the outbox.
+        // A job asks Payment about orders that stay PENDING.
+        Order paid = orderWriter.markPaid(pending, payment);
 
-        // 5. Publish event (async — notifications, analytics don't block order creation)
-        eventPublisher.publish(new OrderPlacedEvent(savedOrder.getId(),
-            savedOrder.getCustomerId(), savedOrder.getTotal()));
-
-        return OrderResult.success(savedOrder.getId());
+        return OrderResult.success(paid.getId());
     }
 }
 ```
@@ -699,7 +699,7 @@ flowchart LR
 A Nginx routing rule forwards `/api/v1/payments/**` to the new Spring Boot Payment Service. The monolith's payment code is removed over two weeks. The payment team now deploys independently.
 
 **Phase 3: Extract Order Service (2 months)**
-Order Service calls Payment Service synchronously (needs payment result to confirm order). Order Service publishes `order.placed` events to Kafka. The Notification Service (still in monolith initially) subscribes to these events.
+Order Service calls Payment Service synchronously (needs payment result to confirm order). Order Service publishes `order.placed` events to Kafka. Inventory reserves stock from this event, after the payment, so when no stock is left the Order Service must refund the payment and cancel the order. The Notification Service (still in monolith initially) subscribes to these events.
 
 **Phase 4: Event-driven Notification extraction (1 month)**
 Notification Service extracted, subscribes to Kafka events from Order, Payment, Shipping services. Monolith no longer sends emails directly.
@@ -726,6 +726,7 @@ flowchart TD
     Payment --> PaymentDB[("payments_pg")]
     Customer --> CustomerDB[("users_pg")]
 
+    Order -->|"charge"| Payment
     Order -.->|"order.placed"| Kafka@{ icon: "logos:kafka", form: "square", label: "Kafka", pos: "b", h: 44 }
     Kafka --> Notify["Notification<br/>Service"]
     Kafka --> Inventory["Inventory Svc<br/>(reserve stock)"]

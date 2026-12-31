@@ -222,18 +222,22 @@ sequenceDiagram
     H->>S: shorten(longUrl, owner, alias, ttl)
     S->>V: check each rule
     V-->>S: ok
+    opt no alias and no ttl
+        S->>R: findByOwnerAndUrl
+        R-->>S: existing code or none
+    end
     alt alias given
         S->>R: saveIfAbsent(alias)
         R-->>S: false means taken, reject
-    else no alias and no ttl
-        S->>R: findByOwnerAndUrl
-        R-->>S: existing code, return it
-    end
-    loop up to maxAttempts
-        S->>G: generate(longUrl, attempt)
-        G-->>S: candidate code
-        S->>R: saveIfAbsent(candidate)
-        R-->>S: true, done
+    else existing code found
+        Note over S: reuse it
+    else new code needed
+        loop up to maxAttempts
+            S->>G: generate(longUrl, attempt)
+            G-->>S: candidate code
+            S->>R: saveIfAbsent(candidate)
+            R-->>S: true, done
+        end
     end
     S-->>H: ShortUrl
 ```

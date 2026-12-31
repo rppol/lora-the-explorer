@@ -17,7 +17,7 @@ So push the predicate somewhere it cannot be forgotten. PostgreSQL Row-Level Sec
 the filter to the **table**, inside the query executor, and applies it to every statement
 regardless of what the ORM emitted. The application's job shrinks from "remember to filter" to
 "declare who you are, once, at the start of the transaction". A missing filter then returns
-zero rows instead of everyone's rows — the failure mode flips from silent breach to obvious bug.
+only that tenant's rows instead of everyone's rows — the failure mode flips from silent breach to obvious bug.
 
 The second idea is that isolation is a **spectrum priced per tenant**, not a yes/no. AWS's SaaS
 Lens names the three points: *silo* (dedicated resources per tenant), *pool* (shared), and
@@ -112,14 +112,14 @@ above this design.
 **The `tenant_id` index is the one to reason about.** Every RLS-filtered query hits it:
 
 ```
-  50M rows x (8 B tenant_id + 6 B ctid + overhead) ~ 1.2 GB btree
+  50M rows x (16 B tenant_id + 6 B ctid + overhead) ~ 1.6 GB btree
 ```
 
 That fits in shared_buffers on any reasonable instance, which is why RLS costs so little here. A
 composite `(tenant_id, created_at)` serves "recent tasks in this project" without a sort, and
 per-tenant partitioning is the escalation if one tenant outgrows a single index.
 
-**The connection budget — the arithmetic that kills schema-per-tenant.**
+**The connection budget.**
 
 ```
   Postgres max_connections     = 200
@@ -129,15 +129,16 @@ per-tenant partitioning is the escalation if one tenant outgrows a single index.
   Pool model (chosen): one pool, any connection serves any tenant
       pods x pool_size          = 12 x 15          = 180   -> fits, 10 spare
 
-  Schema-per-tenant: a connection is bound to a search_path
+  Schema-per-tenant, session-level SET search_path: one tenant per connection
       500 schemas x >=1 conn                       = 500   -> 2.6x over budget
-      ...and PgBouncer cannot multiplex across them, because the
-      search_path is session state the next tenant would inherit
+
+  Schema-per-tenant, SET LOCAL search_path: one shared pool again, but
+      500 schemas x 4 tables                       = 2,000 tables to migrate
 ```
 
-That is the whole argument in four lines. Schema-per-tenant fails on connections before it fails
-on storage or migration effort — and it fails at the point where the pool stops being shareable,
-which is immediately.
+`SET LOCAL` reverts at commit, so PgBouncer in transaction mode can share one connection between
+schemas. The lasting cost of schema-per-tenant is the catalog: every table and index exists 500
+times, and every migration runs 500 times.
 
 **Noisy-neighbour budget.** The fair share across 500 tenants is 0.2%; allowing any one tenant
 15% of peak — `580 x 0.15 ~ 87 req/s` — gives a large customer headroom while capping the blast
@@ -162,7 +163,7 @@ flowchart LR
 
     subgraph pod["FastAPI Pod (x N)"]
         direction LR
-        mw["1. JWTMiddleware<br/>decode + attach<br/>TenantContext"] --> gt["2. get_tenant()<br/>extract tenant_id"]
+        mw["1. HTTPBearer<br/>read the<br/>Bearer token"] --> gt["2. get_tenant()<br/>decode JWT to<br/>TenantContext"]
         gt --> gdb["3. get_db()<br/>set_config<br/>app.tenant_id, local"]
         gdb --> gcu["4. get_current_user()<br/>load user + roles"]
         gcu --> rh["5. Route handler<br/>query projects / tasks"]
@@ -203,6 +204,8 @@ filtered by the policy whether or not the ORM emitted a `WHERE` clause.
 CREATE TABLE tenants (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name        TEXT NOT NULL,
+    tier        TEXT NOT NULL DEFAULT 'free',
+    status      TEXT NOT NULL DEFAULT 'active',
     created_at  TIMESTAMPTZ DEFAULT now()
 );
 
@@ -214,15 +217,22 @@ CREATE TABLE tenants (
 CREATE TABLE tasks (
     id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id   UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    project_id  UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    project_id  UUID NOT NULL,
     title       TEXT NOT NULL,
-    assignee_id UUID REFERENCES users(id) ON DELETE SET NULL,
-    status      TEXT NOT NULL DEFAULT 'todo'
+    assignee_id UUID,
+    status      TEXT NOT NULL DEFAULT 'todo',
+    -- Key checks skip row security, so the tenant is part of each key.
+    -- projects and users each need UNIQUE (tenant_id, id) for this.
+    FOREIGN KEY (tenant_id, project_id)
+        REFERENCES projects (tenant_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, assignee_id)
+        REFERENCES users (tenant_id, id) ON DELETE SET NULL (assignee_id)
 );
 
 -- Indexes that make the RLS filter cheap
 CREATE INDEX ON projects (tenant_id);
 CREATE INDEX ON tasks (tenant_id, project_id);
+CREATE INDEX ON roles (tenant_id, user_id);
 
 -- Every tenant-scoped table needs BOTH statements. ENABLE alone is a no-op
 -- for the table's OWNER, which the application role usually is; FORCE makes
@@ -296,7 +306,7 @@ visible and shedable.
 ```python
 # app/models.py
 import uuid
-from sqlalchemy import String, ForeignKey, UniqueConstraint
+from sqlalchemy import String, ForeignKey, ForeignKeyConstraint, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -308,7 +318,7 @@ class Base(DeclarativeBase):
 class TenantScoped:
     """Every tenant-owned table carries exactly these two columns."""
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
 
 
 class Tenant(Base):                      # the tenant itself is not tenant-scoped
@@ -319,6 +329,7 @@ class Tenant(Base):                      # the tenant itself is not tenant-scope
 
 class User(TenantScoped, Base):
     __tablename__ = "users"
+    __table_args__ = (UniqueConstraint("tenant_id", "email"), UniqueConstraint("tenant_id", "id"))
     email: Mapped[str] = mapped_column(String, nullable=False)
     hashed_pw: Mapped[str] = mapped_column(String, nullable=False)
 
@@ -332,15 +343,19 @@ class Role(TenantScoped, Base):
 class Project(TenantScoped, Base):
     __tablename__ = "projects"
     # Scoped, NOT UniqueConstraint("name") -- see below.
-    __table_args__ = (UniqueConstraint("tenant_id", "name"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "name"), UniqueConstraint("tenant_id", "id"))
     name: Mapped[str] = mapped_column(String, nullable=False)
     created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
-    tasks: Mapped[list["Task"]] = relationship(back_populates="project", lazy="select")
+    # "all": the ORM leaves the tasks to the database cascade, it does not null project_id.
+    tasks: Mapped[list["Task"]] = relationship(back_populates="project", passive_deletes="all")
 
 
 class Task(TenantScoped, Base):
     __tablename__ = "tasks"
-    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "project_id"], ["projects.tenant_id", "projects.id"], ondelete="CASCADE"),
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     title: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, default="todo")
     project: Mapped["Project"] = relationship(back_populates="tasks")
@@ -393,18 +408,18 @@ def decode_jwt(token: str) -> TenantContext:
 # ..., "exp": ...}) -- and lives in the login flow, which Section 1 scoped out.
 ```
 
-### BROKEN -> FIX: missing RLS context causes cross-tenant data leak
+### BROKEN -> FIX: missing RLS context fails every query
 
 **BROKEN** — forgetting to set the RLS session variable before querying:
 
 ```python
 # BROKEN: app/deps_broken.py  (imports and get_tenant as in the FIX below)
 # Opens a session but NEVER sets app.current_tenant_id, which the RLS
-# policy reads via current_setting(). Loud, not silent -- it 500s or
-# returns nothing, depending on what this pooled connection saw before.
+# policy reads via current_setting(). Loud, not silent -- it 500s, with an
+# error that depends on what this pooled connection saw before.
 async def get_db_broken():
     async with AsyncSessionLocal() as session:
-        yield session  # RLS context never set -- 500s or returns nothing
+        yield session  # RLS context never set -- the first query 500s
 ```
 
 Which of the two you get depends on the *connection*, not the request: a fresh one raises
@@ -452,12 +467,13 @@ async def get_db(
                 {"tid": str(ctx.tenant_id)},
             )
             yield session
-        # Transaction committed; connection returned to pool with clean context
+        # Transaction committed; connection returned to pool with clean context.
+        # Depend on it with scope="function", so the commit runs before the response.
 
 
 async def get_current_user(
     ctx: TenantContext = Depends(get_tenant),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> tuple[User, str]:
     """Return (User, role_name) for the current request."""
     # One round trip, not two. The redundant tenant_id predicates are
@@ -517,7 +533,7 @@ class ProjectOut(BaseModel):
 
 @router.get("/", response_model=list[ProjectOut])
 async def list_projects(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current: tuple[User, str] = Depends(get_current_user),
 ) -> list[ProjectOut]:
     # No WHERE tenant_id -- the RLS policy filters to the current tenant.
@@ -528,7 +544,7 @@ async def list_projects(
 @router.post("/", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
 async def create_project(
     body: ProjectCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current: tuple[User, str] = Depends(require_role("owner", "admin", "member")),
 ) -> ProjectOut:
     user, _ = current
@@ -546,7 +562,7 @@ async def create_project(
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_project(
     project_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current: tuple[User, str] = Depends(require_role("owner", "admin")),
 ) -> None:
     result = await db.execute(
@@ -592,7 +608,7 @@ app.include_router(projects.router)
 | Dimension | RLS (chosen) | Schema-per-tenant | Database-per-tenant |
 |---|---|---|---|
 | Data isolation | DB-enforced, strong | DDL-enforced, strong | Strongest |
-| Connection pooling | Full shared pool | Limited (schema switching overhead) | Impossible to share |
+| Connection pooling | Full shared pool | Shared with `SET LOCAL search_path` | Impossible to share |
 | Migration complexity | Single migration | N migrations or dynamic SQL | N migrations + N connections |
 | `pg_class` bloat at 500 tenants | None (1 schema) | High (500 × table count) | N/A |
 | Noisy neighbour risk | Not addressed by RLS — one shared cluster, so a heavy tenant burns shared CPU and I/O; needs per-tenant rate limiting at the edge | Same | None |
@@ -610,8 +626,8 @@ does not apply to the table's owner, and the application role usually *is* the o
 table must also carry `FORCE ROW LEVEL SECURITY` and the application role must never hold
 `BYPASSRLS` or superuser.
 
-**Why not the other two:** schema-per-tenant fails on the connection budget (Section 2) —
-`search_path` is session state, so the shared pool is gone at 500 tenants — and
+**Why not the other two:** schema-per-tenant multiplies every table and every
+migration by 500, and a session-level `search_path` also loses the shared pool (Section 2) — and
 database-per-tenant fails on cost, ~$60,000/month against $1,100 (Section 10). Take either only
 when a contract demands it.
 
@@ -1033,11 +1049,10 @@ together: `ALTER TABLE ... FORCE ROW LEVEL SECURITY`, and a separate `NOBYPASSRL
 that owns nothing. Section 9 has the incident and the CI test that catches it.
 
 **Q: Why is schema-per-tenant usually the wrong answer at 500 tenants?**
-It fails on connections before anything else. `search_path` is session state, so a pooled
-connection cannot serve a second tenant without a reset, and PgBouncer cannot multiplex across
-schemas for the same reason: 500 connections against a usable 190 (Section 2). Secondary costs
-follow — 4,000+ rows in `pg_class` degrading planning, onboarding as a DDL deployment, Alembic
-scripted to iterate schemas. Its one real advantage is `DROP SCHEMA` offboarding, and if provable
+Its cost grows with the tenant count: 4,000+ rows in `pg_class` degrading planning, onboarding as
+a DDL deployment, and Alembic scripted to iterate schemas. A session-level `SET search_path` also
+needs 500 connections against a usable 190 (Section 2), so it must be `SET LOCAL` in each
+transaction. Its one real advantage is `DROP SCHEMA` offboarding, and if provable
 deletion is the requirement, database-per-tenant does that better.
 
 **Q: How do you decide between silo, pool, and bridge?**
@@ -1053,7 +1068,7 @@ RLS does not help at all — it filters rows, it does not allocate capacity. Set
 budget (Section 2: 15% of peak, ~87 req/s) and enforce it at the edge with a token bucket keyed
 on the JWT's `tenant_id`, before the request reaches the database, with a lower ceiling for bulk
 endpoints and a `202` plus job id above a threshold. Make the ceiling a per-plan value — free
-1,000 req/min, pro 10,000 — in a `tenant_config` table cached in Redis, so sales can change a
+1,000 req/min, pro 5,000 — in a `tenant_config` table cached in Redis, so sales can change a
 limit without a deploy. Then segment p99 **by tenant**: a fleet-wide p99 hides one tenant at 3 s
 behind 499 healthy ones.
 
@@ -1076,7 +1091,7 @@ SQLite has no RLS and a test suite on SQLite passes whether isolation works or n
 connecting as the table owner passes whether the policies are forced or not. Drive it with
 `AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")` — `AsyncClient`
 has no `app=` parameter and passing one raises `TypeError`. Add a negative control that
-deliberately omits the tenant context and asserts zero rows come back: it proves the policies
+deliberately omits the tenant context and asserts that the query raises an error: it proves the policies
 are live rather than merely present, and it is the one test that would have caught the
 owner-bypass incident.
 

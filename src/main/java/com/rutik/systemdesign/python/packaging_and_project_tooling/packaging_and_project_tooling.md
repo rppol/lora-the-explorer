@@ -695,7 +695,7 @@ jobs:
       id-token: write   # required — this is what lets PyPI trust the workflow
     steps:
       - uses: actions/checkout@v5
-      - run: python -m build
+      - run: pipx run build   # pipx is preinstalled on GitHub runners
       - uses: pypa/gh-action-pypi-publish@release/v1
 ```
 
@@ -788,9 +788,9 @@ The chart plots the **conservative end** of each range: the resolve bar shows `1
 |---|---|---|---|---|
 | Install speed | Baseline (1x) | 10-100x faster | 2-5x faster than pip | Similar to pip |
 | Lock file | Manual (`pip freeze`) | `uv.lock` (`uv lock`) or `uv pip compile` | `poetry.lock` (built-in) | No built-in lock |
-| Virtual env management | `python -m venv` separately | `uv venv` (built-in) | Built-in (`poetry shell`) | Built-in |
+| Virtual env management | `python -m venv` separately | `uv venv` (built-in) | Built-in (`poetry env activate`) | Built-in |
 | Publishing to PyPI | `twine` separately | `uv publish` (built-in) | `poetry publish` (built-in) | `hatch publish` |
-| Python version management | No | `uv python install 3.14` | No (use pyenv) | No (use pyenv) |
+| Python version management | No | `uv python install 3.14` | `poetry python install` (experimental) | `hatch python install` |
 | Build backend | N/A (installer only) | N/A (uses any PEP 517 backend) | Custom (poetry-core) | hatchling |
 | Adoption | Universal (ships with CPython) | Very large and still growing | Large (data science) | Moderate |
 | PEP 621 compliance | N/A | Yes (reads standard `[project]`) | Yes since 2.0 (`[tool.poetry]` holds Poetry-only settings) | Yes |
@@ -849,7 +849,7 @@ anyio==4.14.2
 # ... 40 more transitive deps pinned manually
 ```
 
-This works until `anyio` releases 4.4.0 and `starlette` releases 0.38.0 with incompatible constraints. Your environment breaks on the next fresh install.
+This works until someone changes one pin. Nothing re-solves the other hand-written pins against it, and a transitive dependency missing from the list takes whatever version is newest at the next fresh install.
 
 ```toml
 # FIX: pyproject.toml with direct deps only (loose bounds)
@@ -885,7 +885,7 @@ src/mylib/
 packages = ["src/mylib"]
 ```
 
-When consumers install this library and run `mypy --strict` on their code, mypy treats the library as untyped and silently ignores all type information. Pycharm and VS Code show no type hints for the library's public API.
+When consumers install this library and run `mypy --strict` on their code, mypy reports `import-untyped` and treats everything from the library as `Any`. Pycharm and VS Code show no type hints for the library's public API.
 
 ```
 # FIX: add an empty py.typed marker file
@@ -1081,7 +1081,7 @@ Entry points are for plugins that ship as separate installable packages — anyt
 - **Use `ruff` with the `UP` (pyupgrade) rule set**: It automatically modernizes syntax (e.g., `Optional[str]` → `str | None`, `Dict[str, Any]` → `dict[str, Any]`) for Python 3.10+ targets.
 - **Test wheel installation in CI**: Add a CI step that installs the built wheel in a fresh virtualenv and runs a smoke test (`python -c "import mypackage; print(mypackage.__version__)"`) before publishing.
 - **Put dev and test tools in `[dependency-groups]`, not extras**: Groups (PEP 735) stay out of the published metadata. Developers run `uv sync` (the `dev` group is a default), CI test jobs run `uv sync --locked --no-default-groups --group test`, and the production image installs with `--no-dev`. Keep `[project.optional-dependencies]` for optional runtime features users opt into, such as `postgres` or `otel`.
-- **Validate `pyproject.toml` in CI**: Run `python -m build --dry-run` or `hatch build --clean` to verify the build configuration before attempting a release.
+- **Validate `pyproject.toml` in CI**: Run `python -m build` or `hatch build --clean` to verify the build configuration before attempting a release.
 - **Set `requires-python` precisely**: `requires-python = ">=3.13"` prevents accidental installation on Python 3.12, where PEP 696 type-parameter defaults (`class Box[T = int]`) are a syntax error.
 
 ---
@@ -1227,8 +1227,8 @@ starlette==1.3.1
 # 2. Developer B has Python 3.14, installs same requirements.txt — gets different
 #    transitive dep Y because X==1.2.3 pulls a different Y on 3.14
 # 3. Docker build on linux/amd64 gets different binary wheels than macOS arm64
-# 4. Next month, pip silently resolves to a newer compatible version of
-#    an unlisted transitive dep, breaking the service
+# 4. pip freeze lists only what this one machine installed. A dependency that only
+#    another Python or OS needs is not in the file, so pip picks its version at install time
 ```
 
 **FIX: `uv pip compile` for reproducible lock file**:
@@ -1288,6 +1288,7 @@ COPY --from=builder /build/deps /usr/local/lib/python3.14/site-packages
 
 # Copy application source
 COPY src/ ./src/
+ENV PYTHONPATH=/app/src
 
 # Run as non-root
 RUN useradd --create-home appuser
@@ -1325,7 +1326,7 @@ The `Dockerfile` above orders its `COPY` lines deliberately, and that ordering i
 **Walk one example.** Compare the two rebuild paths using the times quoted above:
 
 ```
-  cold rebuild, pip          t = 90 s   (resolve + download + install + copy source)
+  source-only rebuild, pip   t = 90 s   (install all dependencies again, then copy source)
   warm rebuild, uv           t =  8 s   (install layer cached; only source re-copied)
 
   speedup   = 90 / 8  = 11.25x
@@ -1336,4 +1337,4 @@ The `Dockerfile` above orders its `COPY` lines deliberately, and that ordering i
     per week  = 5 x 0.91  = 4.6 h of CI wall-clock removed
 ```
 
-**What breaks if you reorder the COPY lines.** Put `COPY src/ ./src/` *above* the install step and every rebuild becomes a cold one — editing a single line in `payments.py` changes the `src/` layer, which invalidates the install layer beneath it, and the 8-second path reverts to 90 seconds. The saving is not a property of `uv`; it is a property of the layer ordering, and `uv` only makes the cold path cheaper when it does have to run. This is why the "copy dependency manifests before source" rule appears in essentially every production Python `Dockerfile`.
+**What breaks if you reorder the COPY lines.** Put `COPY src/ ./src/` *above* the install step and every rebuild reinstalls the dependencies — editing a single line in `payments.py` changes the `src/` layer, which invalidates the install layer beneath it, and the 8-second path is lost. The saving is not a property of `uv`; it is a property of the layer ordering, and `uv` only makes the cold path cheaper when it does have to run. This is why the "copy dependency manifests before source" rule appears in essentially every production Python `Dockerfile`.

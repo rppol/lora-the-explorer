@@ -599,7 +599,7 @@ Start from §3's core principle: the description is the only thing the matcher s
 
 **Q: What is the arithmetic case for Skills over pasting every procedure into the system prompt?**
 **Short:** Fifty always-on procedures cost roughly 200,000 tokens per turn versus roughly 5,000 for one activated Skill.
-At ~100 tokens of metadata per skill, even 200 installed skills cost only ~20,000 tokens always-resident — a small, catalog-size-scaling tax. Pasting the same fifty procedures directly into the system prompt at a representative ~4,000 tokens each costs roughly 200,000 tokens on every single turn regardless of relevance, which is an entire typical context window spent before the user has said anything. A Skill's Level 2 cost — under 5,000 tokens — is paid once, only on the turn it actually activates, which is the entire economic argument worked out in §6.
+At ~100 tokens of metadata per skill, even 200 installed skills cost only ~20,000 tokens always-resident — a small, catalog-size-scaling tax. Pasting the same fifty procedures directly into the system prompt at a representative ~4,000 tokens each costs roughly 200,000 tokens on every single turn regardless of relevance, which is an entire typical context window spent before the user has said anything. A Skill's Level 2 body, under 5,000 tokens, enters context only when the skill activates. It then stays there and is sent again on each later call of that session, but sessions that never activate it pay nothing, which is the economic argument worked out in §6.
 
 **Q: What does `disable-model-invocation: true` do, and when would you set it?**
 **Short:** It keeps a skill invocable by explicit user command while preventing the model from selecting it autonomously.
@@ -637,6 +637,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the default fetches one commit, so origin/main would be missing
       - name: Install skills-ref
         run: pip install skills-ref
       - name: Validate every changed skill directory
@@ -655,7 +657,7 @@ The loop validates only the skill directories touched by the pull request, so th
 
 **Platform team consolidates 40 team runbooks into 12 Skills** (illustrative composite, not a named public deployment)
 
-**Problem**: a mid-size engineering org had accumulated 40 separate "how we do X" runbooks — deploy procedures, on-call triage steps, database migration checklists, incident postmortem templates — each pasted, in full, into whichever team's agent system prompt needed it. Several teams carried near-duplicate copies of the same procedure, hand-edited independently, and already drifting apart; two teams discovered mid-project that their "how to roll back a bad deploy" instructions disagreed on which command actually reverted traffic, because one copy had been updated after an incident and the other never was. The platform team measured the aggregate system-prompt cost across their most agent-heavy teams: roughly 40 procedures at an average 3,800 tokens each, injected into every agent session regardless of whether that session ever touched deploys, on-call, or migrations.
+**Problem**: a mid-size engineering org had accumulated 40 separate "how we do X" runbooks — deploy procedures, on-call triage steps, database migration checklists, incident postmortem templates — each pasted, in full, into agent system prompts, where the most agent-heavy teams had collected all of them. Several teams carried near-duplicate copies of the same procedure, hand-edited independently, and already drifting apart; two teams discovered mid-project that their "how to roll back a bad deploy" instructions disagreed on which command actually reverted traffic, because one copy had been updated after an incident and the other never was. The platform team measured the aggregate system-prompt cost across their most agent-heavy teams: roughly 40 procedures at an average 3,800 tokens each, injected into every agent session regardless of whether that session ever touched deploys, on-call, or migrations.
 
 ```
 before:  40 procedures x 3,800 tokens = 152,000 tokens, paid on every session

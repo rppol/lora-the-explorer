@@ -126,7 +126,7 @@ Key design points:
 
 ### 4.4 MCP Apps: Sandboxed Interactive HTML
 
-Official MCP extension, **Stable** since 2026-01-26, identified `io.modelcontextprotocol/ui`. It unifies MCP-UI (community) and OpenAI's Apps SDK (launched November 2025) per the SEP text (SEP-1865).
+Official MCP extension, **Stable** since 2026-01-26, identified `io.modelcontextprotocol/ui`. It unifies MCP-UI (community) and OpenAI's Apps SDK (launched October 2025) per the SEP text (SEP-1865).
 
 - A tool declares `_meta.ui.resourceUri` pointing at a **predeclared** `ui://` resource whose MIME type is `text/html;profile=mcp-app`. The host can prefetch and review it **before** the tool runs.
 - `_meta.ui.visibility` is `["model", "app"]` by default; `["app"]` hides a tool from the model but lets the app call it (refresh, form submit) from the same server only.
@@ -735,7 +735,7 @@ Related catalogs: [MCP Registries and Ecosystem](../mcp_model_context_protocol/m
 **Q: Is AG-UI a generative UI specification?**
 **Short:** No. AG-UI is the bi-directional runtime protocol between agent and app; A2UI, MCP-UI and Open-JSON-UI are the generative UI specs that ride on it.
 
-AG-UI standardizes the event stream (lifecycle, text, tool calls, state, interrupts), not the shape of a UI. Its docs state it plainly: "AG-UI is not a generative UI specification" and it natively supports A2UI (Google, declarative, streaming JSONL), Open-JSON-UI (OpenAI, declarative) and MCP-UI (Microsoft and Shopify, iframe-based), plus custom specs. The clean way to remember it: MCP is agent-to-tools, A2A is agent-to-agent, AG-UI is agent-to-user, and A2UI is a *payload* type that can travel over any of them. Answering "AG-UI vs A2UI" as competitors is the classic trap.
+AG-UI standardizes the event stream (lifecycle, text, tool calls, state, interrupts), not the shape of a UI. Its docs state it plainly: "AG-UI is not a generative UI specification" and it natively supports A2UI (Google, declarative, streaming JSONL), Open-JSON-UI (OpenAI, declarative) and MCP-UI (community, iframe-based), plus custom specs. The clean way to remember it: MCP is agent-to-tools, A2A is agent-to-agent, AG-UI is agent-to-user, and A2UI is a *payload* type that can travel over any of them. Answering "AG-UI vs A2UI" as competitors is the classic trap.
 
 **Q: You must let an agent show interactive UI in your product. When do you choose A2UI over an MCP App?**
 **Short:** Choose A2UI for native, brand-consistent, cross-platform UI from an untrusted agent; choose an MCP App when you need arbitrary interactive web code inside a host you do not control.

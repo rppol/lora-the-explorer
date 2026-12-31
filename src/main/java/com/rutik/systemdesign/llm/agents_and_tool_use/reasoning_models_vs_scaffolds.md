@@ -792,8 +792,9 @@ thinking-capable generator at each node.
 **Key Lessons.**
 
 - The migration question was asked **per step**, not per agent — the same
-  incident-triage system now runs one step bare, three steps in a thin
-  scaffold, and one step under heavy external search, all at once.
+  incident-triage system now runs root-cause selection as one thinking call,
+  keeps the other four steps in the thin scaffold, and runs one step under heavy
+  external search, all at once.
 - Nothing about "the model can think now" touched the parts of the agent that
   were never about reasoning quality in the first place — pulling logs and
   posting to a channel were never candidates for internal thinking to absorb.

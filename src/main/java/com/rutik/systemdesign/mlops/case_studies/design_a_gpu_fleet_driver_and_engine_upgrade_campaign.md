@@ -288,13 +288,13 @@ old = Image("trainer-12.9", (12, 9), ships_ptx=False, compat_pkg=True)
 
 assert check(vllm, 580) == [] and check(vllm, 620) == []          # engine bump is independent of the driver
 assert "PTX-only" in check(kernels, 580)[0] and check(kernels, 620) == []
-assert "shadows" in check(old, 620)[0]                            # the image that breaks after R620
+assert "shadows" in check(old, 620)[0]                            # unsupported on R580 and on R620
 ```
 
 The last assertion is the BROKEN case. The trainer image baked in `cuda-compat-12-9` with
-`LD_LIBRARY_PATH` pointing at it, so it loads its own `libcuda` instead of the host's. On R580 it
-works. After the node moves to R620 the guide says an older compat package is unsupported on a
-newer driver, and the failure surfaces as `CUDA_ERROR_SYSTEM_DRIVER_MISMATCH` (803).
+`LD_LIBRARY_PATH` pointing at it, so it loads its own `libcuda` instead of the host's. NVIDIA's
+matrix marks `cuda-compat-12-9` as not compatible with R580 and newer branches. It can fail there
+with `CUDA_ERROR_SYSTEM_DRIVER_MISMATCH` (803), so fix the image before the move to R620.
 
 ```bash
 # BROKEN (Dockerfile): the compat directory is always first on the library path
@@ -339,7 +339,7 @@ The order is a decision, not a convention. Three rules produce it.
 
 Rollback closure makes the table safe: from every state on the path, undoing one axis lands on a
 tested cell. Four driver-by-engine cells must be green before phase 3, each with a soak and a
-golden replay on `C-pool` (about 1.5 days of 16 nodes): R580 with v0.33.0 (today), R580 with
+golden replay on `C-pool`: R580 with v0.33.0 (today), R580 with
 v0.34.0 (a driver rollback after the engine bump), R620 with v0.33.0 (after phase 3, and an
 engine rollback) and R620 with v0.34.0 (the target). Training has the same grid with NCCL in
 place of the engine. Each cell is recorded as one pinned bundle, so a rollback redeploys a bundle

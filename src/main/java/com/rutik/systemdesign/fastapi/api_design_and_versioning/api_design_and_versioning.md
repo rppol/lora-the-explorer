@@ -13,7 +13,7 @@ middleware hooks — but the design decisions are yours. This module covers:
 
 - REST resource naming, HTTP method semantics, and status code correctness
 - Three versioning strategies (URL path, header, query param) and how to wire each with `include_router`
-- Deprecation signalling: `Deprecated` response header, sunset dates, parallel version windows
+- Deprecation signalling: `Deprecation` response header, sunset dates, parallel version windows
 - Pagination: offset/limit limitations and cursor-based pagination with composite `(created_at, id)` cursors
 - Filtering and sorting query models via Pydantic
 - Idempotency keys for safe POST retries using Redis `SET NX EX`
@@ -160,13 +160,13 @@ for internal microservice contracts where you control both sides.
 
 ```
 HTTP/1.1 200 OK
-Deprecated: true
-Sunset: Sat, 01 Jan 2027 00:00:00 GMT
+Deprecation: @1782864000
+Sunset: Fri, 01 Jan 2027 00:00:00 GMT
 Link: <https://api.example.com/v2/users>; rel="successor-version"
 ```
 
 Standard practice:
-1. Announce deprecation in the `Deprecated` header (RFC 8594) on the old version
+1. Announce deprecation in the `Deprecation` header (RFC 9745, a `@` Unix timestamp) on the old version
 2. Set a `Sunset` header 6–12 months out for external APIs, 30–90 days for internal
 3. Run both versions in parallel until traffic to old version drops below 1%
 4. Return `410 Gone` from old version after sunset date
@@ -174,7 +174,7 @@ Standard practice:
 ```mermaid
 stateDiagram-v2
     [*] --> Active
-    state "Deprecated<br/>header set, RFC 8594" as Deprecated
+    state "Deprecated<br/>header set, RFC 9745" as Deprecated
     state "Parallel Run<br/>old and new versions live" as ParallelRun
     state "Gone<br/>410 Gone returned" as Gone
 
@@ -434,10 +434,10 @@ That single difference is why the section above warns off `OFFSET` past ~10,000 
                         offset/limit                 keyset (cursor)
   page    1        1 x 20  =      20 rows          20 + 1 =  21 rows
   page   50       50 x 20  =   1,000 rows          20 + 1 =  21 rows
-  page 2500     2500 x 20  =  50,000 rows          20 + 1 =  21 rows   <- OFFSET 50000
+  page 2500     2500 x 20  =  50,000 rows          20 + 1 =  21 rows   <- OFFSET 49980
   page 5000     5000 x 20  = 100,000 rows          20 + 1 =  21 rows
 
-  Page 2500 alone:  50,020 rows scanned  vs  21 rows  ->  2,382x more work
+  Page 2500 alone:  50,000 rows scanned  vs  21 rows  ->  2,381x more work
                     for the identical 20 rows of output.
 
   Walking the WHOLE feed once, page 1 -> 5000:
@@ -459,7 +459,7 @@ exists; get `20` or fewer and the feed ended.
 
 ```python
 from pydantic import BaseModel, Field
-from fastapi import Depends
+from fastapi import Depends, Query
 from enum import Enum
 
 class SortField(str, Enum):
@@ -476,7 +476,7 @@ def parse_post_filter(
     status: str | None = None,
     author_id: int | None = None,
     sort: SortField = SortField.created_at,
-    order: str = "desc",
+    order: str = Query(default="desc", pattern="^(asc|desc)$"),
 ) -> PostFilter:
     return PostFilter(status=status, author_id=author_id, sort=sort, order=order)
 
@@ -516,20 +516,21 @@ async def idempotency_guard(
         return  # key not provided; skip deduplication
 
     redis_key = f"idempotency:{idempotency_key}"
-    existing = await redis_client.get(redis_key)
-    if existing:
-        cached = json.loads(existing)
-        raise HTTPException(
-            status_code=cached["status_code"],
-            detail=cached["body"],
-            headers={"X-Idempotent-Replayed": "true"},
-        )
-    # Store placeholder so concurrent requests see the key before we finish
-    await redis_client.set(redis_key, json.dumps({"status_code": 202, "body": "processing"}), ex=IDEMPOTENCY_TTL)
+    placeholder = json.dumps({"status_code": 202, "body": "processing"})
+    # nx=True: only the first of two concurrent retries gets through
+    if await redis_client.set(redis_key, placeholder, nx=True, ex=IDEMPOTENCY_TTL):
+        return
+    cached = json.loads(await redis_client.get(redis_key))
+    raise HTTPException(
+        status_code=cached["status_code"],
+        detail=cached["body"],
+        headers={"X-Idempotent-Replayed": "true"},
+    )
 
 @app.post("/v2/orders", status_code=201)
 async def create_order(
     body: OrderCreate,
+    idempotency_key: str | None = Header(default=None),
     _: None = Depends(idempotency_guard),
     session: AsyncSession = Depends(get_session),
 ) -> OrderResponse:
@@ -537,9 +538,9 @@ async def create_order(
     session.add(order)
     await session.commit()
     # Overwrite placeholder with real response
-    redis_key = f"idempotency:{body.idempotency_key}"
-    payload = json.dumps({"status_code": 201, "body": OrderResponse.model_validate(order).model_dump()})
-    await redis_client.set(redis_key, payload, ex=IDEMPOTENCY_TTL)
+    if idempotency_key:
+        payload = json.dumps({"status_code": 201, "body": OrderResponse.model_validate(order).model_dump()})
+        await redis_client.set(f"idempotency:{idempotency_key}", payload, ex=IDEMPOTENCY_TTL)
     return order
 ```
 
@@ -549,38 +550,57 @@ async def create_order(
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from fastapi import Request
+from fastapi import FastAPI, Query, Request, Response
 
-limiter = Limiter(key_func=get_remote_address, default_limits=["100/minute"])
+app = FastAPI()
+limiter = Limiter(key_func=get_remote_address, default_limits=["100/minute"], headers_enabled=True)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 @app.get("/v2/posts")
 @limiter.limit("60/minute")  # per-endpoint override
-async def list_posts(request: Request, ...):
+async def list_posts(
+    request: Request, response: Response, limit: int = Query(default=20, le=100)
+):
     ...
 ```
 
-`slowapi` attaches `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `Retry-After` headers
-automatically when using Redis as the storage backend. Default storage is in-process
-(single-instance only).
+With `headers_enabled=True`, `slowapi` attaches `X-RateLimit-Limit`, `X-RateLimit-Remaining`,
+and `Retry-After` headers, so the endpoint takes a `response: Response` parameter. Default
+storage is in-process (single-instance only).
 
-For multi-instance deployments use `fastapi-limiter` with Redis directly:
+`fastapi-limiter` 0.2 wraps a `pyrate-limiter` limiter as a dependency. A `RedisBucket` shares the
+count across instances:
 
 ```python
-from fastapi_limiter import FastAPILimiter
-from fastapi_limiter.depends import RateLimiter
+from contextlib import asynccontextmanager
+
 import redis.asyncio as aioredis
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi_limiter.depends import RateLimiter
+from pyrate_limiter import Duration, Limiter, Rate, RedisBucket
 
-@app.on_event("startup")
-async def startup():
-    r = aioredis.from_url("redis://localhost", encoding="utf-8", decode_responses=True)
-    await FastAPILimiter.init(r)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    r = aioredis.from_url("redis://localhost")
+    bucket = await RedisBucket.init([Rate(100, Duration.MINUTE)], r, "ratelimit:v2:users")
+    app.state.users_limit = RateLimiter(limiter=Limiter(bucket))
+    yield
+    await r.aclose()
 
-@app.get("/v2/users", dependencies=[Depends(RateLimiter(times=100, seconds=60))])
+app = FastAPI(lifespan=lifespan)
+
+async def users_limit(request: Request, response: Response):
+    await request.app.state.users_limit(request, response)
+
+@app.get("/v2/users", dependencies=[Depends(users_limit)])
 async def list_users():
-    ...
+    return []
 ```
+
+One bucket is one counter, so this caps the route at 100 requests a minute for all callers together.
+Release 0.2.0 also raises `AttributeError` on FastAPI 0.170 when the app uses `include_router`. For a
+per-client limit across instances, use `slowapi` with `storage_uri` (Pitfall 3).
 
 ### 6.6 OpenAPI customisation
 
@@ -620,7 +640,7 @@ async def list_users_v2():
 ### 6.7 OpenAPI 3.1 vs 3.0, and why your generator may not care
 
 FastAPI emits **OpenAPI 3.1.0** by default, and has since 0.99.0 — the release that also
-introduced `summary` on a path operation, which is a 3.1-only field. This matters more than a
+introduced `summary` on `FastAPI()`, which fills `info.summary`, a 3.1-only field. This matters more than a
 version number usually does, because 3.1 is the release that made OpenAPI a **strict superset of
 JSON Schema 2020-12**. In 3.0, OpenAPI's schema dialect was a near-miss subset, so Pydantic
 models had to be down-converted on the way out: `null` was expressed as the non-standard
@@ -632,8 +652,8 @@ being flattened.
 The practical trap is downstream. A client generator, API gateway, or documentation portal that
 only parses 3.0 will either reject `openapi.json` outright or silently mis-model every nullable
 field, and the failure surfaces in generated client code rather than in your service. Check the
-consumer before assuming the default is fine. When one genuinely cannot be upgraded, pin the
-emitted version rather than hand-editing the document:
+consumer before assuming the default is fine. `get_openapi` accepts an `openapi_version`
+argument, but it changes only the version string:
 
 ```python
 from fastapi import FastAPI
@@ -648,7 +668,7 @@ def custom_openapi() -> dict:
     app.openapi_schema = get_openapi(
         title=app.title,
         version=app.version,
-        openapi_version="3.0.3",   # down-level for a 3.0-only consumer
+        openapi_version="3.0.3",   # changes the string only; schemas stay 3.1
         routes=app.routes,
     )
     return app.openapi_schema
@@ -657,14 +677,14 @@ def custom_openapi() -> dict:
 app.openapi = custom_openapi
 ```
 
-Treat that as a compatibility shim with an owner and an end date, not a default. Down-levelling
-re-introduces exactly the `nullable`/`example` lossiness described above, so the generated
-clients are less accurate than the ones 3.1 would have produced.
+The schemas still say `{"type": "null"}` under a 3.0 header. When a consumer cannot be
+upgraded, convert the document with a real 3.1 to 3.0 step in CI and validate the output
+against the 3.0 meta-schema.
 
 Generating a Python SDK from the spec:
 
 ```bash
-# Install openapi-generator-cli
+# Install openapi-python-client
 pip install openapi-python-client
 
 # Generate from running server
@@ -900,11 +920,11 @@ Once a client caches or hardcodes these names, renaming the column becomes a bre
 change. Use stable, domain-meaningful names (`user_id`, `status=active`) and map them in
 the handler layer.
 
-### Pitfall 5: Missing `Deprecated` header on sunset endpoints
+### Pitfall 5: Missing `Deprecation` header on sunset endpoints
 
-Removing `/v1/` without a `Deprecated` header and `Sunset` date is a surprise to clients
-with no monitoring. RFC 8594 defines these headers as machine-readable — API clients can
-parse them and emit alerts. Not including them means clients find out about the breaking
+Removing `/v1/` without a `Deprecation` header and `Sunset` date is a surprise to clients
+with no monitoring. RFC 9745 (`Deprecation`) and RFC 8594 (`Sunset`) make these headers
+machine-readable. API clients can parse them and emit alerts. Not including them means clients find out about the breaking
 change via `404` or `410`.
 
 ---
@@ -914,7 +934,7 @@ change via `404` or `410`.
 | Tool | Purpose | Notes |
 |------|---------|-------|
 | `slowapi` | Rate limiting for FastAPI/Starlette | Thin wrapper around `limits` library; supports Redis, Memcached; decorator syntax |
-| `fastapi-limiter` | Rate limiting as FastAPI dependency | Redis-only; cleaner integration with `Depends()`; multi-instance safe |
+| `fastapi-limiter` | Rate limiting as FastAPI dependency | Wraps `pyrate-limiter` for `Depends()`; shared across instances only with a `RedisBucket` |
 | `redis-py` (async) | Idempotency key storage, rate limit counters | Use `aioredis` API via `redis.asyncio` (bundled since redis-py 4.2.0) |
 | `openapi-python-client` | SDK generation from OpenAPI spec | Generates typed async Python client; run against `/openapi.json` |
 | `httpx` | Testing versioned endpoints | `TestClient` / `AsyncClient` for integration tests |
@@ -982,7 +1002,7 @@ FastAPI marks the operation in the generated OpenAPI spec with `"deprecated": tr
 UI renders the endpoint with a strikethrough label. SDK generators (like `openapi-python-client`)
 typically add a deprecation warning to the generated method's docstring. The response itself
 is unchanged — `deprecated=True` is metadata only. To actively signal deprecation at runtime,
-also add a `Deprecated: true` and `Sunset` response header via a middleware or in the handler.
+also add a `Deprecation` and `Sunset` response header via a middleware or in the handler.
 
 **Q8: How would you prevent a client from calling a POST /orders endpoint twice and charging
 a user twice?**
@@ -999,8 +1019,7 @@ rate limiting, what actually happens?**
 **Short:** In-process rate limiting on 10 replicas multiplies a 100 req/min limit into an effective 1,000 req/min.
 Each replica maintains its own counter. The user can send 100 requests to each replica,
 making the effective limit 1,000 req/min — 10× the intended limit. The fix is to push all
-counter state to a shared Redis instance (`slowapi` with `storage_uri="redis://..."` or
-`fastapi-limiter`). The tradeoff is that every request now incurs a Redis round trip
+counter state to a shared Redis instance (`slowapi` with `storage_uri="redis://..."`). The tradeoff is that every request now incurs a Redis round trip
 (~0.5–1 ms on a local Redis). For very high-throughput endpoints, use token bucket with a
 local refill approximation, syncing to Redis every 100ms instead of per-request.
 
@@ -1074,9 +1093,9 @@ FastAPI ships is the one Pydantic produced — `int | None` round-trips as
 `{"type": ["integer", "null"]}` instead of being flattened to the 3.0-only `nullable: true`, and
 `examples` is a list rather than the singular `example`. The silent failure mode is the dangerous
 one: the partner's build goes green and their generated client models every optional field
-wrongly. Fix it at the consumer if you can; if you genuinely cannot, down-level with
-`get_openapi(..., openapi_version="3.0.3")` and treat that as a shim with an owner and an end
-date, because it re-introduces exactly the lossiness 3.1 removed. Diff `openapi.json` in CI
+wrongly. Fix it at the consumer if you can. If you cannot, convert the document with a real 3.1
+to 3.0 step, because `get_openapi(..., openapi_version="3.0.3")` changes only the version string
+and leaves the 3.1 schemas. Diff `openapi.json` in CI
 either way — a schema change that breaks a client is a breaking API change even when no route
 signature moved.
 
@@ -1088,7 +1107,7 @@ signature moved.
 - **Set `status_code` explicitly on every route decorator.** `@app.post("/posts", status_code=201)` prevents the silent `200` default on creations.
 - **Default to URL path versioning for public APIs.** `/v1/`, `/v2/` — simple, log-friendly, CDN-routable.
 - **Run old and new versions in parallel for at least 30 days (internal) or 6 months (external)** before deprecating.
-- **Send `Deprecated: true` and `Sunset` headers** from the first day you want to signal deprecation. Machine-readable per RFC 8594.
+- **Send `Deprecation` and `Sunset` headers** from the first day you want to signal deprecation. Machine-readable per RFC 9745 and RFC 8594.
 - **Never use offset pagination on live collections.** Switch to cursor-based keyset pagination whenever data is written to while being read.
 - **Always use a composite cursor `(timestamp, id)`.** Timestamp-only cursors lose rows when two records share the same millisecond.
 - **Back rate limit counters with Redis for any multi-instance deployment.** In-process counters are per-replica and multiply the effective limit.
@@ -1228,13 +1247,14 @@ from starlette.requests import Request
 from starlette.responses import Response
 from datetime import datetime, timezone
 
-SUNSET_DATE = "Sat, 01 Jan 2027 00:00:00 GMT"
+DEPRECATION_DATE = "@1782864000"  # 2026-07-01
+SUNSET_DATE = "Fri, 01 Jan 2027 00:00:00 GMT"
 
 class DeprecationHeaderMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response: Response = await call_next(request)
         if request.url.path.startswith("/v1/"):
-            response.headers["Deprecated"] = "true"
+            response.headers["Deprecation"] = DEPRECATION_DATE
             response.headers["Sunset"] = SUNSET_DATE
             response.headers["Link"] = (
                 f'<{request.url.path.replace("/v1/", "/v2/")}>; rel="successor-version"'

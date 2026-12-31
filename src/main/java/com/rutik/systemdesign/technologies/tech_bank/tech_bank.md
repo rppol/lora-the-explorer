@@ -756,7 +756,7 @@ derived index), a contiguous block of `**Field:**` lines, then optional prose.
 #### ai-coding-agent
 **Label:** AI coding agent & assistant
 **Def:** Coding assistants and agents that read, edit and run code for a developer.
-**Seeds:** Claude Code, Cursor, GitHub Copilot, Codex CLI, Gemini CLI
+**Seeds:** Claude Code, Grok Build, GitHub Copilot, Codex CLI, Gemini CLI
 
 #### ide-editor-and-notebook
 **Label:** IDE, editor & notebook

@@ -172,7 +172,7 @@ For each block of Q (outer loop, B_r rows):
   Write O_block back to HBM (once per Q block)
 
 Memory complexity: O(N * d) in HBM (no N^2 matrix!)
-HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
+HBM accesses: O(N^2 * d^2 / M)  vs naive O(N^2)   --> about M/d^2 fewer
 ```
 
 **Put simply.** Four `[B, d]` blocks and one `[B, B]` score tile use `4Bd + B²` elements at equal widths. The kernel also needs room for softmax state. FlashAttention keeps the full `Q`, `K`, `V`, and `O` in HBM and computes scores one tile at a time.
@@ -181,12 +181,12 @@ HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
 |--------|------------|
 | `N` | Sequence length (tokens attending) |
 | `d` | Per-head dimension, `d_head` — 128 in most production models |
-| `M` | SRAM capacity measured in *elements*, not bytes (divide bytes by dtype size) |
+| `M` | SRAM one kernel block can use, in *elements*: about one SM's share, not the whole chip |
 | `B_r` | Rows of `Q` in one tile — the outer loop's step |
 | `B_c` | Rows of `K`/`V` in one tile — the inner loop's step |
 | `4Bd` | Four `[B, d]` blocks resident at once: `Q`, `K`, `V`, `O` |
 | `S` | The `[N, N]` score matrix — the thing that is never materialized |
-| `M/d` | HBM-traffic reduction factor versus naive attention |
+| `M/d²` | HBM-traffic reduction factor versus naive attention |
 
 **Walk one example.** At the `N = 8192` figure used in Section 2, with `d_head = 128` and FP16:
 
@@ -201,7 +201,8 @@ HBM accesses: O(N^2 * d / M)  vs naive O(N^2)   --> M/d speedup
       each is 8192 x 128 x 2 bytes = 2 MiB   ->  4 tensors = 8 MiB
       128 MiB / 8 MiB = 16, and 16 = N/(4d) -- the saving grows with N
 
-  SRAM units: 20 MB / 2 bytes per FP16 value = 10,000,000 values
+  SRAM units: one A100 SM has 192 KiB (not the ~20 MB chip total) = 98,304 FP16 values
+      M/d^2 = 98,304 / 16,384 = 6x fewer HBM accesses
 
   toy working set for one 128x128 tile, before softmax state (FP16):
       Q,K,V,O blocks 4 x (128 x 128) + S block (128 x 128) = 5 x 16,384 values
@@ -288,7 +289,7 @@ always maintain `num_sink_tokens` (4) + a recent window in the cache.
 ```python
 import torch
 import math
-from typing import Tuple
+from typing import Optional, Tuple
 
 
 def online_softmax_step(
@@ -299,6 +300,7 @@ def online_softmax_step(
     v_block: torch.Tensor,  # (batch, k_block_len, d_v) current V block
     q: torch.Tensor,        # (batch, q_len, d_k) query
     scale: float,
+    mask: Optional[torch.Tensor] = None,  # True = this query may not see this key
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     One step of online softmax for Flash Attention.
@@ -317,6 +319,8 @@ def online_softmax_step(
     """
     # Compute attention scores for this block: (batch, q_len, k_block_len)
     s_block = torch.bmm(q, k_block.transpose(1, 2)) * scale
+    if mask is not None:
+        s_block = s_block.masked_fill(mask, float('-inf'))
 
     # Block max: (batch, q_len)
     m_block = s_block.max(dim=-1).values
@@ -374,12 +378,12 @@ def flash_attention_reference(
         k_block = k[:, block_start:block_end, :]
         v_block = v[:, block_start:block_end, :]
 
+        mask = None
         if causal:
-            # For causal attention, only process K positions that are <= current Q positions
-            # (simplified here; proper implementation uses masking)
-            pass
+            key_pos = torch.arange(block_start, block_end)
+            mask = key_pos[None, :] > torch.arange(seq_len)[:, None]
 
-        m, l, o = online_softmax_step(m, l, o, k_block, v_block, q, scale)
+        m, l, o = online_softmax_step(m, l, o, k_block, v_block, q, scale, mask)
 
     # Normalize by running denominator
     return o / l.unsqueeze(-1)
@@ -942,12 +946,12 @@ def kv_cache_gb(seq_len, num_layers, num_kv_heads, d_head, bytes=2):
 **Q: Derive why attention scores are divided by sqrt(d_k).**
 **Short:** Summing d_k independent unit-variance products gives score variance d_k, so dividing by sqrt(d_k) restores variance to 1 and keeps softmax learnable.
 
-Let Q and K have entries i.i.d. from N(0,1). The attention score for token i attending to token j is `s_{ij} = q_i · k_j = Σ_{k=1}^{d_k} q_{ik} k_{jk}`. Since each product `q_{ik} k_{jk}` has E[q·k]=0 and Var[q·k]=1 (by independence and unit variance), the sum of d_k independent products has Var[s_{ij}] = d_k and std = sqrt(d_k). For d_k=64, std≈8; for d_k=128, std≈11. When softmax receives logits with std=11, the largest logit dominates exponentially — softmax output is nearly one-hot, gradient is near zero everywhere except the maximum. This kills learning. Dividing by sqrt(d_k) rescales variance to 1 regardless of d_k, keeping softmax in a learnable regime.
+Let Q and K have entries i.i.d. from N(0,1). The attention score for token i attending to token j is `s_{ij} = q_i · k_j = Σ_{k=1}^{d_k} q_{ik} k_{jk}`. Since each product `q_{ik} k_{jk}` has E[q·k]=0 and Var[q·k]=1 (by independence and unit variance), the sum of d_k independent products has Var[s_{ij}] = d_k and std = sqrt(d_k). For d_k=64, std≈8; for d_k=128, std≈11. When softmax receives logits with std=11, the largest logit dominates exponentially — softmax output is nearly one-hot, gradient is near zero everywhere, at the maximum too. This kills learning. Dividing by sqrt(d_k) rescales variance to 1 regardless of d_k, keeping softmax in a learnable regime.
 
 **Q: Explain Flash Attention at the algorithm level. What is online softmax?**
 **Short:** Flash Attention tiles K/V in SRAM and uses online softmax to track a running max and denominator, avoiding ever materializing the full N×N score matrix.
 
-Flash Attention solves the O(N²) memory problem in attention by processing K and V in blocks that fit in SRAM, using an online softmax to accumulate the result without materializing the full N×N score matrix. Online softmax works as follows: normal softmax `exp(x_i) / Σ_j exp(x_j)` requires all x_j before computing any output. Online softmax maintains a running maximum `m` and running denominator `l`. For each new block of scores: (1) compute new block max `m_block`; (2) update global max `m_new = max(m_prev, m_block)`; (3) rescale previous accumulated output by `exp(m_prev - m_new)` (compensating for max increase); (4) add new block contribution. The mathematical identity `softmax([x1,...,xN]) = softmax_online([x1,...,xN])` holds exactly. Memory: O(N × d) (linear) instead of O(N²). HBM accesses: reduced by M/d where M is SRAM size — typically 5-10x fewer reads/writes, which is where the 2-4x speedup comes from.
+Flash Attention solves the O(N²) memory problem in attention by processing K and V in blocks that fit in SRAM, using an online softmax to accumulate the result without materializing the full N×N score matrix. Online softmax works as follows: normal softmax `exp(x_i) / Σ_j exp(x_j)` requires all x_j before computing any output. Online softmax maintains a running maximum `m` and running denominator `l`. For each new block of scores: (1) compute new block max `m_block`; (2) update global max `m_new = max(m_prev, m_block)`; (3) rescale previous accumulated output by `exp(m_prev - m_new)` (compensating for max increase); (4) add new block contribution. The mathematical identity `softmax([x1,...,xN]) = softmax_online([x1,...,xN])` holds exactly. Memory: O(N × d) (linear) instead of O(N²). HBM accesses: reduced by about M/d², where M is the SRAM one kernel block can use — typically 5-10x fewer reads/writes, which is where the 2-4x speedup comes from.
 
 **Q: How does GQA reduce KV cache size? What is the quality tradeoff?**
 **Short:** GQA stores only G shared key-value heads instead of H, cutting cache by H/G with a small quality loss shown by Ainslie et al.'s near-identical GQA-8 benchmark scores.

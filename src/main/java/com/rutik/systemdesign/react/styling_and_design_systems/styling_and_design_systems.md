@@ -12,7 +12,7 @@ What replaced it is a single idea in four costumes: **styles are a build artifac
 
 This module owns the React and design-system half of that: which approach to pick, how tokens are layered, how theming survives first paint, how a component exposes style hooks without leaking internals, and what it costs to build a component library versus adopt one. It does **not** re-teach CSS. The cascade, specificity, layout, container queries and logical properties belong to [CSS Layout and the Cascade](../../frontend_platform/css_layout_and_the_cascade/css_layout_and_the_cascade.md); transitions and `prefers-reduced-motion` to [CSS Animation and Motion](../../frontend_platform/css_animation_and_motion/css_animation_and_motion.md); ARIA and keyboard contracts to [Accessible Component Patterns](../accessible_component_patterns/accessible_component_patterns.md); the RSC boundary itself to [Server Components and Server Functions](../server_components_and_server_functions/server_components_and_server_functions.md).
 
-Versions verified 2026-09-04: React 19.2, Tailwind CSS v4, MUI v9 (current 9.4), Storybook 10.
+Versions verified 2026-09-04: React 19.2, Tailwind CSS v4, MUI v9 (current 9.4), Storybook 11.
 
 ---
 
@@ -469,7 +469,7 @@ The honest three-year cost: a kit is cheapest in year one and most expensive in 
 
 ### 6.8 Documenting and shipping the system
 
-**Storybook 10 is ESM-only** and is the catalogue. Its value is not the browsing UI, it is that every component state exists as an addressable, deterministic render — which is exactly what visual regression needs:
+**Storybook 11 is ESM-only** and is the catalogue. Its value is not the browsing UI, it is that every component state exists as an addressable, deterministic render — which is exactly what visual regression needs:
 
 ```tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -623,7 +623,7 @@ const statusClass = { ok: "text-green-500", warn: "text-amber-500", err: "text-r
 | shadcn/ui | Generates component source into your repository, not a dependency |
 | MUI | Styled component kit, v7 on Emotion |
 | Style Dictionary | Compiles one token source to CSS, Swift and XML outputs |
-| Storybook | Component catalogue, v10 is ESM-only |
+| Storybook | Component catalogue, v11 is ESM-only |
 | Chromatic | Hosted visual regression built on Storybook stories |
 
 ---
@@ -711,7 +711,7 @@ A theme object in context re-renders every consumer on change — 40-90 ms of sc
 The alias is what makes the rename a non-event: consumers keep compiling, and the build log turns the deprecation into a number the platform team watches fall to zero. Ship a codemod in the same release, because the difference between a three-week and a nine-month migration is whether one command does it. Then prove with visual regression that the rename moved no pixels — a token rename that also changes a value is two changes, and shipping them together makes the diff unreadable. Remove the alias only in the next major.
 
 **Q: What is Storybook actually for once you have unit tests?**
-**Short:** Storybook 10 is ESM-only and its real value is a per-state catalogue that visual regression can screenshot deterministically, catching what assertions cannot.
+**Short:** Storybook 11 is ESM-only and its real value is a per-state catalogue that visual regression can screenshot deterministically, catching what assertions cannot.
 
 A unit test asserts behaviour; it cannot tell you that a token edit moved 200 components by 2 px. One story per state — not one story with controls — gives each state an addressable URL that Chromatic or Playwright's `toHaveScreenshot` can diff per commit. Determinism is the whole game: freeze dates and random ids, disable animation, remember that `useId` output changes with tree position, and pin the browser image, because a Chromium font-rendering change flags every story at once and a suite that cries wolf gets blanket-approved.
 
@@ -786,7 +786,7 @@ export function Badge({ tone, className, children }: BadgeProps & VariantProps<t
 }
 ```
 
-A 380-byte blocking script in `head` set `data-theme` before first paint, and 61 semantic tokens were defined on bare `:root` with overrides in a `[data-theme="dark"]` block. The migration ran component by component over fourteen weeks behind Storybook 10 stories and Chromatic baselines, so each of the 190 screens was proven pixel-identical before its old file was deleted.
+A 380-byte blocking script in `head` set `data-theme` before first paint, and 61 semantic tokens were defined on bare `:root` with overrides in a `[data-theme="dark"]` block. The migration ran component by component over fourteen weeks behind Storybook stories and Chromatic baselines, so each of the 190 screens was proven pixel-identical before its old file was deleted.
 
 **Results.**
 

@@ -41,9 +41,9 @@ Key insight: Handoffs are just tool calls in disguise. The LLM produces a functi
 
 3. **Context variables propagate.** A dict of context variables is threaded through every agent invocation. Any agent or tool can modify it. The next agent in the chain sees the updated dict.
 
-4. **Stateless turns (Swarm) vs persistent runs (Agents SDK).** Swarm requires the caller to maintain and pass message history on every call. The Agents SDK maintains a RunResult that accumulates the full conversation internally across turns.
+4. **Stateless turns (Swarm) vs persistent runs (Agents SDK).** Swarm requires the caller to maintain and pass message history on every call. The Agents SDK keeps the history within one run. Across user turns, the caller passes `result.to_input_list()` back or gives `Runner.run` a session.
 
-5. **Guardrails as cross-cutting concerns.** Input guardrails run before the LLM call; output guardrails run after. Either can abort the run by raising — `InputGuardrailTripwireTriggered` or `OutputGuardrailTripwireTriggered` respectively; there is no combined `GuardrailTripwireTriggered` class. This keeps safety logic out of agent instructions. Guardrail design beyond this SDK (NeMo Guardrails, Llama Guard) is covered in [Guardrails & Content Safety](../guardrails_and_content_safety/guardrails_and_content_safety.md).
+5. **Guardrails as cross-cutting concerns.** Input guardrails run alongside the first LLM call by default, or before it with `run_in_parallel=False`; output guardrails run after. Either can abort the run by raising — `InputGuardrailTripwireTriggered` or `OutputGuardrailTripwireTriggered` respectively; there is no combined `GuardrailTripwireTriggered` class. This keeps safety logic out of agent instructions. Guardrail design beyond this SDK (NeMo Guardrails, Llama Guard) is covered in [Guardrails & Content Safety](../guardrails_and_content_safety/guardrails_and_content_safety.md).
 
 6. **Routines encode business flows.** A routine is an ordered series of steps baked into an agent's instructions (e.g., "Step 1: greet. Step 2: qualify. Step 3: pitch. Step 4: close."). The LLM follows the routine like a script.
 
@@ -246,7 +246,7 @@ flowchart LR
     classDef req     fill:#56b6c2,stroke:#0097a7,color:#1a1a1a
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
-    UserMsg(["User message"]) --> InputG["input_guardrail<br/>runs BEFORE LLM<br/>blocks PII, injection attempts"]
+    UserMsg(["User message"]) --> InputG["input_guardrail<br/>run_in_parallel=False<br/>runs BEFORE LLM, blocks PII"]
     InputG --> LLM["LLM generates response"]
     LLM --> OutputG["output_guardrail<br/>runs AFTER LLM<br/>blocks toxic / off-policy output"]
     OutputG --> Delivered(["Delivered to caller"])
@@ -365,7 +365,7 @@ class SupportContext:
 
 # --- Guardrails ---
 
-@input_guardrail
+@input_guardrail(run_in_parallel=False)
 async def pii_guardrail(
     ctx: RunContextWrapper[SupportContext], agent: Agent, input: str
 ) -> GuardrailFunctionOutput:
@@ -561,7 +561,7 @@ PR arrives. Triage Agent determines language and scope. Style Agent checks forma
 | Status | Experimental / educational reference source | Production, actively maintained (0.22.0 as of September 2026) |
 | Async | No (synchronous) | Yes (asyncio native) |
 | Streaming | No | Yes (run_streamed) |
-| Persistence | Caller manages messages | RunResult manages internally |
+| Persistence | Caller manages messages | `to_input_list()` passed back, or a session |
 | Tracing | No | Built-in; traces viewable in the OpenAI Traces dashboard (no trace URL on `RunResult`) |
 | Guardrails | No | `input_guardrails`, `output_guardrails` (both lists) |
 | Retry logic | No | Yes (configurable) |
@@ -722,6 +722,7 @@ async def classify_guardrail(ctx, agent, input):
 
 **Broken:**
 ```python
+@function_tool
 def lookup_account(ctx: RunContextWrapper[SupportContext]) -> str:
     import httpx
     response = httpx.get(f"https://api.example.com/accounts/{ctx.context.customer_id}")
@@ -731,6 +732,7 @@ def lookup_account(ctx: RunContextWrapper[SupportContext]) -> str:
 
 **Fixed:**
 ```python
+@function_tool
 async def lookup_account(ctx: RunContextWrapper[SupportContext]) -> str:
     import httpx
     async with httpx.AsyncClient() as client:
@@ -789,7 +791,7 @@ max_turns is a parameter to Runner.run (default 10) that limits the total number
 
 **Q: Swarm had no guardrails. What do the Agents SDK's input and output guardrails add when you migrate a Swarm system?**
 **Short:** A pre-LLM check on the first agent's input and a post-LLM check on the final output, each able to abort the run, which Swarm handoff code had to hand-roll.
-Input guardrails run before the LLM receives the user message; they can inspect and block PII, prompt injection, or policy violations. Output guardrails run after the LLM produces its response; they can block toxic, off-topic, or malformed outputs. Both return GuardrailFunctionOutput; setting tripwire_triggered=True aborts the run by raising InputGuardrailTripwireTriggered or OutputGuardrailTripwireTriggered — two distinct exception classes, so catch both.
+Input guardrails check the user message, alongside the first LLM call by default or before it with `run_in_parallel=False`; they can inspect and block PII, prompt injection, or policy violations. Output guardrails run after the LLM produces its response; they can block toxic, off-topic, or malformed outputs. Both return GuardrailFunctionOutput; setting tripwire_triggered=True aborts the run by raising InputGuardrailTripwireTriggered or OutputGuardrailTripwireTriggered — two distinct exception classes, so catch both.
 
 **Q: Can a guardrail call another LLM?**
 **Short:** Yes: a guardrail can run a small classifier agent or call a cheap model directly; it recurses only if the nested run triggers it again.
@@ -874,8 +876,8 @@ Both failure directions cost something real. Set it too low and legitimate long 
 abort mid-flight — the user sees a truncated session, not an error you can explain. Set it too
 high (the case study ran `max_turns=12`, well above the `+2` rule) and a loop between two agents
 that keep transferring to each other burns 12 LLM calls before anything stops it. The case study
-recorded 12 turns firing 0.3% of the time and traced every instance to a user repeating the same
-question — a real signal that a cheaper detector, not a bigger budget, was the fix.
+recorded 12 turns firing 0.3% of the time and traced every instance to two agents handing the same
+question back and forth — a real signal that a cheaper detector, not a bigger budget, was the fix.
 
 This is why best practice 4 ("design handoffs as one-way") is the load-bearing companion to this
 one. In a directed acyclic handoff graph, `num_handoffs` is bounded by the graph's longest path
@@ -889,7 +891,7 @@ standing between you and an unbounded bill.
 
 6. **Test handoffs with mock LLM responses.** Do not call the real OpenAI API in unit tests. Patch the underlying client to return a canned tool call for the handoff, then assert on result.last_agent.name.
 
-7. **Log context at the end of each run.** The final context state is a rich audit trail. In regulated industries (finance, healthcare) store context.model_dump() alongside the trace URL for compliance.
+7. **Log context at the end of each run.** The final context state is a rich audit trail. In regulated industries (finance, healthcare) store context.model_dump() alongside the trace ID for compliance.
 
 8. **Use routines for scripted, linear flows; use handoffs for domain routing.** A sales script is a routine (one agent, sequential steps). Customer support routing is a handoff graph (multiple specialist agents). Mixing the two leads to bloated agents with too many responsibilities.
 
@@ -927,7 +929,7 @@ flowchart TD
     classDef base    fill:#e5c07b,stroke:#f39c12,color:#1a1a1a
 
     User(["User"]) --> Triage["Triage Agent<br/>gpt-5.4-nano, ~180-word instructions<br/>tools: lookup_account, classify_intent<br/>input_guardrail: pii, injection"]
-    Triage -- "billing issue?" --> Billing["Billing Agent<br/>gpt-5.6-terra, ~220-word instructions<br/>tools: get_invoices, issue_refund,<br/>get_payment_methods<br/>output_guardrail: amount_sanity<br/>(blocks refunds &gt; $10,000)"]
+    Triage -- "billing issue?" --> Billing["Billing Agent<br/>gpt-5.6-terra, ~220-word instructions<br/>tools: get_invoices, issue_refund,<br/>get_payment_methods<br/>issue_refund checks the amount<br/>(rejects refunds &gt; $10,000)"]
     Triage -- "technical issue?" --> Technical["Technical Agent<br/>gpt-5.6-terra, ~200-word instructions<br/>tools: reset_password, check_service_status,<br/>create_ticket<br/>output_guardrail: length_guardrail"]
 
     class User io
@@ -936,18 +938,18 @@ flowchart TD
 
 **Implementation highlights:**
 
-Context dataclass carried `customer_id`, `plan`, `account_age_days`, `issue_category`, `refund_amount`, and `ticket_id`. The billing agent's amount_sanity_guardrail blocked any refund above $10,000 (max plan value), requiring human approval via create_ticket.
+Context dataclass carried `customer_id`, `plan`, `account_age_days`, `issue_category`, `refund_amount`, and `ticket_id`. The billing agent's `issue_refund` tool rejected any refund above $10,000 (max plan value), requiring human approval via create_ticket.
 
 The triage agent's classify_intent tool called a local regex + keyword model (latency: 12ms) rather than a second LLM call, keeping triage under 800ms total.
 
-All runs used Runner.run with max_turns=12. Trace URLs were stored in the CRM alongside the ticket, satisfying the GDPR audit requirement.
+All runs used Runner.run with max_turns=12. Trace IDs were stored in the CRM alongside the ticket, satisfying the GDPR audit requirement.
 
 **Results after 30 days:**
 - Hallucination rate on billing: 14% → 1.8% (billing agent has focused 220-word prompt + real invoice data from tool)
 - Average first-response latency: 8s → 3.2s (gpt-5.4-nano for triage, smaller prompt for specialists)
 - Human escalation rate: 22% → 9%
 - Average cost per conversation: $0.021 → $0.009 (nano for triage, gpt-5.6-terra only for specialists)
-- GDPR audit requests satisfied in < 2 minutes (trace URL lookup in CRM)
+- GDPR audit requests satisfied in < 2 minutes (trace ID lookup in CRM)
 
 Apply each rate to the ticket set it measures. Billing hallucinations use billing ticket volume.
 
@@ -990,7 +992,7 @@ per day is the result that pays for the architecture; the token savings are a ro
 beside it.
 
 **Lessons learned:**
-1. The amount_sanity_guardrail caught 3 production incidents in the first week where the LLM hallucinated a refund amount 10x larger than the actual charge.
+1. The amount check in `issue_refund` caught 3 production incidents in the first week where the LLM hallucinated a refund amount 10x larger than the actual charge.
 2. The biggest latency win came from switching triage to gpt-5.4-nano, not from architectural changes.
 3. Routine-style instructions (numbered steps) in the triage agent reduced off-topic transfers by 40% versus free-form instructions.
-4. max_turns=12 was triggered 0.3% of the time; all cases were users re-asking the same question repeatedly. Adding a "repeated question" detector in the triage agent's instructions reduced this to 0.05%.
+4. max_turns=12 was triggered 0.3% of the time; all cases were triage and a specialist handing the same question back and forth in one run. Adding a "repeated question" detector in the triage agent's instructions reduced this to 0.05%.

@@ -11,7 +11,7 @@
 
 **Key insight for this design**: the mailbox model has exactly one failure mode, and it is
 catastrophic rather than gradual. Filling 5,000 mailboxes when an ordinary user posts is fine.
-Filling 40,000,000 mailboxes when a celebrity posts is not — it is the same operation, three orders
+Filling 40,000,000 mailboxes when a celebrity posts is not — it is the same operation, almost four orders
 of magnitude larger, arriving as a single event with no warning. So the entire architecture is
 organised around one question: **for this author, is delivery cheaper at write time or at read
 time?** Below the threshold, push. Above it, leave the post where it is and let the reader come
@@ -111,7 +111,7 @@ Posts published per day                                50,000,000
   / 86,400 s                                    =         579 posts/s  (average)
   peak 3x                                       =       1,736 posts/s
 
-Median follower count                                          130
+Mean follower count, ordinary authors                          130
 Fan-out writes per ordinary post                               130
 Ordinary posts (99.9% of all posts)             =  49,950,000/day
 
@@ -472,7 +472,8 @@ To prevent unbounded Redis memory growth, the ZSet is capped at 1,000 entries pe
 older than 7 days are periodically removed with `ZREMRANGEBYSCORE feed:{userId} -inf
 <7_days_ago_epoch>`. For users who are inactive for more than 30 days, the entire feed ZSet is
 evicted. On their next login, the feed is rebuilt by reading the most recent posts from followed
-accounts — an on-demand warm-up query.
+accounts — an on-demand warm-up query. The 30-day eviction needs a 30-day TTL on each feed key that
+every read renews. The sample code sets a TTL only in the warm-up.
 
 A feed ZSet cycles between an active, periodically pruned state and full eviction after 30 days of
 inactivity; the next login triggers an on-demand warm-up that rebuilds the last 200 posts from a
@@ -504,7 +505,7 @@ stateDiagram-v2
 ```
 
 Set `maxmemory-policy` to `volatile-lru` rather than `allkeys-lru` on the feed cluster. The feed
-ZSets carry a TTL and are safe to evict; the `user:*:following:celebrities` sets are also TTL'd; but
+ZSets with a TTL are safe to evict; the `user:*:following:celebrities` sets are also TTL'd; but
 evicting an in-flight warm-up target under memory pressure produces an empty feed for a user who is
 actively looking at it. A warmed feed can still be evicted after it receives a TTL.
 
@@ -950,7 +951,7 @@ public class FeedWarmUpService {
                 double score = post.createdAt().toEpochMilli();
                 conn.zAdd(key, score, post.postId().getBytes());
             }
-            conn.expire(key, 7 * 24 * 3600L);
+            conn.expire(key, 30 * 24 * 3600L);
             return null;
         });
 
@@ -1021,7 +1022,7 @@ above pin it down concretely: 3.75 billion feed page reads/day against a far sma
 |---|---|---|---|
 | Delivery | Hybrid push/pull at 10,000 followers | Pure push; pure pull | Pure push cannot meet N2 for a 40M-follower author (80s vs 5s); pure pull cannot meet N1 for a 5,000-following reader |
 | Feed store | Redis/Valkey ZSet, capped at 1,000 | Cassandra wide row | Sub-ms single-key reads matter more than per-GB cost at 7.59 TB; revisit if the store passes ~50 TB |
-| Sort key | Timestamp (Snowflake-style ID in production) | Auto-increment; UUID | Must be sortable, monotonic and usable directly as a cursor |
+| Sort key | Timestamp, with the member ID as tie-break | Auto-increment; UUID | Must be sortable, monotonic and usable directly as a cursor |
 | Pagination | Cursor on the sort key | Offset | Offset cost grows with depth and is unstable under concurrent inserts |
 | Detail cache | Keyed by post, 24h TTL | Denormalise post body into the feed | Feed entries scale with (post x follower); post bodies scale with post — 7.59 TB vs 80 GB |
 | Consistency | Eventual, 5s target | Read-your-writes across the whole feed | Your own post is inserted client-side optimistically; everyone else's can lag |
@@ -1139,14 +1140,18 @@ set* so an on-call engineer can force an account to the pull path in seconds wit
 **The 200ms p99 that was really 900ms.** The team measured feed latency with a synthetic user who
 followed 40 accounts and zero celebrities, saw 45ms p99, and shipped. Real p99 users followed 3,000
 accounts including 38 celebrities, and the serial merge loop in `fetchCelebrityPosts` cost 38 round
-trips. Measured p99 was **910ms**, 4.5x the SLO. The lesson is that a feed's latency distribution is
+trips of about 21 ms each on busy Redis nodes. Measured p99 was **910ms**, 4.5x the SLO. The lesson is that a feed's latency distribution is
 driven by the *following-graph* distribution, not by request volume — synthetic load tests must
 sample real follow-graph shapes, or they measure the wrong system entirely. Pipelining the loop
 brought it to 120ms.
 
-**Eviction that ate the warm-up.** With `maxmemory-policy allkeys-lru` and the cluster at 92%
-memory, a warm-up job could populate a returning user's 200-entry feed and lose the whole key before the next read. Users could see an empty feed while scrolling. The warm-up circuit breaker stops rebuilds under memory pressure. With `volatile-lru`, the warmed feed becomes eligible for eviction once it gets a TTL. Roughly **1.3% of returning-user sessions** were affected before it was
-found, and it took three weeks to find because no error was ever logged.
+**Eviction that emptied live feeds.** The cluster ran with `maxmemory-policy allkeys-lru` and reached
+`maxmemory`, so Redis began to drop whole feed keys. A fan-out write counts as an access. The feed of
+an idle user with busy followees therefore looked newer than the feed of a returning reader who paused
+mid-scroll, and the reader's key could go first. Users saw an empty or nearly empty feed. Roughly
+**1.3% of returning-user sessions** were affected, and it took three weeks to find because no error
+was logged. The warm-up circuit breaker now stops rebuilds under memory pressure, and memory headroom
+keeps the cluster away from eviction.
 
 **Millisecond ties silently skipping posts.** A scheduled-post feature published batches on the
 minute, so dozens of posts shared a millisecond timestamp. The exclusive `cursor - 1` bound meant
@@ -1191,7 +1196,7 @@ post-published: 1,736 msg/s peak x ~400 bytes    =     0.7 MB/s   (trivial)
 Partitions: sized for CONSUMER PARALLELISM, not throughput
   target fan-out worker threads at 3x peak       =      48
 Retention: 7 days (recovery window, not volume)
-  1,736 x 400 B x 86,400 x 7 x RF 3              =     126 GB
+  1,736 x 400 B x 86,400 x 7 x RF 3              =    1.26 TB
 ```
 
 The partition count is set by how many consumer threads you need, not by bytes per second. This is
@@ -1232,7 +1237,7 @@ capacity input, not just a performance metric** — alert on it as such.
 
 ```
 Redis/Valkey: 168 x r7g.4xlarge                    ~ $155,000 / month
-Kafka (managed, 126 GB retention, modest traffic)  ~   $4,000 / month
+Kafka (managed, 1.26 TB retention, modest traffic)  ~   $4,000 / month
 Fan-out workers: 6 pods                            ~     $900 / month
 Feed service: ~300 pods for 130,208 pages/s        ~  $45,000 / month
 PostgreSQL: provisional budget pending load test    ~  $12,000 / month

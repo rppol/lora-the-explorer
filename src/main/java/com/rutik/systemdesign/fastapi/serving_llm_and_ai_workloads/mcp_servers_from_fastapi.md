@@ -386,7 +386,8 @@ Two properties matter. The handle is **signed**, so a client cannot forge one to
 tenant's results — a plain base64 offset is an authorization bug waiting to be found. And it is
 **time-limited**, so a model that stores a cursor and returns to it an hour later gets a clear,
 actionable error rather than stale or wrong data. Encode the tenant and the query parameters inside
-it; never encode a raw SQL offset.
+it; never encode a raw SQL offset. A signature does not say who may use the handle, so compare its
+tenant with the tenant in the caller's token on every read.
 
 ### 6.5 Cacheability, and why tool order matters
 
@@ -808,9 +809,12 @@ async def delete_report(report_id: str) -> dict:
 
 ```python
 # FIX: an authorization scope, and an MRTR confirmation round
-@mcp.tool
+from fastmcp.server.auth import AccessToken, require_scopes
+from fastmcp.server.dependencies import CurrentAccessToken
+
+@mcp.tool(auth=require_scopes("reports:write"))
 async def delete_report(report_id: str, input_responses: dict | None = None,
-                        principal: Principal = Depends(lambda r: require_scope(r, "reports:write")),
+                        token: AccessToken = CurrentAccessToken(),
                         ) -> dict | InputRequiredResult:
     if input_responses is None:
         return InputRequiredResult(
@@ -820,7 +824,7 @@ async def delete_report(report_id: str, input_responses: dict | None = None,
         )
     if input_responses.get("confirm") is not True:
         return {"deleted": False, "reason": "not confirmed"}
-    await reports_service.delete(report_id, actor=principal.subject)
+    await reports_service.delete(report_id, actor=token.claims["sub"])
     return {"deleted": True}
 ```
 
@@ -1002,12 +1006,12 @@ warehouse. The team wants an assistant that can answer "which of our customers s
 this quarter, and draft the chase emails" without a human clicking through the UI.
 
 **The first attempt.** `FastMCP.from_fastapi(app=app)`, mounted at `/mcp`, shipped to five internal
-users. It worked in the demo. Two problems appeared within a week.
+users. Two problems appeared within a week.
 
 The first was mechanical: the mount was `app.mount("/mcp", mcp.http_app())` with no lifespan chaining,
-so the service started cleanly and the first tool call after a deploy failed with an uninitialised
-session manager. It was intermittent in staging — where the process was usually warm from a manual
-call — and reliable in production, where the first request after a rollout hit it every time.
+so the service started cleanly and then every tool call failed with an uninitialised session manager.
+The deploy checks covered startup and the REST routes only, so nothing failed until a user called a
+tool.
 
 The second was behavioural. The 41 generated tools carried the service's full request models,
 including every optional filter. To answer the motivating question the model had to call

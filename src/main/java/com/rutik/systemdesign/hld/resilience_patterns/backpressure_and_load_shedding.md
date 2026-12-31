@@ -145,7 +145,7 @@ flowchart TD
 
     subgraph FIFO["FIFO under 2x overload: serves oldest first"]
         direction LR
-        f1(["req 1, waited 8s<br/>caller gave up at 2s"]) --> fs("served: WASTED,<br/>result discarded")
+        f1(["req 1, waited 8s<br/>caller gave up at 3s"]) --> fs("served: WASTED,<br/>result discarded")
         f2(["req 50, waited 1s<br/>still within deadline"]) --> fw("still waiting")
     end
 
@@ -352,23 +352,24 @@ Static bulkhead sizes (§6.4 of the parent module) are a good starting point but
 ```
 Gradient2 (RTT-gradient-based limit adjustment, as in the library source):
 
-  gradient  = max(0.5, min(1.0, longterm_RTT / current_RTT))
+  gradient  = max(0.5, min(1.0, tolerance * longterm_RTT / current_RTT))   (tolerance default 1.5)
   new_limit = gradient * old_limit + queue_size             (queue_size default 4)
   limit     = old_limit * (1 - smoothing) + new_limit * smoothing   (smoothing 0.2)
 
   longterm_RTT = a slowly decaying long-run average RTT (the "normal" baseline)
   current_RTT  = the RTT measured over the latest sample window
+  limit is then kept between minLimit (default 20) and maxConcurrency
 
   Healthy state, latency stable:
     longterm_RTT = 20ms, current_RTT = 20ms, old_limit = 50
-    gradient  = min(1.0, 20 / 20) = 1.0
+    gradient  = min(1.0, 1.5 * 20 / 20) = 1.0
     new_limit = 1.0 * 50 + 4 = 54
     limit     = 50 * 0.8 + 54 * 0.2 = 50.8
     -> limit drifts slowly UP while RTT matches its long-run baseline
 
   Degrading state, latency rising:
     longterm_RTT = 20ms, current_RTT = 80ms, old_limit = 50
-    gradient  = max(0.5, 20 / 80 = 0.25) = 0.5     (clamped at the floor)
+    gradient  = max(0.5, 1.5 * 20 / 80 = 0.375) = 0.5   (clamped at the floor)
     new_limit = 0.5 * 50 + 4 = 29
     limit     = 50 * 0.8 + 29 * 0.2 = 45.8
     -> each window cuts the limit by ~8% while RTT stays 4x high:
@@ -377,7 +378,7 @@ Gradient2 (RTT-gradient-based limit adjustment, as in the library source):
        number would have let the pool fill up on slow calls
 ```
 
-The `queue_size` term prevents the limit from ever fully collapsing to zero: even with the gradient pinned at its 0.5 floor, the limit settles at `queue_size / 0.5 = 8`, not 0, which leaves probing room so the limit can climb back once RTT recovers. The 0.5 floor and the 0.2 smoothing factor stop one noisy window from halving the limit in a single step. `concurrency-limits` also ships `VegasLimit` (a delay-based limiter recommended for server-side deployment) and `AIMDLimit` (a pure loss-based limiter, classic additive-increase/multiplicative-decrease, recommended client-side) — Gradient2 is the one worth knowing the arithmetic for because it is the one most often deployed as the default. **Maintenance state, stated honestly**: the library's most recent tagged release is v0.5.4 (December 2025) — it is still the reference open-source implementation of these algorithms and is used as a dependency in production systems, but release activity has slowed; treat it as a stable, largely-finished library rather than one under active weekly development, and expect to read its source rather than its changelog when integrating it.
+The limit never collapses to zero. With the gradient pinned at its 0.5 floor, the formula alone would settle at `queue_size / 0.5 = 8`, and the default `minLimit` of 20 stops it at 20, which leaves probing room so the limit can climb back once RTT recovers. The 0.5 floor and the 0.2 smoothing factor stop one noisy window from halving the limit in a single step. `concurrency-limits` also ships `VegasLimit` (a delay-based limiter recommended for server-side deployment) and `AIMDLimit` (a pure loss-based limiter, classic additive-increase/multiplicative-decrease, recommended client-side) — Gradient2 is the one worth knowing the arithmetic for because it is the one most often deployed as the default. **Maintenance state, stated honestly**: the library's most recent tagged release is v0.5.4 (December 2025) — it is still the reference open-source implementation of these algorithms and is used as a dependency in production systems, but release activity has slowed; treat it as a stable, largely-finished library rather than one under active weekly development, and expect to read its source rather than its changelog when integrating it.
 
 ### 6.6 LIFO vs. FIFO — Why Order Matters Once You're Already Shedding
 

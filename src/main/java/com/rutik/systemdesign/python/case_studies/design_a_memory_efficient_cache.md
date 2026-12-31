@@ -259,8 +259,8 @@ plain_diff = sum(s.size_diff for s in after.compare_to(base, 'lineno') if s.size
 
 The **40-byte-per-instance saving is the actual, current number** on this interpreter —
 and it corroborates `data_model_and_objects.md` §6.3, which measured **96 vs 56 bytes
-(also a 40-byte delta)** on CPython 3.13. The absolute numbers moved between 3.13 and
-3.14; the *delta* `__slots__` buys did not. See S10 for the worked capacity number at
+(also a 40-byte delta)** on CPython 3.15. The absolute numbers differ between the two
+measurements; the *delta* `__slots__` buys does not. See S10 for the worked capacity number at
 `TenantConfig`'s ~15-attribute field count.
 
 ```mermaid
@@ -855,7 +855,7 @@ TenantConfig, dict-backed, ~15 fields, measured via S4.2's tracemalloc method:
                                     ~1.6 KB net / instance
 
 TenantConfig with __slots__: budget the SAME ~40-byte delta S4.2 measured (not a
-bigger number scaled by field count -- data_model_and_objects.md's own 3.13 table
+bigger number scaled by field count -- data_model_and_objects.md's own 3.15 table
 shows the delta holds roughly flat, 40/40/48 bytes at 1/3/8 attributes):
                                     ~1.6 KB - 40 B =~ 1.56 KB net / instance
                                     (~2.5% saving at this field count -- real, but
@@ -900,7 +900,7 @@ folklore number is outdated?**
 **Short:** Yes for the attribute-typo guard and a real but smaller ~40-byte-per-instance saving, not for the old folklore number.
 Measured on CPython 3.14.5 with `tracemalloc` (batch of 200,000 three-attribute
 instances): 136.1 bytes/instance dict-backed vs 96.1 bytes/instance slotted — a 40-byte
-delta, matching the section's own 3.13 measurement of 96 vs 56 bytes (also 40 bytes).
+delta, matching the section's own 3.15 measurement of 96 vs 56 bytes (also 40 bytes).
 CPython 3.11+ already avoids eagerly materializing a `__dict__`, which is why the
 absolute numbers shrank from the 2010s folklore; `__slots__` is buying the last
 increment on top of an already-optimized default layout, plus a hard guard against
