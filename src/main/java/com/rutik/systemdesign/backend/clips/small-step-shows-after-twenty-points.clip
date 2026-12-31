@@ -85,7 +85,7 @@ then paint p15[0] red
 show bl
 expect 1 p15 red
 
-> A limit at 10% is quiet, but it only sees a slowdown of about 10% or more.
+> A limit at 10% is quiet, but a 10% slowdown crosses it only half the time.
 quote crossing probability after a true 10% rise = 50%
 hide bl
 hide tl

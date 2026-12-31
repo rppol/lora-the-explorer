@@ -25,7 +25,7 @@ set O[0] "deploy"
 set D[0] "die: say it and stop"
 set E[0] "the script goes on"
 
-> "set -e" is a guard in Bash: the first command that fails stops the script.
+> "set -e" is a guard in Bash: a plain command that fails stops the script.
 quote | `-e` (errexit) | Exit on an unhandled nonzero status, subject to the exceptions below |
 show d
 then paint A[0] red

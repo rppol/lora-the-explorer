@@ -126,7 +126,7 @@ move b6 13.43,13.2
 move b7 12.82,13.2
 paint b7[0] orange
 
-> Server A has no line, and 10 short jobs wait at B. Yet both are busy 80%.
+> Now 10 short jobs wait at B. Yet both servers are busy 80% of the time.
 quote Both read 80% CPU.
 example 10 the short jobs that come in 125 ms, one each 12.5 ms
 then show a8+b8

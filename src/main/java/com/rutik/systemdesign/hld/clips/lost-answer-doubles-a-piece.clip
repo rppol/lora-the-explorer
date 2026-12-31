@@ -41,7 +41,7 @@ quote the bytes land, but the response is lost to a network blip *before* the cl
 show d3 from A[2]
 then send d3 A[2] "got it" green lost
 
-> The phone hears nothing and sends piece 3 again. The server adds it again.
+> The phone does not ask where to go on. It sends 3 again, and it is added.
 quote A retry then appends the *same bytes again*
 show w3 from A[2]
 expect 1 w3 red "3"
